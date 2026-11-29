@@ -2,188 +2,152 @@
 
 ## ADDED Requirements
 
-### Requirement: Recovery notification is owned by the current Dashboard visit
-Recovery SHALL use existing styling and persist except during ordinary feedback, dismissal, activation or invalidation. Dismissal suppression SHALL be visit-local and candidate-specific; interruption SHALL NOT dismiss. In-flight recovery SHALL block duplicate presentation. Changed requests SHALL be independently eligible. Departure, authority replacement or disposal SHALL revoke recovery without deleting work or clearing other feedback.
+### Requirement: Recovery card belongs to the current Dashboard
 
-#### Scenario: DRAFT-03 Ordinary timeout does not expire recovery
-- **GIVEN** a recovery Snackbar is visible
-- **WHEN** more than the longest ordinary notification timeout elapses
-- **THEN** its message, action and close affordance remain usable
+Dashboard SHALL render an inline recovery card for its eligible exact request, independent of ordinary transient feedback. Accessible dismissal and verified recovery initialization SHALL suppress only that request for this Dashboard owner. Suppression SHALL preserve durable intent. An obsolete owner, lookup or selection SHALL have no recovery effects.
 
-#### Scenario: DRAFT-04 Manual dismissal preserves the draft
-- **WHEN** the user closes or swipes away the recovery Snackbar
-- **THEN** it disappears and equivalent lookups during that visit do not present it again
-- **AND** the checkpoint, navigation nonce, session, write intent and staged files remain unchanged
+#### Scenario: DRAFT-04 Dismissal preserves durable work
+- **WHEN** the user dismisses the card
+- **THEN** equivalent requests stay hidden for this Dashboard and its session, nonce, checkpoint, write intent and staged files are preserved
+- **AND** a new Dashboard can independently discover eligible evidence
 
-#### Scenario: DRAFT-05 Explicit recovery revalidates exact identity
-- **GIVEN** a candidate is displayed
+#### Scenario: DRAFT-05 Explicit recovery revalidates the exact request
 - **WHEN** the user activates recovery
-- **THEN** the notification is retired immediately and a current account-qualified lookup must still match its session, target and navigation request before one local Editor opening is allowed
-- **AND** duplicate presentation is blocked while revalidation runs; the Editor receives the exact account-owned session and normal initialization and exit protections remain authoritative
-- **AND** action-in-progress and navigation admission block duplicates but do not prove editor activation succeeded or suppress the candidate for the remainder of the visit
-- **AND** success suppression requires verified initialized editor activation for the exact recovery attempt, account/session/target and validated nonce; neither admission nor local return suffices and no durable nonce is consumed
+- **THEN** one Dashboard selection revalidates account, session, target and nonce before opening the exact session
+- **AND** successful absence retires the offer, while a changed candidate can be offered independently without redirecting the old action or deleting data
 
-#### Scenario: DRAFT-05 Exact local Editor return reconciles recovery once
-- **GIVEN** an admitted recovery editor has genuinely covered its owning Dashboard
-- **WHEN** ordinary local Editor return makes that same Dashboard current again
-- **THEN** the exact visit reconciles and releases once under the current Dashboard visit, authority and account
-- **AND** return reconciliation performs one best-effort list refresh and one authoritative recovery recheck, preserving initialized-activation and nonce-qualified success suppression
-- **AND** admission rejection, an unrelated cover or navigation within the Editor do not establish completed Dashboard return
-- **AND** a late local completion or revoked return lookup cannot finalize twice, release a newer attempt or publish obsolete feedback
+#### Scenario: DRAFT-05 Refusal, failure and successful retry
+- **WHEN** recovery is refused or Editor initialization fails
+- **THEN** the request remains eligible on current revalidation and no durable work is consumed
+- **AND** an outstanding checkpoint remains actionable through the Dashboard
+- **AND** successful initialization, including an explicit initialization retry, suppresses the exact validated request for the current Dashboard
+- **AND** admission or route return alone does not establish success
 
-#### Scenario: DRAFT-05 Rejected navigation releases the exact attempt
-- **GIVEN** a valid interrupted session B and a retained editor A whose accepted remote fields still require a local checkpoint
-- **WHEN** the user activates `Riprendi` for B and the existing draft or Editor policy refuses the local selection
-- **THEN** the exact recovery reservation and matching editor-attempt state are released on rejection without waiting for an Editor return, while A's checkpoint obligation and both sessions' durable data, staged assets, write intents and navigation nonce remain protected
-- **AND** denial records neither successful activation nor explicit dismissal, performs no automatic Save, upload, deletion or repeated navigation, and permits a later established trigger to revalidate the same candidate
-- **AND** after A is explicitly checkpointed, B can be recovered from the same retained Dashboard
-- **AND** the outcome belongs only to its exact local selection and attempt, and stale results cannot release a newer attempt or publish after revocation
+#### Scenario: DRAFT-08 Suppression follows the request
+- **WHEN** the same session gains a new picker nonce or another session becomes active after successful recovery
+- **THEN** the new request is independently eligible and the handled old request remains suppressed in that Dashboard
 
-#### Scenario: DRAFT-05 Failed activation permits recovery after return
-- **GIVEN** recovery revalidation succeeds and its local Editor is admitted
-- **WHEN** draft activation fails and the user returns from the existing error/retry presentation
-- **THEN** the attempt is released without success suppression and the same undismissed candidate can be offered after fresh authoritative validation
-- **AND** the durable draft, checkpoint, staged data and navigation intent remain intact without automatic Save, upload or cleanup
+#### Scenario: DRAFT-09 Obsolete recovery cannot act
+- **WHEN** pending discovery, revalidation or activation loses its originating owner or authority
+- **THEN** its result cannot install state, show feedback, navigate or suppress a later request
+- **AND** committed evidence remains available to the original account
 
-#### Scenario: DRAFT-05 Existing editor retry establishes success
-- **GIVEN** an admitted recovery editor failed activation and offers its existing retry action
-- **WHEN** the user retries successfully and later returns to the same authorized dashboard
-- **THEN** verified initialized activation of the exact attempt prevents redundant recovery presentation even if its durable intent remains
-- **AND** direct successful activation has the same behavior without another navigation or notification while the editor is active
+#### Scenario: Card and ordinary feedback coexist
+- **WHEN** an eligible card and ordinary Admin feedback are both available
+- **THEN** feedback does not suspend, dismiss or replay the card
+- **AND** the resume and dismiss controls remain accessible at supported widths, themes and text sizes
 
-#### Scenario: DRAFT-05 Activation authority is replaced
-- **GIVEN** a recovery editor activation is pending
-- **WHEN** logout, Dashboard replacement/departure, captured candidate account/session/target change, owner replacement or disposal revokes its attempt
-- **THEN** stale activation and return callbacks cannot suppress a new candidate or restore notifications or navigate on the old attempt's behalf
+### Requirement: Public ordinary feedback retains its lifecycle
 
-#### Scenario: DRAFT-08 Equivalent candidates do not repeat
-- **GIVEN** a candidate was explicitly dismissed or its recovery attempt verified successful editor activation during this visit
-- **WHEN** rebuilds, equivalent successful lookups or repository notifications occur
-- **THEN** no duplicate notification appears
-- **AND** a later genuinely different navigation request can be offered independently, even for the same session
+Public ordinary feedback SHALL retain its finite timeout, semantic styling, action behavior, default ordering and opt-in replacement. Private retirement SHALL leave public feedback under its existing owner.
 
-#### Scenario: DRAFT-09 Stale work cannot regain presentation authority
-- **GIVEN** a recovery lookup, pending presentation or callback captures a dashboard visit and authority generation
-- **WHEN** the Dashboard leaves or is covered, auth or draft/dashboard owner changes, logout occurs or the widget is disposed
-- **THEN** pending publication is revoked and visible recovery is removed without affecting another notification
-- **AND** a late completion or callback cannot navigate even after the same identifiers return
+#### Scenario: Public clearing and ordinary replacement
+- **WHEN** a public caller shows ordinary or replacement feedback, or clears public feedback explicitly
+- **THEN** existing queue and action behavior applies, including clearing the previous Favourite Undo
+- **AND** no private recovery state is consumed
 
-#### Scenario: Candidate changes during action revalidation
-- **GIVEN** a displayed candidate captures request A
-- **WHEN** action revalidation successfully returns absence or a different request B
-- **THEN** A does not navigate, no generic error is shown and no draft is deleted; successful absence silently retires A
-- **AND** B can become independently eligible if the same dashboard context still owns presentation
+### Requirement: Dashboard recovery requires authoritative request eligibility
 
-#### Scenario: Return to dashboard refreshes eligibility
-- **WHEN** the dashboard becomes current after a completed ordinary local Editor return, another covering route returns, or an admitted manual refresh is requested
-- **THEN** one owner-qualified recovery lookup rechecks eligibility independently of remote read success
-- **AND** explicit dismissal suppression survives covering-route return within the same retained visit, an undismissed eligible candidate can be offered after authoritative validation, and a new dashboard visit or new auth authority can offer an eligible intent again
+Dashboard SHALL offer recovery only after successful lookup of a current-account request. Absence SHALL hide the offer. Failure SHALL leave eligibility unknown and preserve durable data. Automatic failure SHALL be silent. Explicit lookup failure SHALL show the established generic error once while its original owner is live.
+
+#### Scenario: DRAFT-01 No eligible intent
+- **WHEN** only an ordinary draft or no current-account request is found
+- **THEN** no recovery card is offered
+
+#### Scenario: DRAFT-02 Eligible request
+- **WHEN** the authorized Dashboard resolves a valid exact request
+- **THEN** it offers one card with resume and accessible dismissal, independently of initial remote loading, empty state or error
+- **AND** normal Editor return and manual refresh can recheck eligibility independently of remote refresh admission or success
+
+#### Scenario: DRAFT-06 Other account
+- **WHEN** the candidate belongs to another account
+- **THEN** no card or activation becomes available for that candidate
+
+#### Scenario: DRAFT-07 Fresh authorization
+- **WHEN** the original account is freshly authorized
+- **THEN** its Dashboard can discover existing eligible evidence before any Editor opens
+
+#### Scenario: DRAFT-10 Lookup error and retry
+- **WHEN** an automatic or explicit current lookup fails
+- **THEN** no stale card action or navigation is authorized, explicit failure alone displays the error, and durable evidence is unchanged
+- **AND** a later authorized successful lookup can restore eligibility
+
+### Requirement: Admin abandons only an obsolete or explicitly ended picker request
+Local Admin abandonment SHALL require revocation of the originating owner or activation, or an explicit request-bound user action. It SHALL revoke publication before settling its local await and releasing only its own admission. Resume, elapsed time or presumed Activity loss SHALL not suffice. Local abandonment SHALL not claim native cancellation or automatically relaunch a picker.
+
+#### Scenario: Activity recreation strands the original Future
+- **GIVEN** the Dart owner survives but its native picker Future never completes
+- **WHEN** the authorized user activates Admin Interrompi selezione for that nonce
+- **THEN** the local await and add action settle as interrupted without awaiting native completion
+- **AND** editor/checkpoint/navigation access remains usable and the existing Add control permits separate explicit selection after settlement
+
+#### Scenario: The originating picker owner retires
+- **WHEN** authority or originating presentation ends and another Editor becomes current
+- **THEN** the original request loses authority and cannot publish into the new Editor
+- **AND** an ordinary rebuild retaining the same activation does not trigger abandonment
+
+#### Scenario: Abandoned A completes after B starts
+- **WHEN** A's original Future returns media or error after A was abandoned and B admitted
+- **THEN** A cannot stage/upload, publish into B, release B's reservation or clear B's navigation nonce
+
+#### Scenario: A1 cannot revive after A to B to A
+- **WHEN** A1 is revoked, B activates, A2 activates and A1 completes late
+- **THEN** captured activation/nonce guards reject A1 despite equal account/session/target
 
 ## MODIFIED Requirements
 
 ### Requirement: Admin navigation intent is independent of media provenance
 
-Before external picking, the Editor SHALL checkpoint and persist its account/session/target and request nonce as durable recovery intent. Matching cleanup SHALL compare and clear only its own nonce. Revocation or local abandonment SHALL retain recovery evidence. Intent SHALL neither identify native media nor authorize shared cache handling.
+Before native picking, Admin SHALL checkpoint and persist the account/session/target and request nonce for recovery. Cleanup SHALL compare and clear only its own nonce. Abandonment or revocation SHALL preserve recoverable evidence. The intent SHALL confer no native media provenance or shared-cache authority.
 
 #### Scenario: Intent commits before death and before launch
-- **WHEN** the process dies after Admin intent persistence but before native launch
-- **THEN** the original account can recover the Editor's durable work explicitly without inferring that a picker started or media exists
+- **WHEN** the process dies after intent persistence but before native launch
+- **THEN** the original account can explicitly recover its durable work without inferring that the picker started or media exists
 
 #### Scenario: Old cleanup follows a same-session next launch
 - **WHEN** B replaces A's nonce and A's cleanup completes late
-- **THEN** B's intent remains and A cannot clean up or release B's request
+- **THEN** B's request remains and A cannot clear or release it
 
 ### Requirement: Admin restoration requires original account and session
 
-An authorized Dashboard SHALL offer explicit recovery of eligible persisted Admin work through account-qualified session lookup. Recovery SHALL reconstruct the exact durable local session, adopted remote target and committed staged files independently of media availability. Login and restart SHALL preserve durable recovery evidence without reopening the prior Editor. Missing media SHALL leave future editing and selection usable.
+An authorized Dashboard SHALL offer explicit recovery of an eligible persisted request. Recovery SHALL resolve the exact durable owner, adopted target and committed staged files regardless of native media availability. Login and restart SHALL preserve durable evidence and start without an open Editor.
 
 #### Scenario: Login then original account resumes
-- **WHEN** the original account reauthorizes and chooses its eligible recovery from a fresh Dashboard
-- **THEN** a new Editor opens the durable session without waiting for media retrieval
-
-#### Scenario: Different account authenticates
-- **WHEN** B authenticates while A's interrupted intent exists
-- **THEN** B sees only its own eligible work and A's recovery evidence remains available to A
+- **WHEN** the original account reauthorizes and selects recovery
+- **THEN** a new Editor opens its exact committed work without a native media lookup
 
 #### Scenario: Adopted new-editor identity restores
-- **WHEN** explicit recovery selects a saved session already bound to a remote ID
-- **THEN** account/session lookup opens that adopted Editor without creating another draft
+- **WHEN** recovery selects a session already bound to its adopted remote target
+- **THEN** the exact session opens without allocating another draft or issuing another Create
+
+#### Scenario: Different account authenticates
+- **WHEN** B authenticates while A's interrupted request exists
+- **THEN** B can access only its eligible work and A's evidence remains available to A
 
 #### Scenario: Activity recreation and process death
-- **WHEN** interruption ends the originating presentation
-- **THEN** the original authorized account can recover the durable checkpoint and valid committed files through a fresh visit
-- **AND** neither process death nor recovery reconstructs a native Future, automatically opens Progress or starts Save
-
-### Requirement: Contextual recovery yields to ordinary notification feedback
-Recovery SHALL yield to ordinary feedback in the same authorized Workspace and remain Dashboard-owned. Public feedback SHALL continue under its own messenger and queue. Ordinary duration, queue order, styling, actions and replacement SHALL remain compatible. Recovery-specific cancellation SHALL target only its request; retiring the Workspace SHALL leave public feedback undisturbed. After ordinary feedback settles, recovery MAY return following authoritative validation. Interruption SHALL NOT record dismissal, alter durable drafts or consume nonces.
-
-#### Scenario: DRAFT-11 Existing feedback precedes recovery
-- **GIVEN** ordinary Workspace feedback is visible or queued
-- **WHEN** an eligible recovery presentation is requested
-- **THEN** existing feedback is preserved and recovery waits outside the native notification queue until it can be safely owned
-- **AND** departure while waiting prevents its later appearance on another route
-
-#### Scenario: DRAFT-11 New feedback displaces recovery
-- **GIVEN** recovery is pending or visible
-- **WHEN** ordinary Workspace feedback, including refresh failure, is requested
-- **THEN** only recovery presentation is temporarily suspended and the ordinary notification follows its established duration and queue/replacement policy
-- **AND** after ordinary feedback finishes, authoritative validation can present the same still-valid undismissed candidate again under current dashboard authority without recording dismissal or changing durable data
-
-#### Scenario: DRAFT-11 Recovery returns after an ordinary error
-- **GIVEN** a valid recovery Snackbar is visible
-- **WHEN** an ordinary error displaces it and expires normally
-- **THEN** recovery becomes visible again after successful authoritative validation under the same live dashboard authority
-
-#### Scenario: DRAFT-11 Explicit dismissal survives ordinary feedback
-- **GIVEN** the user explicitly closes or swipes away recovery
-- **WHEN** ordinary feedback is subsequently displayed and finishes
-- **THEN** the same candidate stays suppressed for that retained visit and its durable intent remains unchanged
-
-#### Scenario: DRAFT-11 Account changes during interruption
-- **GIVEN** ordinary feedback has interrupted account A's recovery
-- **WHEN** the account changes before resumption or its validation completes
-- **THEN** A's old request and callbacks cannot present or navigate for another account or a later A authority
-
-#### Scenario: DRAFT-11 Multiple ordinary notifications interrupt recovery
-- **GIVEN** recovery is visible or pending
-- **WHEN** several non-replacing ordinary notifications arrive, including during deferred resumption validation
-- **THEN** each retains its normal duration and relative queue order, no unrelated Snackbar is cleared, and recovery waits outside the native queue until the latest ordinary tail settles and authoritative validation succeeds
-
-#### Scenario: DRAFT-11 Candidate or owner replaces pending or visible recovery
-- **GIVEN** recovery for request A is pending or visible
-- **WHEN** a genuinely different candidate or a replacement dashboard/auth/repository owner is bound
-- **THEN** A's presentation and callbacks lose authority without suppressing a new eligible candidate, closing a queued controller or clearing unrelated messages
-- **AND** the new candidate can appear only after its own successful validation and any outgoing recovery removal and ordinary feedback settlement
-
-#### Scenario: DRAFT-11 Replacement feedback preserves pending or visible recovery
-- **GIVEN** an owned recovery request is pending behind ordinary feedback or already visible
-- **WHEN** `showSnackBar(replaceCurrent: true)` replaces ordinary feedback and the replacement expires
-- **THEN** the recovery request survives without dismissal or durable changes and can appear after fresh candidate/owner validation under current dashboard authority
-- **AND** current/queued ordinary feedback selected by replacement is removed as before; discarded tail callbacks cannot revive old presentations
-
-#### Scenario: DRAFT-11 Replacement and ordinary feedback retain their policies
-- **WHEN** replacement and non-replacing ordinary notifications arrive in sequence during recovery suspension
-- **THEN** each replacement discards earlier ordinary entries, later ordinary calls queue normally with finite durations, and recovery waits for the latest surviving tail
-- **AND** route/account/owner revocation or a candidate change during resumption validation prevents any obsolete recovery from returning; no queued controller is closed
-
-#### Scenario: DRAFT-12 Explicit global clearing revokes presentation
-- **WHEN** an existing public caller deliberately clears application feedback from the public messenger
-- **THEN** current and queued public feedback is revoked under its existing contract
-- **AND** the clear does not consume private recovery state or dismiss a Workspace-owned offer
-
-#### Scenario: DRAFT-12 Existing callers retain default behavior
-- **WHEN** unrelated callers show ordinary notifications with or without an action
-- **THEN** their existing finite timeout, semantic colors, action callback, default queue ordering and opt-in ordinary replacement remain supported
-- **AND** FavouriteButton's direct public clear still immediately revokes the previous Undo
-
-#### Scenario: Recovery remains accessible at supported widths
-- **WHEN** recovery is shown at wide or narrow widths, in light or dark theme, or with enlarged text
-- **THEN** its action and close control remain visible, legible and accessible with the existing semantic colors and touch/assistive-technology affordances
+- **WHEN** an interruption ends the originating presentation
+- **THEN** an original-account recovery can restore the committed checkpoint and valid files
+- **AND** process death never reconstructs the native Future or starts Progress, Save, upload or association
 
 ## REMOVED Requirements
 
 ### Requirement: Recovery notification has an owned persistent lifetime
 
-**Reason**: Global editor navigation, imperative push completion and declarative Dashboard reentry cease to govern recovery.
+**Reason**: The approved inline card has no persistent notification lifetime or global route return reconciliation.
+**Migration**: Use the current Dashboard's exact request and verified initialization contract.
 
-**Migration**: Qualify recovery by its current Dashboard visit and local Editor selection, retaining exact success, refusal, return and suppression behavior.
+### Requirement: Contextual recovery yields to ordinary notification feedback
+
+**Reason**: Recovery and ordinary feedback can coexist.
+**Migration**: Keep public feedback behavior independently and render the private card from Dashboard state.
+
+### Requirement: Dashboard recovery requires authoritative navigation eligibility
+
+**Reason**: The inline card supersedes the notification eligibility presentation.
+**Migration**: Apply the Dashboard recovery requires authoritative request eligibility requirement.
+
+
+### Requirement: Admin abandonment requires revocation or explicit intent
+
+**Reason**: Picker request retirement follows the originating owner, including presentation removal, without private route reconstruction.
+**Migration**: Apply the exact-request abandonment contract to live native completions and the explicit escape.

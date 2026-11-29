@@ -2,39 +2,38 @@
 
 ## Why
 
-Admin authority can end while GoRouter still retains a private page, an accepted push or its callbacks. The current topology has allowed a formerly authorized Dashboard to expose cached moderation data and admit new work after authority changed, making this a release blocker.
+A revoked Admin authority interval can leave cached moderation data and stale controls reachable through global navigation. Give private presentation an independent lifetime while preserving recovery and settlement of work already admitted.
 
 ## What Changes
 
-- Keep one root GoRouter, the four public branches and the application Sync gate. Settings opens the single `/admin` entry. It shows a safe auth state or a fresh Dashboard in a private Navigator owned by the current interval of continuous Admin authority.
-- Invalidate private admission and publication synchronously when the auth owner observes authority end. Retire the private Navigator, Editor, Progress, modals, focus and feedback as a unit. Keep physical settlement and durable recovery with their existing owners.
-- Use local navigation for Editor and local fullscreen state for admitted Save Progress. Preserve voluntary dirty exit, moderation authority, explicit Retry and Dashboard refresh through the supported local flow.
-- **BREAKING** Retire global Admin Login, New/Edit and Save Progress locations and the former route-bound Dashboard contract. The same `/admin` path becomes the workspace entry. Internal destinations have no global links, URL compatibility or private presentation restoration. Recover account-owned data through a fresh authorized Dashboard and Editor.
-- Extract authority, admission and lifecycle protections selectively from [PR #53](https://github.com/xmattjus/moliseis/pull/53). Implement the Workspace independently of that branch and of router upgrade work.
+- Keep GoRouter, the four public branches and the existing application Sync gate. Settings opens the sole global `/admin` entry. Unverified sessions require fresh online evidence before private UI or work becomes available.
+- Give each continuous Admin authority interval a fresh local Navigator and Dashboard. Dashboard alone opens one Editor at a time, including access to a retained session that needs an explicit checkpoint. Private dialogs, feedback and focus retire with the subtree.
+- Present recovery through an inline Dashboard card keyed to the exact eligible request. Present admitted Save through an ordinary local fullscreen route that returns to the same Editor. Preserve dirty-exit and functional native Back behavior.
+- **BREAKING** Retire the standalone Admin Login, Editor and Progress destinations and private history restoration. The former Dashboard path becomes the Workspace entry. Restart restores durable work through a fresh authorized Dashboard. Obsolete destinations use ordinary unknown-route handling.
 
 ## Capabilities
 
 ### New Capabilities
 
-None. Existing capabilities own these contracts.
+None.
 
 ### Modified Capabilities
 
-- `canonical-app-routing` defines the single Admin entry, isolation from public history and safe restart.
-- `explicit-back-navigation` applies ordinary predecessor and fallback behavior at the Workspace landing and retires global Admin diagnostic cases.
-- `command-execution-concurrency` defines continuous Admin authority, guarded admission and publication, and current Editor effects.
-- `admin-submission-editor` moves the Editor, Progress, exit and Dashboard return contracts into the Workspace.
-- `admin-draft-persistence` expresses exact target/session matching at explicit recovery.
-- `editor-picker-restoration` makes interrupted selection recovery independent of private navigation and retains exact picker provenance.
+- `canonical-app-routing` defines the Admin entry, public isolation and safe restart.
+- `explicit-back-navigation` applies the existing predecessor and Home (Explore root) policy to the Workspace landing.
+- `command-execution-concurrency` defines authority, guarded dispatch, Dashboard admission and return refresh.
+- `admin-submission-editor` defines local Editor departure, Save Progress and retirement.
+- `admin-draft-persistence` qualifies local activation and preserves durable owner and checkpoint obligations.
+- `editor-picker-restoration` defines the recovery card and preserves native picker provenance.
 
 ## Impact
 
-Routing, Settings, Admin auth, Dashboard, Editor, local dialogs and feedback, and their integration tests change. Existing draft, staged asset, server replay, picker and backend enforcement boundaries continue to apply. Implementation work includes adding the permanent navigation ownership principle to `AGENTS.md`.
+The cutover affects the app router and Admin auth, Dashboard, Editor, dialogs and feedback. Existing durable stores, server authorization and public owners remain in place. Implementation records the approved navigation ownership principle in `AGENTS.md`.
 
 ## Non-goals
 
-Public navigation redesign, Admin deep linking, legacy URL migration, mixed history repair, general-purpose routing or operation orchestration, and dependency upgrades are outside this change.
+Admin deep links, legacy aliases, mixed-history repair, public navigation redesign, dependency upgrades, schema migrations and custom routing or transition infrastructure are out of scope.
 
 ## Release gate
 
-Integrated application behavior, Android and iOS physical checks including real process restart, and controlled runtime server authorization are required before public release. Existing independent gates, including public NAV-01, also apply. Planning approval, merge readiness, OpenSpec completion and release readiness are distinct.
+The integrated candidate requires physical Android/iOS acceptance, real restart and recovery, and controlled runtime authorization. Independent release gates, including public NAV-01, still apply.
