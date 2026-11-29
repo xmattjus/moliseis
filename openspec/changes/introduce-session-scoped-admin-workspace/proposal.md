@@ -9,7 +9,8 @@ A revoked Admin authority interval can leave cached moderation data and stale co
 - Keep GoRouter, the four public branches and the existing application Sync gate. Settings opens the sole global `/admin` entry. Unverified sessions require fresh online evidence before private UI or work becomes available.
 - Give each continuous Admin authority interval a fresh local Navigator and Dashboard. Dashboard alone opens one Editor at a time, including access to a retained session that needs an explicit checkpoint. Private dialogs, feedback and focus retire with the subtree.
 - Present recovery through an inline Dashboard card keyed to the exact eligible request. Present admitted Save through an ordinary local fullscreen route that returns to the same Editor. Preserve dirty-exit and functional native Back behavior.
-- **BREAKING** Retire the standalone Admin Login, Editor and Progress destinations and private history restoration. The former Dashboard path becomes the Workspace entry. Restart restores durable work through a fresh authorized Dashboard. Obsolete destinations use ordinary unknown-route handling.
+- **BREAKING** Retire the standalone Admin Login, Editor and Progress destinations and private history restoration. The former Dashboard path becomes the Workspace entry. Restoring a previous Admin presentation leads to Home or the ordinary Workspace entry. Durable work remains recoverable through a fresh authorized Dashboard. Supported public startup and restoration continue unchanged. Obsolete Admin destinations use ordinary unknown-route handling.
+- Remove the Admin-only picker interruption control. Use native selection and cancellation while retaining exact-owner settlement on retirement.
 
 ## Capabilities
 

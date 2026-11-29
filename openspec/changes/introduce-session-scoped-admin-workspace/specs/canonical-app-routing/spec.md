@@ -31,12 +31,16 @@ Admin authority changes SHALL stay inside the Workspace. The app SHALL preserve 
 
 ### Requirement: Restart recovers work through a fresh Admin presentation
 
-A new process SHALL start at Home (Explore root) or restore the ordinary `/admin` entry through stock restoration. The restored entry SHALL require fresh authorization and start at a fresh Dashboard. Private routes, modals, decisions, execution presentation and authority SHALL stay out of restoration.
+Restoration of a previous Admin presentation SHALL recover through Home (Explore root) or the stock `/admin` entry with fresh authorization and a fresh Dashboard. Private routes, modals, decisions, execution presentation and authority SHALL stay out of restoration. Supported public startup, deep links, shell, branch and Gallery restoration, and existing Sync interception and validated return SHALL remain unchanged.
 
 #### Scenario: Process restarts after private work
-- **WHEN** the app starts in a new process after Editor or Progress was visible
-- **THEN** it starts safely without reopening private history or replaying work
+- **WHEN** stock startup would restore a previous Admin Editor or Progress presentation
+- **THEN** only Home or the ordinary Workspace entry is used, subject to existing Sync behavior, without reopening private history or replaying work
 - **AND** durable recovery remains available to the original account after authorization
+
+#### Scenario: Supported public startup and restoration
+- **WHEN** startup receives a supported public deep link or restores supported shell, branch or Gallery state
+- **THEN** the public destination and its supported ancestry and state remain governed by the existing routing contracts, including Sync interception and validated return
 
 #### Scenario: Process remains alive
 - **WHEN** the app resumes with Workspace present and valid authority continuous

@@ -72,33 +72,29 @@ Dashboard SHALL offer recovery only after successful lookup of a current-account
 - **THEN** no stale card action or navigation is authorized, explicit failure alone displays the error, and durable evidence is unchanged
 - **AND** a later authorized successful lookup can restore eligibility
 
-### Requirement: Admin abandons only an obsolete or explicitly ended picker request
-Local Admin abandonment SHALL require revocation of the originating owner or activation, or an explicit request-bound user action. It SHALL revoke publication before settling its local await and releasing only its own admission. Resume, elapsed time or presumed Activity loss SHALL not suffice. Local abandonment SHALL not claim native cancellation or automatically relaunch a picker.
+### Requirement: Admin picker settlement follows native results and owner retirement
 
-#### Scenario: Activity recreation strands the original Future
-- **GIVEN** the Dart owner survives but its native picker Future never completes
-- **WHEN** the authorized user activates Admin Interrompi selezione for that nonce
-- **THEN** the local await and add action settle as interrupted without awaiting native completion
-- **AND** editor/checkpoint/navigation access remains usable and the existing Add control permits separate explicit selection after settlement
+The pinned native picker SHALL provide ordinary selection and cancellation. Retirement of the originating authority, presentation or activation SHALL revoke its publication and settle only its local reservation without awaiting native completion. Local settlement SHALL confer no native cancellation or relaunch. Expected native errors SHALL use the existing error and explicit retry behavior.
 
-#### Scenario: The originating picker owner retires
-- **WHEN** authority or originating presentation ends and another Editor becomes current
-- **THEN** the original request loses authority and cannot publish into the new Editor
-- **AND** an ordinary rebuild retaining the same activation does not trigger abandonment
-
-#### Scenario: Abandoned A completes after B starts
-- **WHEN** A's original Future returns media or error after A was abandoned and B admitted
-- **THEN** A cannot stage/upload, publish into B, release B's reservation or clear B's navigation nonce
+#### Scenario: Originating owner retires while native selection is pending
+- **WHEN** the originating authority, presentation or activation retires before the native result arrives
+- **THEN** its local reservation settles even if its Future remains pending and cannot permanently block an authorized successor
+- **AND** later image, cancellation or error results cannot stage, upload, publish, release a successor reservation or clear its nonce
 
 #### Scenario: A1 cannot revive after A to B to A
-- **WHEN** A1 is revoked, B activates, A2 activates and A1 completes late
-- **THEN** captured activation/nonce guards reject A1 despite equal account/session/target
+- **WHEN** A1 is retired, B activates, A2 activates and A1 completes late
+- **THEN** originating activation and nonce checks reject A1 despite equal account, session and target
+
+#### Scenario: Native state still reports already active
+- **WHEN** a separately requested selection receives `already_active`
+- **THEN** the existing error path settles the attempt and later explicit retry remains available without an application-owned lockout
+- **AND** no automatic retry or relaunch is scheduled
 
 ## MODIFIED Requirements
 
 ### Requirement: Admin navigation intent is independent of media provenance
 
-Before native picking, Admin SHALL checkpoint and persist the account/session/target and request nonce for recovery. Cleanup SHALL compare and clear only its own nonce. Abandonment or revocation SHALL preserve recoverable evidence. The intent SHALL confer no native media provenance or shared-cache authority.
+Before native picking, Admin SHALL checkpoint and persist the account/session/target and request nonce for recovery. Cleanup SHALL compare and clear only its own nonce. Retirement of the originating request owner SHALL preserve recoverable evidence. The intent SHALL confer no native media provenance or shared-cache authority.
 
 #### Scenario: Intent commits before death and before launch
 - **WHEN** the process dies after intent persistence but before native launch
@@ -129,6 +125,21 @@ An authorized Dashboard SHALL offer explicit recovery of an eligible persisted r
 - **THEN** an original-account recovery can restore the committed checkpoint and valid files
 - **AND** process death never reconstructs the native Future or starts Progress, Save, upload or association
 
+### Requirement: Normal Admin resume preserves original request authority
+An ordinary resumed or background lifecycle transition SHALL NOT invalidate a pending Admin picker request. While captured account/session/activation and request nonce remain valid, any image, cancellation or error completion SHALL be processed normally even if resume happened first. Rebuilds retaining the same activation and presentation SHALL preserve it.
+
+#### Scenario: Resume precedes valid image completion
+- **WHEN** a valid Admin request resumes before its original Future returns an image
+- **THEN** the eligible image is accepted through ordinary owner-checked intake
+
+#### Scenario: Resume precedes cancellation completion
+- **WHEN** a valid Admin request resumes before its Future returns cancellation
+- **THEN** cancellation settles without an asset and a later selection can be admitted
+
+#### Scenario: Resume precedes error completion
+- **WHEN** a valid Admin request resumes before its Future returns an error
+- **THEN** the existing error path settles the action without a permanent application picker reservation
+
 ## REMOVED Requirements
 
 ### Requirement: Recovery notification has an owned persistent lifetime
@@ -149,5 +160,10 @@ An authorized Dashboard SHALL offer explicit recovery of an eligible persisted r
 
 ### Requirement: Admin abandonment requires revocation or explicit intent
 
-**Reason**: Picker request retirement follows the originating owner, including presentation removal, without private route reconstruction.
-**Migration**: Apply the exact-request abandonment contract to live native completions and the explicit escape.
+**Reason**: Picker request retirement follows the originating owner, including presentation removal, under the ordinary native picker and owner-retirement contract.
+**Migration**: Keep exact-request invalidation and local settlement on owner retirement.
+
+### Requirement: Pending Admin selection has a bounded explicit escape
+
+**Reason**: The Admin-only interruption control is retired.
+**Migration**: Use ordinary native cancellation, existing error and explicit retry behavior, and exact-owner settlement on retirement.

@@ -239,7 +239,7 @@ Read-back SHALL compare captured A/V with the authoritative row. Compatible pend
 - **AND** a read failure retains the unresolved intent rather than proving non-application
 
 ### Requirement: Save and Exit confirms a local checkpoint
-Save and Exit SHALL checkpoint only immutable reviewed fields for the exact activation, accepting incomplete input and preserving intents and staged work. Superseded field or baseline/recovery state SHALL refuse before persistence, without substituting newer fields. Removal SHALL require confirmed reviewed fields, checkpoint-clean current fields and current decision authority. Copy SHALL distinguish local checkpoint from separately admitted remote Save/Progress.
+Save and Exit SHALL checkpoint only immutable reviewed fields for the exact activation, accepting incomplete input and preserving intents and staged work. Superseded field or baseline/recovery state SHALL refuse before persistence, without substituting newer fields. Voluntary departure SHALL require confirmed reviewed fields, checkpoint-clean current fields and current decision authority. Copy SHALL distinguish local checkpoint from separately admitted remote Save/Progress.
 
 #### Scenario: Local checkpoint succeeds
 - **WHEN** Save and Exit checkpoints the captured current fields successfully with unchanged exit authority
@@ -247,21 +247,28 @@ Save and Exit SHALL checkpoint only immutable reviewed fields for the exact acti
 - **AND** no Create, Update, upload, association or moderation request is issued
 
 #### Scenario: Checkpoint fails or newer typing remains
-- **WHEN** checkpointing fails, authority becomes stale, or newer edits remain uncheckpointed after it finishes
-- **THEN** removal is refused and all local work remains in the editor
-- **AND** an error is shown only by the still-current private presentation, with explicit retry available
+- **GIVEN** the originating Editor and authority remain current
+- **WHEN** checkpointing fails or newer edits remain uncheckpointed after it finishes
+- **THEN** voluntary departure is refused and local work remains available, including newer edits without overwriting or implicitly persisting them
+- **AND** checkpoint failure leaves explicit retry available with feedback owned by the still-current Editor
+
+#### Scenario: Retirement overtakes a dirty decision or checkpoint
+- **WHEN** authority is revoked or mandatory Workspace retirement overtakes an open dirty decision, a queued checkpoint or a write already in progress
+- **THEN** the private presentation retires without awaiting consent or settlement
+- **AND** an obsolete decision cannot start a checkpoint or discard, publish feedback or remove another presentation
+- **AND** a queued write that has not entered persistence cannot start, while already-entered persistence follows its exact-owner settlement contract without affecting the successor
 
 #### Scenario: Reviewed fields superseded before checkpoint execution
 - **GIVEN** the exit decision reviewed immutable fields A and their effective baseline, field revision and recovery context
 - **WHEN** the Exit checkpoint waits behind local work and current fields change to B before its serialized action executes
 - **THEN** that action refuses before any Exit checkpoint write or baseline advancement
-- **AND** it neither persists unreviewed B nor silently reselects it; exit is refused and B remains available
+- **AND** it neither persists nor silently reselects B, and while the Editor remains current voluntary departure is refused and B remains available
 
 #### Scenario: Newer fields arrive after reviewed persistence begins
 - **GIVEN** the reviewed A passed serialized admission and its persistence has begun
 - **WHEN** current fields become B before that write completes successfully
 - **THEN** the write may finish for A without rollback, P/E become A under the same activation, and current B remains uncheckpointed
-- **AND** B is neither overwritten nor confirmed and the owning exit is refused
+- **AND** B is neither overwritten nor confirmed and, while the Editor remains current, voluntary departure is refused
 
 #### Scenario: Equal fields do not revive a superseded decision
 - **WHEN** current fields still equal reviewed A but its effective baseline, relevant baseline/recovery identity, field revision or activation has been superseded before persistence
@@ -271,7 +278,39 @@ Save and Exit SHALL checkpoint only immutable reviewed fields for the exact acti
 #### Scenario: Affirmative exit requires the reviewed checkpoint and current authority
 - **WHEN** the reviewed checkpoint completes and the originating local decision is about to authorize departure
 - **THEN** it requires confirmed reviewed A, unchanged reviewed field intent, checkpoint-clean current fields and the original route/account/session/target/activation authority
-- **AND** only its own checkpoint baseline advancement and matching recovery-proof settlement are permitted; unrelated supersession refuses exit
+- **AND** only its own checkpoint baseline advancement and matching recovery-proof settlement are permitted; unrelated supersession prevents the decision from authorizing voluntary departure
+
+### Requirement: Cancel and discard retain private work boundaries
+Cancel or dismissal SHALL retain a still-current Editor unchanged. Discard and Exit SHALL authorize voluntary departure only after successful restoration to the reviewed effective baseline with current authority. It SHALL preserve physical checkpoints, accepted remote evidence, staged work, unresolved intents and recovery obligations. Mandatory retirement remains independent of this decision.
+
+#### Scenario: Discard succeeds with different physical baseline
+- **GIVEN** P=A and E=B with current edits C
+- **WHEN** current authorized Discard and Exit succeeds
+- **THEN** C becomes B and the owning voluntary departure proceeds once while P remains A
+
+#### Scenario: Discard fails
+- **WHEN** discard fails or its reviewed revision is superseded while the Editor and authority remain current
+- **THEN** voluntary departure is refused and newer fields and durable work remain available
+
+#### Scenario: Cancel and modal Back
+- **WHEN** Cancel, Escape, modal Back or barrier dismissal occurs
+- **THEN** no field, persistence or underlying route-pop effect is authorized
+
+### Requirement: Exit prompts reflect local field changes only
+Voluntary Editor departure SHALL compare current fields with the effective local baseline. Remote unsaved work, durable staged assets, receipts and unresolved write intent SHALL NOT alone trigger field-discard confirmation. Existing moderation dirtiness SHALL retain its broader remote-work meaning.
+
+#### Scenario: Pristine new editor
+- **WHEN** an untouched new Editor is left with no running barrier
+- **THEN** departure needs no dialog, local write or remote request
+
+#### Scenario: Remote work is locally checkpoint-clean
+- **WHEN** current fields equal the effective baseline but remote confirmation, staged assets or an unresolved write outcome remain
+- **THEN** ordinary departure needs no field-discard prompt and retains all durable work
+- **AND** this does not grant remote Save or moderation authority
+
+#### Scenario: Uncheckpointed fields
+- **WHEN** current fields differ from the effective baseline and an otherwise eligible voluntary departure is requested
+- **THEN** exactly one three-choice Save and Exit, Discard and Exit, Cancel dialog is presented
 
 ## REMOVED Requirements
 
