@@ -12,7 +12,7 @@ The app SHALL expose only `/admin` for Admin. Settings SHALL push it through ord
 - **AND** private navigation and auth changes occur inside the entry
 
 #### Scenario: Obsolete destination
-- **WHEN** an old Admin Login, Editor or Progress path is requested
+- **WHEN** startup receives an obsolete serialized Admin Login, Editor or Progress destination from an older build, or a retired path is requested directly
 - **THEN** ordinary unknown-route behavior applies and private parameters confer no access or work admission
 
 ### Requirement: Admin presentation is isolated from public navigation
@@ -31,10 +31,10 @@ Admin authority changes SHALL stay inside the Workspace. The app SHALL preserve 
 
 ### Requirement: Restart recovers work through a fresh Admin presentation
 
-Restoration of a previous Admin presentation SHALL recover through Home (Explore root) or the stock `/admin` entry with fresh authorization and a fresh Dashboard. Private routes, modals, decisions, execution presentation and authority SHALL stay out of restoration. Supported public startup, deep links, shell, branch and Gallery restoration, and existing Sync interception and validated return SHALL remain unchanged.
+Workspace-era restoration SHALL recover Admin only through Home (Explore root) or the ordinary `/admin` entry with fresh authorization before a fresh Dashboard. Private routes, modals, decisions, execution and authority SHALL stay out of restoration. Obsolete serialized Admin destinations SHALL follow ordinary unknown-route behavior. Supported public startup and restoration and existing Sync interception and validated return SHALL remain unchanged.
 
 #### Scenario: Process restarts after private work
-- **WHEN** stock startup would restore a previous Admin Editor or Progress presentation
+- **WHEN** the app restarts after private work with supported restoration state produced by Workspace
 - **THEN** only Home or the ordinary Workspace entry is used, subject to existing Sync behavior, without reopening private history or replaying work
 - **AND** durable recovery remains available to the original account after authorization
 

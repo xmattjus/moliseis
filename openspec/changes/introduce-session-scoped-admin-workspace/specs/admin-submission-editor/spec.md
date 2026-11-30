@@ -26,13 +26,22 @@ Voluntary Editor departures SHALL share one current dirty decision. Only its ori
 
 ### Requirement: Dashboard can reopen the active checkpoint session
 
-An explicit recovery checkpoint obligation SHALL survive ordinary Editor and Workspace departure under continuous authority. Activation of another target or session SHALL be refused until matching checkpoint proof succeeds. Field discard SHALL preserve the obligation. Dashboard SHALL offer an authorized path to reopen the exact retained session.
+Under continuous authority, accepted but uncheckpointed remote fields, their original activation and explicit checkpoint obligation SHALL survive ordinary Editor and Workspace departure. Dashboard SHALL offer reopening of the exact session and reuse that state and obligation. Incompatible target or session replacement SHALL require matching successful checkpoint proof. Field discard SHALL preserve the obligation.
 
 #### Scenario: Different selection is refused
 - **GIVEN** accepted remote fields are locally clean over an older durable checkpoint and still owe an explicit checkpoint
-- **WHEN** the same authorized user returns to Dashboard, including after Workspace reentry, and selects another session
-- **THEN** the selection cannot replace the active owner or cause an implicit write
-- **AND** Dashboard can reopen the retained session through ordinary admission so the user can checkpoint it
+- **WHEN** the authorized user returns to Dashboard, including after Workspace reentry, and selects a different target or incompatible session
+- **THEN** the current activation and accepted fields remain available, and Dashboard explains that the fields require checkpointing and offers ordinary admission to reopen that exact session
+- **AND** no confirmation dialog, automatic discard or checkpoint, remote write or second Editor is created
+
+#### Scenario: Explicit checkpoint settles the obligation
+- **WHEN** the retained session is reopened and the user requests a checkpoint
+- **THEN** failure preserves refusal and matching successful checkpoint proof permits later ordinary replacement subject to other admission barriers
+- **AND** physical persistence and entered work retain the exact-owner settlement guarantees in `admin-draft-persistence`
+
+#### Scenario: Authority loss overrides refusal
+- **WHEN** actual authority loss occurs with an outstanding checkpoint obligation
+- **THEN** private effects are revoked immediately and retirement takes precedence over ordinary departure or replacement refusal
 
 #### Scenario: Discard preserves the obligation
 - **WHEN** eligible voluntary departure discards newer fields against the effective baseline
@@ -51,6 +60,27 @@ An ordinary local fullscreen Progress route SHALL observe the exact admitted exe
 - **WHEN** the live Progress shows a terminal execution
 - **THEN** Back dismisses Progress only, and applicable explicit Retry or repair may bind Progress to a newly admitted execution
 - **AND** rebuild or restart never starts or replays Save
+
+### Requirement: Editor offers explicit choices for incompatible remote fields
+Existing hydration protects local intent. The editor SHALL additionally present the current local fields alongside a fresh incompatible remote observation, identify differing editable groups and status, and offer explicit acceptance or local preservation. Neither observation nor either choice SHALL execute Save, merge fields automatically or imply physical durability.
+
+#### Scenario: Incompatible checkpointed work is reviewed
+- **GIVEN** local checkpoint L differs from its recorded remote baseline
+- **WHEN** fresh pending remote B has incompatible editable fields
+- **THEN** L remains current until a deliberate choice and the editor shows local versus B values for differing groups
+- **AND** description and its rich content, schedule values, and city/coordinates are presented as coherent groups without automatic merging
+
+#### Scenario: Accept observed remote fields
+- **GIVEN** a current authorized observation and no unresolved write or settlement barrier
+- **WHEN** the user accepts its remote fields
+- **THEN** current and effective fields become the observed snapshot and confirmed remote baseline becomes that observation
+- **AND** the physical checkpoint, owner and staged work remain unchanged, no persistence or remote mutation starts, and the UI explains that explicit checkpointing is still needed for durability
+
+#### Scenario: Preserve local fields for later Save
+- **GIVEN** a current authorized compatible pending observation and no unresolved write or settlement barrier
+- **WHEN** the user chooses to keep local fields for a later Save
+- **THEN** current/effective/physical fields remain unchanged while that observation becomes the remote comparison baseline and conditional authority
+- **AND** only a separately admitted validated Save can send the preserved fields with the observed exact token under a new attempt identity
 
 ## MODIFIED Requirements
 
@@ -103,45 +133,19 @@ Admitted mutations and existing local operation barriers SHALL refuse ordinary E
 
 ### Requirement: Auth revocation preempts exit decisions
 
-Authority loss SHALL immediately revoke private effects. On reconciliation, the authorized Navigator, routes, local overlays, focus, semantics and feedback SHALL retire as a unit. Mandatory application removal SHALL also retire the presentation. Retirement SHALL neither wait for consent or physical work nor create an automatic checkpoint.
+Authority loss SHALL immediately revoke private effects. Private Flutter surfaces SHALL belong to their originating private presentation owner. On reconciliation, the authorized Navigator, routes, overlays, focus, semantics and feedback SHALL retire as a unit. Mandatory application removal SHALL also retire the presentation. Retirement SHALL neither wait for consent or physical work nor create an automatic checkpoint.
+
+#### Scenario: Private Flutter surface belongs to its originating presentation
+- **WHEN** a private Admin presentation opens a Flutter modal route, dialog, picker, popup, menu or overlay
+- **THEN** it belongs to the appropriate private presentation owner and retires with that owner without exposing content, input, focus, semantics or obsolete effects
+- **AND** route-backed surfaces dismiss through their actual owning route or dialog context, and other surfaces dismiss through their presentation owner
+- **AND** this includes location/coordinate, Material and Cupertino date/time pickers, and moderation, photo removal and dirty-exit dialogs
+- **AND** shared public callers retain their presentation and Navigator ownership, and the external native image picker retains its separate request and settlement contract
 
 #### Scenario: Logout with open dialog or checkpoint
 - **WHEN** retirement overtakes an open modal, pending exit decision, gesture or admitted operation
 - **THEN** old callbacks have no authority and outgoing layers expose no retired content, controls or feedback after reconciliation
 - **AND** already-entered work follows its original settlement contract while applicable same-authority durable obligations survive presentation removal
-
-### Requirement: Protected remote fields have explicit recovery choices
-Existing hydration protects local intent. The editor SHALL additionally present the current local fields alongside a fresh incompatible remote observation, identify differing editable groups and status, and offer explicit acceptance or local preservation. Neither observation nor either choice SHALL execute Save, merge fields automatically or imply physical durability. Uncheckpointed explicit acceptance SHALL refuse ordinary target replacement with access to explicit checkpoint recovery.
-
-#### Scenario: Incompatible checkpointed work is reviewed
-- **GIVEN** local checkpoint L differs from its recorded remote baseline
-- **WHEN** fresh pending remote B has incompatible editable fields
-- **THEN** L remains current until a deliberate choice and the editor shows local versus B values for differing groups
-- **AND** description and its rich content, schedule values, and city/coordinates are presented as coherent groups without automatic merging
-
-#### Scenario: Accept observed remote fields
-- **GIVEN** a current authorized observation and no unresolved write or settlement barrier
-- **WHEN** the user accepts its remote fields
-- **THEN** current and effective fields become the observed snapshot and confirmed remote baseline becomes that observation
-- **AND** the physical checkpoint, owner and staged work remain unchanged, no persistence or remote mutation starts, and the UI explains that explicit checkpointing is still needed for durability
-
-#### Scenario: Preserve local fields for later Save
-- **GIVEN** a current authorized compatible pending observation and no unresolved write or settlement barrier
-- **WHEN** the user chooses to keep local fields for a later Save
-- **THEN** current/effective/physical fields remain unchanged while that observation becomes the remote comparison baseline and conditional authority
-- **AND** only a separately admitted validated Save can send the preserved fields with the observed exact token under a new attempt identity
-
-#### Scenario: F1 Refused switch has an actionable recovery path
-- **GIVEN** explicit remote B was accepted over physical A and its checkpoint obligation remains
-- **WHEN** Dashboard selects a different target or exact durable session
-- **THEN** the current activation and B remain available and the refused presentation explains that accepted fields must be checkpointed, with Dashboard access to reopen that exact session for explicit local checkpointing
-- **AND** failed checkpoint keeps the refusal; matching success permits later switching subject to existing barriers
-- **AND** no confirmation dialog, automatic discard/checkpoint, remote write or second editor is created
-
-#### Scenario: F1 Page return retains application-owned acceptance
-- **WHEN** the user leaves the editor page while an accepted decision remains uncheckpointed
-- **THEN** the application owner retains B and its obligation; reopening the same session reuses them, and ordinary activation of a different target still refuses
-- **AND** actual auth revocation immediately revokes A's private effects and retires its presentation under the Workspace lifecycle
 
 ### Requirement: Save validation is independent of body visibility
 Ordinary Save/Create SHALL validate content, coordinates and event time regardless of scroll position, viewport height, keyboard visibility or layout. Off-screen forms SHALL neither bypass validation nor block valid work solely through absence. Rejection SHALL provide visible actionable feedback and direct access to the invalid field or message. Captured-save recovery SHALL retain its intentional validation bypass and existing admission semantics.
@@ -313,6 +317,11 @@ Voluntary Editor departure SHALL compare current fields with the effective local
 - **THEN** exactly one three-choice Save and Exit, Discard and Exit, Cancel dialog is presented
 
 ## REMOVED Requirements
+
+### Requirement: Protected remote fields have explicit recovery choices
+
+**Reason**: The prior requirement mixes reconciliation choices with departure and checkpoint recovery.
+**Migration**: Apply the Editor offers explicit choices for incompatible remote fields requirement for reconciliation, and the Dashboard can reopen the active checkpoint session requirement for departure, reentry and replacement.
 
 ### Requirement: Dashboard refresh does not depend on Save pop result
 
