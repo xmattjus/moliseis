@@ -34,6 +34,46 @@ Established Admin authority SHALL have a distinct identity per continuous interv
 - **AND** a subsequent qualifying same-account `tokenRefreshed` preserves the interval
 - **AND** privileged dispatch still requires usable credentials
 
+### Requirement: A privileged phase enters at its guarded invocation
+
+A privileged phase SHALL enter at the guarded SDK invocation carrying the captured request-scoped credential, with no application await or reentrant callback between the final authority and credential checks, the capture and the invocation. After revocation no further privileged invocation SHALL enter. An already-entered invocation MAY transmit or settle later with only its original credential, subject to independent server authorization.
+
+#### Scenario: Revocation relative to guarded invocation
+- **WHEN** authority is revoked before the guarded SDK invocation, after the invocation but before physical transmission, or before a later privileged phase
+- **THEN** a revocation before invocation or before a later phase admits zero new privileged invocations from the retired interval
+- **AND** an already-entered invocation uses only its original captured credential or fails safely
+- **AND** local revocation implies no transport or server cancellation, prevention of every later physical transmission, remote rollback or invalidation of issued access tokens
+
+### Requirement: Current server denial revokes Admin authority
+
+A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL revoke only the still-current interval whose authentication session issued that credential. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or durable draft ownership.
+
+#### Scenario: Current server denial of Admin authority
+- **WHEN** a current-interval request receives `403 ADMIN_REQUIRED`, including before the SDK emits a changed Auth event
+- **THEN** the owner revokes the interval and retires private presentation synchronously before private listeners act
+- **AND** the retired interval starts no further privileged invocation or private publication, and later entry requires fresh authorization
+
+#### Scenario: Obsolete or unrelated failure
+- **WHEN** a denial arrives for a retired interval or replaced authentication session, or a request fails with another status or code, a credential failure or a retryable transport or service error
+- **THEN** the current interval is unaffected by that response
+
+### Requirement: Admin authority binds its authentication session
+
+Each interval SHALL bind its account and the authentication session named by the access token `session_id` claim. Session replacement SHALL end the interval even for the same Admin account. A same-session, same-account refresh with Admin metadata exactly `true` SHALL preserve it. Token equality, object identity or account equality alone SHALL NOT decide continuity. Session evidence correlates but never authorizes, and is not persisted in drafts.
+
+#### Scenario: Authentication session replaced for the same account
+- **WHEN** session S2 directly replaces S1 for the same Admin account, including before the SDK delivers the event
+- **THEN** S1's interval ends at the next observation or live dispatch check, and obsolete S1 callbacks, decisions, reads and phases have no effect
+- **AND** S2 needs fresh authorization before a new interval begins
+
+#### Scenario: Credential refresh within one authentication session
+- **WHEN** S1/T1 is refreshed to S1/T2 for the same Admin account, including during held validation
+- **THEN** the exact interval, its Workspace and its work stay current
+
+#### Scenario: Missing or malformed session evidence
+- **WHEN** the current access token lacks a readable `session_id` or its subject differs from the account
+- **THEN** an established interval ends and no interval is established
+
 ### Requirement: Dashboard validates authority before admission and publication
 
 Each Dashboard SHALL receive its authority before its initial read and keep that binding for its lifetime. Reservation, deferred entry, publication, private feedback and follow-up phases SHALL require the current originating owner and authority. Started work retains its existing settlement contract.
@@ -73,6 +113,11 @@ Admin access SHALL require fresh online evidence for the exact current non-anony
 - **WHEN** validation needs a fresh online user lookup for an unverified session, including while SDK session recovery is in flight
 - **THEN** validation obtains usable credentials through SDK `getSession()`, sharing any required refresh work, and rechecks live session evidence and attempt ownership before using those credentials for the lookup
 - **AND** retryable failure for the current unverified attempt leaves private entry unavailable with explicit retry. Delivery after revocation cannot revive authority.
+
+#### Scenario: Pending validation
+- **WHEN** a validation request remains unsettled
+- **THEN** no private content is exposed, ordinary departure from the Workspace entry stays available, and retirement prevents its completion from establishing authority in a successor
+- **AND** no application timeout, watchdog or polling is added. A later attempt may share an SDK refresh that is still pending, so recovery from an indefinitely pending transport request depends on SDK and transport settlement or app restart
 
 #### Scenario: Same-account refresh during validation
 - **WHEN** a qualifying same-account refresh changes live evidence during validation

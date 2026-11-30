@@ -24,6 +24,11 @@ Admin authority changes SHALL stay inside the Workspace. The app SHALL preserve 
 - **THEN** the app issues no auth-driven global navigation, refresh or public history repair
 - **AND** unrelated public navigation and feedback remain independently owned
 
+#### Scenario: Private surface composition and Replay masking
+- **WHEN** private dialogs, pickers, menus, recovery content or feedback move into the Workspace subtree
+- **THEN** the existing `session-replay-privacy` classification and masking ancestors are preserved for sensitive text, contributor and location information and private assets
+- **AND** deliberately public content and approved administrator context remain visible without masking the whole Workspace or changing global Replay settings
+
 #### Scenario: Mandatory application Sync
 - **WHEN** the existing Sync gate intercepts entry or replaces Workspace
 - **THEN** fatal Retry and validated return follow the existing Sync policy
