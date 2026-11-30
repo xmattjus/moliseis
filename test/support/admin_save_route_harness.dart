@@ -24,7 +24,10 @@ import 'sync_harness.dart';
 
 /// Production Admin routes composed with the existing sync and local fakes.
 final class AdminSaveRouteHarness {
-  AdminSaveRouteHarness({Iterable<int> persistedTargets = const []}) {
+  AdminSaveRouteHarness({
+    Iterable<int> persistedTargets = const [],
+    bool gatedSync = false,
+  }) : sync = SyncHarness(gated: gatedSync) {
     for (final id in persistedTargets) {
       final draftOwner = AdminDraftOwner(
         accountId: AdminDraftSessionHarness.accountA,
@@ -66,7 +69,7 @@ final class AdminSaveRouteHarness {
     router = buildAppRouter(syncViewModel: sync.viewModel);
   }
 
-  final sync = SyncHarness(gated: false);
+  final SyncHarness sync;
   final local = AdminDraftSessionHarness();
   final repository = FakeAdminContentSubmissionRepository(
     createResult: Result.success(

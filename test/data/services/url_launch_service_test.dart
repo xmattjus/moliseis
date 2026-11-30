@@ -147,9 +147,7 @@ void main() {
     });
 
     test('openGoogleMaps preserves external launch failure', () async {
-      externalUrlService.nextResult = Result.error(
-        Exception('launch failed'),
-      );
+      externalUrlService.nextResult = Result.error(Exception('launch failed'));
       final service = UrlLaunchService(
         logger: logger,
         externalUrlService: externalUrlService,

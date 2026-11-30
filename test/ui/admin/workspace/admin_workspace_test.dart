@@ -395,4 +395,66 @@ void main() {
       expect(harness.repository.getByIdIds, isEmpty);
     }, disposeOwners: () => harness.dispose());
   }
+
+  testOwnerUI('competing Dashboard selections open exactly one Editor', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness(persistedTargets: [1]);
+    seedList();
+    await openFromSettings(tester);
+    await tester.tap(find.text('Target 1'));
+    await tester.tap(find.text('Nuovo contributo'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+    expect(
+      tester
+          .widget<AdminSubmissionEditorRoute>(
+            find.byType(AdminSubmissionEditorRoute),
+          )
+          .submissionId,
+      1,
+    );
+    // Normal return releases the reservation for the next selection.
+    harness.back(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nuovo contributo'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+  }, disposeOwners: () => harness.dispose());
+
+  testOwnerUI(
+    'Sync gate replaces Workspace; validated return is a fresh entry',
+    (tester) async {
+      harness = AdminSaveRouteHarness(persistedTargets: [1], gatedSync: true);
+      seedList();
+      await openFromSettings(tester);
+      final dashboard = tester.state(find.byType(AdminDashboardScreen));
+      await openItem(tester);
+      final activation = harness.owner.activation;
+      harness.owner.setName('Kept', activation: activation);
+      await tester.pumpAndSettle();
+
+      harness.sync.viewModel.sync.run(true);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(harness.router.state.uri.path, RoutePaths.sync);
+      expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+      harness.sync.release();
+      await tester.pumpAndSettle();
+      // Validated return reaches the retained base; Workspace was removed.
+      expect(harness.router.state.uri.path, RoutePaths.settings);
+      expect(find.byType(AdminDashboardScreen), findsNothing);
+      await tester.tap(find.text('Area redazione'));
+      await tester.pumpAndSettle();
+      // Private presentation is fresh; app-scoped work is untouched.
+      expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+      final fresh = tester.state(find.byType(AdminDashboardScreen));
+      expect(fresh, isNot(same(dashboard)));
+      expect(harness.owner.isActivationCurrent(activation), isTrue);
+      expect(harness.owner.name, 'Kept');
+      expect(harness.repository.updateInputs, isEmpty);
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 }
