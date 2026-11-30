@@ -72,8 +72,12 @@ class AdminAuthViewModel extends ChangeNotifier
   late final StreamSubscription<AuthState> _subscription;
   User? _currentUser;
   AdminAuthority? _authority;
+  Session? _freshPromotionSession;
   Object? _verification;
   _Evidence? _verificationEvidence;
+  Session? _lookupSession;
+  final _verificationRefreshErrors = Expando<bool>();
+  int _pendingVerificationRefreshes = 0;
   _Evidence? _failedEvidence;
   _Evidence? _logoutEvidence;
   bool _disposed = false;
@@ -249,65 +253,112 @@ class AdminAuthViewModel extends ChangeNotifier
     return true;
   }
 
-  bool _ownsVerification(Object attempt, _Evidence evidence) =>
-      !_disposed &&
-      identical(_verification, attempt) &&
-      _authority == null &&
-      _evidence(_authClient.currentSession) == evidence;
+  bool _ownsVerification(Object attempt) =>
+      !_disposed && identical(_verification, attempt) && _authority == null;
+
+  bool _matchesCredential(Session used, Session? live) =>
+      live?.accessToken == used.accessToken &&
+      (!_isAdmin(used.user) || _isAdmin(live?.user));
 
   Future<void> _verify(Object attempt, _Evidence evidence) async {
+    if (!_ownsVerification(attempt)) return;
+    final initial = _authClient.currentSession;
+    if (_evidence(initial) != evidence) {
+      _finishVerification(attempt, evidence);
+      return;
+    }
+    _pendingVerificationRefreshes++;
     try {
-      // Shares refresh work with SDK recovery; a returned session confers
-      // nothing until the fresh lookup below qualifies it.
+      // Shares refresh work with SDK recovery; only the lookup can authorize.
       await _authClient.getSession();
     } on AuthException catch (error, stackTrace) {
-      _failVerification(attempt, evidence, error, stackTrace);
+      _finishVerification(
+        attempt,
+        evidence,
+        used: initial,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return;
+    } catch (error, stackTrace) {
+      if (!_isResponseDecodeError(error)) rethrow;
+      _verificationRefreshErrors[error] = true;
+      _finishVerification(attempt, evidence, used: initial);
+      if (!_disposed) _logAuthStateError(error, stackTrace);
+      return;
+    } finally {
+      _pendingVerificationRefreshes--;
+    }
+    if (!_ownsVerification(attempt)) return;
+    final live = _authClient.currentSession;
+    if (_evidence(live) != evidence) {
+      _finishVerification(attempt, evidence);
       return;
     }
-    if (!_ownsVerification(attempt, evidence)) return;
-    // A same-session refresh may have rotated the credential: use the live one.
-    final session = _authClient.currentSession!;
+    // A pre-lookup refresh can supply the authenticated credential.
+    final used = live!;
+    _lookupSession = used;
     final UserResponse response;
     try {
-      response = await _authClient.getUser(session.accessToken);
+      response = await _authClient.getUser(used.accessToken);
     } on AuthException catch (error, stackTrace) {
-      _failVerification(attempt, evidence, error, stackTrace);
+      _finishVerification(
+        attempt,
+        evidence,
+        used: used,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return;
+    } catch (error, stackTrace) {
+      if (!_isResponseDecodeError(error)) rethrow;
+      _finishVerification(attempt, evidence, used: used);
+      if (!_disposed) _logAuthStateError(error, stackTrace);
       return;
     }
-    if (!_ownsVerification(attempt, evidence)) return;
+    if (!_ownsVerification(attempt)) return;
+    final current = _authClient.currentSession;
     final user = response.user;
-    if (user == null || user.id != evidence.account || !_isAdmin(user)) {
-      _failVerification(attempt, evidence, null, null);
+    if (_evidence(current) != evidence ||
+        !_matchesCredential(used, current) ||
+        user == null ||
+        user.id != evidence.account ||
+        !_isAdmin(user)) {
+      _finishVerification(attempt, evidence, used: used);
       return;
     }
-    _verification = null;
-    _verificationEvidence = null;
+    _cancelVerification();
+    // An online promotion can precede SDK profile updates for this session.
+    _freshPromotionSession = _isAdmin(current!.user) ? null : current;
     _authority = AdminAuthority._(evidence.account, evidence.session);
     _currentUser = _authClient.currentUser;
     notifyListeners();
   }
 
-  void _failVerification(
+  // GoTrue 2.27.2 casts dynamic response fields, maps dynamic collections,
+  // and parses nested timestamps outside its transport exception handler.
+  static bool _isResponseDecodeError(Object error) =>
+      error is TypeError ||
+      error is FormatException ||
+      error is NoSuchMethodError;
+
+  void _finishVerification(
     Object attempt,
-    _Evidence evidence,
-    Exception? error,
+    _Evidence evidence, {
+    Session? used,
+    Object? error,
     StackTrace? stackTrace,
-  ) {
-    if (!identical(_verification, attempt) || _disposed) return;
-    _verification = null;
-    _verificationEvidence = null;
-    // Obsolete failure cannot mark a newer session as failed.
-    if (_evidence(_authClient.currentSession) == evidence) {
+  }) {
+    if (!_ownsVerification(attempt)) return;
+    _cancelVerification();
+    final live = _authClient.currentSession;
+    if (used != null &&
+        _evidence(live) == evidence &&
+        _matchesCredential(used, live)) {
       _failedEvidence = evidence;
     }
-    if (error != null) {
-      _logger.log(
-        const AdminAuthStateError(),
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
     notifyListeners();
+    if (error != null) _logAuthStateError(error, stackTrace);
   }
 
   /// Withdraws a pending verification when its Workspace entry retires.
@@ -318,12 +369,14 @@ class AdminAuthViewModel extends ChangeNotifier
   void _cancelVerification() {
     _verification = null;
     _verificationEvidence = null;
+    _lookupSession = null;
   }
 
   /// Ends the current interval before any listener can act.
   void _revoke() {
     if (_authority == null) return;
     _authority = null;
+    _freshPromotionSession = null;
     if (!_disposed) notifyListeners();
   }
 
@@ -334,7 +387,7 @@ class AdminAuthViewModel extends ChangeNotifier
     return live != null &&
         live.account == authority.accountId &&
         live.session == authority.sessionId &&
-        _isAdmin(session!.user);
+        (_isAdmin(session!.user) || identical(_freshPromotionSession, session));
   }
 
   @override
@@ -360,9 +413,10 @@ class AdminAuthViewModel extends ChangeNotifier
     final current = authority as AdminAuthority;
     // Only the interval's own authentication session can carry its denial;
     // a refreshed credential of that session still correlates.
-    if (_tokenEvidence(accessToken)?.session != current.sessionId) return;
-    // Explicit retry only: no automatic re-verification loop after denial.
-    _failedEvidence = _evidence(_authClient.currentSession);
+    final denied = (account: current.accountId, session: current.sessionId);
+    if (_tokenEvidence(accessToken) != denied) return;
+    // Explicit retry applies to the denied session, even before its Auth event.
+    _failedEvidence = denied;
     _revoke();
   }
 
@@ -430,6 +484,7 @@ class AdminAuthViewModel extends ChangeNotifier
     if (evidence != null && _isAdmin(response.user)) {
       _cancelVerification();
       _failedEvidence = null;
+      _freshPromotionSession = null;
       _authority = AdminAuthority._(evidence.account, evidence.session);
       notifyListeners();
       return const Result.success(null);
@@ -519,7 +574,7 @@ class AdminAuthViewModel extends ChangeNotifier
     );
   }
 
-  void _syncUser() {
+  void _syncUser({bool verificationChanged = false}) {
     if (_disposed) return;
     final user = _authClient.currentUser;
     final previous = _currentUser;
@@ -530,7 +585,7 @@ class AdminAuthViewModel extends ChangeNotifier
         user?.appMetadata['admin'] != previous?.appMetadata['admin'] ||
         user?.userMetadata?['name'] != previous?.userMetadata?['name'];
     _currentUser = user;
-    if (changed) notifyListeners();
+    if (changed || verificationChanged) notifyListeners();
   }
 
   void _handleAuthStateChange(AuthState observation) {
@@ -542,15 +597,43 @@ class AdminAuthViewModel extends ChangeNotifier
             !_liveQualifies(authority))) {
       _revoke();
     }
+    final live = _authClient.currentSession;
+    if (!identical(_freshPromotionSession, live)) _freshPromotionSession = null;
+    final evidence = _evidence(live);
     final pending = _verificationEvidence;
-    if (pending != null && _evidence(_authClient.currentSession) != pending) {
-      _cancelVerification();
-      notifyListeners();
-    }
-    _syncUser();
+    final lookup = _lookupSession;
+    final obsoleteAttempt =
+        pending != null &&
+        (evidence != pending ||
+            (lookup != null && !_matchesCredential(lookup, live)));
+    final obsoleteFailure =
+        _failedEvidence != null && _failedEvidence != evidence;
+    if (obsoleteAttempt) _cancelVerification();
+    if (obsoleteFailure) _failedEvidence = null;
+    _syncUser(verificationChanged: obsoleteAttempt || obsoleteFailure);
   }
 
   void _handleAuthStreamError(Object error, StackTrace stackTrace) {
+    if (_disposed) return;
+    if (_isResponseDecodeError(error)) {
+      if (_verificationRefreshErrors[error] == true) return;
+      if (_pendingVerificationRefreshes == 0) {
+        _applyAuthStreamError(error, stackTrace);
+        return;
+      }
+      // GoTrue 2.27.2 broadcasts refresh decoder errors before failing the
+      // shared Future with the same object. Let that attempt correlate first.
+      Timer.run(() {
+        if (_verificationRefreshErrors[error] != true) {
+          _applyAuthStreamError(error, stackTrace);
+        }
+      });
+      return;
+    }
+    _applyAuthStreamError(error, stackTrace);
+  }
+
+  void _applyAuthStreamError(Object error, StackTrace stackTrace) {
     if (_disposed) return;
     // Retryable transport or 5xx failures alone are not invalidating evidence;
     // they never establish authority either.
@@ -560,6 +643,10 @@ class AdminAuthViewModel extends ChangeNotifier
       _currentUser = null;
       notifyListeners();
     }
+    _logAuthStateError(error, stackTrace);
+  }
+
+  void _logAuthStateError(Object error, StackTrace? stackTrace) {
     _logger.log(
       const AdminAuthStateError(),
       error: error,
@@ -572,7 +659,8 @@ class AdminAuthViewModel extends ChangeNotifier
     if (_disposed) return;
     _disposed = true;
     _authority = null;
-    _verification = null;
+    _freshPromotionSession = null;
+    _cancelVerification();
     _credentials = null;
     for (final command in _commands) {
       final forward = _publicObservers.remove(command)!;

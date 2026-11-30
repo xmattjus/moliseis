@@ -43,6 +43,17 @@ Pinned GoTrue 2.27.2 `getSession()` and `getUser()`, and the Cronet, Cupertino a
 
 A `403 ADMIN_REQUIRED` from `admin-content-submissions` is reported by the repository to the auth owner with the authority and token captured at entry. The owner revokes only the current interval whose session issued that token. It then requires an explicit retry instead of re-verifying automatically, so an inconsistent server cannot cause a verification loop.
 
+### Review remediation and deferred Admin state work
+
+PR #54 addresses the bounded verification, denial, resume, refresh and Save Progress findings in the existing owners. Qualify foreground verification against the credential used at each SDK boundary. When online lookup observes a promotion before the SDK updates the cached profile, the proof applies to that exact installed session snapshot. GoTrue 2.27.2 also broadcasts the same malformed refresh error it returns through the shared Future. Give the foreground attempt one event turn to correlate that exact error before the Auth observer acts on an unowned error. Report the original cause and stack.
+
+The subsequent [Admin state simplification change (TASK-58)](https://app.notion.com/p/4281b5e75aa7811c9004ecaf2dda0408) owns four findings from review:
+
+- **D01.** After interrupted activation, the published Editor context can still refer to draft A while the active Draft Session refers to B. Operations could affect B while showing A. The targeted guard covers retirement during the resume lookup. TASK-58 owns the broader already-started activation case.
+- **D02.** Workspace teardown cancels verification without identifying its originating presentation. A retired entry may cancel a successor's attempt. Establish reachability and qualify cancellation to the owner.
+- **D03.** A delayed signed-out observation can revoke a successor interval. Establish SDK event ordering and identify which interval actually ended.
+- **D04.** A historical demotion can be lost if the live session regains Admin qualification before delivery. Address with D03 so a historical observation can end its own interval while preserving a successor.
+
 ### Privileged phases and operation settlement
 
 At the common Admin repository `_invoke` for `admin-content-submissions`, use the existing SDK refresh path as needed, then check the original live authority, qualifying principal and usable credentials. If any check fails, fail safely without dispatch. Otherwise capture the qualifying token and invoke with explicit per-request Authorization without an application async gap. Functions Client 2.7.1 merges the request header before async encoding. Supabase 2.16.2 can still await token lookup or fail, but its HTTP wrapper only fills an absent Authorization header. Keep bearer data inside the data boundary and out of diagnostics, including SDK header logging. Server admission remains independent. Shared Cloudinary preparation only checks authenticated presence and uses principal-independent parameters. Keep existing upload cancellation, staged ownership and guarded, bound Admin association.

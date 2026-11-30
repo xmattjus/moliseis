@@ -601,10 +601,12 @@ final class AdminDraftSession {
   ///
   /// An explicit remote route must match [expectedSubmissionId]. A targetless
   /// resume hint, such as `/new` after adoption, does not impose this constraint.
+  /// [ownerValid] qualifies the originating request before draft replacement.
   Future<Result<void>> activateBySession({
     required String accountId,
     required String sessionId,
     int? expectedSubmissionId,
+    bool Function()? ownerValid,
   }) async {
     final generation = _generation;
     final result = await _drafts.loadDraftBySession(
@@ -621,6 +623,7 @@ final class AdminDraftSession {
         draft.owner.submissionId != expectedSubmissionId) {
       return _unavailable('Resume session target mismatch.');
     }
+    if (ownerValid?.call() == false) return _unavailable();
     return await activate(draft.owner);
   }
 

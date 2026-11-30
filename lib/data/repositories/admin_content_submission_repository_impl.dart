@@ -337,10 +337,10 @@ final class AdminContentSubmissionRepositoryImpl
       return Result.error(transportError);
     } on FunctionException catch (error, stackTrace) {
       final normalized = _normalizeFunctionException(error);
-      _logFailure(operation, normalized, stackTrace);
       if (normalized.statusCode == 403 && normalized.code == 'ADMIN_REQUIRED') {
         gate.reportAdminDenied(authority, token);
       }
+      _logFailure(operation, normalized, stackTrace);
       return Result.error(normalized);
     } on Exception catch (error, stackTrace) {
       _logFailure(operation, error, stackTrace);

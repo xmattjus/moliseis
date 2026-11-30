@@ -173,6 +173,23 @@ void main() {
       expect(dispatch.denials.single.token, admitted);
     });
 
+    test(
+      'denial reaches its authority even when failure logging throws',
+      () async {
+        final interval = dispatch.authority!;
+        httpClient.queueJson({
+          'code': 'ADMIN_REQUIRED',
+          'message': 'Administrator access is required.',
+        }, status: 403);
+        final failure = StateError('logging failed');
+        logger.onLogRecorded = (_) => throw failure;
+        await expectLater(repository.list(), throwsA(same(failure)));
+        expect(dispatch.denials, hasLength(1));
+        expect(dispatch.denials.single.authority, same(interval));
+        expect(dispatch.denials.single.token, admitted);
+      },
+    );
+
     for (final (status, code) in [
       (403, 'FORBIDDEN'),
       (401, 'UNAUTHORIZED'),

@@ -303,7 +303,6 @@ class _AdminSubmissionEditorRouteState
         ),
       );
     }
-    final activation = _activation;
     void requestBack() {
       if (mounted) Navigator.maybePop(context);
     }
@@ -332,7 +331,7 @@ class _AdminSubmissionEditorRouteState
             child: AdminSubmissionEditorScreen(
               viewModel: owner,
               onBack: requestBack,
-              onSaveAdmitted: () => _openSaveProgress(activation),
+              onSaveAdmitted: _openSaveProgress,
               onModerationClose: _closeAfterModeration,
             ),
           ),
@@ -342,16 +341,20 @@ class _AdminSubmissionEditorRouteState
   }
 
   /// Presents ordinary local Progress for the execution just admitted.
-  void _openSaveProgress(AdminDraftActivation? activation) {
+  void _openSaveProgress(AdminDraftActivation activation, int execution) {
+    if (!mounted) return;
     final owner = widget.viewModel;
-    final session = owner.sessionId;
-    if (session == null || !_current(activation)) return;
+    if (!_current(activation) ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        owner.saveExecutionId != execution) {
+      return;
+    }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => AdminSubmissionSaveProgressScreen(
           viewModel: owner,
-          sessionId: session,
-          attemptId: owner.saveExecutionId,
+          sessionId: activation.owner.sessionId,
+          attemptId: execution,
         ),
       ),
     );

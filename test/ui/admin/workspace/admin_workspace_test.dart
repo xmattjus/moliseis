@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_draft.dart';
+import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
@@ -315,6 +319,215 @@ void main() {
         find.byType(AdminSubmissionEditorRoute),
       );
       expect(route.sessionId, harness.local.owner.sessionId);
+    },
+    disposeOwners: () => harness.dispose(),
+  );
+
+  testOwnerUI('failed Workspace verifies replacement session without a tap', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness();
+    harness.auth.onGetUser = (_) async =>
+        throw AuthRetryableFetchException(message: 'offline');
+    await openFromSettings(tester);
+    expect(find.text('Riprova'), findsOneWidget);
+    expect(harness.auth.getUserCalls, 1);
+    harness.auth
+      ..refreshToken()
+      ..emit(AuthChangeEvent.tokenRefreshed);
+    await tester.pumpAndSettle();
+    expect(find.text('Riprova'), findsOneWidget);
+    expect(harness.auth.getUserCalls, 1);
+    harness.auth
+      ..onGetUser = null
+      ..setUser(harness.auth.client.currentUser)
+      ..emit(AuthChangeEvent.signedIn);
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminDashboardScreen), findsOneWidget);
+    expect(harness.auth.getUserCalls, 2);
+  }, disposeOwners: () => harness.dispose());
+
+  const firstNonce = '22222222-2222-4222-8222-222222222222';
+  const secondNonce = '33333333-3333-4333-8333-333333333333';
+  final recoveryCard = find.byKey(const ValueKey('admin_recovery_card'));
+
+  testOwnerUI('dismissing a held recovery revalidation prevents opening', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness()
+      ..seedNavigationRecovery(requestNonce: firstNonce);
+    await openFromSettings(tester);
+    final candidate = harness.local.drafts.drafts.values.single;
+    final pending = Completer<Result<AdminSubmissionDraft?>>();
+    harness.local.drafts.onLoadNavigation = (_) => pending.future;
+    await tester.tap(find.text('Riprendi'));
+    await tester.pump();
+    await tester.tap(find.text('Ignora'));
+    await tester.pumpAndSettle();
+    expect(recoveryCard, findsNothing);
+    pending.complete(Result.success(candidate));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+  }, disposeOwners: () => harness.dispose());
+
+  for (final suppressed in [true, false]) {
+    testOwnerUI(
+      'replacement recovery respects exact dismissed nonce ($suppressed)',
+      (tester) async {
+        harness = AdminSaveRouteHarness()
+          ..seedNavigationRecovery(requestNonce: firstNonce);
+        await openFromSettings(tester);
+        final dismissed = harness.local.drafts.drafts.values.single;
+        await tester.tap(find.text('Ignora'));
+        harness.seedNavigationRecovery(requestNonce: secondNonce);
+        await tester.tap(find.byTooltip('Aggiorna i contenuti'));
+        await tester.pumpAndSettle();
+        final visible = harness.local.drafts.drafts.values.single;
+        final pending = Completer<Result<AdminSubmissionDraft?>>();
+        harness.local.drafts.onLoadNavigation = (_) => pending.future;
+        await tester.tap(find.text('Riprendi'));
+        final replacement = suppressed
+            ? dismissed
+            : AdminSubmissionDraft(
+                owner: visible.owner,
+                snapshot: visible.snapshot,
+                navigationIntent: AdminNavigationIntent(
+                  requestNonce: '44444444-4444-4444-8444-444444444444',
+                ),
+              );
+        pending.complete(Result.success(replacement));
+        await tester.pumpAndSettle();
+        expect(recoveryCard, suppressed ? findsNothing : findsOneWidget);
+        expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+        if (!suppressed) {
+          await tester.tap(find.text('Riprendi'));
+          await tester.pumpAndSettle();
+          expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+        }
+      },
+      disposeOwners: () => harness.dispose(),
+    );
+  }
+
+  for (final fails in [false, true]) {
+    testOwnerUI('covered Dashboard settles manual refresh ($fails)', (
+      tester,
+    ) async {
+      harness = AdminSaveRouteHarness()
+        ..seedNavigationRecovery(requestNonce: firstNonce);
+      await openFromSettings(tester);
+      final candidate = harness.local.drafts.drafts.values.single;
+      final revalidation = Completer<Result<AdminSubmissionDraft?>>();
+      harness.local.drafts.onLoadNavigation = (_) => revalidation.future;
+      await tester.tap(find.text('Riprendi'));
+      final refresh = Completer<Result<List<AdminSubmission>>>();
+      harness.repository.pendingList = refresh;
+      await tester.tap(find.byTooltip('Aggiorna i contenuti'));
+      await tester.pump();
+      expect(find.text('Annulla'), findsOneWidget);
+      revalidation.complete(Result.success(candidate));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+      harness.repository.pendingList = null;
+      refresh.complete(
+        fails
+            ? Result.error(Exception('refresh failed'))
+            : const Result.success([]),
+      );
+      await tester.pumpAndSettle();
+      harness.back(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AdminDashboardScreen), findsOneWidget);
+      expect(find.text('Annulla'), findsNothing);
+      expect(find.textContaining('errore durante l'), findsNothing);
+      await tester.pumpAndSettle();
+    }, disposeOwners: () => harness.dispose());
+  }
+
+  testOwnerUI(
+    'Create adoption keeps the same Editor and Update opens its own Progress',
+    (tester) async {
+      harness = AdminSaveRouteHarness();
+      await tester.binding.setSurfaceSize(const Size(600, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final created = sampleAdminSubmission(
+        id: 7,
+        name: 'Created here',
+        description: null,
+        category: ContentCategory.unknown,
+        modifiedAtToken: '2026-08-20T00:00:00.123456Z',
+      );
+      final updated = sampleAdminSubmission(
+        id: 7,
+        name: 'Updated here',
+        description: null,
+        category: ContentCategory.unknown,
+        modifiedAtToken: '2026-08-21T00:00:00.123456Z',
+      );
+      harness.repository
+        ..createResult = Result.success(created)
+        ..getByIdResults[7] = Result.success(created)
+        ..updateResult = Result.success(updated);
+      await openFromSettings(tester);
+      await tester.tap(find.text('Nuovo contributo'));
+      await tester.pumpAndSettle();
+      final editor = tester.state(find.byType(AdminSubmissionEditorRoute));
+      final before = harness.owner.activation!;
+      final session = before.owner.sessionId;
+      final city = find.widgetWithText(TextFormField, 'Città');
+      final name = find.widgetWithText(TextFormField, 'Luogo o evento');
+      await revealAdminEditorWidget(tester, city);
+      await tester.enterText(city, 'Campobasso');
+      await revealAdminEditorWidget(tester, name);
+      await tester.enterText(name, 'Created here');
+      await tester.pumpAndSettle();
+      final create = find.widgetWithText(FilledButton, 'Crea contributo');
+      await revealAdminEditorWidget(tester, create);
+      final obsoleteSave = tester.widget<FilledButton>(create).onPressed!;
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      final createProgress = tester.widget<AdminSubmissionSaveProgressScreen>(
+        find.byType(AdminSubmissionSaveProgressScreen),
+      );
+      expect(createProgress.sessionId, session);
+      expect(createProgress.attemptId, harness.owner.saveExecutionId);
+      expect(harness.repository.createInputs, hasLength(1));
+      await tester.tap(find.text('Torna all’editor'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.state(find.byType(AdminSubmissionEditorRoute)),
+        same(editor),
+      );
+
+      final adopted = harness.owner.activation!;
+      expect(adopted.owner.submissionId, 7);
+      expect(adopted.owner.sessionId, session);
+      obsoleteSave();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
+      expect(harness.repository.createInputs, hasLength(1));
+      expect(harness.repository.updateInputs, isEmpty);
+      await revealAdminEditorWidget(tester, name);
+      await tester.enterText(name, 'Updated here');
+      await tester.pumpAndSettle();
+      final update = find.widgetWithText(FilledButton, 'Salva modifiche');
+      await revealAdminEditorWidget(tester, update);
+      expect(tester.widget<FilledButton>(update).onPressed, isNotNull);
+      await tester.tap(update);
+      await tester.pumpAndSettle();
+      expect(harness.repository.updateIds, [
+        7,
+      ], reason: 'Update must be admitted independently of route installation');
+
+      final updateProgress = tester.widget<AdminSubmissionSaveProgressScreen>(
+        find.byType(AdminSubmissionSaveProgressScreen),
+      );
+      expect(updateProgress.sessionId, session);
+      expect(updateProgress.attemptId, harness.owner.saveExecutionId);
+      expect(updateProgress.attemptId, isNot(createProgress.attemptId));
+      expect(harness.repository.createInputs, hasLength(1));
+      expect(harness.repository.updateInputs.single.name, 'Updated here');
     },
     disposeOwners: () => harness.dispose(),
   );

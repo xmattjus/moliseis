@@ -72,7 +72,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   // Preserve scroll ownership when the selected lane replaces its indicator.
   final _scrollKey = GlobalKey<NestedScrollViewState>();
   // One synchronous Editor selection across every opening path.
-  Object? _opening;
+  ({Object token, _RecoveryIdentity? recovery})? _opening;
   _RecoveryIdentity? _candidate;
   final _suppressed = <_RecoveryIdentity>{};
 
@@ -138,31 +138,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final revision = ++_lookup;
     final identity = await _readRecovery();
     if (!_live() || revision != _lookup) return;
-    setState(() {
-      _candidate = identity == null || _suppressed.contains(identity)
-          ? null
-          : identity;
-    });
+    setState(() => _candidate = _eligibleRecovery(identity));
   }
+
+  _RecoveryIdentity? _eligibleRecovery(_RecoveryIdentity? identity) =>
+      _suppressed.contains(identity) ? null : identity;
 
   void _dismissRecovery(_RecoveryIdentity identity) {
     if (!_live() || _candidate != identity) return;
     setState(() {
       _suppressed.add(identity);
       _candidate = null;
+      if (_opening?.recovery == identity) _opening = null;
     });
   }
 
   Future<void> _resumeRecovery(_RecoveryIdentity identity) async {
     if (!_live() || _candidate != identity || _opening != null) return;
     final reservation = Object();
-    _opening = reservation;
+    _opening = (token: reservation, recovery: identity);
     _lookup++;
     final fresh = await _readRecovery();
-    if (!identical(_opening, reservation)) return;
+    if (!identical(_opening?.token, reservation)) return;
     if (!_live() || fresh != identity) {
       _opening = null;
-      if (_live()) setState(() => _candidate = fresh);
+      if (_live()) setState(() => _candidate = _eligibleRecovery(fresh));
       return;
     }
     await _presentEditor(
@@ -184,7 +184,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       return;
     }
     final reservation = Object();
-    _opening = reservation;
+    _opening = (token: reservation, recovery: null);
     await _presentEditor(
       reservation,
       submissionId: active.owner.submissionId,
@@ -206,7 +206,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       return;
     }
     final reservation = Object();
-    _opening = reservation;
+    _opening = (token: reservation, recovery: null);
     await _presentEditor(reservation, submissionId: submissionId);
   }
 
@@ -229,7 +229,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         ),
       ),
     );
-    if (!identical(_opening, reservation)) return;
+    if (!identical(_opening?.token, reservation)) return;
     _opening = null;
     // Retirement never refreshes; only a normal return under live ownership.
     if (!_live()) return;
@@ -278,8 +278,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (identical(_manualReads[readKey]?.token, progress)) {
       setState(() => _manualReads.remove(readKey));
     }
-    if (!_live() || !identical(_manualRefresh, progress)) return;
+    if (!identical(_manualRefresh, progress)) return;
     setState(() => _manualRefresh = null);
+    if (!_live() || !identical(owner, widget.viewModel)) return;
     if (outcome.outcome == AdminDashboardRefreshOutcome.expectedFailure ||
         outcome.outcome == AdminDashboardRefreshOutcome.unexpectedFailure) {
       showSnackBar(

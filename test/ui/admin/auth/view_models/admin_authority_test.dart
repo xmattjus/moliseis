@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../support/mock_gotrue_client.dart';
+import '../../../../support/mock_logger.dart';
 
 /// Continuous Admin authority, authentication-session correlation and
 /// explicit server denial (tasks 1.1 and 1.2).
@@ -107,6 +111,291 @@ void main() {
         await auth.settle();
         expect(auth.viewModel.authority, isNull);
         expect(auth.getUserCalls, 0);
+      },
+    );
+
+    for (final failure in [false, true]) {
+      test(
+        'rotated lookup cannot establish or fail the successor ($failure)',
+        () async {
+          unverified();
+          final old = Completer<UserResponse>();
+          final successor = Completer<UserResponse>();
+          final seen = <String?>[];
+          auth.onGetUser = (token) {
+            seen.add(token);
+            return seen.length == 1 ? old.future : successor.future;
+          };
+          expect(auth.viewModel.requestVerification(), isTrue);
+          await auth.settle();
+          auth
+            ..refreshToken(user: admin(account, false))
+            ..emit(AuthChangeEvent.tokenRefreshed);
+          await auth.settle();
+          expect(auth.viewModel.requestVerification(), isTrue);
+          await auth.settle();
+          expect(seen, hasLength(2));
+          expect(seen.first, isNot(seen.last));
+          if (failure) {
+            old.completeError(AuthRetryableFetchException(message: 'old'));
+          } else {
+            old.complete(UserResponse.fromJson(admin().toJson()));
+          }
+          await auth.settle();
+          expect(auth.viewModel.authority, isNull);
+          expect(auth.viewModel.isVerifying, isTrue);
+          expect(auth.viewModel.verificationFailed, isFalse);
+          successor.complete(UserResponse.fromJson(admin().toJson()));
+          await auth.settle();
+          expect(
+            auth.viewModel.authority,
+            isNotNull,
+            reason: 'fresh promotion can precede cached Admin metadata',
+          );
+        },
+      );
+    }
+
+    test(
+      'fresh promotion can dispatch before the cached profile updates',
+      () async {
+        unverified();
+        auth.setUser(admin(account, false));
+        final token = auth.client.currentSession!.accessToken;
+        auth.onGetUser = (_) async => UserResponse.fromJson(admin().toJson());
+        expect(auth.viewModel.requestVerification(), isTrue);
+        await auth.settle();
+        final interval = auth.viewModel.authority!;
+        expect(auth.viewModel.admitDispatch(interval), token);
+        auth.emit(AuthChangeEvent.signedIn);
+        await auth.settle();
+        expect(auth.viewModel.authority, same(interval));
+
+        auth
+          ..refreshToken(user: admin())
+          ..emit(AuthChangeEvent.tokenRefreshed);
+        await auth.settle();
+        expect(auth.viewModel.authority, same(interval));
+        auth
+          ..refreshToken(user: admin(account, false))
+          ..emit(AuthChangeEvent.tokenRefreshed);
+        await auth.settle();
+        expect(auth.viewModel.authority, isNull);
+      },
+    );
+
+    test('undelivered rotation makes a completed lookup obsolete', () async {
+      unverified();
+      final lookup = Completer<UserResponse>();
+      auth.onGetUser = (_) => lookup.future;
+      auth.viewModel.requestVerification();
+      await auth.settle();
+      auth.refreshToken(user: admin(account, false));
+      lookup.complete(UserResponse.fromJson(admin().toJson()));
+      await auth.settle();
+      expect(auth.viewModel.authority, isNull);
+      expect(auth.viewModel.isVerifying, isFalse);
+      expect(auth.viewModel.verificationFailed, isFalse);
+    });
+
+    Session expired(Session session) {
+      final parts = session.accessToken.split('.');
+      final claims = {
+        'sub': session.user.id,
+        'session_id': authSessionIdOf(session.accessToken),
+        'exp': 1,
+      };
+      parts[1] = base64Url
+          .encode(utf8.encode(jsonEncode(claims)))
+          .replaceAll('=', '');
+      return Session(
+        accessToken: parts.join('.'),
+        refreshToken: 'expired-test-refresh',
+        tokenType: session.tokenType,
+        user: session.user,
+      );
+    }
+
+    for (final (refresh, malformedBody, errorType) in [
+      (false, <Object?>[], TypeError),
+      (false, {'id': account, 'identities': 'bad'}, NoSuchMethodError),
+      (
+        false,
+        {
+          'id': account,
+          'factors': [
+            {'id': 'bad'},
+          ],
+        },
+        FormatException,
+      ),
+      (true, <Object?>[], TypeError),
+    ]) {
+      test(
+        'malformed SDK ${refresh ? 'refresh' : 'lookup'} $errorType can retry',
+        () async {
+          unverified();
+          final user = admin();
+          final session = makeAuthSession(user);
+          var malformed = true;
+          final client = GoTrueClient(
+            autoRefreshToken: false,
+            httpClient: MockClient((request) async {
+              final tokenRequest = request.url.path.endsWith('/token');
+              final body = malformed && tokenRequest == refresh
+                  ? malformedBody
+                  : tokenRequest
+                  ? session.toJson()
+                  : user.toJson();
+              return http.Response(jsonEncode(body), 200);
+            }),
+          );
+          addTearDown(client.dispose);
+          await client.setInitialSession(
+            jsonEncode((refresh ? expired(session) : session).toJson()),
+          );
+          final logger = MockLogger();
+          final vm = AdminAuthViewModel(authClient: client, logger: logger);
+          addTearDown(vm.dispose);
+          final authorized = Completer<void>();
+          vm.addListener(() {
+            if (vm.isAdmin && !authorized.isCompleted) authorized.complete();
+          });
+          expect(vm.requestVerification(), isTrue);
+          // Flush the SDK's async Future and Auth-stream delivery.
+          await Future<void>(() {});
+          expect(vm.isVerifying, isFalse);
+          expect(vm.verificationFailed, isTrue);
+          expect(vm.authority, isNull);
+          expect(
+            logger.calls.any(
+              (call) => switch (call.error) {
+                TypeError() => errorType == TypeError,
+                FormatException() => errorType == FormatException,
+                NoSuchMethodError() => errorType == NoSuchMethodError,
+                _ => false,
+              },
+            ),
+            isTrue,
+          );
+
+          malformed = false;
+          expect(vm.requestVerification(), isTrue);
+          await authorized.future;
+          expect(vm.authority, isNotNull);
+        },
+      );
+    }
+
+    test(
+      'obsolete SDK refresh decoder error preserves its successor interval',
+      () async {
+        unverified();
+        final oldRequest = Completer<http.Response>();
+        final entered = Completer<void>();
+        final user = admin();
+        final client = GoTrueClient(
+          autoRefreshToken: false,
+          httpClient: MockClient((request) async {
+            if (request.url.path.endsWith('/token')) {
+              entered.complete();
+              return await oldRequest.future;
+            }
+            return http.Response(jsonEncode(user.toJson()), 200);
+          }),
+        );
+        addTearDown(client.dispose);
+        await client.setInitialSession(
+          jsonEncode(expired(makeAuthSession(user)).toJson()),
+        );
+        final logger = MockLogger();
+        final vm = AdminAuthViewModel(authClient: client, logger: logger);
+        addTearDown(vm.dispose);
+        expect(vm.requestVerification(), isTrue);
+        await entered.future;
+
+        await client.setInitialSession(
+          jsonEncode(makeAuthSession(user).toJson()),
+        );
+        final authorized = Completer<AdminAuthority>();
+        vm.addListener(() {
+          final authority = vm.authority;
+          if (authority != null && !authorized.isCompleted) {
+            authorized.complete(authority);
+          }
+        });
+        await Future<void>(() {});
+        expect(vm.requestVerification(), isTrue);
+        final successor = await authorized.future;
+
+        oldRequest.complete(
+          http.Response('{"access_token":"x","user":[]}', 200),
+        );
+        await Future<void>(() {});
+        await Future<void>(() {});
+        expect(vm.authority, same(successor));
+        expect(vm.verificationFailed, isFalse);
+        expect(
+          logger.calls.where((call) => call.error is FormatException),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('obsolete malformed lookup leaves successor pending', () async {
+      unverified();
+      final old = Completer<UserResponse>();
+      final successor = Completer<UserResponse>();
+      auth.onGetUser = (_) => old.future;
+      auth.viewModel.requestVerification();
+      await auth.settle();
+      auth
+        ..setUser(admin())
+        ..emit(AuthChangeEvent.signedIn);
+      await auth.settle();
+      auth.onGetUser = (_) => successor.future;
+      expect(auth.viewModel.requestVerification(), isTrue);
+      await auth.settle();
+      old.complete(
+        Future<UserResponse>.sync(() => UserResponse.fromJson({'id': 12})),
+      );
+      await auth.settle();
+      expect(auth.viewModel.isVerifying, isTrue);
+      expect(auth.viewModel.verificationFailed, isFalse);
+      successor.complete(UserResponse.fromJson(admin().toJson()));
+      await auth.settle();
+      expect(auth.viewModel.authority, isNotNull);
+    });
+
+    test(
+      'replacement of a failed session notifies with unchanged profile',
+      () async {
+        unverified();
+        final user = auth.client.currentUser!;
+        auth.emit(AuthChangeEvent.signedIn);
+        await auth.settle();
+        auth.onGetUser = (_) async =>
+            throw AuthRetryableFetchException(message: 'offline');
+        auth.viewModel.requestVerification();
+        await auth.settle();
+        expect(auth.viewModel.verificationFailed, isTrue);
+        final failures = <bool>[];
+        auth.viewModel.addListener(
+          () => failures.add(auth.viewModel.verificationFailed),
+        );
+        auth
+          ..refreshToken()
+          ..emit(AuthChangeEvent.tokenRefreshed);
+        await auth.settle();
+        expect(auth.viewModel.verificationFailed, isTrue);
+        expect(failures, isEmpty);
+        auth
+          ..setUser(user)
+          ..emit(AuthChangeEvent.signedIn);
+        await auth.settle();
+        expect(failures, [false]);
+        expect(auth.viewModel.hasUnverifiedSession, isTrue);
+        expect(auth.getUserCalls, 1);
       },
     );
 
@@ -285,6 +574,24 @@ void main() {
       expect(auth.viewModel.authority, isNull);
     });
 
+    test(
+      'decoder stream error outside verification revokes immediately',
+      () async {
+        await established();
+        final error =
+            await Future<UserResponse>.sync(
+              () => UserResponse.fromJson({'id': 12}),
+            ).then<Object>(
+              (_) => throw StateError('Malformed user unexpectedly decoded'),
+              onError: (Object error, StackTrace _) => error,
+            );
+        auth.events.addError(error);
+        await auth.settle();
+        expect(auth.viewModel.authority, isNull);
+        expect(auth.logger.calls.last.error, same(error));
+      },
+    );
+
     test('retryable error grants nothing before establishment', () async {
       unverified();
       auth.onGetSession = () async =>
@@ -346,6 +653,37 @@ void main() {
         final successor = auth.viewModel.authority!;
         auth.viewModel.reportAdminDenied(old, token);
         expect(auth.viewModel.authority, same(successor));
+      },
+    );
+
+    for (final replacement in [account, other]) {
+      test(
+        'denial does not mark an unannounced replacement failed ($replacement)',
+        () async {
+          final interval = await established();
+          final token = auth.viewModel.admitDispatch(interval)!;
+          auth.setUser(admin(replacement));
+          auth.viewModel.reportAdminDenied(interval, token);
+          expect(auth.viewModel.authority, isNull);
+          expect(auth.viewModel.verificationFailed, isFalse);
+          auth.emit(AuthChangeEvent.signedIn);
+          expect(auth.viewModel.requestVerification(), isTrue);
+          await auth.settle();
+          expect(auth.viewModel.authority?.accountId, replacement);
+        },
+      );
+    }
+
+    test(
+      'denial carrying a foreign account with the same session is ignored',
+      () async {
+        final interval = await established();
+        final foreign = makeAccessToken(
+          subject: other,
+          sessionId: interval.sessionId,
+        );
+        auth.viewModel.reportAdminDenied(interval, foreign);
+        expect(auth.viewModel.authority, same(interval));
       },
     );
 

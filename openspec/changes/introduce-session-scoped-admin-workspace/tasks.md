@@ -31,5 +31,6 @@
 
 ## Workflow follow-up
 
-- Plan approval precedes implementation authorization. Integrated review precedes merge readiness. Complete physical/runtime acceptance before OpenSpec completion and keep independent public release gates, including NAV-01, open until verified. Sync and archive require separate authorization.
+- PR #54 targets the bounded review findings. The four deferred findings in the design remain open in [TASK-58](https://app.notion.com/p/4281b5e75aa7811c9004ecaf2dda0408). Independent review and owner authorization are required for merge.
+- **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** A merge alone does not clear the release gate. Resolve material deferred findings and run joint acceptance on the final revision integrating PR #54 and TASK-58. Keep acceptance here, including emulator/simulator coverage, required physical-device checks and controlled authorization in the authorized disposable environment. Record final integrated results against the existing tasks and keep any partially verified task open. Track NAV-01 and other independent release gates separately. Sync and archive require separate authorization.
 - Use the existing PR #54 for this change. Keep PR #53 open and unchanged until PR #54 merges. Any later closure requires separate owner authorization.

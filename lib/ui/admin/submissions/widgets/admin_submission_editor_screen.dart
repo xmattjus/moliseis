@@ -43,7 +43,8 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   final VoidCallback? onBack;
 
   /// Presents local Progress for the Save this screen just admitted.
-  final VoidCallback? onSaveAdmitted;
+  final void Function(AdminDraftActivation activation, int execution)?
+  onSaveAdmitted;
 
   /// Allows only the consumed, source-qualified successful moderation effect.
   final bool Function(AdminDraftActivation?, String, int?)? onModerationClose;
@@ -814,14 +815,23 @@ class _AdminSubmissionEditorScreenState
       )) {
         return;
       }
-      _openSaveProgress(owner);
+      _openSaveProgress(owner, activation);
     }
   }
 
-  void _openSaveProgress(AdminSubmissionEditorViewModel owner) {
+  void _openSaveProgress(
+    AdminSubmissionEditorViewModel owner,
+    AdminDraftActivation? activation,
+  ) {
     if (!mounted) return;
-    if (!_owns(owner)) return;
-    widget.onSaveAdmitted?.call();
+    if (!_owns(owner) ||
+        activation == null ||
+        !owner.isActivationCurrent(activation)) {
+      return;
+    }
+    // Save holds its synchronous reservation until deferred settlement.
+    final execution = owner.saveExecutionId;
+    if (execution != null) widget.onSaveAdmitted?.call(activation, execution);
   }
 
   String _recoveryMessage(AdminEditorRecoveryState state) => switch (state) {
@@ -997,7 +1007,7 @@ class _AdminSubmissionEditorScreenState
           onPressed: () {
             if (_owns(viewModel) &&
                 viewModel.requestFieldSettlement(activation: activation)) {
-              _openSaveProgress(viewModel);
+              _openSaveProgress(viewModel, activation);
             }
           },
           child: const Text('Ripristina salvataggio locale'),

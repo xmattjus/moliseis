@@ -59,6 +59,48 @@ void main() {
     }
   });
 
+  for (final selectSuccessor in [false, true]) {
+    test(
+      'retired resume cannot replace or initialize a draft ($selectSuccessor)',
+      () async {
+        await vm.activate(accountId: account);
+        final candidate = AdminSubmissionDraft(
+          owner: AdminDraftOwner(accountId: account, submissionId: 7),
+          snapshot: AdminDraftSnapshot(),
+        );
+        local.drafts.drafts[candidate.owner.lookupKey] = candidate;
+        final lookup = Completer<Result<AdminSubmissionDraft?>>();
+        local.drafts.onLoadBySession = (_, _) => lookup.future;
+        var live = true;
+        final attempt = vm.activate(
+          accountId: account,
+          sessionId: candidate.owner.sessionId,
+          ownerValid: () => live,
+        );
+        live = false;
+        if (selectSuccessor) {
+          await vm.activate(accountId: account, submissionId: 8);
+        }
+        final retained = local.session.state!.owner;
+        final loads = local.drafts.loadCalls;
+        lookup.complete(Result.success(candidate));
+        expect(await attempt, isA<Error<void>>());
+        expect(local.session.state!.owner, retained);
+        expect(local.drafts.loadCalls, loads);
+
+        local.drafts.onLoadBySession = null;
+        expect(
+          await vm.activate(
+            accountId: account,
+            sessionId: candidate.owner.sessionId,
+          ),
+          isA<Success<void>>(),
+        );
+        expect(local.session.state!.owner, candidate.owner);
+      },
+    );
+  }
+
   group('local exit review', () {
     test(
       'ordinary checkpoints publish readiness and settle independently',

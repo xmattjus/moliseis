@@ -297,6 +297,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             accountId: accountId,
             sessionId: sessionId,
             expectedSubmissionId: submissionId,
+            ownerValid: () => activationGeneration == _generation && valid(),
           );
     if (activationGeneration != _generation || !valid()) {
       return _unavailable();

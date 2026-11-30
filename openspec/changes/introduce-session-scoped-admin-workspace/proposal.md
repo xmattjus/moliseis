@@ -37,4 +37,4 @@ Admin deep links, legacy aliases, mixed-history repair, public navigation redesi
 
 ## Release gate
 
-The integrated candidate requires physical Android/iOS acceptance, real restart and recovery, and controlled runtime authorization. Independent release gates, including public NAV-01, still apply.
+**NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Integration review of PR #54 can establish whether the targeted remediation is ready to merge. Production release requires resolution of the material Admin state findings tracked in [TASK-58](https://app.notion.com/p/4281b5e75aa7811c9004ecaf2dda0408) and joint acceptance on the final revision integrating both changes. Acceptance stays owned by this change and includes Android emulator and iOS simulator coverage, physical Android/iOS checks, real restart and recovery, and controlled runtime authorization. Independent release gates, including public NAV-01, still apply.
