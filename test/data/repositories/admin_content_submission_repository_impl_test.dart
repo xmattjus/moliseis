@@ -1,4 +1,4 @@
-import 'dart:async' show TimeoutException;
+import 'dart:async' show Completer, TimeoutException;
 import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +18,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../support/admin_moderation_error_cases.dart';
 import '../../support/application_reporting_harness.dart';
+import '../../support/fake_admin_dispatch_authority.dart';
 import '../../support/mock_logger.dart';
 import '../../support/recording_supabase_functions_http_client.dart';
 
@@ -45,8 +46,10 @@ void main() {
   late MockLogger logger;
   late SupabaseClient client;
   late AdminContentSubmissionRepositoryImpl repository;
+  late FakeAdminDispatchAuthority dispatch;
 
   setUp(() {
+    dispatch = FakeAdminDispatchAuthority();
     httpClient = RecordingSupabaseFunctionsHttpClient();
     logger = MockLogger();
     client = SupabaseClient(
@@ -58,10 +61,148 @@ void main() {
     repository = AdminContentSubmissionRepositoryImpl(
       logger: logger,
       supabaseClient: client,
+      dispatchAuthority: dispatch,
     );
   });
 
   tearDown(() => client.dispose());
+
+  group('privileged dispatch boundary', () {
+    const admitted = 'admitted-interval-token';
+
+    setUp(() => dispatch.token = admitted);
+
+    test('binds the admitted credential instead of the SDK default', () async {
+      httpClient.queueJson({'submissions': <Object?>[]});
+      final result = await repository.list();
+      expect(result, isA<Success<List<AdminSubmission>>>());
+      expect(
+        httpClient.requests.single.headers['authorization'],
+        'Bearer $admitted',
+      );
+    });
+
+    test('negative control: without request binding the SDK substitutes '
+        'its own current credential', () async {
+      httpClient.queueJson({'submissions': <Object?>[]});
+      await client.functions.invoke('admin-content-submissions', body: {});
+      expect(
+        httpClient.requests.single.headers['authorization'],
+        'Bearer test-staff-access-token',
+      );
+    });
+
+    test('no established authority admits zero invocations', () async {
+      dispatch.authority = null;
+      final result = await repository.list();
+      expect(result, isA<Error<List<AdminSubmission>>>());
+      expect(httpClient.requests, isEmpty);
+      expect(dispatch.prepareCalls, 0);
+    });
+
+    test(
+      'revocation during held preparation admits zero invocations',
+      () async {
+        final held = Completer<void>();
+        dispatch.onPrepare = () => held.future;
+        final pending = repository.list();
+        await pumpEventQueue();
+        dispatch.authority = Object(); // successor interval
+        held.complete();
+        final result = await pending;
+        expect(result, isA<Error<List<AdminSubmission>>>());
+        expect(httpClient.requests, isEmpty);
+        expect('$result', isNot(contains(admitted)));
+      },
+    );
+
+    test('unusable credentials fail safely before dispatch', () async {
+      dispatch.onPrepare = () async =>
+          throw const AuthApiException('refresh failed', statusCode: '400');
+      final result = await repository.getById(7);
+      expect(result, isA<Error<AdminSubmission>>());
+      expect(httpClient.requests, isEmpty);
+    });
+
+    test('revocation after invocation but before transmission keeps the '
+        'original credential', () async {
+      // The SDK HTTP wrapper awaits its own token lookup after entry: revoke
+      // there, and offer a successor credential it must not substitute.
+      final racing = SupabaseClient(
+        'https://test-project.supabase.co',
+        'test-publishable-key',
+        httpClient: httpClient,
+        accessToken: () async {
+          dispatch.authority = Object();
+          return 'successor-token';
+        },
+      );
+      addTearDown(racing.dispose);
+      repository = AdminContentSubmissionRepositoryImpl(
+        logger: logger,
+        supabaseClient: racing,
+        dispatchAuthority: dispatch,
+      );
+      httpClient.queueJson({'submissions': <Object?>[]});
+      await repository.list();
+      expect(
+        httpClient.requests.single.headers['authorization'],
+        'Bearer $admitted',
+      );
+    });
+
+    test('revocation before a later phase admits no new invocation', () async {
+      httpClient.queueJson({'submissions': <Object?>[]});
+      await repository.list();
+      dispatch.authority = null; // revoked between phases
+      final later = await repository.getById(7);
+      expect(later, isA<Error<AdminSubmission>>());
+      expect(httpClient.requests, hasLength(1));
+    });
+
+    test('403 ADMIN_REQUIRED reports correlated denial evidence', () async {
+      final interval = dispatch.authority!;
+      httpClient.queueJson({
+        'code': 'ADMIN_REQUIRED',
+        'message': 'Administrator access is required.',
+      }, status: 403);
+      final result = await repository.list();
+      expect(result, isA<Error<List<AdminSubmission>>>());
+      expect(dispatch.denials, hasLength(1));
+      expect(dispatch.denials.single.authority, same(interval));
+      expect(dispatch.denials.single.token, admitted);
+    });
+
+    for (final (status, code) in [
+      (403, 'FORBIDDEN'),
+      (401, 'UNAUTHORIZED'),
+      (500, 'INTERNAL_ERROR'),
+      (409, 'ADMIN_REQUIRED'),
+    ]) {
+      test('$status $code is not denial evidence', () async {
+        httpClient.queueJson({'code': code, 'message': 'x'}, status: status);
+        await repository.list();
+        expect(dispatch.denials, isEmpty);
+      });
+    }
+
+    test('transport failure is not denial evidence', () async {
+      httpClient.error = const SocketException('offline');
+      await repository.list();
+      expect(dispatch.denials, isEmpty);
+    });
+
+    test('diagnostics carry no credential', () async {
+      httpClient.queueJson({
+        'code': 'ADMIN_REQUIRED',
+        'message': 'Administrator access is required.',
+      }, status: 403);
+      await repository.list();
+      for (final call in logger.calls) {
+        expect('${call.event} ${call.error}', isNot(contains(admitted)));
+      }
+    });
+  });
 
   for (final replayed in [false, true]) {
     for (final failure in [
@@ -738,6 +879,7 @@ void main() {
           repository = AdminContentSubmissionRepositoryImpl(
             logger: reporting.logger,
             supabaseClient: client,
+            dispatchAuthority: dispatch,
           );
           switch (scenario) {
             case 'client' || 'socket' || 'timeout':

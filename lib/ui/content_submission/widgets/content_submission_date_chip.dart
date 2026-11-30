@@ -18,6 +18,7 @@ class ContentSubmissionDateChip extends StatefulWidget {
     this.selectedDate,
     this.leading,
     this.nowUtc,
+    this.useRootNavigator = true,
     super.key,
   }) : _mode = _ContentSubmissionDateChipMode.date,
        onTimePicked = null,
@@ -30,6 +31,7 @@ class ContentSubmissionDateChip extends StatefulWidget {
     this.selectedTime,
     this.leading,
     this.nowUtc,
+    this.useRootNavigator = true,
     super.key,
   }) : _mode = _ContentSubmissionDateChipMode.time,
        onDatePicked = null,
@@ -47,6 +49,10 @@ class ContentSubmissionDateChip extends StatefulWidget {
 
   /// Testable UTC source for Rome-based picker defaults.
   final DateTime? nowUtc;
+
+  /// Whether the picker belongs to the root Navigator. Private presentations
+  /// pass false so pickers retire with their owning Navigator.
+  final bool useRootNavigator;
 
   /// Label rendered inside the chip.
   final Widget label;
@@ -137,6 +143,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
   }) async {
     await showCupertinoModalPopup<void>(
       context: context,
+      useRootNavigator: widget.useRootNavigator,
       builder: (dialogContext) {
         if (!mounted) return const SizedBox.shrink();
         return Container(
@@ -221,6 +228,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
       case _ContentSubmissionDateChipMode.date:
         final selected = await showDatePicker(
           context: context,
+          useRootNavigator: widget.useRootNavigator,
           initialDate: initial,
           firstDate: firstDate,
           lastDate: lastDate,
@@ -230,6 +238,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
       case _ContentSubmissionDateChipMode.time:
         final selected = await showTimePicker(
           context: context,
+          useRootNavigator: widget.useRootNavigator,
           initialTime: TimeOfDay.fromDateTime(initial),
         );
         if (!mounted || selected == null) return;

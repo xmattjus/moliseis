@@ -6,14 +6,8 @@ import 'package:moliseis/routing/route_paths.dart';
 /// Requests a single departure from the current, committed source of [context].
 ///
 /// Pass [unmatchedError] only for the error supplied by the router's error
-/// builder. Protected controls can require a predecessor and keep their
-/// existing route exit policy. [onAdmitted] runs just before dispatch.
-void requestExplicitBack(
-  BuildContext context, {
-  GoException? unmatchedError,
-  bool predecessorOnly = false,
-  VoidCallback? onAdmitted,
-}) {
+/// builder.
+void requestExplicitBack(BuildContext context, {GoException? unmatchedError}) {
   if (!context.mounted) return;
   final router = GoRouter.maybeOf(context);
   final route = ModalRoute.of(context);
@@ -72,14 +66,11 @@ void requestExplicitBack(
   final disposition = route.popDisposition;
   if (!route.isFirst) {
     if (matches.length < 2 || disposition != RoutePopDisposition.pop) return;
-    onAdmitted?.call();
     router.pop();
   } else if (matches.length < 2 &&
       !ancestorCanPop &&
-      !predecessorOnly &&
       disposition == RoutePopDisposition.bubble &&
       destination.uri.toString() != RoutePaths.home) {
-    onAdmitted?.call();
     router.goNamed(RouteNames.home);
   }
 }

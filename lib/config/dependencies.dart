@@ -119,12 +119,21 @@ List<SingleChildWidget> providers(
   ),
   //#endregion
 
+  // The sole Admin authority owner precedes its privileged dispatch boundary.
+  ChangeNotifierProvider<AdminAuthViewModel>(
+    create: (context) => AdminAuthViewModel(
+      authClient: supabase.client.auth,
+      logger: context.read(),
+    ),
+  ),
+
   //#region Repositories (sorted by name ascending)
   Provider<AdminContentSubmissionRepository>(
     create: (context) =>
         AdminContentSubmissionRepositoryImpl(
               logger: context.read(),
               supabaseClient: supabase.client,
+              dispatchAuthority: context.read<AdminAuthViewModel>(),
             )
             as AdminContentSubmissionRepository,
   ),
@@ -224,12 +233,6 @@ List<SingleChildWidget> providers(
   //#endregion
 
   //#region ViewModels (sorted by use!)
-  ChangeNotifierProvider<AdminAuthViewModel>(
-    create: (context) => AdminAuthViewModel(
-      authClient: supabase.client.auth,
-      logger: context.read(),
-    ),
-  ),
   ChangeNotifierProvider<AdminSubmissionEditorViewModel>(
     create: (context) => AdminSubmissionEditorViewModel(
       repository: context.read(),

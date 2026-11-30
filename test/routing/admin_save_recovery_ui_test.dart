@@ -46,7 +46,7 @@ void main() {
         modifiedAtToken: nextVersion,
       ),
     );
-    harness.router.go('/admin/submissions/1');
+    harness.pushEditor(tester, target: 1);
     await tester.pumpWidget(harness.app());
     await tester.pumpAndSettle();
     expect(
@@ -69,15 +69,13 @@ void main() {
     expect(harness.repository.updateIds, isEmpty);
     expect(harness.repository.rejectIds, isEmpty);
     final session = harness.owner.sessionId;
-    harness.router.go('/admin/submissions/1?session=$session');
-    await tester.pumpAndSettle();
+    await harness.reopen(tester, target: 1, session: session);
     expect(harness.owner.pendingRecoveryCheckpoint, isTrue);
     expect(harness.owner.name, 'Remote fields');
     final otherOwner = harness.local.drafts.drafts.values
         .firstWhere((draft) => draft.owner.submissionId == 2)
         .owner;
-    harness.router.go('/admin/submissions/2?session=${otherOwner.sessionId}');
-    await tester.pumpAndSettle();
+    await harness.reopen(tester, target: 2, session: otherOwner.sessionId);
     expect(
       find.text(
         'Salva nella bozza locale i campi remoti accettati '
@@ -86,6 +84,7 @@ void main() {
       findsOneWidget,
     );
     expect(harness.owner.submissionId, 1);
+    await harness.returnToActiveEditor(tester);
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(harness.owner.sessionId, session);
     expect(harness.owner.name, 'Remote fields');
@@ -96,20 +95,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.owner.pendingRecoveryCheckpoint, isTrue);
     expect(harness.local.session.state!.physicalCheckpoint!.snapshot, local);
-    harness.router.go('/admin/submissions/2');
-    await tester.pumpAndSettle();
+    await harness.reopen(tester, target: 2);
     expect(harness.owner.submissionId, 1);
+    await harness.returnToActiveEditor(tester);
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     harness.local.drafts.onSave = null;
     await revealAdminEditorWidget(tester, find.text('Salva bozza locale'));
     await tester.tap(find.text('Salva bozza locale'));
     await tester.pumpAndSettle();
     expect(harness.owner.pendingRecoveryCheckpoint, isFalse);
-    harness.router.go('/admin/submissions/2');
-    await tester.pumpAndSettle();
+    await harness.reopen(tester, target: 2);
     expect(harness.owner.submissionId, 2);
-    harness.router.go('/admin/submissions/1');
-    await tester.pumpAndSettle();
+    await harness.reopen(tester, target: 1);
     expect(harness.owner.name, 'Remote fields');
     expect(harness.repository.updateIds, isEmpty);
     expect(tester.takeException(), isNull);
@@ -136,7 +133,7 @@ void main() {
           modifiedAtToken: nextVersion,
         ),
       );
-      harness.router.go('/admin/submissions/1');
+      harness.pushEditor(tester, target: 1);
       await tester.pumpWidget(harness.app());
       await tester.pumpAndSettle();
       final obsoleteAccept = tester
@@ -168,12 +165,8 @@ void main() {
       final other = harness.local.drafts.drafts.values.firstWhere(
         (draft) => draft.owner.submissionId == 2,
       );
-      harness.router.go(
-        '/admin/submissions/2?session=${other.owner.sessionId}',
-      );
-      await tester.pumpAndSettle();
-      harness.router.go('/admin/submissions/1');
-      await tester.pumpAndSettle();
+      await harness.reopen(tester, target: 2, session: other.owner.sessionId);
+      await harness.reopen(tester, target: 1);
       obsoleteAccept();
       await tester.pumpAndSettle();
       expect(harness.owner.name, 'Retained local');
@@ -217,7 +210,7 @@ void main() {
         modifiedAtToken: nextVersion,
       ),
     );
-    harness.router.go('/admin/submissions/1');
+    harness.pushEditor(tester, target: 1);
     await tester.pumpWidget(harness.app());
     await tester.pumpAndSettle();
     final accept = tester
@@ -257,7 +250,7 @@ void main() {
         harness = AdminSaveRouteHarness(persistedTargets: [1]);
         final original = harness.local.drafts.drafts.values.single;
         harness.repository.getByIdResults[1] = Result.error(failure);
-        harness.router.go('/admin/submissions/1');
+        harness.pushEditor(tester, target: 1);
         await tester.pumpWidget(harness.app());
         await tester.pumpAndSettle();
         expect(find.text('Revisiona contributo'), findsOneWidget);
@@ -337,7 +330,7 @@ void main() {
             modifiedAtToken: nextVersion,
           ),
         );
-        harness.router.go('/admin/submissions/1');
+        harness.pushEditor(tester, target: 1);
         await tester.pumpWidget(harness.app());
         await tester.pumpAndSettle();
         expect(find.text('Stato remoto: ${status.label}'), findsOneWidget);
@@ -378,8 +371,8 @@ void main() {
   testOwnerUI('recovery invalidates an already-open moderation confirmation', (
     tester,
   ) async {
-    harness = AdminSaveRouteHarness(persistedTargets: [1]);
-    harness.router.go('/admin/submissions/1');
+    harness = AdminSaveRouteHarness(persistedTargets: [1])
+      ..pushEditor(tester, target: 1);
     await tester.pumpWidget(harness.app());
     await tester.pumpAndSettle();
     await revealAdminEditorWidget(
@@ -434,9 +427,7 @@ void main() {
               expectedModifiedAt: version,
             ),
           );
-      harness.router.go(
-        '/admin/submissions/1?session=${original.owner.sessionId}',
-      );
+      harness.pushEditor(tester, target: 1, session: original.owner.sessionId);
       await tester.pumpWidget(harness.app());
       await tester.pumpAndSettle();
       expect(harness.repository.updateIds, isEmpty);
@@ -478,8 +469,8 @@ void main() {
   testOwnerUI(
     'progress local repair sends no HTTP and editor requires fresh authority',
     (tester) async {
-      harness = AdminSaveRouteHarness(persistedTargets: [1]);
-      harness.router.go('/admin/submissions/1');
+      harness = AdminSaveRouteHarness(persistedTargets: [1])
+        ..pushEditor(tester, target: 1);
       await tester.pumpWidget(harness.app());
       await tester.pumpAndSettle();
       final activation = harness.owner.activation;

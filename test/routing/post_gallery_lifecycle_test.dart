@@ -6,19 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/event.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
-import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/core/ui/cards/card_base.dart';
-import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/gallery/widgets/gallery_preview_screen.dart';
 import 'package:moliseis/ui/post/widgets/components/post_media_slideshow.dart';
 import 'package:moliseis/ui/post/widgets/post_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
-import '../support/admin_draft_repositories.dart';
 import '../support/command_test_support.dart';
 import '../support/fake_repositories.dart';
 import '../support/fixtures.dart';
@@ -65,9 +60,8 @@ void main() {
         expect(fixture.post, findsNothing);
         expect(visibility.value, isTrue);
 
-        fixture.auth
-          ..setUser(null)
-          ..emit(AuthChangeEvent.signedOut);
+        // Auth no longer refreshes routing; reconcile explicitly.
+        fixture.router.refresh();
         await tester.idle();
         final replacement = fixture.match;
         expect(replacement.pageKey, original.pageKey);
@@ -182,9 +176,8 @@ void main() {
         press = await tester.startGesture(tester.getCenter(back));
       }
 
-      fixture.auth
-        ..setUser(null)
-        ..emit(AuthChangeEvent.signedOut);
+      // Auth no longer refreshes routing; reconcile explicitly.
+      fixture.router.refresh();
       await tester.idle();
       final live = fixture.match;
       expect(live.pageKey, original.pageKey);
@@ -438,58 +431,6 @@ void main() {
     await fixture.tapPhoto();
     await _frames(tester);
     expect(fixture.gallery, findsOneWidget);
-  });
-
-  testOwnerUI('an occupied Admin exit blocks a retained Post Gallery request', (
-    tester,
-  ) async {
-    final fixture = await _PostGalleryFixture.mount(
-      tester,
-      auth: ControllableAdminAuth(
-        initialUser: makeAuthUser(
-          id: AdminDraftSessionHarness.accountA,
-          isAdmin: true,
-        ),
-      ),
-    );
-    final slideshow = tester.state(fixture.slideshow);
-    final attempt = tester.widget<CardBase>(fixture.photo).onPressed!;
-    unawaited(fixture.router.push<void>('/admin/submissions/new'));
-    await _frames(tester);
-    final editor = find.byType(AdminSubmissionEditorScreen);
-    final owner = tester.element(editor).read<AdminSubmissionEditorViewModel>();
-    owner.setName('Edited draft', activation: owner.activation);
-    await _frames(tester);
-    expect(await tester.binding.handlePopRoute(), isTrue);
-    await _frames(tester);
-    expect(find.byType(UnsavedChangesDialog), findsOneWidget);
-    expect(slideshow.mounted, isTrue);
-    expect(fixture.slideshow, findsNothing);
-
-    // Invoke the covered Post callback synthetically against the real guard.
-    final configuration = fixture.router.routerDelegate.currentConfiguration;
-    var returned = false;
-    final opening = Function.apply(attempt, const []) as Future<void>;
-    unawaited(opening.then((_) => returned = true));
-    await _frames(tester);
-    expect(
-      fixture.router.routerDelegate.currentConfiguration,
-      same(configuration),
-    );
-    expect(fixture.gallery, findsNothing);
-
-    await tester.tap(find.text('Annulla'));
-    await _frames(tester);
-    expect(editor, findsOneWidget);
-    expect(
-      fixture.router.routerDelegate.currentConfiguration,
-      same(configuration),
-    );
-    expect(returned, isFalse);
-    attempt();
-    await _frames(tester);
-    expect(fixture.gallery, findsOneWidget);
-    expect(returned, isFalse);
   });
 
   for (final reducedMotion in [false, true]) {

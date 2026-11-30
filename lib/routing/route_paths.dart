@@ -1,18 +1,6 @@
 abstract class RoutePaths {
+  /// The sole global Admin Workspace entry; private destinations are local.
   static const admin = '/admin';
-
-  // Relative path segments reused to form admin locations. Editor routes are
-  // children of /admin; login is a separate root route.
-  static const adminLogin = 'login';
-  static const adminSubmissionsNew = 'submissions/new';
-  static const adminSubmissionSaveProgress = 'submissions/save-progress';
-  static const adminSubmission = 'submissions/:id';
-
-  /// Full location of the staff login page.
-  ///
-  /// Login is a root route. [adminLogin] is its relative path segment, so
-  /// redirects and imperative navigation use this full location.
-  static const adminLoginLocation = '$admin/$adminLogin';
 
   static const category = 'category/:categorySlug';
   static const events = '/events';

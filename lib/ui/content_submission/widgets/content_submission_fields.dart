@@ -37,6 +37,7 @@ class ContentSubmissionFields extends StatelessWidget {
     required this.onEndDateChanged,
     this.hydrationRevision,
     this.eventModeLocked = false,
+    this.pickerUseRootNavigator = true,
     super.key,
   });
 
@@ -46,6 +47,9 @@ class ContentSubmissionFields extends StatelessWidget {
 
   /// Imported Event semantics cannot be removed through the editor.
   final bool eventModeLocked;
+
+  /// Passed to date and time pickers; private presentations pass false.
+  final bool pickerUseRootNavigator;
 
   final GlobalKey<FormState> formKey;
   final ContentCategory? category;
@@ -195,6 +199,7 @@ class ContentSubmissionFields extends StatelessWidget {
             runSpacing: 8,
             children: <Widget>[
               ContentSubmissionDateChip.date(
+                useRootNavigator: pickerUseRootNavigator,
                 selectedDate: startCalendarDate,
                 label: Text(
                   startCalendarDate == null
@@ -205,6 +210,7 @@ class ContentSubmissionFields extends StatelessWidget {
               ),
               if (startCalendarDate != null && !allDay)
                 ContentSubmissionDateChip.time(
+                  useRootNavigator: pickerUseRootNavigator,
                   selectedTime: startClockTime,
                   label: Text(
                     startClockTime == null
@@ -214,6 +220,7 @@ class ContentSubmissionFields extends StatelessWidget {
                   onTimePicked: onStartTimeChanged,
                 ),
               ContentSubmissionDateChip.date(
+                useRootNavigator: pickerUseRootNavigator,
                 firstDate: startCalendarDate,
                 selectedDate: endCalendarDate ?? startCalendarDate,
                 label: Text(

@@ -6,6 +6,7 @@ import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map.dart';
 import 'package:moliseis/utils/result.dart';
@@ -253,7 +254,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Salva modifiche'));
       await tester.pumpAndSettle();
       expect(harness.repository.updateIds, [1]);
-      harness.router.pop();
+      harness.back(tester);
       await tester.pumpAndSettle();
       expect(harness.owner.targetEventId, 42);
       expect(harness.owner.startDate, isNull);
@@ -312,7 +313,8 @@ void main() {
       save();
       await tester.pumpAndSettle();
       expect(harness.repository.updateIds, [1]);
-      expect(harness.router.state.uri.path, endsWith('save-progress'));
+      // One admitted execution presents exactly one local Progress page.
+      expect(find.byType(AdminSubmissionSaveProgressScreen), findsOneWidget);
       expect(harness.repository.promoteCalls, isEmpty);
     }, disposeOwners: () => harness.dispose());
   }

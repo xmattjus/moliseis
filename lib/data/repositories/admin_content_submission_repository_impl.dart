@@ -10,6 +10,7 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
+import 'package:moliseis/domain/repositories/admin_dispatch_authority.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -20,13 +21,16 @@ final class AdminContentSubmissionRepositoryImpl
   AdminContentSubmissionRepositoryImpl({
     required Logger logger,
     required SupabaseClient supabaseClient,
+    required AdminDispatchAuthority dispatchAuthority,
   }) : _logger = logger,
-       _supabaseClient = supabaseClient;
+       _supabaseClient = supabaseClient,
+       _dispatchAuthority = dispatchAuthority;
 
   static const _functionName = 'admin-content-submissions';
 
   final Logger _logger;
   final SupabaseClient _supabaseClient;
+  final AdminDispatchAuthority _dispatchAuthority;
 
   @override
   Future<Result<List<AdminSubmission>>> list() {
@@ -305,9 +309,25 @@ final class AdminContentSubmissionRepositoryImpl
     required Map<String, dynamic> body,
     required T Function(Object? data) parse,
   }) async {
+    final gate = _dispatchAuthority;
+    final authority = gate.currentDispatchAuthority;
+    if (authority == null) return Result.error(_unauthorized());
+    try {
+      // Shares any SDK refresh; never substitutes a successor's credential.
+      await gate.prepareDispatchCredential();
+    } on Exception catch (error, stackTrace) {
+      _logFailure(operation, error, stackTrace);
+      return Result.error(error);
+    }
+    // Final checks, capture and invocation entry share one synchronous span.
+    // Functions Client merges request headers before its first async gap, and
+    // the SDK HTTP wrapper only fills an absent Authorization header.
+    final token = gate.admitDispatch(authority);
+    if (token == null) return Result.error(_unauthorized());
     try {
       final response = await _supabaseClient.functions.invoke(
         _functionName,
+        headers: {'Authorization': 'Bearer $token'},
         body: body,
       );
       return Result.success(parse(response.data));
@@ -318,6 +338,9 @@ final class AdminContentSubmissionRepositoryImpl
     } on FunctionException catch (error, stackTrace) {
       final normalized = _normalizeFunctionException(error);
       _logFailure(operation, normalized, stackTrace);
+      if (normalized.statusCode == 403 && normalized.code == 'ADMIN_REQUIRED') {
+        gate.reportAdminDenied(authority, token);
+      }
       return Result.error(normalized);
     } on Exception catch (error, stackTrace) {
       _logFailure(operation, error, stackTrace);
@@ -355,6 +378,14 @@ final class AdminContentSubmissionRepositoryImpl
     );
   }
 }
+
+/// Local refusal before dispatch; carries no credential or session detail.
+AdminContentSubmissionApiException _unauthorized() =>
+    const AdminContentSubmissionApiException(
+      statusCode: 401,
+      code: 'ADMIN_SESSION_UNAVAILABLE',
+      message: 'Sessione amministratore non disponibile.',
+    );
 
 AdminContentSubmissionApiException _normalizeFunctionException(
   FunctionException exception,

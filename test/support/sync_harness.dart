@@ -148,10 +148,7 @@ final class _GatedCityRepository extends CityRepository {
   Iterable<LocalizationsDelegate<dynamic>> localizationsDelegates = const [],
 }) {
   final authHarness = auth ?? ControllableAdminAuth();
-  final router = buildAppRouter(
-    syncViewModel: harness.viewModel,
-    adminAuthViewModel: authHarness.viewModel,
-  );
+  final router = buildAppRouter(syncViewModel: harness.viewModel);
   addTearDown(authHarness.dispose);
   addTearDown(router.dispose);
 
@@ -278,10 +275,7 @@ final class SyncRestorationFixture {
   }) : _eventRepository = eventRepository {
     harness = SyncHarness(settings: settings);
     auth = ControllableAdminAuth();
-    router = buildAppRouter(
-      syncViewModel: harness.viewModel,
-      adminAuthViewModel: auth.viewModel,
-    );
+    router = buildAppRouter(syncViewModel: harness.viewModel);
   }
 
   final FakeEventRepository? _eventRepository;

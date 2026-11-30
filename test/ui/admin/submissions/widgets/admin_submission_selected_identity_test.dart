@@ -116,7 +116,7 @@ void main() {
           expect(find.text('Altro evento'), findsNWidgets(2));
         } else if (change == 'new activation') {
           final activation = harness.owner.activation;
-          harness.router.go('/admin/submissions/2');
+          harness.pushEditor(tester, target: 2);
           await tester.pumpAndSettle();
           expect(harness.owner.isActivationCurrent(activation), isFalse);
           expect(harness.owner.submissionId, 2);
@@ -156,7 +156,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(harness.repository.updateIds, [1]);
-          harness.router.pop();
+          harness.back(tester);
           await tester.pumpAndSettle();
           expect(harness.owner.targetEventId, 42);
           expect(harness.owner.startDate, isNull);

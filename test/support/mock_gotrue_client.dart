@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:mocktail/mocktail.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
@@ -79,6 +80,19 @@ final class ControllableAdminAuth {
       return AuthResponse(user: user, session: _currentSession);
     });
     when(() => client.onAuthStateChange).thenAnswer((_) => events.stream);
+    when(() => client.getSession()).thenAnswer((_) async {
+      getSessionCalls++;
+      final handler = onGetSession;
+      if (handler != null) return await handler();
+      return _currentSession;
+    });
+    when(() => client.getUser(any())).thenAnswer((invocation) async {
+      getUserCalls++;
+      final token = invocation.positionalArguments.first as String?;
+      final handler = onGetUser;
+      if (handler != null) return await handler(token);
+      return UserResponse.fromJson(_currentUser!.toJson());
+    });
     when(() => client.signInAnonymously()).thenAnswer((_) async {
       anonymousCalls++;
       final handler = onAnonymous;
@@ -101,6 +115,17 @@ final class ControllableAdminAuth {
     });
 
     viewModel = AdminAuthViewModel(authClient: client, logger: this.logger);
+    // Admin fixtures start fresh online verification like the Workspace entry.
+    if (initialUser?.appMetadata['admin'] == true) {
+      viewModel.requestVerification();
+    }
+  }
+
+  /// Completes the in-flight fresh verification with the default stubs.
+  Future<void> settle() async {
+    for (var i = 0; i < 8; i++) {
+      await Future<void>.value();
+    }
   }
 
   User? _currentUser;
@@ -115,6 +140,10 @@ final class ControllableAdminAuth {
   int passwordCalls = 0;
   int anonymousCalls = 0;
   int signOutCalls = 0;
+  int getSessionCalls = 0;
+  int getUserCalls = 0;
+  Future<Session?> Function()? onGetSession;
+  Future<UserResponse> Function(String? token)? onGetUser;
   String? capturedEmail;
   String? capturedPassword;
 
@@ -140,9 +169,22 @@ final class ControllableAdminAuth {
   ///
   /// This remains a method so tests can separately control state mutation and
   /// auth-event emission.
-  void setUser(User? user) {
+  void setUser(User? user, {String? sessionId}) {
     _currentUser = user;
-    _currentSession = user == null ? null : makeAuthSession(user);
+    _currentSession = user == null
+        ? null
+        : makeAuthSession(user, sessionId: sessionId);
+  }
+
+  /// Rotates the access token within the current authentication session.
+  void refreshToken({User? user}) {
+    final current = _currentSession!;
+    final next = user ?? current.user;
+    _currentUser = next;
+    _currentSession = makeAuthSession(
+      next,
+      sessionId: authSessionIdOf(current.accessToken),
+    );
   }
 
   /// Installs an exact Session independently of an SDK response.
@@ -175,9 +217,38 @@ Never _throwConfiguredError(Object error) {
   throw Exception(error);
 }
 
-/// Creates a concrete session; identity, rather than token equality, matters.
-Session makeAuthSession(User user) =>
-    Session(accessToken: 'test-token', tokenType: 'bearer', user: user);
+var _nextAuthSessionId = 0;
+var _nextAuthTokenId = 0;
+
+/// Encodes an unsigned test JWT with the claims Admin authority correlates.
+String makeAccessToken({required String subject, String? sessionId}) {
+  String encode(Object value) =>
+      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  return [
+    encode({'alg': 'HS256', 'typ': 'JWT'}),
+    encode({
+      'sub': subject,
+      'session_id': ?sessionId,
+      'exp': 4102444800,
+      'jti': 'token-${_nextAuthTokenId++}',
+    }),
+    encode('signature'),
+  ].join('.');
+}
+
+/// Reads the `session_id` claim of a token produced by [makeAccessToken].
+String? authSessionIdOf(String token) =>
+    decodeJwt(token).payload.claims['session_id'] as String?;
+
+/// Creates a concrete session with a fresh authentication session by default.
+Session makeAuthSession(User user, {String? sessionId}) => Session(
+  accessToken: makeAccessToken(
+    subject: user.id,
+    sessionId: sessionId ?? 'auth-session-${_nextAuthSessionId++}',
+  ),
+  tokenType: 'bearer',
+  user: user,
+);
 
 /// Records Auth logs before a test-controlled reentrant application callback.
 final class AdminAuthRecordingLogger extends MockLogger {

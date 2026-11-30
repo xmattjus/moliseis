@@ -16,7 +16,6 @@ Widget adminMediaApp(AdminSubmissionEditorViewModel owner) => MaterialApp(
               owner.requestRemoveStagedAsset(asset, activation: activation),
           onRemoveAsset: (id) =>
               owner.requestDeleteAsset(id, activation: activation),
-          onCancelPicker: () {},
         );
       },
     ),

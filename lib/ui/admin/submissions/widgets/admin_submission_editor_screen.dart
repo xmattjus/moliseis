@@ -1,7 +1,6 @@
 import 'dart:async' show scheduleMicrotask, unawaited;
 
 import 'package:command_it/command_it.dart' as commands;
-import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
@@ -9,7 +8,6 @@ import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
-import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_decision_area.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_identity_section.dart';
@@ -33,6 +31,7 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   const AdminSubmissionEditorScreen({
     required this.viewModel,
     this.onBack,
+    this.onSaveAdmitted,
     this.onModerationClose,
     super.key,
   });
@@ -42,6 +41,9 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
 
   /// Explicit Back enters the owning route policy.
   final VoidCallback? onBack;
+
+  /// Presents local Progress for the Save this screen just admitted.
+  final VoidCallback? onSaveAdmitted;
 
   /// Allows only the consumed, source-qualified successful moderation effect.
   final bool Function(AdminDraftActivation?, String, int?)? onModerationClose;
@@ -214,7 +216,7 @@ class _AdminSubmissionEditorScreenState
       _routeExited = close(_boundActivation, lane, execution);
     } else {
       _routeExited = true;
-      context.pop(true);
+      Navigator.of(context).pop(true);
     }
   }
 
@@ -479,6 +481,7 @@ class _AdminSubmissionEditorScreenState
     try {
       final confirmed = await showDialog<bool>(
         context: context,
+        useRootNavigator: false,
         builder: (context) {
           _observeStatusDialogRoute(context, session);
           if (!_owns(viewModel)) return const SizedBox.shrink();
@@ -546,6 +549,7 @@ class _AdminSubmissionEditorScreenState
     try {
       final confirmed = await showDialog<bool>(
         context: context,
+        useRootNavigator: false,
         builder: (context) {
           _observeStatusDialogRoute(context, session);
           if (!_owns(viewModel)) return const SizedBox.shrink();
@@ -641,6 +645,7 @@ class _AdminSubmissionEditorScreenState
     _unfocus();
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: false,
       builder: (context) {
         if (!_owns(viewModel)) return const SizedBox.shrink();
         return AlertDialog(
@@ -816,18 +821,7 @@ class _AdminSubmissionEditorScreenState
   void _openSaveProgress(AdminSubmissionEditorViewModel owner) {
     if (!mounted) return;
     if (!_owns(owner)) return;
-    final session = owner.sessionId;
-    if (session == null) return;
-    unawaited(
-      context.pushNamed(
-        RouteNames.adminSubmissionSaveProgress,
-        queryParameters: {
-          'session': session,
-          'attempt': '${owner.saveExecutionId}',
-          'editor': '${owner.submissionId ?? 'new'}',
-        },
-      ),
-    );
+    widget.onSaveAdmitted?.call();
   }
 
   String _recoveryMessage(AdminEditorRecoveryState state) => switch (state) {
@@ -1058,7 +1052,7 @@ class _AdminSubmissionEditorScreenState
                 !viewModel.isActivationCurrent(activation)) {
               return;
             }
-            context.goNamed(RouteNames.adminDashboard);
+            Navigator.maybePop(context);
           },
           child: const Text('Torna alla lista'),
         ),
@@ -1241,7 +1235,6 @@ class _AdminSubmissionEditorScreenState
       listenable: viewModel,
       builder: (context, _) {
         final activation = viewModel.activation;
-        final pickerRequest = viewModel.pickerRequestNonce;
         final status = viewModel.status;
         final previewErrorMessage =
             switch (viewModel.keepCurrentSnapshot.hasFailure
@@ -1260,9 +1253,7 @@ class _AdminSubmissionEditorScreenState
             viewModel.loading &&
             !viewModel.hasLoadedDetail) {
           return Scaffold(
-            appBar: AppBar(
-              leading: CustomBackButton(onPressed: widget.onBack),
-            ),
+            appBar: AppBar(leading: CustomBackButton(onPressed: widget.onBack)),
             body: const Center(
               child: SingleChildScrollView(
                 primary: false,
@@ -1353,6 +1344,7 @@ class _AdminSubmissionEditorScreenState
                         child: KeyedSubtree(
                           key: _contentTargetKey,
                           child: ContentSubmissionFields(
+                            pickerUseRootNavigator: false,
                             key: ObjectKey(viewModel),
                             formKey: _formKey,
                             hydrationRevision: viewModel.hydrationRevision,
@@ -1552,12 +1544,6 @@ class _AdminSubmissionEditorScreenState
                 ),
                 onRemoveAsset: (id) =>
                     unawaited(_confirmAssetDeletion(viewModel, id)),
-                onCancelPicker: () => _request(viewModel, () {
-                  if (viewModel.isActivationCurrent(activation) &&
-                      pickerRequest != null) {
-                    viewModel.abandonPicker(requestNonce: pickerRequest);
-                  }
-                }),
               ),
             ),
             if (viewModel.isEditMode && status != null)

@@ -18,7 +18,7 @@ void main() {
       expect(auth.viewModel.isAnonymous, isTrue);
     });
 
-    test('exposes staff user metadata for an admin user', () {
+    test('exposes staff user metadata for an admin user', () async {
       final user = makeAuthUser(
         isAdmin: true,
         email: 'redazione@example.com',
@@ -26,6 +26,8 @@ void main() {
       );
       final auth = ControllableAdminAuth(initialUser: user);
       addTearDown(auth.dispose);
+      expect(auth.viewModel.isAdmin, isFalse, reason: 'needs fresh lookup');
+      await auth.settle();
 
       expect(auth.viewModel.isAdmin, isTrue);
       expect(auth.viewModel.isAnonymous, isFalse);
@@ -126,7 +128,7 @@ void main() {
     });
 
     test(
-      'refreshes state and notifies listeners after an auth event',
+      'refreshes cached state after an auth event without granting authority',
       () async {
         final auth = ControllableAdminAuth();
         addTearDown(auth.dispose);
@@ -138,7 +140,8 @@ void main() {
           ..emit(AuthChangeEvent.signedIn);
         await pumpEventQueue();
 
-        expect(auth.viewModel.isAdmin, isTrue);
+        expect(auth.viewModel.isAdmin, isFalse);
+        expect(auth.viewModel.hasUnverifiedSession, isTrue);
         expect(notificationCount, 1);
       },
     );
@@ -149,6 +152,7 @@ void main() {
       auth
         ..setUser(makeAuthUser(isAdmin: true))
         ..emit(AuthChangeEvent.signedIn);
+      auth.viewModel.requestVerification();
       await pumpEventQueue();
       expect(auth.viewModel.isAdmin, isTrue);
       const error = AuthException('Synthetic auth-state failure');
@@ -222,7 +226,8 @@ void main() {
           ..setUser(makeAuthUser(isAdmin: true))
           ..emit(AuthChangeEvent.signedIn);
         await pumpEventQueue();
-        expect(auth.viewModel.isAdmin, isTrue);
+        // An external session event grants nothing while login is pending.
+        expect(auth.viewModel.isAdmin, isFalse);
         expect(auth.viewModel.canLogout, isFalse);
         gate.complete(
           AuthResponse(

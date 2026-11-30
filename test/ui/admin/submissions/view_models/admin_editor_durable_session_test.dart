@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1296,8 +1297,31 @@ void main() {
     });
   }
 
+  test('native already_active settles; a later explicit retry works', () async {
+    await vm.activate(accountId: account);
+    final activation = vm.activation;
+    vm.requestAddAsset(activation: activation);
+    await settleEditorRequest(admitted: true);
+    pickerResults.single.completeError(
+      PlatformException(code: 'already_active'),
+    );
+    await settleEditorRequest(admitted: true);
+    expect(vm.pickerWaiting, isFalse);
+    expect(vm.canRequestAddAsset, isTrue);
+    expect(vm.stagedAssets, isEmpty);
+    // No automatic retry: only an explicit request opens the picker again.
+    expect(pickerResults, hasLength(1));
+    vm.requestAddAsset(activation: activation);
+    await settleEditorRequest(admitted: true);
+    expect(pickerResults, hasLength(2));
+    pickerResults.last.complete(XFile('/retry.jpg'));
+    await settleEditorRequest(admitted: true);
+    expect(vm.stagedAssets, hasLength(1));
+    expect(remote.addAssetCalls, isEmpty);
+  });
+
   test(
-    'explicit abandonment releases admission and late A cannot clear B nonce',
+    'retirement releases admission and late A cannot clear B nonce',
     () async {
       await vm.activate(accountId: account);
       final authority = vm.activation;
@@ -1309,14 +1333,17 @@ void main() {
           .physicalCheckpoint!
           .navigationIntent!
           .requestNonce;
-      vm.abandonPicker(requestNonce: vm.pickerRequestNonce!);
+      // Owner retirement settles A's reservation while its Future is pending.
+      vm.revoke();
+      await vm.activate(accountId: account);
+      final retained = vm.activation;
       await settleEditorRequest(admitted: true);
       expect(vm.canRequestAddAsset, isTrue);
       expect(
         local.session.state!.physicalCheckpoint!.navigationIntent!.requestNonce,
         aNonce,
       );
-      vm.requestAddAsset(activation: authority);
+      vm.requestAddAsset(activation: retained);
       await settleEditorRequest(admitted: true);
       final bNonce = local
           .session

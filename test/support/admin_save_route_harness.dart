@@ -11,6 +11,8 @@ import 'package:moliseis/domain/repositories/admin_submission_draft_repository.d
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/routing/router.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -61,10 +63,7 @@ final class AdminSaveRouteHarness {
       contentSubmissionRepository: content,
       draftSession: local.session,
     )..bindAuth(auth.viewModel);
-    router = buildAppRouter(
-      syncViewModel: sync.viewModel,
-      adminAuthViewModel: auth.viewModel,
-    );
+    router = buildAppRouter(syncViewModel: sync.viewModel);
   }
 
   final sync = SyncHarness(gated: false);
@@ -138,18 +137,82 @@ final class AdminSaveRouteHarness {
         ),
       );
 
-  /// Opens the real editor routes with their dashboard page underneath.
+  /// Opens the Workspace entry and one local Editor above its Dashboard.
   Future<void> openEditor(
     WidgetTester tester, {
     int? target,
     ThemeData? theme,
   }) async {
-    router.go(
-      target == null ? '/admin/submissions/new' : '/admin/submissions/$target',
-    );
+    router.go('/admin');
     await tester.pumpWidget(app(theme: theme));
     await tester.pumpAndSettle();
+    pushEditor(tester, target: target);
+    await tester.pumpAndSettle();
   }
+
+  /// The authorized private Navigator owning Dashboard and Editor pages.
+  NavigatorState workspaceNavigator(WidgetTester tester) => Navigator.of(
+    tester.element(find.byType(AdminDashboardScreen, skipOffstage: false)),
+  );
+
+  /// Pushes a local Editor exactly as Dashboard does for [target]/[session].
+  ///
+  /// Before the Workspace is mounted and authorized, the push waits for the
+  /// Dashboard frame by frame, so callers may request it before pumping.
+  void pushEditor(WidgetTester tester, {int? target, String? session}) {
+    if (find
+        .byType(AdminDashboardScreen, skipOffstage: false)
+        .evaluate()
+        .isEmpty) {
+      final location = router.routeInformationProvider.value.uri.path;
+      if (location != '/admin') router.go('/admin');
+      WidgetsBinding.instance
+        ..addPostFrameCallback(
+          (_) => pushEditor(tester, target: target, session: session),
+        )
+        ..scheduleFrame();
+      return;
+    }
+    workspaceNavigator(tester).push<Object?>(
+      MaterialPageRoute(
+        builder: (_) => AdminSubmissionEditorRoute(
+          viewModel: owner,
+          auth: auth.viewModel,
+          authority: auth.viewModel.authority!,
+          submissionId: target,
+          sessionId: session,
+        ),
+      ),
+    );
+  }
+
+  /// Leaves a current Editor through ordinary Back, then opens the next one,
+  /// as Dashboard admits one Editor at a time.
+  Future<void> reopen(
+    WidgetTester tester, {
+    int? target,
+    String? session,
+  }) async {
+    if (find.byType(AdminSubmissionEditorRoute).evaluate().isNotEmpty) {
+      back(tester);
+      await tester.pumpAndSettle();
+    }
+    pushEditor(tester, target: target, session: session);
+    await tester.pumpAndSettle();
+  }
+
+  /// Uses a refused Editor's escape to reopen the active checkpoint session.
+  Future<void> returnToActiveEditor(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('admin_return_active_editor')));
+    await tester.pumpAndSettle();
+    // The Dashboard this harness bypasses would now reopen the exact session.
+    final active = owner.activation!.owner;
+    pushEditor(tester, target: active.submissionId, session: active.sessionId);
+    await tester.pumpAndSettle();
+  }
+
+  /// Ordinary local Back of the top private page (PopScope applies).
+  void back(WidgetTester tester) => workspaceNavigator(tester).maybePop();
 
   /// Owners are released by testOwnerUI after unmounting the routes.
   void dispose() {

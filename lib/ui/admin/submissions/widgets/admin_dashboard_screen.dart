@@ -1,18 +1,14 @@
 import 'dart:async' show unawaited;
 
-import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
-import 'package:moliseis/routing/admin_submission_exit_policy.dart';
-import 'package:moliseis/routing/explicit_back.dart';
-import 'package:moliseis/routing/route_names.dart';
-import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
@@ -20,25 +16,39 @@ import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
-import 'package:provider/provider.dart';
 
 /// Moderation dashboard for loading, filtering, and opening submissions.
+///
+/// One Dashboard is built per Admin authority interval and Workspace entry.
+/// It is the only opener of the local Editor.
 class AdminDashboardScreen extends StatefulWidget {
-  /// Creates the staff dashboard with its submissions and authentication state.
+  /// Creates the Dashboard bound at construction to [authority].
   const AdminDashboardScreen({
     required this.viewModel,
     required this.authViewModel,
+    required this.authority,
+    required this.editorViewModel,
+    required this.onBack,
     this.draftRepository,
     super.key,
   });
 
-  /// The dashboard list state.
+  /// The dashboard list state, bound to the same [authority].
   final AdminSubmissionsViewModel viewModel;
 
   /// The staff session state used to log out.
   final AdminAuthViewModel authViewModel;
 
-  /// Private, account-checked Android editor navigation resume lookup.
+  /// The interval this Dashboard belongs to; it is never rebound.
+  final AdminAuthority authority;
+
+  /// Application-owned Editor opened locally by this Dashboard.
+  final AdminSubmissionEditorViewModel editorViewModel;
+
+  /// Delegates explicit landing Back to the enclosing Workspace page.
+  final VoidCallback onBack;
+
+  /// Account-checked recovery lookup for the inline recovery card.
   final AdminSubmissionDraftRepository? draftRepository;
 
   @override
@@ -53,23 +63,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     AdminSubmissionStatus.rejected,
   ];
 
-  GoRouter? _router;
-  ModalRoute<dynamic>? _route;
-  AdminAuthViewModel? _auth;
-  AdminSubmissionsViewModel? _owner;
-  Object? _providedOwner;
-  Object? _providedAuth;
-  Object? _providedEditor;
-  String? _account;
-  bool _admin = false;
-  bool _current = false;
-  Uri? _location;
-  bool _backRequested = false;
-  int _visit = 0;
-  int _presentation = 0;
-  int _routeGeneration = 0;
   int _lookup = 0;
-  bool _lookupScheduled = false;
   (bool, AdminSubmissionStatus?)? _selection;
   Object? _manualRefresh;
   // Dismissed reads retain their prior placeholders until safe settlement.
@@ -77,471 +71,125 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       <(AdminSubmissionsViewModel, bool), ({Object token, bool hadError})>{};
   // Preserve scroll ownership when the selected lane replaces its indicator.
   final _scrollKey = GlobalKey<NestedScrollViewState>();
-  Object? _recoveryAttempt;
-  ({Object token, Uri location, VoidCallback returned})? _editorVisit;
-  bool _editorCovered = false;
-  VoidCallback? _cancelRecovery;
+  // One synchronous Editor selection across every opening path.
+  Object? _opening;
   _RecoveryIdentity? _candidate;
   final _suppressed = <_RecoveryIdentity>{};
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final router = GoRouter.of(context);
-    final route = ModalRoute.of(context);
-    final providedOwner = Provider.of<AdminSubmissionsViewModel?>(context);
-    final providedAuth = Provider.of<AdminAuthViewModel?>(context);
-    final providedEditor = Provider.of<AdminSubmissionEditorViewModel?>(
-      context,
-    );
-    final changed =
-        !identical(_owner, widget.viewModel) ||
-        !identical(_auth, widget.authViewModel) ||
-        !identical(_router, router) ||
-        !identical(_route, route) ||
-        !identical(_providedOwner, providedOwner) ||
-        !identical(_providedAuth, providedAuth) ||
-        !identical(_providedEditor, providedEditor);
-    if (changed) {
-      _unbind();
-      _owner = widget.viewModel;
-      _auth = widget.authViewModel;
-      _providedOwner = providedOwner;
-      _providedAuth = providedAuth;
-      _providedEditor = providedEditor;
-      _router = router;
-      _route = route;
-      _owner!.addListener(_onSelection);
-      _auth!.addListener(_onAuth);
-      router.routerDelegate.addListener(_onRoute);
-      _resetVisit();
-    }
-    _onRoute();
+  void initState() {
+    super.initState();
+    _selection = (widget.viewModel.showIgnored, widget.viewModel.filter);
+    widget.viewModel.addListener(_onSelection);
+    unawaited(_lookupRecovery());
   }
 
   @override
-  void didUpdateWidget(AdminDashboardScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.draftRepository, widget.draftRepository) ||
-        !identical(oldWidget.viewModel, widget.viewModel) ||
-        !identical(oldWidget.authViewModel, widget.authViewModel)) {
-      _unbind();
-      _owner = widget.viewModel;
-      _auth = widget.authViewModel;
-      _owner!.addListener(_onSelection);
-      _auth!.addListener(_onAuth);
-      _router?.routerDelegate.addListener(_onRoute);
-      _resetVisit();
-      _scheduleLookup();
-    }
-  }
-
-  void _unbind() {
-    _owner?.removeListener(_onSelection);
-    _auth?.removeListener(_onAuth);
-    _router?.routerDelegate.removeListener(_onRoute);
-  }
-
-  void _retireRecovery() {
-    _cancelRecovery?.call();
-    _cancelRecovery = null;
-    _candidate = null;
-  }
-
-  void _revokePresentation() {
-    _presentation++;
+  void dispose() {
+    widget.viewModel.removeListener(_onSelection);
     _lookup++;
-    _manualRefresh = null;
-    _retireRecovery();
+    _opening = null;
+    super.dispose();
   }
 
-  void _resetVisit() {
-    _visit++;
-    _revokePresentation();
-    _recoveryAttempt = null;
-    _editorVisit = null;
-    _editorCovered = false;
-    _suppressed.clear();
-    _backRequested = false;
-    _account = _auth?.currentUser?.id;
-    _admin = _auth?.isAdmin ?? false;
-    _selection = (_owner!.showIgnored, _owner!.filter);
-  }
-
-  void _onAuth() {
-    if (!mounted) return;
-    final auth = _auth!;
-    if (_account == auth.currentUser?.id &&
-        _admin == auth.isAdmin &&
-        !auth.isDisposed) {
-      return;
-    }
-    _resetVisit();
-    _scheduleLookup();
-    setState(() {});
-  }
+  /// This Dashboard still owns its interval, list state and local landing.
+  bool _live() =>
+      mounted &&
+      identical(widget.authViewModel.authority, widget.authority) &&
+      !widget.viewModel.isDisposed &&
+      ModalRoute.of(context)?.isCurrent != false;
 
   void _onSelection() {
     if (!mounted) return;
-    final selection = (_owner!.showIgnored, _owner!.filter);
-    if (selection == _selection && !_owner!.isDisposed) return;
+    final owner = widget.viewModel;
+    final selection = (owner.showIgnored, owner.filter);
+    if (selection == _selection && !owner.isDisposed) return;
     _selection = selection;
     // Selection revokes refresh feedback independently of draft eligibility.
-    _presentation++;
-    _manualRefresh = null;
-    setState(() {});
+    setState(() => _manualRefresh = null);
   }
 
-  void _onRoute() {
-    if (!mounted) return;
-    final current = _route?.isCurrent ?? true;
-    final configuration = _router?.routerDelegate.currentConfiguration;
-    final location = configuration?.isNotEmpty == true
-        ? _router!.state.uri
-        : null;
-    if (current == _current && location == _location) return;
-    _current = current;
-    _location = location;
-    if (!current) {
-      final editorVisit = _editorVisit;
-      if (editorVisit != null && location == editorVisit.location) {
-        _editorCovered = true;
-      }
-      if (!identical(editorVisit?.token, _recoveryAttempt)) {
-        _recoveryAttempt = null;
-      }
-    }
-    _routeGeneration++;
-    _revokePresentation();
-    if (current) {
-      _backRequested = false;
-      final editorVisit = _editorVisit;
-      if (editorVisit != null && _editorCovered) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _completeEditorVisit(editorVisit.token);
-        });
-      }
-      if (_recoveryAttempt == null) _scheduleLookup();
-    }
-    // Defer rebuilds because router notifications can arrive during build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {});
-    });
+  void _back() {
+    if (_live()) widget.onBack();
   }
 
-  void _completeEditorVisit(Object token) {
-    if (!mounted) return;
-    final editorVisit = _editorVisit;
-    if (editorVisit == null ||
-        !identical(editorVisit.token, token) ||
-        !_editorCovered) {
-      return;
-    }
-    final authority = _capture();
-    if (authority == null ||
-        authority.router.state.name != RouteNames.adminDashboard) {
-      return;
-    }
-    // Consume before callbacks: return reconciliation may notify synchronously.
-    _editorVisit = null;
-    _editorCovered = false;
-    editorVisit.returned();
-  }
-
-  _DashboardAuthority? _capture() {
-    if (!mounted) return null;
-    final auth = widget.authViewModel;
-    if (_router!.routerDelegate.currentConfiguration.isEmpty ||
-        !_owns(widget.viewModel) ||
-        auth.isDisposed ||
-        !auth.isAdmin ||
-        auth.currentUser?.id == null ||
-        _route?.isCurrent == false ||
-        !identical(_auth, auth)) {
-      return null;
-    }
-    final provided = context.read<AdminAuthViewModel?>();
-    if (provided != null && !identical(provided, auth)) return null;
-    return _DashboardAuthority(
-      owner: widget.viewModel,
-      auth: auth,
-      drafts: widget.draftRepository,
-      router: _router!,
-      route: _route,
-      location: _router!.routerDelegate.currentConfiguration.uri,
-      account: auth.currentUser!.id,
-      visit: _visit,
-      routeGeneration: _routeGeneration,
-      snackBarClearToken: appSnackBarClearToken,
-      presentation: _presentation,
-    );
-  }
-
-  bool _live(_DashboardAuthority authority, {bool presentation = true}) {
-    if (!mounted) return false;
-    return _visit == authority.visit &&
-        _routeGeneration == authority.routeGeneration &&
-        (!presentation || _presentation == authority.presentation) &&
-        identical(widget.authViewModel, authority.auth) &&
-        identical(widget.draftRepository, authority.drafts) &&
-        identical(_router, authority.router) &&
-        authority.router.routerDelegate.currentConfiguration.isNotEmpty &&
-        authority.router.routerDelegate.currentConfiguration.uri ==
-            authority.location &&
-        identical(_route, authority.route) &&
-        authority.route?.isCurrent != false &&
-        !authority.auth.isDisposed &&
-        authority.auth.isAdmin &&
-        authority.auth.currentUser?.id == authority.account &&
-        _owns(authority.owner) &&
-        (context.read<AdminAuthViewModel?>() == null ||
-            identical(context.read<AdminAuthViewModel?>(), authority.auth));
-  }
-
-  /// Explicit root Back falls home; system Back retains platform root behavior.
-  void _back(_DashboardAuthority? authority) {
-    if (authority == null || !_live(authority) || _backRequested) return;
-    requestExplicitBack(
-      context,
-      onAdmitted: () {
-        _backRequested = true;
-        _revokePresentation();
-      },
-    );
-  }
-
-  void _scheduleLookup() {
-    if (_lookupScheduled) return;
-    _lookupScheduled = true;
-    final clearToken = appSnackBarClearToken;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _lookupScheduled = false;
-      if (!mounted) return;
-      if (!identical(clearToken, appSnackBarClearToken)) return;
-      final authority = _capture();
-      if (authority != null && _recoveryAttempt == null) {
-        unawaited(_lookupRecovery(authority));
-      }
-    });
-  }
-
-  _RecoveryIdentity? _identity(AdminSubmissionDraft? draft, String account) {
+  _RecoveryIdentity? _identity(AdminSubmissionDraft? draft) {
     if (draft == null ||
-        draft.owner.accountId != account ||
+        draft.owner.accountId != widget.authority.accountId ||
         draft.navigationIntent == null) {
       return null;
     }
     return (owner: draft.owner, nonce: draft.navigationIntent!.requestNonce);
   }
 
-  Future<void> _lookupRecovery(_DashboardAuthority authority) async {
-    final drafts = authority.drafts;
-    if (drafts == null) return;
-    final revision = ++_lookup;
+  /// Reads the exact eligible request; null on failure or ineligibility.
+  Future<_RecoveryIdentity?> _readRecovery() async {
+    final drafts = widget.draftRepository;
+    if (drafts == null) return null;
     final result = await drafts.loadNavigationDraft(
-      accountId: authority.account,
+      accountId: widget.authority.accountId,
     );
-    if (!mounted) return;
-    if (!_live(authority, presentation: false) ||
-        revision != _lookup ||
-        !identical(authority.snackBarClearToken, appSnackBarClearToken) ||
-        _recoveryAttempt != null) {
-      return;
-    }
-    final identity = result is Success<AdminSubmissionDraft?>
-        ? _identity(result.value, authority.account)
+    return result is Success<AdminSubmissionDraft?>
+        ? _identity(result.value)
         : null;
-    _retireRecovery();
-    _presentRecovery(authority, identity);
   }
 
-  void _presentRecovery(
-    _DashboardAuthority authority,
-    _RecoveryIdentity? identity,
-  ) {
-    if (!identical(authority.snackBarClearToken, appSnackBarClearToken)) return;
-    if (identity == null || _suppressed.contains(identity)) {
-      _retireRecovery();
-      return;
-    }
-    if (_candidate == identity && _cancelRecovery != null) return;
-    _retireRecovery();
-    _candidate = identity;
-    _cancelRecovery = showPersistentSnackBar(
-      context: context,
-      textContent: 'Hai una modifica interrotta da recuperare.',
-      actionLabel: 'Riprendi',
-      onActionPressed: () => unawaited(_resumeCandidate(authority, identity)),
-      onDismissed: () {
-        if (!mounted) return;
-        if (!_live(authority, presentation: false) || _candidate != identity) {
-          return;
-        }
-        _suppressed.add(identity);
-        _cancelRecovery = null;
-        _candidate = null;
-      },
-      revalidate: () async {
-        if (!_live(authority, presentation: false) ||
-            _candidate != identity ||
-            _recoveryAttempt != null) {
-          return false;
-        }
-        final revision = ++_lookup;
-        final result = await authority.drafts!.loadNavigationDraft(
-          accountId: authority.account,
-        );
-        if (!mounted) return false;
-        if (!_live(authority, presentation: false) ||
-            revision != _lookup ||
-            _candidate != identity ||
-            _recoveryAttempt != null) {
-          return false;
-        }
-        final fresh = result is Success<AdminSubmissionDraft?>
-            ? _identity(result.value, authority.account)
-            : null;
-        if (fresh != identity) {
-          _retireRecovery();
-          if (fresh != null) _presentRecovery(authority, fresh);
-          return false;
-        }
-        return !_suppressed.contains(identity);
-      },
-    );
+  Future<void> _lookupRecovery() async {
+    final revision = ++_lookup;
+    final identity = await _readRecovery();
+    if (!_live() || revision != _lookup) return;
+    setState(() {
+      _candidate = identity == null || _suppressed.contains(identity)
+          ? null
+          : identity;
+    });
   }
 
-  Future<void> _resumeCandidate(
-    _DashboardAuthority authority,
-    _RecoveryIdentity identity,
-  ) async {
-    if (!mounted) return;
-    if (!_live(authority, presentation: false) ||
-        _candidate != identity ||
-        _recoveryAttempt != null) {
-      return;
-    }
-    final attempt = Object();
-    _recoveryAttempt = attempt;
-    _lookup++;
-    _retireRecovery();
-    final editor = context.read<AdminSubmissionEditorViewModel?>();
-    final result = await authority.drafts!.loadNavigationDraft(
-      accountId: authority.account,
-    );
-    if (!mounted) return;
-    if (!_live(authority, presentation: false) ||
-        !identical(_recoveryAttempt, attempt)) {
-      return;
-    }
-    final fresh = result is Success<AdminSubmissionDraft?>
-        ? _identity(result.value, authority.account)
-        : null;
-    if (fresh != identity) {
-      _recoveryAttempt = null;
-      if (result is Error<AdminSubmissionDraft?>) {
-        showSnackBarGenericError(context: context);
-      }
-      if (fresh != null) _presentRecovery(authority, fresh);
-      return;
-    }
-    final target = identity.owner.submissionId;
-    final routeName = target == null
-        ? RouteNames.adminSubmissionNew
-        : RouteNames.adminSubmissionEditor;
-    final pathParameters = target == null
-        ? const <String, String>{}
-        : {'id': '$target'};
-    final queryParameters = {'session': identity.owner.sessionId};
-    final admission = AdminEditorNavigationAdmission(
-      location: Uri.parse(
-        authority.router.namedLocation(
-          routeName,
-          pathParameters: pathParameters,
-          queryParameters: queryParameters,
-        ),
-      ),
-      onRejected: () {
-        if (!mounted) return;
-        if (!identical(_recoveryAttempt, attempt)) return;
-        _recoveryAttempt = null;
-        if (identical(_editorVisit?.token, attempt)) {
-          _editorVisit = null;
-          _editorCovered = false;
-        }
-      },
-    );
-    _editorVisit = (
-      token: attempt,
-      location: admission.location,
-      returned: () =>
-          unawaited(_reconcileRecovery(authority, identity, attempt, editor)),
-    );
-    _editorCovered = false;
-    await authority.router.pushNamed<Object?>(
-      routeName,
-      pathParameters: pathParameters,
-      queryParameters: queryParameters,
-      extra: admission,
-    );
-  }
-
-  Future<void> _reconcileRecovery(
-    _DashboardAuthority authority,
-    _RecoveryIdentity identity,
-    Object attempt,
-    AdminSubmissionEditorViewModel? editor,
-  ) async {
-    if (!mounted) return;
-    if (_visit != authority.visit || !identical(_recoveryAttempt, attempt)) {
-      return;
-    }
-    final returned = _capture();
-    if (returned == null) {
-      _recoveryAttempt = null;
-      return;
-    }
-    // Recovery eligibility must not delay the existing best-effort list read.
-    unawaited(authority.owner.refreshAfterEditorChange());
-    final rechecked = await authority.drafts!.loadNavigationDraft(
-      accountId: authority.account,
-    );
-    if (!mounted) return;
-    if (!_live(returned, presentation: false) ||
-        !identical(_recoveryAttempt, attempt)) {
-      return;
-    }
-    final remaining = rechecked is Success<AdminSubmissionDraft?>
-        ? _identity(rechecked.value, authority.account)
-        : null;
-    final activation = editor?.activation;
-    if (remaining == identity &&
-        editor != null &&
-        identical(context.read<AdminSubmissionEditorViewModel?>(), editor) &&
-        activation?.owner == identity.owner &&
-        editor.isActivationCurrent(activation)) {
+  void _dismissRecovery(_RecoveryIdentity identity) {
+    if (!_live() || _candidate != identity) return;
+    setState(() {
       _suppressed.add(identity);
+      _candidate = null;
+    });
+  }
+
+  Future<void> _resumeRecovery(_RecoveryIdentity identity) async {
+    if (!_live() || _candidate != identity || _opening != null) return;
+    final reservation = Object();
+    _opening = reservation;
+    _lookup++;
+    final fresh = await _readRecovery();
+    if (!identical(_opening, reservation)) return;
+    if (!_live() || fresh != identity) {
+      _opening = null;
+      if (_live()) setState(() => _candidate = fresh);
+      return;
     }
-    _recoveryAttempt = null;
-    _presentRecovery(returned, remaining);
+    await _presentEditor(
+      reservation,
+      submissionId: identity.owner.submissionId,
+      sessionId: identity.owner.sessionId,
+      recovery: identity,
+    );
   }
 
-  @override
-  void dispose() {
-    _unbind();
-    _visit++;
-    _revokePresentation();
-    _editorVisit = null;
-    super.dispose();
-  }
-
-  bool _owns(AdminSubmissionsViewModel owner) {
-    if (!mounted) return false;
-    if (!identical(widget.viewModel, owner) || owner.isDisposed) return false;
-    final provided = context.read<AdminSubmissionsViewModel?>();
-    return provided == null || identical(provided, owner);
+  /// Reopens the app-owned session that owes an explicit checkpoint.
+  Future<void> _resumeActive() async {
+    final active = widget.editorViewModel.activation;
+    if (!_live() ||
+        _opening != null ||
+        active == null ||
+        active.owner.accountId != widget.authority.accountId ||
+        !widget.editorViewModel.isActivationCurrent(active)) {
+      return;
+    }
+    final reservation = Object();
+    _opening = reservation;
+    await _presentEditor(
+      reservation,
+      submissionId: active.owner.submissionId,
+      sessionId: active.owner.sessionId,
+    );
   }
 
   Future<void> _openEditor(
@@ -549,80 +197,88 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     int? submissionId,
     bool pending = false,
   }) async {
-    if (!mounted) return;
-    if (!_owns(owner)) return;
+    if (!_live() || !identical(owner, widget.viewModel) || _opening != null) {
+      return;
+    }
     if (pending &&
         (!owner.canOpenPendingSubmission ||
             owner.unignoredPendingId != submissionId)) {
       return;
     }
-    final router = GoRouter.of(context);
-    final auth = widget.authViewModel;
-    final visit = _visit;
-    final accountId = auth.currentUser?.id;
-    final wasAdmin = auth.isAdmin;
-    final routeName = submissionId == null
-        ? RouteNames.adminSubmissionNew
-        : RouteNames.adminSubmissionEditor;
-    final pathParameters = <String, String>{
-      if (submissionId != null) 'id': '$submissionId',
-    };
-    _editorVisit = (
-      token: Object(),
-      location: Uri.parse(
-        router.namedLocation(routeName, pathParameters: pathParameters),
+    final reservation = Object();
+    _opening = reservation;
+    await _presentEditor(reservation, submissionId: submissionId);
+  }
+
+  /// Pushes one local Editor and handles its normal return.
+  Future<void> _presentEditor(
+    Object reservation, {
+    int? submissionId,
+    String? sessionId,
+    _RecoveryIdentity? recovery,
+  }) async {
+    final editor = widget.editorViewModel;
+    final result = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute(
+        builder: (_) => AdminSubmissionEditorRoute(
+          viewModel: editor,
+          auth: widget.authViewModel,
+          authority: widget.authority,
+          submissionId: submissionId,
+          sessionId: sessionId,
+        ),
       ),
-      returned: () {
-        if (!mounted) return;
-        if (!_owns(owner) ||
-            _visit != visit ||
-            !identical(widget.authViewModel, auth) ||
-            auth.isDisposed ||
-            auth.isAdmin != wasAdmin ||
-            auth.currentUser?.id != accountId) {
-          return;
-        }
-        unawaited(owner.refreshAfterEditorChange());
-      },
     );
-    _editorCovered = false;
-    await router.pushNamed<bool>(routeName, pathParameters: pathParameters);
+    if (!identical(_opening, reservation)) return;
+    _opening = null;
+    // Retirement never refreshes; only a normal return under live ownership.
+    if (!_live()) return;
+    unawaited(widget.viewModel.refreshAfterEditorChange());
+    if (recovery != null) {
+      final activation = editor.activation;
+      if (activation?.owner == recovery.owner &&
+          editor.isActivationCurrent(activation)) {
+        _suppressed.add(recovery);
+      }
+    }
+    unawaited(_lookupRecovery());
+    if (identical(result, adminEditorResumeActive)) {
+      unawaited(_resumeActive());
+    }
   }
 
   Future<void> _refreshSubmissions(AdminSubmissionsViewModel owner) {
-    if (!mounted) return Future<void>.value();
-    if (!_owns(owner)) return Future<void>.value();
+    if (!_live() || !identical(owner, widget.viewModel)) {
+      return Future<void>.value();
+    }
     return owner.refreshSubmissions();
   }
 
   Future<void> _refreshIgnoredSources(AdminSubmissionsViewModel owner) {
-    if (!mounted) return Future<void>.value();
-    if (!_owns(owner)) return Future<void>.value();
+    if (!_live() || !identical(owner, widget.viewModel)) {
+      return Future<void>.value();
+    }
     return owner.refreshIgnoredSources();
   }
 
   Future<void> _refreshVisible(AdminSubmissionsViewModel owner) async {
-    if (!mounted) return;
-    final authority = _capture();
-    if (authority == null || !identical(authority.owner, owner)) return;
+    if (!_live() || !identical(owner, widget.viewModel)) return;
     final readKey = (owner, owner.showIgnored);
     final hadError = owner.showIgnored
         ? owner.loadIgnoredSnapshot.hasFailure
         : owner.error;
     final operation = owner.startSelectedLaneRefresh();
     if (operation == null) return;
-    _scheduleLookup();
+    unawaited(_lookupRecovery());
     final progress = Object();
     _manualReads[readKey] = (token: progress, hadError: hadError);
-    if (_live(authority)) {
-      setState(() => _manualRefresh = progress);
-    }
+    setState(() => _manualRefresh = progress);
     final outcome = await operation.settled;
     if (!mounted) return;
     if (identical(_manualReads[readKey]?.token, progress)) {
       setState(() => _manualReads.remove(readKey));
     }
-    if (!_live(authority) || !identical(_manualRefresh, progress)) return;
+    if (!_live() || !identical(_manualRefresh, progress)) return;
     setState(() => _manualRefresh = null);
     if (outcome.outcome == AdminDashboardRefreshOutcome.expectedFailure ||
         outcome.outcome == AdminDashboardRefreshOutcome.unexpectedFailure) {
@@ -641,34 +297,90 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     setState(() => _manualRefresh = null);
   }
 
-  void _logout(AdminAuthViewModel auth, AdminSubmissionsViewModel owner) {
-    if (!mounted) return;
-    if (!_owns(owner) || !identical(widget.authViewModel, auth)) return;
-    final provided = context.read<AdminAuthViewModel?>();
-    if (provided != null && !identical(provided, auth)) return;
-    final router = GoRouter.of(context);
-    final route = ModalRoute.of(context);
-    if (route?.isCurrent == false) return;
-    final location = router.state.uri;
-    if (!auth.requestLogout()) return;
-    _resetVisit();
-    // Admission notifications may reenter routing or replace either owner.
-    if (!mounted) return;
-    if (!_owns(owner) ||
-        auth.isDisposed ||
-        !identical(widget.authViewModel, auth) ||
-        route?.isCurrent == false ||
-        router.state.uri != location) {
-      return;
-    }
-    final currentAuth = context.read<AdminAuthViewModel?>();
-    if (currentAuth != null && !identical(currentAuth, auth)) return;
-    router.go(RoutePaths.home);
+  void _logout(AdminAuthViewModel auth) {
+    if (!_live() || !identical(widget.authViewModel, auth)) return;
+    // Logout ends the interval; the Workspace entry shows Login in place.
+    auth.requestLogout();
   }
 
-  VoidCallback _backCallback() {
-    final authority = _capture();
-    return () => _back(authority);
+  Widget _recoveryCard() => ListenableBuilder(
+    listenable: widget.editorViewModel,
+    builder: (context, _) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_activeCheckpointCard(), _interruptedCard()],
+    ),
+  );
+
+  /// Accepted remote fields still owe an explicit checkpoint.
+  Widget _activeCheckpointCard() {
+    final editor = widget.editorViewModel;
+    final active = editor.activation;
+    if (active == null ||
+        active.owner.accountId != widget.authority.accountId ||
+        !editor.isActivationCurrent(active) ||
+        !editor.pendingRecoveryCheckpoint) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Card(
+        key: const ValueKey('admin_active_checkpoint_card'),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Salva nella bozza locale i campi remoti accettati '
+                'prima di aprire un altro contributo.',
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  key: const ValueKey('admin_return_active_editor'),
+                  onPressed: () => unawaited(_resumeActive()),
+                  child: const Text('Torna all’editor corrente'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _interruptedCard() {
+    final identity = _candidate;
+    if (identity == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Card(
+        key: const ValueKey('admin_recovery_card'),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Hai una modifica interrotta da recuperare.'),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => _dismissRecovery(identity),
+                    child: const Text('Ignora'),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(_resumeRecovery(identity)),
+                    child: const Text('Riprendi'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _actions(
@@ -679,7 +391,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final refresh = owner.canRefreshSelectedLane
         ? () => unawaited(_refreshVisible(owner))
         : null;
-    final logout = auth.canLogout ? () => _logout(auth, owner) : null;
+    final logout = auth.canLogout ? () => _logout(auth) : null;
     if (context.windowSizeClass.isCompact) {
       return MenuAnchor(
         menuChildren: [
@@ -697,7 +409,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         builder: (_, controller, _) => IconButton(
           onPressed: () {
             if (!mounted) return;
-            if (!_owns(owner)) return;
+            if (!_live()) return;
             controller.isOpen ? controller.close() : controller.open();
           },
           tooltip: 'Altro',
@@ -723,7 +435,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.authViewModel,
+    // A retired interval's data has no rendering path, even before teardown.
+    builder: (context, _) =>
+        identical(widget.authViewModel.authority, widget.authority)
+        ? _buildDashboard(context)
+        : const SizedBox.shrink(),
+  );
+
+  Widget _buildDashboard(BuildContext context) {
     final viewModel = widget.viewModel;
 
     return Scaffold(
@@ -749,7 +470,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       sliver: SliverAppBar(
                         title: const Text('Area redazione'),
-                        leading: CustomBackButton(onPressed: _backCallback()),
+                        leading: CustomBackButton(onPressed: _back),
                         actions: <Widget>[
                           ListenableBuilder(
                             listenable: Listenable.merge([
@@ -794,7 +515,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   ],
                                   onPressed: (index) {
                                     if (!mounted) return;
-                                    if (!_owns(viewModel)) return;
+                                    if (!_live()) return;
                                     if (index == _filters.length) {
                                       viewModel.setIgnoredFilter();
                                       unawaited(
@@ -853,6 +574,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 body: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
+                    // Independent of remote list loading, empty or error state.
+                    SliverToBoxAdapter(child: _recoveryCard()),
                     ListenableBuilder(
                       listenable: viewModel,
                       builder: (context, _) {
@@ -936,7 +659,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                     onPressed: viewModel.canUnIgnore
                                         ? () {
                                             if (!mounted) return;
-                                            if (!_owns(viewModel)) return;
+                                            if (!_live()) return;
                                             viewModel.requestUnIgnore(
                                               source.id,
                                             );
@@ -1034,7 +757,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 child: Scaffold(
                   appBar: AppBar(
                     title: const Text('Area redazione'),
-                    leading: CustomBackButton(onPressed: _backCallback()),
+                    leading: CustomBackButton(onPressed: _back),
                     actions: [
                       ListenableBuilder(
                         listenable: Listenable.merge([
@@ -1090,31 +813,3 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 }
 
 typedef _RecoveryIdentity = ({AdminDraftOwner owner, String nonce});
-
-/// Captured publication authority; physical reads keep their own lifetime.
-final class _DashboardAuthority {
-  const _DashboardAuthority({
-    required this.owner,
-    required this.auth,
-    required this.drafts,
-    required this.router,
-    required this.route,
-    required this.location,
-    required this.account,
-    required this.visit,
-    required this.routeGeneration,
-    required this.snackBarClearToken,
-    required this.presentation,
-  });
-  final AdminSubmissionsViewModel owner;
-  final AdminAuthViewModel auth;
-  final AdminSubmissionDraftRepository? drafts;
-  final GoRouter router;
-  final ModalRoute<dynamic>? route;
-  final Uri location;
-  final String account;
-  final int visit;
-  final int routeGeneration;
-  final Object snackBarClearToken;
-  final int presentation;
-}

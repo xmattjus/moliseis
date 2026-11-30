@@ -168,6 +168,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int _generation = 0;
   bool _revoked = false;
   AdminAuthViewModel? _auth;
+  AdminAuthority? _activeAuthority;
   String? _activeAccountId;
   final _commandGenerations = <commands.Command<dynamic, dynamic>, int>{};
   AdminDraftExitReview? _exitReview;
@@ -213,11 +214,20 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   void _onAuthChanged() {
     final auth = _auth;
     if (auth == null) return;
+    final active = _activeAuthority;
+    // Any interval change, including same-account reauthorization, revokes.
     if (!auth.isAdmin ||
-        (_activeAccountId != null &&
-            auth.currentUser?.id != _activeAccountId)) {
+        (active != null && !identical(auth.authority, active))) {
       revoke();
     }
+  }
+
+  bool _authorityCurrent(AdminAuthority? authority, String accountId) {
+    final auth = _auth;
+    if (auth == null) return true;
+    return authority != null &&
+        identical(auth.authority, authority) &&
+        authority.accountId == accountId;
   }
 
   /// Synchronously removes every old continuation's publication authority.
@@ -228,24 +238,31 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _abandonPicker();
     _activeImageUploadTask?.cancel();
     _draftSession?.revoke();
+    _activeAuthority = null;
     _activeAccountId = null;
     _clearContext();
     _notifyListeners();
   }
 
   /// Activates a durable target without replacing dirty or admitted work.
+  ///
+  /// [ownerValid] reports whether the originating presentation still owns the
+  /// request; it is checked before lookup, after awaits and before publication.
   Future<Result<void>> activate({
     required String accountId,
     int? submissionId,
     String? sessionId,
     String? creatorName,
     String? creatorEmail,
+    bool Function()? ownerValid,
   }) async {
     final session = _draftSession;
-    if (_disposed ||
-        session == null ||
-        (_auth != null &&
-            (!_auth!.isAdmin || _auth!.currentUser?.id != accountId))) {
+    final authority = _auth?.authority;
+    bool valid() =>
+        !_disposed &&
+        _authorityCurrent(authority, accountId) &&
+        (ownerValid?.call() ?? true);
+    if (session == null || !valid()) {
       return _unavailable();
     }
     final activationGeneration = _generation;
@@ -263,7 +280,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         (sessionId != null
             ? previous?.sessionId == sessionId
             : previous?.submissionId == submissionId);
-    if (same) return await session.initialize();
+    if (same) {
+      final result = await session.initialize();
+      return valid() ? result : _unavailable();
+    }
     if (!_revoked && (operationRunning || _exitReview != null)) {
       return Result.error(
         Exception('Attendi il completamento dell’operazione corrente.'),
@@ -278,15 +298,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             sessionId: sessionId,
             expectedSubmissionId: submissionId,
           );
-    if (_disposed ||
-        activationGeneration != _generation ||
-        (_auth != null &&
-            (!_auth!.isAdmin || _auth!.currentUser?.id != accountId))) {
+    if (activationGeneration != _generation || !valid()) {
       return _unavailable();
     }
     if (result is Error<void>) return result;
     _generation++;
     _revoked = false;
+    _activeAuthority = authority;
     _activeAccountId = accountId;
     _clearContext();
     _contributorName = creatorName;
@@ -651,16 +669,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Whether this Admin request is awaiting its original native callback.
   bool get pickerWaiting => _pickerNonce != null;
 
-  /// Identity captured by the currently rendered local escape action.
-  String? get pickerRequestNonce => _pickerNonce;
-
-  /// Releases only the rendered request; native cancellation is not claimed.
-  void abandonPicker({required String requestNonce}) {
-    if (_pickerNonce != requestNonce) return;
-    _abandonPicker();
-    _notifyListeners();
-  }
-
+  /// Settles a retired owner's reservation; native work may still finish.
   void _abandonPicker() {
     final pending = _pickerAbandonment;
     _pickerNonce = null;
