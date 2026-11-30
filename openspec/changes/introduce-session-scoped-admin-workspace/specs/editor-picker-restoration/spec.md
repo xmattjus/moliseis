@@ -4,7 +4,7 @@
 
 ### Requirement: Recovery card belongs to the current Dashboard
 
-Dashboard SHALL render an inline recovery card for its eligible exact request, independent of ordinary transient feedback. Accessible dismissal and verified recovery initialization SHALL suppress only that request for this Dashboard owner. Suppression SHALL preserve durable intent. An obsolete owner, lookup or selection SHALL have no recovery effects.
+Dashboard SHALL render an inline recovery card for its eligible exact request, independently of transient feedback. Dismissal or verified initialization SHALL immediately make the matching request invisible and inadmissible for this Dashboard owner while preserving durable intent. Obsolete lookups, selections and outcomes SHALL have no recovery effects.
 
 #### Scenario: DRAFT-04 Dismissal preserves durable work
 - **WHEN** the user dismisses the card
@@ -13,19 +13,20 @@ Dashboard SHALL render an inline recovery card for its eligible exact request, i
 
 #### Scenario: DRAFT-05 Explicit recovery revalidates the exact request
 - **WHEN** the user activates recovery
-- **THEN** one Dashboard selection revalidates account, session, target and nonce before opening the exact session
-- **AND** successful absence retires the offer, while a changed candidate can be offered independently without redirecting the old action or deleting data
+- **THEN** Dashboard passes the selected request to one authoritative Editor activation boundary that validates and initializes from exact durable account, session, compatible target and nonce evidence
+- **AND** missing or changed request evidence refuses activation without substitution or durable consumption. The obsolete offer stops being actionable and a changed candidate can be discovered independently
+- **AND** ordinary target selection and explicit reopening of an active checkpoint without a navigation request do not require a nonce
 
 #### Scenario: DRAFT-05 Refusal, failure and successful retry
 - **WHEN** recovery is refused or Editor initialization fails
 - **THEN** the request remains eligible on current revalidation and no durable work is consumed
 - **AND** an outstanding checkpoint remains actionable through the Dashboard
 - **AND** successful initialization, including an explicit initialization retry, suppresses the exact validated request for the current Dashboard
-- **AND** admission or route return alone does not establish success
+- **AND** admission, an equal already-installed owner and ordinary route return cannot independently establish recovery success
 
 #### Scenario: DRAFT-08 Suppression follows the request
 - **WHEN** the same session gains a new picker nonce or another session becomes active after successful recovery
-- **THEN** the new request is independently eligible and the handled old request remains suppressed in that Dashboard
+- **THEN** the new request is independently eligible and the handled old request remains suppressed in that Dashboard, even if discovery has not settled
 
 #### Scenario: DRAFT-09 Obsolete recovery cannot act
 - **WHEN** pending discovery, revalidation or activation loses its originating owner or authority
@@ -57,7 +58,7 @@ Dashboard SHALL offer recovery only after successful lookup of a current-account
 #### Scenario: DRAFT-02 Eligible request
 - **WHEN** the authorized Dashboard resolves a valid exact request
 - **THEN** it offers one card with resume and accessible dismissal, independently of initial remote loading, empty state or error
-- **AND** normal Editor return and manual refresh can recheck eligibility independently of remote refresh admission or success
+- **AND** normal Editor return and manual refresh can recheck eligibility independently of remote refresh admission or success. Concurrent discovery cannot replace newer eligible state or make a suppressed request actionable
 
 #### Scenario: DRAFT-06 Other account
 - **WHEN** the candidate belongs to another account
@@ -106,7 +107,7 @@ Before native picking, Admin SHALL checkpoint and persist the account/session/ta
 
 ### Requirement: Admin restoration requires original account and session
 
-An authorized Dashboard SHALL offer explicit recovery of an eligible persisted request. Recovery SHALL resolve the exact durable owner, adopted target and committed staged files regardless of native media availability. Login and restart SHALL preserve durable evidence and start without an open Editor.
+An authorized Dashboard SHALL offer explicit recovery of an eligible persisted request. Recovery SHALL resolve the exact durable owner, compatible target and committed staged files regardless of native media availability. The same account, stable session and nonce may follow a legitimate Create adoption from local-new to its adopted remote target. An explicit remote target cannot match a different remote target. Login and restart SHALL preserve durable evidence and start without an open Editor.
 
 #### Scenario: Login then original account resumes
 - **WHEN** the original account reauthorizes and selects recovery

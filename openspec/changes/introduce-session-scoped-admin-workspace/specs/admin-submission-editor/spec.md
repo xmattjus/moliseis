@@ -15,6 +15,28 @@ The app SHALL retain one active editing session. Dashboard alone SHALL admit one
 - **THEN** it opens at most one Editor for that selection subject to the existing unsettled-work and checkpoint barriers
 - **AND** local checkpointing still accepts incomplete fields
 
+### Requirement: Editor readiness and operation evidence belong to one installed context
+
+Editor readiness, private publication and work admission SHALL agree on the exact installed activation and its account, stable editing session and target. A failed, refused, superseded or retired attempt SHALL confer no readiness or operation authority. Reuse SHALL require a coherent installed context. Durable identity alone SHALL never revive obsolete runtime authority.
+
+#### Scenario: An interrupted replacement is retried
+- **GIVEN** A was installed and a selection for B started initialization
+- **WHEN** B's source retires before installation and its physical initialization completes, even without a successor selection
+- **THEN** that attempt cannot install or publish B or lend A's evidence to B
+- **AND** reopening B must successfully establish its own context before exposing ready state, without consuming A's retained work or barriers on refusal or failure
+
+#### Scenario: Evidence qualifies an operation
+- **WHEN** rendering or admitting an operation depends on remote detail, status, exact version, contributor, metadata, assets or capacity, moderation selection, acknowledgment, preview, candidates, recovery observations or receipt qualification
+- **THEN** the target and required evidence agree with the installed activation and draft identity, regardless of which presentation fields were reset
+- **AND** delayed observations cannot affect a different activation and failed reads preserve eligible partial observations and previously accepted evidence under their existing rules
+- **AND** a remote observation alone does not become an accepted remote baseline, and field-only local work or Create has no remote-detail prerequisite
+
+#### Scenario: Create adopts its remote target during Save
+- **WHEN** a confirmed Create adopts a remote target
+- **THEN** the same account and durable editing session retain current fields, newer typing, checkpoints, staging and applicable durable settlement evidence
+- **AND** old target-bound callbacks and incompatible evidence become obsolete. Only the legitimate admitted Save continuation and newly qualified context can act on the adopted target
+- **AND** Progress retains the same admitted execution and a later Update obtains its own qualifying target evidence
+
 ### Requirement: One decision owns voluntary local Editor departure
 
 Voluntary Editor departures SHALL share one current dirty decision. Only its originating route and exact reviewed activation may consume the result. The decision SHALL be revalidated after awaits and before removal. Cancellation or failure SHALL release only the originating decision.
@@ -74,7 +96,7 @@ Existing hydration protects local intent. The editor SHALL additionally present 
 - **GIVEN** a current authorized observation and no unresolved write or settlement barrier
 - **WHEN** the user accepts its remote fields
 - **THEN** current and effective fields become the observed snapshot and confirmed remote baseline becomes that observation
-- **AND** the physical checkpoint, owner and staged work remain unchanged, no persistence or remote mutation starts, and the UI explains that explicit checkpointing is still needed for durability
+- **AND** the physical checkpoint, owner and staged work remain unchanged, no persistence or remote mutation starts, and the UI explains that the acceptance is still uncheckpointed
 
 #### Scenario: Preserve local fields for later Save
 - **GIVEN** a current authorized compatible pending observation and no unresolved write or settlement barrier
@@ -86,7 +108,7 @@ Existing hydration protects local intent. The editor SHALL additionally present 
 
 ### Requirement: Account and activation authority guard every effect
 
-Editor effects SHALL require the originating live presentation, continuous Admin authority and exact activation. Physical work SHALL retain its original owner and reservation through settlement. Revoked work SHALL have no stale publication or further unauthorized privileged phase.
+Editor effects SHALL require the originating live presentation, reconciled continuous Admin authority and exact installed activation. Physical work SHALL retain its original owner and reservation through settlement. Revoked work SHALL have no stale publication or further unauthorized privileged phase.
 
 #### Scenario: Account A to B
 - **WHEN** an operation completes after its account authority ends and B is authorized
@@ -109,6 +131,11 @@ AppBar Back, Android Back, iOS edge gestures, Escape and supported programmatic 
 - **WHEN** a private modal owns Back or the Workspace retires during a gesture
 - **THEN** Back cannot remove an underlying or successor route or reveal retired content
 
+
+#### Scenario: Route covered or popped before disposal
+- **WHEN** a private route is covered by Progress or a modal, or its pop is committed while the reverse transition keeps it mounted
+- **THEN** coverage preserves eligible underlying ownership, subject to action-specific visibility and current-route checks
+- **AND** committed pop immediately ends the originating presentation's admission, provisional activation and effect authority, even while its widget remains mounted
 
 #### Scenario: Escape outside a modal
 - **WHEN** Escape requests exit on a supported platform without a covering route
@@ -133,7 +160,7 @@ Admitted mutations and existing local operation barriers SHALL refuse ordinary E
 
 ### Requirement: Auth revocation preempts exit decisions
 
-Authority loss SHALL immediately revoke private effects. Private Flutter surfaces SHALL belong to their originating private presentation owner. On reconciliation, the authorized Navigator, routes, overlays, focus, semantics and feedback SHALL retire as a unit. Mandatory application removal SHALL also retire the presentation. Retirement SHALL neither wait for consent or physical work nor create an automatic checkpoint.
+Authority loss SHALL immediately revoke private effects. The authorized subtree and its private surfaces SHALL retire together on reconciliation or mandatory removal. Withdrawal SHALL never wait for consent, persistence or physical work. Retirement of the editing context SHALL independently trigger the eligible preservation contract in `admin-draft-persistence`.
 
 #### Scenario: Private Flutter surface belongs to its originating presentation
 - **WHEN** a private Admin presentation opens a Flutter modal route, dialog, picker, popup, menu or overlay
@@ -145,7 +172,8 @@ Authority loss SHALL immediately revoke private effects. Private Flutter surface
 #### Scenario: Logout with open dialog or checkpoint
 - **WHEN** retirement overtakes an open modal, pending exit decision, gesture or admitted operation
 - **THEN** old callbacks have no authority and outgoing layers expose no retired content, controls or feedback after reconciliation
-- **AND** already-entered work follows its original settlement contract while applicable same-authority durable obligations survive presentation removal
+- **AND** already-entered work follows its original settlement contract. Same-authority presentation removal retains the installed editing context and its obligations under the existing rules, without emergency checkpointing
+- **AND** original-account reopening after successful emergency preservation uses the preserved fields as the effective local baseline for later Discard. Ordinary Discard continues to restore the current effective baseline
 
 ### Requirement: Save validation is independent of body visibility
 Ordinary Save/Create SHALL validate content, coordinates and event time regardless of scroll position, viewport height, keyboard visibility or layout. Off-screen forms SHALL neither bypass validation nor block valid work solely through absence. Rejection SHALL provide visible actionable feedback and direct access to the invalid field or message. Captured-save recovery SHALL retain its intentional validation bypass and existing admission semantics.

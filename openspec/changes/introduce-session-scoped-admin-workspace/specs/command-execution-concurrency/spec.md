@@ -12,27 +12,47 @@ Each Admin endpoint phase SHALL recheck live originating authority, its qualifyi
 - **AND** the retired authority cannot start another privileged phase or publish effects
 - **AND** errors and diagnostics expose no credential
 
+#### Scenario: Credential unavailable at final invocation
+- **WHEN** preparation succeeds or settles but the current originating credential is absent, malformed or expired at the final invocation check
+- **THEN** no unusable request enters the SDK
+- **AND** credential unavailability or expiry alone leaves an otherwise qualifying interval and editing work intact
+
+#### Scenario: Malformed response during credential preparation
+- **WHEN** the SDK cannot decode a credential refresh response
+- **THEN** the operation safely releases its admission, reports the original failure through its responsible boundary and issues no request
+- **AND** explicit retry remains available under current admission and unrelated programming errors retain unexpected-error handling
+
 ### Requirement: Admin work belongs to continuous authority
 
-Established Admin authority SHALL have a distinct identity per continuous interval. Observed authority loss or an unexpected non-retryable auth stream error SHALL revoke it before private listeners act. An `AuthRetryableFetchException` alone SHALL preserve the established interval absent independent invalidating evidence. A qualifying same-account refresh SHALL preserve continuity. Private UI and effects SHALL require the originating live owner and interval independently of reconciliation.
+Established Admin authority SHALL have a distinct identity per continuous interval. The application Auth owner SHALL reconcile against live session evidence at Auth notifications and stream errors, Workspace entry, relevant resume, private operation admission, final privileged invocation and private publication or effects. Observed contradiction SHALL withdraw the interval before private listeners act. Admitted Logout and correlated current denial follow their specific withdrawal rules.
 
 #### Scenario: Authority changes without an intermediate frame
-- **WHEN** observed sign-out, session removal, invalidation or demotion ends A’s authority and A or B gains it before reconciliation, or B directly replaces A
-- **THEN** A's old controls and results lose effect authority immediately and the new interval has a fresh Dashboard and private Navigator
+- **WHEN** reconciliation observes session removal, invalidation, demotion or replacement, and the same or another account later gains authority before the next frame
+- **THEN** old controls and results lose effect authority immediately and the new interval has a fresh Dashboard and private Navigator
 
 #### Scenario: Historical snapshot and live session diverge
-- **WHEN** a queued observation invalidates A while a later SDK session is current
-- **THEN** the historical observation ends A's interval but cannot grant authority to the successor
+- **WHEN** a queued Auth notification, including a delayed signed-out notification, arrives while the live session still qualifies for the established interval
+- **THEN** the notification alone cannot end the interval or grant authority
+- **AND** an unobserved historical change supplies no independent revocation rule
 
 #### Scenario: Continuity through refresh and resume
-- **WHEN** a valid same-account refresh, metadata notification or normal resume preserves authority
+- **WHEN** reconciliation on refresh, notification or resume sees qualifying current evidence for the same authentication session
 - **THEN** the Workspace retains its authorized presentation
 
 #### Scenario: Retryable failure during established authority
-- **WHEN** the SDK emits `AuthRetryableFetchException` for a transport failure or retryable server response without independent invalidating evidence
+- **WHEN** a retryable transport or service failure arrives without a live contradiction
 - **THEN** the exact interval, Workspace and active Editor stay current, including uncheckpointed fields and any outstanding explicit checkpoint obligation
-- **AND** a subsequent qualifying same-account `tokenRefreshed` preserves the interval
-- **AND** privileged dispatch still requires usable credentials
+- **AND** a subsequent qualifying same-session refresh keeps that interval. Dispatch still requires usable credentials
+
+#### Scenario: Unexpected stream error without contradiction
+- **WHEN** a current, obsolete or replayed SDK stream error arrives while the live session still qualifies
+- **THEN** authority and current work remain available
+- **AND** the error is handled at the applicable diagnostics boundary, cannot authorize entry and does not relax dispatch credential checks
+
+#### Scenario: Error arrives with contradictory or silently replaced live evidence
+- **WHEN** a stream error or another reconciliation boundary sees absent, foreign, replaced or non-qualifying live evidence
+- **THEN** the interval is withdrawn based on that evidence regardless of which notification or error triggered reconciliation
+- **AND** the app does not promise detection of silent SDK changes or remote demotion before an applicable boundary observes contradictory evidence
 
 ### Requirement: A privileged phase enters at its guarded invocation
 
@@ -46,12 +66,12 @@ A privileged phase SHALL enter at the guarded SDK invocation carrying the captur
 
 ### Requirement: Current server denial revokes Admin authority
 
-A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL revoke only the still-current interval whose authentication session issued that credential. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or durable draft ownership.
+A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL apply the denial and its retry requirement only to the originating current interval and live authentication session, including if that session has just become non-qualifying. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or durable draft ownership.
 
 #### Scenario: Current server denial of Admin authority
 - **WHEN** a current-interval request receives `403 ADMIN_REQUIRED`, including before the SDK emits a changed Auth event
 - **THEN** the owner revokes the interval and retires private presentation synchronously before private listeners act
-- **AND** the retired interval starts no further privileged invocation or private publication, and later entry requires fresh authorization
+- **AND** the retired interval starts no further privileged invocation or private publication, and the denied session requires explicit retry and fresh authorization even if live role evidence also requires withdrawal
 
 #### Scenario: Obsolete or unrelated failure
 - **WHEN** a denial arrives for a retired interval or replaced authentication session, or a request fails with another status or code, a credential failure or a retryable transport or service error
@@ -63,20 +83,20 @@ Each interval SHALL bind its account and the authentication session named by the
 
 #### Scenario: Authentication session replaced for the same account
 - **WHEN** session S2 directly replaces S1 for the same Admin account, including before the SDK delivers the event
-- **THEN** S1's interval ends at the next observation or live dispatch check, and obsolete S1 callbacks, decisions, reads and phases have no effect
+- **THEN** S1's interval ends at the next applicable live reconciliation boundary, and obsolete S1 callbacks, decisions, reads and phases have no effect
 - **AND** S2 needs fresh authorization before a new interval begins
 
 #### Scenario: Credential refresh within one authentication session
-- **WHEN** S1/T1 is refreshed to S1/T2 for the same Admin account, including during held validation
+- **WHEN** an established S1/T1 is refreshed to qualifying S1/T2 for the same Admin account
 - **THEN** the exact interval, its Workspace and its work stay current
 
 #### Scenario: Missing or malformed session evidence
-- **WHEN** the current access token lacks a readable `session_id` or its subject differs from the account
+- **WHEN** reconciliation sees missing or malformed required session or subject evidence, or the token subject differs from the live session account
 - **THEN** an established interval ends and no interval is established
 
 ### Requirement: Dashboard validates authority before admission and publication
 
-Each Dashboard SHALL receive its authority before its initial read and keep that binding for its lifetime. Reservation, deferred entry, publication, private feedback and follow-up phases SHALL require the current originating owner and authority. Started work retains its existing settlement contract.
+Each Dashboard SHALL receive its authority before its initial read and keep that binding for its lifetime. Reservation, deferred entry, publication, private feedback and follow-up phases SHALL require the current originating owner and reconciled authority. Started work retains its existing settlement contract.
 
 #### Scenario: Old controls before reconciliation
 - **WHEN** a retired Dashboard's callback runs before teardown
@@ -89,7 +109,7 @@ Each Dashboard SHALL receive its authority before its initial read and keep that
 
 ### Requirement: Admin editor effects consume current completion once
 
-An Editor SHALL consume effects only from its current execution and originating live presentation. Binding to a previous terminal SHALL not replay it. Save SHALL keep that Editor open. Current successful moderation may close its Editor once. Changed revisions, superseding executions or obsolete dialogs SHALL revoke earlier confirmations.
+An Editor SHALL consume effects only from its current execution, reconciled authority and originating active presentation bound to the exact installed Editor context. Binding to a previous terminal SHALL not replay it. Save SHALL keep that Editor open. Current successful moderation may close its Editor once. Changed revisions, superseding executions or obsolete dialogs SHALL revoke earlier confirmations.
 
 #### Scenario: Stale confirmation or terminal
 - **WHEN** a Save or newer execution invalidates an open confirmation, or a terminal occurs after coverage or retirement
@@ -102,7 +122,7 @@ An Editor SHALL consume effects only from its current execution and originating 
 
 ### Requirement: Current verified session owns Admin authorization
 
-Admin access SHALL require fresh online evidence for the exact current non-anonymous session with Admin metadata exactly true. Validation SHALL bind to the current session evidence and qualify success and failure against live evidence and the active attempt. An `AuthRetryableFetchException` SHALL never establish, restore or transfer authority. Login and logout SHALL follow live authority.
+Admin access SHALL require fresh online evidence for the exact current non-anonymous session with Admin metadata exactly true. The application Auth owner SHALL own one pending verification and qualify its result against the active attempt and live evidence. An `AuthRetryableFetchException` SHALL never establish, restore or transfer authority. Login and logout SHALL follow live authority.
 
 #### Scenario: Cold start with cached or unavailable evidence
 - **WHEN** Workspace finds only a cached session, including while offline or following failed validation
@@ -116,8 +136,20 @@ Admin access SHALL require fresh online evidence for the exact current non-anony
 
 #### Scenario: Pending validation
 - **WHEN** a validation request remains unsettled
-- **THEN** no private content is exposed, ordinary departure from the Workspace entry stays available, and retirement prevents its completion from establishing authority in a successor
-- **AND** no application timeout, watchdog or polling is added. A later attempt may share an SDK refresh that is still pending, so recovery from an indefinitely pending transport request depends on SDK and transport settlement or app restart
+- **THEN** the entry exposes no private content and ordinary Back remains available
+- **AND** entry retirement leaves the application-owned verification in flight. A still-valid completion may establish authority without an entry, and a later entry reconciles before using the grant
+- **AND** neither completion nor departure drives navigation or effects for a retired presentation. Unadmitted verification callbacks from a retired entry cannot start an attempt. A successor can share the pending verification without being cancelled by its predecessor
+- **AND** an indefinitely pending transport depends on SDK settlement or app restart
+
+#### Scenario: Fresh online promotion
+- **WHEN** a current fresh online lookup verifies Admin before the SDK has updated cached role metadata
+- **THEN** the exact still-installed snapshot and credential verified by that attempt may qualify
+- **AND** a replacement non-Admin snapshot cannot inherit that exception even if it carries the same access token
+
+#### Scenario: Malformed verification response
+- **WHEN** the SDK cannot decode the refresh or online lookup response used in verification
+- **THEN** the matching attempt settles without granting authority, current retry remains available and an obsolete failure cannot modify successor state
+- **AND** the original cause and stack are reported through the responsible diagnostics boundary without credential disclosure or duplicate remote capture from the two delivery paths
 
 #### Scenario: Same-account refresh during validation
 - **WHEN** a qualifying same-account refresh changes live evidence during validation
@@ -125,7 +157,7 @@ Admin access SHALL require fresh online evidence for the exact current non-anony
 - **AND** any SDK observation used in place of a fresh lookup independently satisfies the same freshness, exact-session, non-anonymous and strict Admin metadata requirements
 
 #### Scenario: Obsolete validation
-- **WHEN** auth evidence is replaced or invalidated, or a qualifying refresh or retry supersedes a held validation, including across A → invalid → A
+- **WHEN** auth evidence is replaced or invalidated, or logout, Auth-owner disposal, refresh or retry invalidates or supersedes a held verification, including across A → invalid → A
 - **THEN** old success cannot grant authority or clear a newer error and old failure cannot replace current evidence
 
 #### Scenario: Fresh login or observed loss
@@ -143,6 +175,7 @@ Admin access SHALL require fresh online evidence for the exact current non-anony
 #### Scenario: Sign-out failure with real session remaining
 - **WHEN** sign-out fails and a non-anonymous session remains current
 - **THEN** the failure is logged, restoration respects the existing session, and logout exposes expected restore failure
+- **AND** if the original non-anonymous session remains installed, its Admin authority is not automatically re-established. Explicit retry requires fresh authorization
 
 #### Scenario: Sign-out failure after session clearance
 - **WHEN** sign-out logs an expected failure after clearing the session and anonymous restoration succeeds
@@ -220,6 +253,7 @@ Dashboard SHALL load submissions once on authorized entry. Manual refresh and re
 - **GIVEN** a manual refresh belongs to the originating Dashboard, continuous authority and current list selection
 - **WHEN** Dashboard coverage by its Editor, owner retirement or selection change revokes that presentation before settlement
 - **THEN** stale loading is removed and no obsolete error notification is published, even if the same account or filter later returns; an old completion cannot clear a newer presentation or alter the current selection
+- **AND** matching settlement clears the wait even while Dashboard is covered. This bookkeeping requires the matching execution and originating owner and cannot authorize topmost feedback
 - **AND** accepted physical work and private settlement remain intact
 
 #### Scenario: REF-11 Reactivation retains mandatory refresh ordering
@@ -328,9 +362,15 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **WHEN** a ViewModel owns an asynchronous operation or its work remains in flight after disposal
 - **THEN** A synchronous completion observer owned by the live ViewModel SHALL perform commits only for authoritative completions. Superseded, invalidated or disposed executions SHALL NOT commit data or presentation state, including when their physical work continues. These guarantees SHALL continue to apply to the existing Search and Map selection lanes.
 - **AND** For ordinary single-flight operations, the feature SHALL be allowed to retain its intended optimistic updates, progressive publication and presentation rollback within its asynchronous continuations. Every local commit SHALL require a live ViewModel and an execution that still holds the authority required for that state. This allowance SHALL NOT permit obsolete restartable work to commit, introduce latest-intent semantics into ordinary operations, or force terminal-only staging on features with observable intermediate publication.
-- **AND** Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback, ViewModel notifications or repository phases that have not already started. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
+- **AND** Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback or ViewModel notifications. New repository phases SHALL remain prohibited except for separately authorized application-owned persistence under the narrow exceptions below. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
 - **AND** Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
 - **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
+
+#### Scenario: Admitted Admin retirement preservation crosses disposal
+- **WHEN** the responsible application owner qualifies and admits local preservation during editing-context retirement before the required runtime evidence is destroyed
+- **THEN** the separate preservation may enter its ordered local phase after presentation or editing-context retirement only while its ownership and required resources remain valid under `admin-draft-persistence`
+- **AND** obsolete or disposed continuations cannot accept new preservation, publish state or effects, or start privileged work
+- **AND** this exception changes no disposal or settlement guarantee for Search, Map, Settings or other features
 
 #### Scenario: Superseded retrieval returns data
 - **WHEN** obsolete retrieval returns content after a newer request
@@ -526,7 +566,7 @@ Consumers SHALL distinguish neutral, loading, application success (including voi
 
 ### Requirement: Admin editor revocation preserves private physical settlement
 
-Editor revocation SHALL stop admission, public forwarding and new phases immediately.
+Editor revocation SHALL stop ordinary admission, UI forwarding and new ordinary phases immediately. The application owner may separately admit qualified local retirement preservation under `admin-draft-persistence`.
 
 #### Scenario: Admin Editor admission and settlement across revocation
 - **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
@@ -578,7 +618,7 @@ Save SHALL capture the immutable field snapshot and exact account, session, targ
 
 ### Requirement: Logout availability matches shared Auth admission
 
-Logout SHALL reflect the shared Auth admission boundary in the UI. Definitive admission SHALL require its live originating control. Deferred SDK sign-out SHALL recheck the captured authority and current session before dispatch. Obsolete intents SHALL cause no sign-out or feedback.
+Logout SHALL use the shared Auth gate and require a live originating control and any Admin interval that authorizes it at admission. Admission withdraws private Admin authority without invalidating its own reservation. SDK sign-out SHALL require the still-valid admitted reservation, live application Auth owner and current authentication-session evidence matching the captured session. Obsolete intents SHALL cause no sign-out or feedback.
 
 #### Scenario: Logout unavailable during local login
 - **WHEN** another Auth operation owns admission, including a login whose fresh authority already opened Dashboard
@@ -588,9 +628,16 @@ Logout SHALL reflect the shared Auth admission boundary in the UI. Definitive ad
 - **WHEN** a previously enabled Logout callback runs after another Auth operation reserves admission
 - **THEN** definitive admission rejects it without sign-out or feedback
 
+#### Scenario: Admitted logout withdraws private authority before invocation
+- **WHEN** a current Logout is admitted and its captured authentication session remains live
+- **THEN** private authority is withdrawn immediately and the application's still-valid reservation invokes SDK sign-out exactly once
+- **AND** the deliberate withdrawal and resulting presentation retirement do not invalidate that reservation
+
 #### Scenario: Reentrant admitted logout navigation
-- **WHEN** accepted logout loses its originating authority or live-session correlation before SDK invocation
-- **THEN** it does not sign out the successor or publish obsolete feedback
+- **WHEN** a reentrant notification or navigation occurs before deferred sign-out
+- **THEN** only the still-valid reservation under the live application Auth owner and matching captured session can invoke sign-out
+- **AND** replacement, invalidation of the captured session, supersession of the intent or Auth-owner disposal prevents an obsolete invocation
+- **AND** no obsolete result publishes effects or authorizes anonymous restoration over a successor session
 
 ### Requirement: Rejected login cleanup requires attempt correlation
 
