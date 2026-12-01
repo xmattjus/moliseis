@@ -4,7 +4,7 @@
 
 ### Requirement: Dashboard opens one local Editor
 
-The app SHALL retain one active editing session. Dashboard alone SHALL admit one Editor selection at a time, including New, Edit, reactivation, interrupted recovery and the active checkpoint session. Another Editor SHALL open only after the previous one departs. Create adoption SHALL keep the same durable session.
+The app SHALL retain one active editing session. Dashboard alone SHALL admit one Editor selection at a time, including New, Edit, same-session reopening and interrupted recovery. Another Editor SHALL open only after the previous one departs. Create adoption SHALL keep the same durable session.
 
 #### Scenario: Competing Dashboard selections
 - **WHEN** two Editor openings compete before the first route is installed
@@ -12,8 +12,22 @@ The app SHALL retain one active editing session. Dashboard alone SHALL admit one
 
 #### Scenario: A subsequent selection
 - **WHEN** an Editor departs and Dashboard admits a different selection
-- **THEN** it opens at most one Editor for that selection subject to the existing unsettled-work and checkpoint barriers
+- **THEN** it opens at most one Editor for that selection subject to the existing unsettled-work and dirty-field barriers. Uncheckpointed fields require an explicit successful exit decision before replacement
 - **AND** local checkpointing still accepts incomplete fields
+
+#### Scenario: Ordinary reopen and initialization retry
+- **WHEN** an authorized selection reopens a compatible exact session or retries failed initialization
+- **THEN** matching installed state is reused where eligible, and authoritative reopening respects the ordered local persistence and exact recovery contracts
+- **AND** replacement does not implicitly discard, checkpoint or start remote work
+
+### Requirement: Admin operation assumes sequential trusted-device use
+
+Admin SHALL support sequential use on a small number of trusted devices. Local drafts belong to their device and account. Simultaneous multi-device administration, collaborative editing and cross-device draft synchronization are outside this contract.
+
+#### Scenario: Server changed since an earlier device's edit
+- **WHEN** a locally retained draft is later opened against incompatible fresh server fields, or its conditional Update encounters a version conflict
+- **THEN** the Editor preserves local work and uses explicit review, conflict rejection and retry under existing result and settlement rules, without automatically merging fields or replaying the request
+- **AND** the operating model grants no authorization exception, inter-device lock or session exclusivity. Exact account ownership and local asynchronous protections still apply
 
 ### Requirement: Editor readiness and operation evidence belong to one installed context
 
@@ -46,29 +60,6 @@ Voluntary Editor departures SHALL share one current dirty decision. Only its ori
 - **THEN** at most one eligible request removes the originating Editor
 - **AND** no obsolete completion can start another checkpoint, discard newer edits, show stale feedback or remove another presentation
 
-### Requirement: Dashboard can reopen the active checkpoint session
-
-Under continuous authority, accepted but uncheckpointed remote fields, their original activation and explicit checkpoint obligation SHALL survive ordinary Editor and Workspace departure. Dashboard SHALL offer reopening of the exact session and reuse that state and obligation. Incompatible target or session replacement SHALL require matching successful checkpoint proof. Field discard SHALL preserve the obligation.
-
-#### Scenario: Different selection is refused
-- **GIVEN** accepted remote fields are locally clean over an older durable checkpoint and still owe an explicit checkpoint
-- **WHEN** the authorized user returns to Dashboard, including after Workspace reentry, and selects a different target or incompatible session
-- **THEN** the current activation and accepted fields remain available, and Dashboard explains that the fields require checkpointing and offers ordinary admission to reopen that exact session
-- **AND** no confirmation dialog, automatic discard or checkpoint, remote write or second Editor is created
-
-#### Scenario: Explicit checkpoint settles the obligation
-- **WHEN** the retained session is reopened and the user requests a checkpoint
-- **THEN** failure preserves refusal and matching successful checkpoint proof permits later ordinary replacement subject to other admission barriers
-- **AND** physical persistence and entered work retain the exact-owner settlement guarantees in `admin-draft-persistence`
-
-#### Scenario: Authority loss overrides refusal
-- **WHEN** actual authority loss occurs with an outstanding checkpoint obligation
-- **THEN** private effects are revoked immediately and retirement takes precedence over ordinary departure or replacement refusal
-
-#### Scenario: Discard preserves the obligation
-- **WHEN** eligible voluntary departure discards newer fields against the effective baseline
-- **THEN** the accepted baseline and its outstanding checkpoint obligation remain under the original session
-
 ### Requirement: Local Save Progress observes admitted execution
 
 An ordinary local fullscreen Progress route SHALL observe the exact admitted execution and retain the underlying authorized Editor. It SHALL own visible interaction, accessibility and Back. Running Progress SHALL refuse ordinary dismissal. Terminal dismissal SHALL reveal the same Editor. Progress installation SHALL confer no operation admission.
@@ -84,7 +75,7 @@ An ordinary local fullscreen Progress route SHALL observe the exact admitted exe
 - **AND** rebuild or restart never starts or replays Save
 
 ### Requirement: Editor offers explicit choices for incompatible remote fields
-Existing hydration protects local intent. The editor SHALL additionally present the current local fields alongside a fresh incompatible remote observation, identify differing editable groups and status, and offer explicit acceptance or local preservation. Neither observation nor either choice SHALL execute Save, merge fields automatically or imply physical durability.
+Existing hydration protects local intent. The editor SHALL additionally present the current local fields alongside a fresh incompatible remote observation, identify differing editable groups and status, and offer explicit acceptance or local preservation. The Italian Accept action SHALL say that it saves to the local draft and replaces the previous saved copy. Neither choice SHALL execute remote Save or merge fields automatically.
 
 #### Scenario: Incompatible checkpointed work is reviewed
 - **GIVEN** local checkpoint L differs from its recorded remote baseline
@@ -92,11 +83,12 @@ Existing hydration protects local intent. The editor SHALL additionally present 
 - **THEN** L remains current until a deliberate choice and the editor shows local versus B values for differing groups
 - **AND** description and its rich content, schedule values, and city/coordinates are presented as coherent groups without automatic merging
 
-#### Scenario: Accept observed remote fields
-- **GIVEN** a current authorized observation and no unresolved write or settlement barrier
-- **WHEN** the user accepts its remote fields
-- **THEN** current and effective fields become the observed snapshot and confirmed remote baseline becomes that observation
-- **AND** the physical checkpoint, owner and staged work remain unchanged, no persistence or remote mutation starts, and the UI explains that the acceptance is still uncheckpointed
+#### Scenario: Accept observed remote fields and save the local draft
+- **GIVEN** a selectable current observation and no unresolved write or settlement barrier
+- **WHEN** the user chooses `Accetta e salva nella bozza locale`
+- **THEN** the Editor reports success only after durable acceptance of the selected fields and comparison baseline under `admin-draft-persistence`
+- **AND** the local copy is replaced under its exact owner. The Editor replaces current fields with the selected snapshot only if newer typing has not superseded the captured field revision
+- **AND** failure leaves legitimate current fields and evidence available with explicit retry. Obsolete callbacks have no presentation effects
 
 #### Scenario: Preserve local fields for later Save
 - **GIVEN** a current authorized compatible pending observation and no unresolved write or settlement barrier
@@ -160,7 +152,7 @@ Admitted mutations and existing local operation barriers SHALL refuse ordinary E
 
 ### Requirement: Auth revocation preempts exit decisions
 
-Authority loss SHALL immediately revoke private effects. The authorized subtree and its private surfaces SHALL retire together on reconciliation or mandatory removal. Withdrawal SHALL never wait for consent, persistence or physical work. Retirement of the editing context SHALL independently trigger the eligible preservation contract in `admin-draft-persistence`.
+Authority loss SHALL immediately revoke private effects. The authorized subtree and its private surfaces SHALL retire together on reconciliation or mandatory removal. Withdrawal SHALL never wait for consent, persistence or physical work. Qualifying Auth-driven retirement of the installed editing context SHALL independently trigger the preservation contract in `admin-draft-persistence`.
 
 #### Scenario: Private Flutter surface belongs to its originating presentation
 - **WHEN** a private Admin presentation opens a Flutter modal route, dialog, picker, popup, menu or overlay
@@ -172,7 +164,7 @@ Authority loss SHALL immediately revoke private effects. The authorized subtree 
 #### Scenario: Logout with open dialog or checkpoint
 - **WHEN** retirement overtakes an open modal, pending exit decision, gesture or admitted operation
 - **THEN** old callbacks have no authority and outgoing layers expose no retired content, controls or feedback after reconciliation
-- **AND** already-entered work follows its original settlement contract. Same-authority presentation removal retains the installed editing context and its obligations under the existing rules, without emergency checkpointing
+- **AND** already-entered work follows its original settlement contract. Same-authority presentation removal retains the installed editing context and its ordinary work under the existing rules, without emergency checkpointing
 - **AND** original-account reopening after successful emergency preservation uses the preserved fields as the effective local baseline for later Discard. Ordinary Discard continues to restore the current effective baseline
 
 ### Requirement: Save validation is independent of body visibility
@@ -310,10 +302,10 @@ Save and Exit SHALL checkpoint only immutable reviewed fields for the exact acti
 #### Scenario: Affirmative exit requires the reviewed checkpoint and current authority
 - **WHEN** the reviewed checkpoint completes and the originating local decision is about to authorize departure
 - **THEN** it requires confirmed reviewed A, unchanged reviewed field intent, checkpoint-clean current fields and the original route/account/session/target/activation authority
-- **AND** only its own checkpoint baseline advancement and matching recovery-proof settlement are permitted; unrelated supersession prevents the decision from authorizing voluntary departure
+- **AND** only its own checkpoint baseline advancement is permitted; unrelated supersession prevents the decision from authorizing voluntary departure
 
 ### Requirement: Cancel and discard retain private work boundaries
-Cancel or dismissal SHALL retain a still-current Editor unchanged. Discard and Exit SHALL authorize voluntary departure only after successful restoration to the reviewed effective baseline with current authority. It SHALL preserve physical checkpoints, accepted remote evidence, staged work, unresolved intents and recovery obligations. Mandatory retirement remains independent of this decision.
+Cancel or dismissal SHALL retain a still-current Editor unchanged. Discard and Exit SHALL authorize voluntary departure only after successful restoration to the reviewed effective baseline with current authority. It SHALL preserve physical checkpoints, accepted remote evidence, staged work, unresolved intents and navigation evidence. Mandatory retirement remains independent of this decision.
 
 #### Scenario: Discard succeeds with different physical baseline
 - **GIVEN** P=A and E=B with current edits C
@@ -344,12 +336,68 @@ Voluntary Editor departure SHALL compare current fields with the effective local
 - **WHEN** current fields differ from the effective baseline and an otherwise eligible voluntary departure is requested
 - **THEN** exactly one three-choice Save and Exit, Discard and Exit, Cancel dialog is presented
 
+### Requirement: Fresh Save authority cannot replace unresolved request authority
+Existing A/V recovery SHALL remain authoritative until safe durable settlement and physical barriers release. New Save SHALL capture its token from the accepted remote baseline, qualified by account/session/target/activation/observation. Display metadata SHALL grant no authority or change an intent. Token observation SHALL NOT imply cancellation or retry. Conditional Update and no-op field skipping SHALL remain.
+
+#### Scenario: Original request remains possible at V
+- **GIVEN** unresolved Update A/V and newer local B
+- **WHEN** read-back observes compatible pending fields different from A at V
+- **THEN** only existing explicit original A/V continuation or another read-back is available
+- **AND** accepting or preserving an observation cannot clear the intent or authorize B/V, while checkpoint/return preserves B
+
+#### Scenario: Another token fences the original request
+- **GIVEN** unresolved A/V and observed incompatible fields at another exact token W
+- **WHEN** existing read-back durably settles A/V as fenced conflict
+- **THEN** no Save is automatically admitted
+- **AND** a subsequent current observation and explicit local-preservation choice can authorize only a new captured Save against W
+
+#### Scenario: Local proof settlement fails
+- **WHEN** clearing a proven rejected or fenced intent fails in local persistence
+- **THEN** all field choices granting mutation remain blocked, original work remains, and only existing safe local repair or read-back paths can remove that barrier
+- **AND** retrying repair sends no remote field request
+
+#### Scenario: Replayed Create returns changed remote content
+- **WHEN** same-UUID Create replay discovers a changed or finalized authoritative record
+- **THEN** existing atomic identity adoption is retained and subsequent recovery reviews that record without allocating another owner or creating again
+
+#### Scenario: F2 New field attempt captures authorized W
+- **GIVEN** original A/V was safely durably settled or fenced, its physical operation settled, and a current pending observation W is explicitly reconciled with Keep local
+- **WHEN** a separate validated Save of local B is admitted
+- **THEN** it captures the exact W from the accepted remote baseline and current account/session/submission/activation/observation qualification
+- **AND** the same qualification is checked before new intent persistence and dispatch; the new B/W intent cannot take its token from display metadata
+- **AND** later detail publication cannot rewrite B/W or historical A/V
+
+#### Scenario: F2 Unresolved A/V cannot borrow W
+- **GIVEN** original A/V still requires read-back or settlement and W is displayed by a detail refresh
+- **WHEN** Keep local or a new Save tries to use W
+- **THEN** no new field Save is authorized and any permitted original continuation still sends captured A/V unchanged
+
+#### Scenario: F2 Superseded observation cannot authorize the attempt
+- **WHEN** W is superseded, fails current qualification or becomes obsolete before reconciliation commits or before a newly captured attempt passes its pre-dispatch checks
+- **THEN** that completion authorizes no new Save, performs no token substitution and preserves current local work for renewed recovery
+
+#### Scenario: F2 Server advances W to X
+- **GIVEN** a new local B/W attempt was safely admitted from reconciled W
+- **WHEN** a concurrent server change advances W to X before the conditional Update applies
+- **THEN** existing SUBMISSION_CHANGED handling preserves local fields/checkpoint and follows existing intent-settlement/read-back rules
+- **AND** no automatic retry substitutes X
+
+#### Scenario: F2 A1 token cannot authorize A2
+- **WHEN** A1's observed W or reconciliation callback arrives after B and A2 activate, even with the same durable account/session/target identifiers
+- **THEN** A1 cannot publish or supply the accepted baseline/token for A2 or release its operation reservation
+
+#### Scenario: F2 No-op and asset-only Save preserve field skipping
+- **GIVEN** no unresolved field intent and captured fields equal the current qualified accepted remote projection
+- **WHEN** explicit Save has no field changes or only staged work
+- **THEN** no field Update is sent merely to consume W
+- **AND** existing local checkpoint and eligible staged receipt work retain their ordering without another mutable token authority
+
 ## REMOVED Requirements
 
 ### Requirement: Protected remote fields have explicit recovery choices
 
 **Reason**: The prior requirement mixes reconciliation choices with departure and checkpoint recovery.
-**Migration**: Apply the Editor offers explicit choices for incompatible remote fields requirement for reconciliation, and the Dashboard can reopen the active checkpoint session requirement for departure, reentry and replacement.
+**Migration**: Apply Editor offers explicit choices for incompatible remote fields and the ordinary exact-session reopen and replacement contracts.
 
 ### Requirement: Dashboard refresh does not depend on Save pop result
 
@@ -368,8 +416,8 @@ Voluntary Editor departure SHALL compare current fields with the effective local
 
 ### Requirement: Recovery obligations outlive page removal
 
-**Reason**: The local flow preserves the obligation without different-ID or query replacement.
-**Migration**: Apply the Dashboard can reopen the active checkpoint session requirement.
+**Reason**: Explicit Accept now replaces the saved local copy as part of successful acceptance.
+**Migration**: Apply durable reconciliation and ordinary exact-session reopen under `admin-draft-persistence`.
 
 ### Requirement: Save progress observes admitted work
 

@@ -15,12 +15,12 @@ Dashboard SHALL render an inline recovery card for its eligible exact request, i
 - **WHEN** the user activates recovery
 - **THEN** Dashboard passes the selected request to one authoritative Editor activation boundary that validates and initializes from exact durable account, session, compatible target and nonce evidence
 - **AND** missing or changed request evidence refuses activation without substitution or durable consumption. The obsolete offer stops being actionable and a changed candidate can be discovered independently
-- **AND** ordinary target selection and explicit reopening of an active checkpoint without a navigation request do not require a nonce
+- **AND** ordinary target selection and exact-session reopening without a navigation request do not require a nonce
 
 #### Scenario: DRAFT-05 Refusal, failure and successful retry
 - **WHEN** recovery is refused or Editor initialization fails
 - **THEN** the request remains eligible on current revalidation and no durable work is consumed
-- **AND** an outstanding checkpoint remains actionable through the Dashboard
+- **AND** the current Dashboard continues to offer eligible recovery and initialization retry
 - **AND** successful initialization, including an explicit initialization retry, suppresses the exact validated request for the current Dashboard
 - **AND** admission, an equal already-installed owner and ordinary route return cannot independently establish recovery success
 

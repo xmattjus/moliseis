@@ -6,9 +6,10 @@ A revoked Admin interval can leave cached moderation data and stale controls rea
 
 ## What Changes
 
-- Keep one GoRouter, four public branches and the application Sync gate. Settings opens the sole global `/admin` entry. Fresh online evidence gates private access. The application Auth owner reconciles established authority against the live session because SDK notifications and errors do not provide a complete causal history. Verification can outlive a Workspace entry.
-- Give each authority interval and entry a fresh local Navigator and Dashboard. Dashboard owns opening one Editor, including reopening a session that needs a checkpoint. Install one coherent Editor context tying the draft, activation and remote evidence together so an interrupted replacement cannot lend another target's evidence to an operation.
-- Withdraw private access and retire private surfaces immediately on observed authority loss. When the editing context itself must retire, independently attempt a best-effort local checkpoint for its original account. Successfully recovered fields become the baseline for later Discard. Local preservation confers no remote mutation authority.
+- Keep one GoRouter, four public branches and the application Sync gate. Settings opens the sole global `/admin` entry. Strict current SDK qualification and fresh online evidence gate private access, including after any promotion refresh. The application Auth owner reconciles established authority against the live session because SDK notifications and errors do not provide a complete causal history. Verification can outlive a Workspace entry.
+- Give each authority interval and entry a fresh local Navigator and Dashboard. Dashboard owns opening one Editor, including exact-session reopening. Install one coherent Editor context tying the draft, activation and remote evidence together so an interrupted replacement cannot lend another target's evidence to an operation.
+- Withdraw private access and retire private surfaces immediately on observed authority loss. Qualifying Auth-driven editing-context retirement attempts a best-effort local checkpoint for its original account. Successfully recovered fields become the baseline for later Discard. Local preservation confers no remote mutation authority.
+- Make explicit Accept replace the saved local draft and establish the accepted fields and comparison baseline only on durable success. Keep Local and safe hydration retain their existing non-persisting behavior.
 - Offer an inline recovery card for the exact eligible request. Validate the selected account, durable session, compatible target and nonce at Editor activation. Suppress only the exact request after dismissal or verified initialization. Preserve manual Dashboard refresh, dirty-exit decisions and native Back. Ordinary local fullscreen Progress observes an admitted Save and returns to the same Editor.
 - **BREAKING** Retire standalone Admin Login, Editor and Progress destinations and private history restoration. The former Dashboard path becomes the Workspace entry. Workspace-era restoration reaches Home or the ordinary entry. Obsolete Admin destinations, including serialized paths from older builds, use ordinary unknown-route handling. Supported public startup and restoration continue unchanged.
 - Remove the Admin-only picker interruption control. Preserve native selection and cancellation, exact-owner settlement and recovery of committed work.
@@ -35,6 +36,8 @@ The cutover affects the router, application Auth owner, Dashboard, Editor, local
 ## Non-goals
 
 General Admin, app, command or navigation redesign, state-management migration, PR #53 history repair, private deep links and restoration, historical Auth-event correlation, polling or watchdogs, continuous autosave, a separate working-copy model or retained pre-retirement Discard baseline, generic ownership infrastructure, dependency changes and backend or schema changes without a separate demonstrated requirement and authorization.
+
+Admin is operated sequentially on a small number of trusted devices. Simultaneous administration, collaborative editing, cross-device draft synchronization and technical session exclusivity are outside scope. Remote conflicts still require explicit review or retry.
 
 ## Release gate
 

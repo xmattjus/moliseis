@@ -24,7 +24,7 @@ Each Admin endpoint phase SHALL recheck live originating authority, its qualifyi
 
 ### Requirement: Admin work belongs to continuous authority
 
-Established Admin authority SHALL have a distinct identity per continuous interval. The application Auth owner SHALL reconcile against live session evidence at Auth notifications and stream errors, Workspace entry, relevant resume, private operation admission, final privileged invocation and private publication or effects. Observed contradiction SHALL withdraw the interval before private listeners act. Admitted Logout and correlated current denial follow their specific withdrawal rules.
+Established Admin authority SHALL have a distinct identity per continuous interval. The application Auth owner SHALL reconcile live session evidence on Auth notifications and stream errors, before private Workspace entry, on foreground return with an authorized Workspace retained, at private admission and final privileged invocation, and before private publication or effects. Observed contradiction SHALL withdraw the interval before private listeners act.
 
 #### Scenario: Authority changes without an intermediate frame
 - **WHEN** reconciliation observes session removal, invalidation, demotion or replacement, and the same or another account later gains authority before the next frame
@@ -41,7 +41,7 @@ Established Admin authority SHALL have a distinct identity per continuous interv
 
 #### Scenario: Retryable failure during established authority
 - **WHEN** a retryable transport or service failure arrives without a live contradiction
-- **THEN** the exact interval, Workspace and active Editor stay current, including uncheckpointed fields and any outstanding explicit checkpoint obligation
+- **THEN** the exact interval, Workspace and active Editor stay current, including uncheckpointed fields and current local work
 - **AND** a subsequent qualifying same-session refresh keeps that interval. Dispatch still requires usable credentials
 
 #### Scenario: Unexpected stream error without contradiction
@@ -72,6 +72,7 @@ A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the
 - **WHEN** a current-interval request receives `403 ADMIN_REQUIRED`, including before the SDK emits a changed Auth event
 - **THEN** the owner revokes the interval and retires private presentation synchronously before private listeners act
 - **AND** the retired interval starts no further privileged invocation or private publication, and the denied session requires explicit retry and fresh authorization even if live role evidence also requires withdrawal
+- **AND** later same-session notifications, refresh or Workspace entry cannot bypass that retry requirement
 
 #### Scenario: Obsolete or unrelated failure
 - **WHEN** a denial arrives for a retired interval or replaced authentication session, or a request fails with another status or code, a credential failure or a retryable transport or service error
@@ -122,7 +123,7 @@ An Editor SHALL consume effects only from its current execution, reconciled auth
 
 ### Requirement: Current verified session owns Admin authorization
 
-Admin access SHALL require fresh online evidence for the exact current non-anonymous session with Admin metadata exactly true. The application Auth owner SHALL own one pending verification and qualify its result against the active attempt and live evidence. An `AuthRetryableFetchException` SHALL never establish, restore or transfer authority. Login and logout SHALL follow live authority.
+Admin access SHALL require a current non-anonymous SDK session with valid account and session correlation, Admin metadata exactly true, and fresh online authorization for that evidence. The application Auth owner SHALL own one pending verification and qualify its result against the active attempt and live evidence. An `AuthRetryableFetchException` SHALL never establish, restore or transfer authority. Login and logout SHALL follow live authority.
 
 #### Scenario: Cold start with cached or unavailable evidence
 - **WHEN** Workspace finds only a cached session, including while offline or following failed validation
@@ -141,10 +142,11 @@ Admin access SHALL require fresh online evidence for the exact current non-anony
 - **AND** neither completion nor departure drives navigation or effects for a retired presentation. Unadmitted verification callbacks from a retired entry cannot start an attempt. A successor can share the pending verification without being cancelled by its predecessor
 - **AND** an indefinitely pending transport depends on SDK settlement or app restart
 
-#### Scenario: Fresh online promotion
-- **WHEN** a current fresh online lookup verifies Admin before the SDK has updated cached role metadata
-- **THEN** the exact still-installed snapshot and credential verified by that attempt may qualify
-- **AND** a replacement non-Admin snapshot cannot inherit that exception even if it carries the same access token
+#### Scenario: Online Admin with stale cached SDK metadata
+- **WHEN** a fresh online lookup confirms Admin while its correlated live SDK session still has non-qualifying role metadata
+- **THEN** the lookup alone grants no authority. The matching application-owned attempt may perform one correlated SDK session refresh for that evidence
+- **AND** a grant requires re-reading qualifying live evidence for the same authentication session and account and fresh online authorization for the resulting credential. Neither an obsolete result nor a replacement snapshot inherits a grant
+- **AND** refresh failure or continuing non-qualification leaves the safe unverified presentation with explicit Retry that can refresh the evidence, or reauthentication. The attempt does not automatically loop or bypass a current explicit-retry requirement
 
 #### Scenario: Malformed verification response
 - **WHEN** the SDK cannot decode the refresh or online lookup response used in verification
@@ -298,62 +300,6 @@ Ordinary Editor return SHALL request one best-effort submissions refresh on its 
 
 ## MODIFIED Requirements
 
-### Requirement: Execution states distinguish never-run and failure kinds
-
-A Result-aware command SHALL distinguish never-run/neutral, running, completed application success, expected application failure and unexpected execution failure.
-
-#### Scenario: Result, runtime failure and assertion handling
-- **WHEN** a Result-aware command exposes its execution state or outcome
-- **THEN** Expected Result.error SHALL retain its Exception without converting it to a throw. Unexpected runtime failures handled by the command runtime SHALL be terminal execution failures with stack trace, not fabricated domain failures. Assertion failures SHALL preserve the upstream fail-loud development/test policy and SHALL NOT be converted into normal terminal UI failures or not-found feedback. A neutral null initial result SHALL NOT be interpreted as completed success.
-
-#### Scenario: New command has no result
-- **WHEN** a command has never run
-- **THEN** it is neutral and neither completed nor failed
-
-#### Scenario: Void application success
-- **WHEN** an action returns a non-null successful Result whose contained value is null
-- **THEN** the execution is completed success distinctly from never-run
-
-#### Scenario: Domain and unexpected failure
-- **WHEN** an action returns an expected failure or throws an unexpected runtime failure handled by the command runtime
-- **THEN** the respective domain or unexpected failure is terminal and running ends for that authoritative execution
-
-### Requirement: Unexpected errors use the existing privacy-aware reporting boundary
-
-Every unexpected runtime execution failure handled by the command runtime SHALL reach the existing application logging boundary exactly once with its original Object, stack trace and only approved non-sensitive command context.
-
-#### Scenario: Execution failure reporting
-- **WHEN** a command encounters an execution failure
-- **THEN** This SHALL include stale handled runtime failures and programming errors such as StateError and TypeError. Assertion failures SHALL retain their upstream development rethrow policy rather than this normal terminal/reporting contract. Reporting SHALL respect runtime telemetry opt-out and SHALL NOT automatically include command parameters or stringify parameter-bearing wrappers. Expected application failures SHALL NOT automatically enter unexpected-error reporting.
-
-#### Scenario: Stale failure remains diagnosable
-- **WHEN** superseded physical work throws a handled unexpected runtime failure
-- **THEN** its error is reported once but cannot change the latest UI state
-
-#### Scenario: Sensitive argument and opt-out
-- **WHEN** a failed execution had a user-text parameter and remote reporting is disabled
-- **THEN** application logging contains the original error and stack without command argument data and no telemetry exception is sent
-
-### Requirement: Logical cancellation and lifecycle are separate from physical work
-
-Superseding or disposing a restartable owner SHALL stop public forwarding immediately.
-
-#### Scenario: Physical settlement across an owner lifecycle
-- **WHEN** a restartable owner admits, supersedes, settles or disposes an execution
-- **THEN** Starting the new intent SHALL NOT wait for obsolete physical work. Foundation execution SHALL support ordinary Result-producing actions without a progress or cooperative-cancellation specialization. Public owner disposal SHALL emit no later state and allow no later application commits; private cleanup SHALL occur exactly once per settled execution without premature disposal of live work. Assertion failures SHALL remain visible through upstream development error handling and SHALL NOT prevent settled private child cleanup.
-
-#### Scenario: Noncooperative future
-- **WHEN** an obsolete operation continues physically after logical cancellation
-- **THEN** B starts without waiting for A and A cannot publish, with private resources cleaned after A settles
-
-#### Scenario: Dispose during fetch
-- **WHEN** the owning ViewModel disposes while work remains in flight
-- **THEN** no later public result or ViewModel notification occurs, while late handled unexpected runtime failures remain reportable and private settled resources are cleaned once
-
-#### Scenario: Assertion preserves development policy
-- **WHEN** an execution encounters an assertion failure with upstream assertions enabled
-- **THEN** the assertion reaches the upstream development error path, is not normalized to Result.error or not-found feedback and its settled private resources are still cleaned once
-
 ### Requirement: Only authoritative completion can commit asynchronous data
 
 For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits.
@@ -367,7 +313,7 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
 
 #### Scenario: Admitted Admin retirement preservation crosses disposal
-- **WHEN** the responsible application owner qualifies and admits local preservation during editing-context retirement before the required runtime evidence is destroyed
+- **WHEN** the responsible application owner qualifies and admits local preservation during qualifying Auth-driven editing-context retirement before the required runtime evidence is destroyed
 - **THEN** the separate preservation may enter its ordered local phase after presentation or editing-context retirement only while its ownership and required resources remain valid under `admin-draft-persistence`
 - **AND** obsolete or disposed continuations cannot accept new preservation, publish state or effects, or start privileged work
 - **AND** this exception changes no disposal or settlement guarantee for Search, Map, Settings or other features
@@ -409,164 +355,9 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **THEN** that stale request cannot initiate shutdown using its captured false value
 - **AND** once shutdown was validly initiated under committed opt-out, later opt-in never reverses it in the same process
 
-### Requirement: Map selection has one cross-type latest-intent domain
-
-Map event selection, place selection and default-map/clear invalidation SHALL share one authoritative restartable selection domain.
-
-#### Scenario: Map selection resolves under the current owner
-- **WHEN** Map handles a selection, invalidation, result or route update
-- **THEN** Current route/query encoding, restoration, Map owner retention and default-sheet behavior SHALL be preserved. Stale selections and failures SHALL NOT restore cleared selection or trigger current not-found feedback. Current malformed repository identity SHALL be rejected before ViewModel content commit, leave selectedContent null and terminate with existing not-found feedback exactly once without retry. Equal route identity and equal selection owner across unrelated widget/router refreshes SHALL NOT admit a new selection intent, reset selection or refetch content. A changed route identity or selection owner SHALL resolve anew.
-
-#### Scenario: Event followed by place
-- **WHEN** an event lookup is pending and a place is selected
-- **THEN** only the place lookup may commit or finish the current selection UI
-
-#### Scenario: Place followed by event
-- **WHEN** a place lookup is pending and an event is selected
-- **THEN** the old place cannot overwrite the event or produce stale feedback
-
-#### Scenario: Same-type replacement
-- **WHEN** a newer event or place selection replaces a pending selection of the same type
-- **THEN** it starts without waiting for or retrying the previous command
-
-#### Scenario: Pending selection followed by default Map
-- **WHEN** navigation returns to the default Map while selection is pending
-- **THEN** the selection is invalidated, existing default Map/sheet behavior is restored and later old completion is ignored
-
-#### Scenario: Wrong current identity
-- **WHEN** the current repository returns content with a different identity than requested
-- **THEN** no invalid ViewModel content commit occurs, selectedContent remains null, not-found feedback occurs once and no second lookup is issued
-
-#### Scenario: Same URI while pending
-- **WHEN** an unrelated widget/router refresh rebuilds the same content identity with the same selection owner while lookup is pending
-- **THEN** the pending intent remains authoritative and repository call count remains one
-
-#### Scenario: Same URI after success
-- **WHEN** an unrelated widget/router refresh rebuilds the same content identity with the same selection owner after success
-- **THEN** no new intent, repository refetch, selection reset or loading flicker occurs
-
-#### Scenario: Selection owner changes
-- **WHEN** route identity remains the same but the selection ViewModel owner is replaced
-- **THEN** the new owner resolves that identity and prior-owner callbacks cannot affect its selection
-
-### Requirement: Forecast widget owns current-weather initialization across updates
-
-The current-weather widget SHALL own automatic initial and updated owner/target forecast requests.
-
-#### Scenario: Forecast initialization, publication and modal ownership
-- **WHEN** a forecast widget and its owner manage the current target, forecast requests or modal across updates and teardown
-- **THEN** The containing Map or ordinary Post screen SHALL bind the Weather owner to the current authoritative content identity/coordinates and retain its established owner disposal/rebinding responsibility; screens SHALL NOT initialize forecasts. Deferred widget or modal requests SHALL NOT change that binding. Replacing the Weather owner or changing semantic content identity/coordinates SHALL initialize current weather for the current target exactly once; unchanged owner/identity/coordinates rebuilds SHALL NOT request again. Initial/update callbacks SHALL avoid duplicate admission and recheck current owner and target at request admission, since mounted alone does not establish semantic freshness.
-- **AND** A new target SHALL immediately revoke current/hourly/daily publication authority and reset old target projections. Latest current-weather work SHALL be admitted without waiting for obsolete physical Futures. Superseded results SHALL NOT publish into the new target; independent forecast lanes SHALL all respect the same target binding. Hourly/daily SHALL remain lazy until modal opening. Expected failures, unexpected runtime errors, fail-loud assertions and restartable child cleanup SHALL follow the unchanged general foundation execution contract. Disposal SHALL detach completion observers and stop forwarding without notifying during owner teardown or prematurely disposing live ordinary children.
-- **AND** Each WeatherForecastButton instance SHALL synchronously admit at most one outstanding modal before lazy forecast requests or route push, including the interval before its builder executes and the exit transition. Rejected openings SHALL perform no hourly/daily requests or navigation. Target/owner change SHALL revoke that opening and release only its exact route while retaining the admission guard until full closure. Modal Future completion and captured route transition completion SHALL safely release only the matching opening token; stale callbacks SHALL NOT clear newer ownership. A fully closed modal SHALL permit another valid opening. Disposal SHALL leave deferred completion/dismissal unable to access unmounted State/context or an invalid Navigator.
-- **AND** An open modal SHALL remain bound to its captured content/target and owner, SHALL NOT display another target's data, and SHALL be safely released when its owning forecast widget changes target/owner or is removed. Such release SHALL affect only that modal route, never a newer or parent route. Weather API/cache behavior SHALL remain unchanged.
-
-#### Scenario: Initial owner
-- **WHEN** the forecast widget mounts with a bound content target
-- **THEN** it requests current forecast once using the current coordinates
-
-#### Scenario: Same widget receives new forecast owner
-- **WHEN** the retained widget receives a new Weather owner for unchanged content/coordinates
-- **THEN** the new owner receives one current-forecast request without another Map content lookup, and the widget observes the new owner only
-
-#### Scenario: Unchanged target rebuild
-- **WHEN** owner, semantic content identity and coordinates are unchanged on rebuild
-- **THEN** no additional current-forecast request occurs
-
-#### Scenario: Changed target during same-owner pending request
-- **WHEN** a retained widget changes content identity or coordinates while the same owner's old request is physically pending
-- **THEN** the newest bound target becomes authoritative immediately, current forecast can start without waiting for old settlement, and old-target data cannot publish or render as the new target's weather
-
-#### Scenario: Changed target after completion
-- **WHEN** a retained widget changes content identity or coordinates after the prior request settles
-- **THEN** it requests forecast for the new target once, even if the previous command completed or failed
-
-#### Scenario: Old owner completes late
-- **WHEN** the previous owner completes after replacement
-- **THEN** it cannot change the new owner's state or widget observations, and no lifecycle exception or late owner notification occurs
-
-#### Scenario: Update before initial deferred request
-- **WHEN** owner or target changes before the initial request callback runs
-- **THEN** only the still-current owner/target is requested once, and the old callback cannot restore or restart the old target
-
-#### Scenario: Cross-lane invalidation and laziness
-- **WHEN** target A changes to B with A current/hourly/daily data pending or stored
-- **THEN** all A lanes lose authority and their projections reset, B current initializes, and B hourly/daily remain neutral until its modal is opened
-
-#### Scenario: Target returns before deferred admission
-- **WHEN** A changes to B or no target and returns to A before deferred widget admission
-- **THEN** A's neutral current lane initializes once rather than being skipped because of a historical A request
-
-#### Scenario: Obsolete modal request
-- **WHEN** a still-mounted old modal issues a request after its target or owner changed
-- **THEN** request admission rejects it without changing the binding or invalidating newer work
-
-#### Scenario: Owner teardown with modal open
-- **WHEN** the forecast widget is removed or receives another owner while its modal is open
-- **THEN** only its captured modal is released safely, no disposal-time ViewModel notification is required, and late physical forecasts cannot publish
-
-#### Scenario: Rapid duplicate openings
-- **WHEN** two valid opening requests occur in one scheduling interval, including before the first modal builder executes
-- **THEN** only the first acquires admission, pushes one modal and requests each lazy forecast lane; the second performs no requests or navigation
-
-#### Scenario: Target replacement during opening
-- **WHEN** A changes to B while A's modal is being established or dismissed
-- **THEN** A is revoked immediately, its builder cannot render forecasts and only its exact route is released when available; B cannot open another modal until A fully closes
-
-#### Scenario: Captured modal is beneath another route
-- **WHEN** old modal cancellation runs while a newer unrelated Navigator route is current
-- **THEN** only the captured active modal is removed, preserving the newer and parent routes
-
-#### Scenario: Dismissal and normal reopening
-- **WHEN** the modal Future settles before its exit transition completes and another opening is attempted
-- **THEN** admission remains occupied until full route closure, after which a valid fresh opening succeeds
-
-#### Scenario: Owner replacement or unmount during pending modal Future
-- **WHEN** the Button changes owner or unmounts before its modal Future settles
-- **THEN** captured-route cancellation remains safe and completion accesses no unmounted State/context or invalid Navigator
-
-#### Scenario: Obsolete modal callback after reopening
-- **WHEN** a dismissal/completion callback from an old opening runs after a valid later opening is admitted
-- **THEN** token identity and exact-route checks preserve the later opening's admission and route
-
-### Requirement: Ordinary operation feedback reflects the current execution
-
-Consumers SHALL distinguish neutral, loading, application success (including void), application failure and handled runtime failure from the current execution.
-
-#### Scenario: Current execution controls visible feedback
-- **WHEN** an ordinary operation consumer presents execution state or feedback
-- **THEN** Retained values, ignored/joined requests, waiter completion or disposal SHALL NOT imply success. Settings success feedback SHALL require persistence success of the caller’s own accepted request and current committed intent; disable success SHALL additionally require the application-owned shutdown outcome. A saved preference with shutdown unconfirmed SHALL produce distinct error feedback without persistence rollback. Enable and disable success SHALL use the same Snackbar mechanism and ownership eligibility. Handled runtime failures SHALL end loading and preserve global reporting; assertion policy SHALL remain unchanged.
-
-#### Scenario: Retry after failure
-- **WHEN** the user retries a failed ordinary discovery operation
-- **THEN** the current failure is replaced by loading and then the actual new terminal outcome, without false success from a retained value
-
-#### Scenario: Runtime failure on discovery
-- **WHEN** the current retrieval throws a handled unexpected runtime failure
-- **THEN** loading ends, failure and retry presentation is available, and the original failure is globally reported without fabricating an application error
-
-#### Scenario: Preference write fails
-- **WHEN** enabling crash reporting returns an application failure
-- **THEN** its established optimistic rollback occurs and no successful-persistence snackbar is shown
-
-#### Scenario: Ignored duplicate preference request
-- **WHEN** a second crash-reporting request is ignored while an earlier write is active
-- **THEN** the second caller produces no success feedback based on joining or observing the earlier request
-
-#### Scenario: Owner disposal completes a waiter
-- **WHEN** an owner is disposed before an awaited operation physically completes
-- **THEN** completion of that wait alone produces no success feedback, local commit or later ViewModel notification
-
-#### Scenario: Saved opt-out has incomplete shutdown
-- **WHEN** the current caller's opt-out persisted but SDK shutdown fails or observation times out
-- **THEN** the preference remains disabled and current eligible presentation shows saved-preference/shutdown error feedback rather than disable success or optimistic rollback
-
-#### Scenario: Current success uses symmetric feedback
-- **WHEN** the admitted current Settings operation completes with enable-deferred or disable-completed outcome
-- **THEN** the same Snackbar component and mounted/current-owner/current-intent checks apply, with accurate next-start or current-session wording
-
 ### Requirement: Admin editor revocation preserves private physical settlement
 
-Editor revocation SHALL stop ordinary admission, UI forwarding and new ordinary phases immediately. The application owner may separately admit qualified local retirement preservation under `admin-draft-persistence`.
+Editor revocation SHALL stop ordinary admission, UI forwarding and new ordinary phases immediately. The application owner may separately admit qualified local preservation during qualifying Auth-driven retirement under `admin-draft-persistence`.
 
 #### Scenario: Admin Editor admission and settlement across revocation
 - **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
