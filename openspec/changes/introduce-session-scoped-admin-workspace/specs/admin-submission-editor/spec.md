@@ -98,6 +98,19 @@ Existing hydration protects local intent. The editor SHALL additionally present 
 
 ## MODIFIED Requirements
 
+### Requirement: Recovery and operation feedback remains actionable
+The workspace SHALL visibly distinguish loading, running operations, recoverable errors, conflicts and uncertain remote-save outcomes. It SHALL prioritize the current allowed recovery step over moderation, retain progress/error information for photos and preserve access to existing recovery choices without implying remote success or durability.
+
+#### Scenario: Recovery or unknown save outcome blocks normal work
+- **WHEN** the editor has a conflict, unavailable remote state or unresolved save outcome
+- **THEN** a prominent summary explains the blocker and exposes the existing applicable read-back, reload, resume, field-settlement, comparison, checkpoint or return choices
+- **AND** no new save/retry is inferred from displaying or expanding recovery information
+
+#### Scenario: Operation runs or fails
+- **WHEN** an operation is running or returns a failure
+- **THEN** its action shows recognizable progress or actionable error feedback, competing operations retain their existing disabled states and repeated taps do not start duplicate work
+- **AND** an error does not clear fields, staged progress or review evidence beyond existing invalidation rules
+
 ### Requirement: Account and activation authority guard every effect
 
 Editor effects SHALL require the originating live presentation, reconciled continuous Admin authority and exact installed activation. Physical work SHALL retain its original owner and reservation through settlement. Revoked work SHALL have no stale publication or further unauthorized privileged phase.

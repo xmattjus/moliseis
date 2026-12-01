@@ -313,8 +313,8 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
 
 #### Scenario: Admitted Admin retirement preservation crosses disposal
-- **WHEN** the responsible application owner qualifies and admits local preservation during qualifying Auth-driven editing-context retirement before the required runtime evidence is destroyed
-- **THEN** the separate preservation may enter its ordered local phase after presentation or editing-context retirement only while its ownership and required resources remain valid under `admin-draft-persistence`
+- **WHEN** the responsible application owner qualifies a stable dirty installed context and reserves its checkpoint during Auth-driven retirement before destroying the required runtime evidence
+- **THEN** the reserved checkpoint may enter its ordinary local phase after presentation or editing-context retirement or subsequent disposal only while its ownership and required resources remain valid under `admin-draft-persistence`
 - **AND** obsolete or disposed continuations cannot accept new preservation, publish state or effects, or start privileged work
 - **AND** this exception changes no disposal or settlement guarantee for Search, Map, Settings or other features
 
@@ -432,11 +432,11 @@ Logout SHALL use the shared Auth gate and require a live originating control and
 
 ### Requirement: Rejected login cleanup requires attempt correlation
 
-A login SHALL succeed only with a correlated current attempt session and current Admin authorization. Its SDK response SHALL supply correlation evidence, never authorization. Rejected-account cleanup SHALL require a live owner and the same correlated current non-Admin session immediately before invocation. Missing or replaced-session evidence SHALL yield expected login failure without cleanup or session replacement.
+A login SHALL succeed only with a correlated current attempt session and current Admin authorization. The returned snapshot SHALL never substitute for qualifying live SDK evidence. Rejected-account cleanup SHALL require a live owner and the same correlated current non-Admin session immediately before invocation. Missing or replaced-session evidence SHALL yield expected login failure without cleanup or session replacement.
 
 #### Scenario: Correlated Admin login
-- **WHEN** response identity and session demonstrably match the current attempt session and the current user is Admin
-- **THEN** login succeeds using current-session authorization without installing the response as state
+- **WHEN** a fresh Admin password grant correlates to the current attempt and qualifying live account, session and credential
+- **THEN** login may use that fresh grant as online evidence under Current verified session owns Admin authorization and does not install the returned snapshot as state
 
 #### Scenario: Correlated rejected login
 - **WHEN** response A and the actual current session demonstrate the same non-Admin login attempt
