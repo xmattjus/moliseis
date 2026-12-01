@@ -25,92 +25,65 @@ void main() {
   const nextVersion = '2026-08-21T00:00:00.654321Z';
   late AdminSaveRouteHarness harness;
 
-  testOwnerUI('Accept is local-only and route hints cannot bypass F1 refusal', (
-    tester,
-  ) async {
-    harness = AdminSaveRouteHarness(persistedTargets: [1, 2]);
-    final original = harness.local.drafts.drafts.values.firstWhere(
-      (draft) => draft.owner.submissionId == 1,
-    );
-    final local = original.snapshot.copyWith(name: 'Local fields');
-    harness.local.drafts.drafts[original.owner.lookupKey] =
-        AdminSubmissionDraft(
-          owner: original.owner,
-          snapshot: local,
-          remoteBaseline: original.remoteBaseline,
-        );
-    harness.repository.getByIdResults[1] = Result.success(
-      sampleAdminSubmission(
-        name: 'Remote fields',
-        description: null,
-        modifiedAtToken: nextVersion,
-      ),
-    );
-    harness.pushEditor(tester, target: 1);
-    await tester.pumpWidget(harness.app());
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('admin_recovery_comparison')),
-      findsOneWidget,
-    );
-    expect(find.text('Local fields'), findsWidgets);
-    expect(find.text('Remote fields'), findsOneWidget);
-    await revealAdminEditorWidget(
-      tester,
-      find.byKey(const ValueKey('admin_accept_remote')),
-    );
-    await tester.tap(find.byKey(const ValueKey('admin_accept_remote')));
-    await tester.pumpAndSettle();
-    expect(harness.owner.name, 'Remote fields');
-    expect(harness.owner.pendingRecoveryCheckpoint, isTrue);
-    expect(harness.local.session.state!.hasUncheckpointedChanges, isFalse);
-    expect(harness.local.session.state!.physicalCheckpoint!.snapshot, local);
-    expect(harness.local.drafts.saves, isEmpty);
-    expect(harness.repository.updateIds, isEmpty);
-    expect(harness.repository.rejectIds, isEmpty);
-    final session = harness.owner.sessionId;
-    await harness.reopen(tester, target: 1, session: session);
-    expect(harness.owner.pendingRecoveryCheckpoint, isTrue);
-    expect(harness.owner.name, 'Remote fields');
-    final otherOwner = harness.local.drafts.drafts.values
-        .firstWhere((draft) => draft.owner.submissionId == 2)
-        .owner;
-    await harness.reopen(tester, target: 2, session: otherOwner.sessionId);
-    expect(
-      find.text(
-        'Salva nella bozza locale i campi remoti accettati '
-        'prima di aprire un altro contributo.',
-      ),
-      findsOneWidget,
-    );
-    expect(harness.owner.submissionId, 1);
-    await harness.returnToActiveEditor(tester);
-    expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
-    expect(harness.owner.sessionId, session);
-    expect(harness.owner.name, 'Remote fields');
-    harness.local.drafts.onSave = (_) async =>
-        Result.error(Exception('disk failure'));
-    await revealAdminEditorWidget(tester, find.text('Salva bozza locale'));
-    await tester.tap(find.text('Salva bozza locale'));
-    await tester.pumpAndSettle();
-    expect(harness.owner.pendingRecoveryCheckpoint, isTrue);
-    expect(harness.local.session.state!.physicalCheckpoint!.snapshot, local);
-    await harness.reopen(tester, target: 2);
-    expect(harness.owner.submissionId, 1);
-    await harness.returnToActiveEditor(tester);
-    expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
-    harness.local.drafts.onSave = null;
-    await revealAdminEditorWidget(tester, find.text('Salva bozza locale'));
-    await tester.tap(find.text('Salva bozza locale'));
-    await tester.pumpAndSettle();
-    expect(harness.owner.pendingRecoveryCheckpoint, isFalse);
-    await harness.reopen(tester, target: 2);
-    expect(harness.owner.submissionId, 2);
-    await harness.reopen(tester, target: 1);
-    expect(harness.owner.name, 'Remote fields');
-    expect(harness.repository.updateIds, isEmpty);
-    expect(tester.takeException(), isNull);
-  }, disposeOwners: () => harness.dispose());
+  testOwnerUI(
+    'Durable Accept reopens the exact session and permits replacement',
+    (tester) async {
+      harness = AdminSaveRouteHarness(persistedTargets: [1, 2]);
+      final original = harness.local.drafts.drafts.values.firstWhere(
+        (draft) => draft.owner.submissionId == 1,
+      );
+      final local = original.snapshot.copyWith(name: 'Local fields');
+      harness.local.drafts.drafts[original.owner.lookupKey] =
+          AdminSubmissionDraft(
+            owner: original.owner,
+            snapshot: local,
+            remoteBaseline: original.remoteBaseline,
+          );
+      harness.repository.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(
+          name: 'Remote fields',
+          description: null,
+          modifiedAtToken: nextVersion,
+        ),
+      );
+      harness.pushEditor(tester, target: 1);
+      await tester.pumpWidget(harness.app());
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('admin_recovery_comparison')),
+        findsOneWidget,
+      );
+      expect(find.text('Local fields'), findsWidgets);
+      expect(find.text('Remote fields'), findsOneWidget);
+      await revealAdminEditorWidget(
+        tester,
+        find.byKey(const ValueKey('admin_accept_remote')),
+      );
+      await tester.tap(find.byKey(const ValueKey('admin_accept_remote')));
+      await tester.pumpAndSettle();
+      expect(harness.owner.name, 'Remote fields');
+      expect(harness.local.session.state!.hasUncheckpointedChanges, isFalse);
+      expect(
+        harness.local.session.state!.physicalCheckpoint!.snapshot.name,
+        'Remote fields',
+      );
+      expect(harness.local.drafts.saves, hasLength(1));
+      expect(harness.repository.rejectIds, isEmpty);
+      final session = harness.owner.sessionId;
+      await harness.reopen(tester, target: 1, session: session);
+      expect(harness.owner.name, 'Remote fields');
+      final otherOwner = harness.local.drafts.drafts.values
+          .firstWhere((draft) => draft.owner.submissionId == 2)
+          .owner;
+      await harness.reopen(tester, target: 2, session: otherOwner.sessionId);
+      expect(harness.owner.submissionId, 2);
+      await harness.reopen(tester, target: 1, session: session);
+      expect(harness.owner.name, 'Remote fields');
+      expect(harness.repository.updateIds, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 
   testOwnerUI(
     'Keep performs no Update and obsolete Accept cannot act in A2 or logout',

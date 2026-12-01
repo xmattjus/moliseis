@@ -146,28 +146,32 @@ void main() {
       },
     );
 
-    test('revokes private authority and logs auth stream errors', () async {
-      final auth = ControllableAdminAuth();
-      addTearDown(auth.dispose);
-      auth
-        ..setUser(makeAuthUser(isAdmin: true))
-        ..emit(AuthChangeEvent.signedIn);
-      auth.viewModel.requestVerification();
-      await pumpEventQueue();
-      expect(auth.viewModel.isAdmin, isTrue);
-      const error = AuthException('Synthetic auth-state failure');
+    test(
+      'logs stream errors and revokes when the live session is absent',
+      () async {
+        final auth = ControllableAdminAuth();
+        addTearDown(auth.dispose);
+        auth
+          ..setUser(makeAuthUser(isAdmin: true))
+          ..emit(AuthChangeEvent.signedIn);
+        auth.viewModel.requestVerification();
+        await pumpEventQueue();
+        expect(auth.viewModel.isAdmin, isTrue);
+        const error = AuthException('Synthetic auth-state failure');
 
-      auth.events.addError(error, StackTrace.current);
-      await pumpEventQueue();
+        auth.setUser(null);
+        auth.events.addError(error, StackTrace.current);
+        await pumpEventQueue();
 
-      expect(auth.viewModel.currentUser, isNull);
-      expect(auth.viewModel.isAdmin, isFalse);
-      expect(auth.logger.eventsOfType<AdminAuthStateError>(), hasLength(1));
-      expect(
-        auth.logger.firstCallOfType<AdminAuthStateError>()!.error,
-        same(error),
-      );
-    });
+        expect(auth.viewModel.currentUser, isNull);
+        expect(auth.viewModel.isAdmin, isFalse);
+        expect(auth.logger.eventsOfType<AdminAuthStateError>(), hasLength(1));
+        expect(
+          auth.logger.firstCallOfType<AdminAuthStateError>()!.error,
+          same(error),
+        );
+      },
+    );
 
     test(
       'reports an error when anonymous restoration fails on logout',

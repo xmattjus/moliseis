@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
@@ -30,6 +31,9 @@ class AdminSubmissionEditorRoute extends StatefulWidget {
     required this.authority,
     this.submissionId,
     this.sessionId,
+    this.navigationNonce,
+    this.onRecoveryAttempt,
+    this.workspaceActive,
     super.key,
   });
 
@@ -40,6 +44,15 @@ class AdminSubmissionEditorRoute extends StatefulWidget {
   final AdminAuthority authority;
   final int? submissionId;
   final String? sessionId;
+
+  /// Exact navigation request selected on the originating Dashboard.
+  final String? navigationNonce;
+
+  /// Reports the current authoritative activation outcome, including retry.
+  final ValueChanged<bool>? onRecoveryAttempt;
+
+  /// Qualifies the owning Workspace Page independently of local route coverage.
+  final bool Function()? workspaceActive;
 
   @override
   State<AdminSubmissionEditorRoute> createState() =>
@@ -54,12 +67,20 @@ class _AdminSubmissionEditorRouteState
   AdminDraftActivation? _activation;
   AdminDraftExitReview? _decision;
   var _closed = false;
+  ModalRoute<dynamic>? _route;
 
   @override
   void initState() {
     super.initState();
     widget.auth.addListener(_authChanged);
     widget.viewModel.addListener(_ownerChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_route != null) return;
+    _route = ModalRoute.of(context);
     unawaited(_activate());
   }
 
@@ -76,8 +97,18 @@ class _AdminSubmissionEditorRouteState
     super.dispose();
   }
 
-  bool _authorityCurrent() =>
-      identical(widget.auth.authority, widget.authority);
+  bool _authorityCurrent() => widget.auth.ownsLiveAuthority(
+    widget.authority,
+    deferNotification:
+        SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks,
+  );
+
+  bool _sourceActive() =>
+      mounted &&
+      _route?.isActive == true &&
+      widget.workspaceActive?.call() != false &&
+      _authorityCurrent();
 
   void _authChanged() {
     if (!mounted || _authorityCurrent()) return;
@@ -86,7 +117,7 @@ class _AdminSubmissionEditorRouteState
   }
 
   void _ownerChanged() {
-    if (!mounted || !_ready) return;
+    if (!mounted || !_ready || !_sourceActive()) return;
     final owner = widget.viewModel;
     if (owner.isActivationCurrent(_activation)) return;
     final next = owner.activation;
@@ -112,35 +143,39 @@ class _AdminSubmissionEditorRouteState
     final owner = widget.viewModel;
     final auth = widget.auth;
     final binding = ++_binding;
+    bool sourceActive() => binding == _binding && _sourceActive();
     setState(() {
       _ready = false;
       _error = null;
     });
-    if (!_authorityCurrent()) return;
+    if (!sourceActive()) return;
     final result = await owner.activate(
       accountId: widget.authority.accountId,
       submissionId: widget.submissionId,
       sessionId: widget.sessionId,
+      navigationNonce: widget.navigationNonce,
       creatorName: auth.displayName ?? auth.email,
       creatorEmail: auth.email,
-      ownerValid: () => mounted && binding == _binding && _authorityCurrent(),
+      ownerValid: sourceActive,
     );
-    if (!mounted || binding != _binding || !_authorityCurrent()) return;
+    if (!mounted || !sourceActive()) return;
     setState(() {
       _ready = result is Success<void>;
       if (_ready) _activation = owner.activation;
       _error = result is Error<void> ? result.error : null;
     });
-    if (_ready && owner.isEditMode && !owner.hasLoadedDetail) {
-      owner.requestLoad(activation: owner.activation);
+    widget.onRecoveryAttempt?.call(_ready);
+    if (_ready &&
+        sourceActive() &&
+        owner.isEditMode &&
+        !owner.hasLoadedDetail) {
+      owner.requestLoad(activation: owner.activation, ownerValid: sourceActive);
     }
   }
 
   /// This page still owns its interval, activation and local route.
   bool _current(AdminDraftActivation? activation) =>
-      mounted &&
-      _authorityCurrent() &&
-      widget.viewModel.isActivationCurrent(activation);
+      _sourceActive() && widget.viewModel.isActivationCurrent(activation);
 
   /// One voluntary departure decision; mandatory retirement bypasses it.
   Future<void> _requestExit() async {
@@ -180,12 +215,16 @@ class _AdminSubmissionEditorRouteState
       if (!mounted || !identical(_decision, review) || !_current(activation)) {
         return;
       }
+      bool ownsDecision() =>
+          mounted && identical(_decision, review) && _current(activation);
       final result = switch (choice) {
         UnsavedChangesDecision.saveAndExit => await owner.checkpointForExit(
           review,
+          ownerValid: ownsDecision,
         ),
         UnsavedChangesDecision.discardAndExit => await owner.discardForExit(
           review,
+          ownerValid: ownsDecision,
         ),
         UnsavedChangesDecision.cancel || null => null,
       };
@@ -252,6 +291,7 @@ class _AdminSubmissionEditorRouteState
 
   @override
   Widget build(BuildContext context) {
+    if (!_sourceActive()) return const SizedBox.shrink();
     final owner = widget.viewModel;
     if (!_ready) {
       final active = owner.activation;
@@ -269,12 +309,9 @@ class _AdminSubmissionEditorRouteState
             child: _error == null
                 ? const EmptyView.loading(text: Text('Apertura editor...'))
                 : EmptyView.error(
-                    text: Text(
-                      canReturn && owner.pendingRecoveryCheckpoint
-                          ? 'Salva nella bozza locale i campi remoti '
-                                'accettati prima di aprire un altro contributo.'
-                          : 'Impossibile aprire il contributo. '
-                                'Il lavoro locale è conservato.',
+                    text: const Text(
+                      'Impossibile aprire il contributo. '
+                      'Il lavoro locale è conservato.',
                     ),
                     action: Wrap(
                       alignment: WrapAlignment.center,
@@ -289,7 +326,11 @@ class _AdminSubmissionEditorRouteState
                             key: const ValueKey('admin_return_active_editor'),
                             // Dashboard reopens the exact active session.
                             onPressed: () {
-                              if (!mounted || !_authorityCurrent()) return;
+                              if (!mounted ||
+                                  !_current(active) ||
+                                  _route?.isCurrent != true) {
+                                return;
+                              }
                               Navigator.of(
                                 context,
                               ).pop(adminEditorResumeActive);
@@ -333,6 +374,7 @@ class _AdminSubmissionEditorRouteState
               onBack: requestBack,
               onSaveAdmitted: _openSaveProgress,
               onModerationClose: _closeAfterModeration,
+              sourceActive: _sourceActive,
             ),
           ),
         ),
@@ -355,6 +397,7 @@ class _AdminSubmissionEditorRouteState
           viewModel: owner,
           sessionId: activation.owner.sessionId,
           attemptId: execution,
+          originActive: _sourceActive,
         ),
       ),
     );

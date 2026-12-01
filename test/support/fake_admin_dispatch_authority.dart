@@ -1,4 +1,5 @@
 import 'package:moliseis/domain/repositories/admin_dispatch_authority.dart';
+import 'package:moliseis/utils/result.dart';
 
 /// Controllable privileged-dispatch authority for repository tests.
 final class FakeAdminDispatchAuthority implements AdminDispatchAuthority {
@@ -20,9 +21,14 @@ final class FakeAdminDispatchAuthority implements AdminDispatchAuthority {
   Object? get currentDispatchAuthority => authority;
 
   @override
-  Future<void> prepareDispatchCredential() async {
+  Future<Result<void>> prepareDispatchCredential() async {
     prepareCalls++;
-    await onPrepare?.call();
+    try {
+      await onPrepare?.call();
+      return const Result.success(null);
+    } on Exception catch (error) {
+      return Result.error(error);
+    }
   }
 
   @override

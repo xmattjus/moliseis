@@ -33,6 +33,7 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
     this.onBack,
     this.onSaveAdmitted,
     this.onModerationClose,
+    this.sourceActive,
     super.key,
   });
 
@@ -49,6 +50,9 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   /// Allows only the consumed, source-qualified successful moderation effect.
   final bool Function(AdminDraftActivation?, String, int?)? onModerationClose;
 
+  /// Checks the originating route and live Admin authority for private effects.
+  final bool Function()? sourceActive;
+
   @override
   State<AdminSubmissionEditorScreen> createState() =>
       _AdminSubmissionEditorScreenState();
@@ -56,6 +60,7 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
 
 class _AdminSubmissionEditorScreenState
     extends State<AdminSubmissionEditorScreen> {
+  final _pickerSource = Object();
   final _eventTargetController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   final _locationFormKey = GlobalKey<FormState>();
@@ -84,6 +89,13 @@ class _AdminSubmissionEditorScreenState
   var _routeExited = false;
   var _decisionsOpen = false;
   FocusNode? _editingFocus;
+  ModalRoute<dynamic>? _sourceRoute;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sourceRoute = ModalRoute.of(context);
+  }
 
   @override
   void initState() {
@@ -96,6 +108,7 @@ class _AdminSubmissionEditorScreenState
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.viewModel, widget.viewModel)) {
       _owner.removeListener(_onOwnerChanged);
+      _owner.retirePickerPresentation(_pickerSource);
       _bind(widget.viewModel);
     }
   }
@@ -140,6 +153,8 @@ class _AdminSubmissionEditorScreenState
 
   bool _owns(AdminSubmissionEditorViewModel owner) =>
       mounted &&
+      (_sourceRoute == null || _sourceRoute!.isActive) &&
+      widget.sourceActive?.call() != false &&
       identical(_owner, owner) &&
       identical(widget.viewModel, owner) &&
       !owner.isDisposed &&
@@ -187,6 +202,7 @@ class _AdminSubmissionEditorScreenState
     _retireStatusDialog();
     _dialogSession++;
     _owner.removeListener(_onOwnerChanged);
+    _owner.retirePickerPresentation(_pickerSource);
     _eventTargetController.dispose();
     super.dispose();
   }
@@ -916,15 +932,11 @@ class _AdminSubmissionEditorScreenState
     final recovery =
         viewModel.recoveryState != AdminEditorRecoveryState.none ||
         viewModel.loadSnapshot.hasFailure ||
-        viewModel.pendingRecoveryCheckpoint ||
         viewModel.canResumeCapturedSave ||
         viewModel.canRequestSaveReadBack ||
         viewModel.canRequestFieldSettlement ||
         viewModel.canRefreshSaveAuthority;
-    final recoverySummary = viewModel.pendingRecoveryCheckpoint
-        ? 'I campi remoti accettati non sono ancora nella bozza locale. '
-              'Salva la bozza locale prima di aprire un altro contributo.'
-        : viewModel.canResumeCapturedSave
+    final recoverySummary = viewModel.canResumeCapturedSave
         ? 'Puoi riprendere il salvataggio acquisito. '
               'Le modifiche successive restano conservate.'
         : viewModel.canRequestFieldSettlement
@@ -1029,7 +1041,10 @@ class _AdminSubmissionEditorScreenState
           key: const ValueKey('admin_recovery_reload'),
           onPressed: () => _request(
             viewModel,
-            () => viewModel.requestLoad(activation: activation),
+            () => viewModel.requestLoad(
+              activation: activation,
+              ownerValid: () => _owns(viewModel),
+            ),
           ),
           child: const Text('Ricarica stato remoto'),
         ),
@@ -1042,7 +1057,10 @@ class _AdminSubmissionEditorScreenState
               ? null
               : () => _request(
                   viewModel,
-                  () => viewModel.requestLoad(activation: activation),
+                  () => viewModel.requestLoad(
+                    activation: activation,
+                    ownerValid: () => _owns(viewModel),
+                  ),
                 ),
           child: const Text('Riprova'),
         ),
@@ -1244,6 +1262,7 @@ class _AdminSubmissionEditorScreenState
     return ListenableBuilder(
       listenable: viewModel,
       builder: (context, _) {
+        if (!_owns(viewModel)) return const SizedBox.shrink();
         final activation = viewModel.activation;
         final status = viewModel.status;
         final previewErrorMessage =
@@ -1319,6 +1338,7 @@ class _AdminSubmissionEditorScreenState
                                   observation,
                                   acceptRemote: true,
                                   activation: activation,
+                                  ownerValid: () => _owns(viewModel),
                                 ),
                               ),
                         onKeep:
@@ -1333,18 +1353,9 @@ class _AdminSubmissionEditorScreenState
                                   observation,
                                   acceptRemote: false,
                                   activation: activation,
+                                  ownerValid: () => _owns(viewModel),
                                 ),
                               ),
-                      ),
-                    if (viewModel.pendingRecoveryCheckpoint)
-                      const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text(
-                          'I campi remoti accettati non sono ancora '
-                          'nella bozza locale. '
-                          'Salva la bozza locale prima di aprire '
-                          'un altro contributo.',
-                        ),
                       ),
                     Focus(
                       canRequestFocus: !lockEditor,
@@ -1355,6 +1366,9 @@ class _AdminSubmissionEditorScreenState
                           key: _contentTargetKey,
                           child: ContentSubmissionFields(
                             pickerUseRootNavigator: false,
+                            pickerOwnerValid: () =>
+                                _owns(viewModel) &&
+                                viewModel.isActivationCurrent(activation),
                             key: ObjectKey(viewModel),
                             formKey: _formKey,
                             hydrationRevision: viewModel.hydrationRevision,
@@ -1491,6 +1505,9 @@ class _AdminSubmissionEditorScreenState
                       child: IgnorePointer(
                         ignoring: lockEditor,
                         child: AdminSubmissionLocationEditor(
+                          ownerValid: () =>
+                              _owns(viewModel) &&
+                              viewModel.isActivationCurrent(activation),
                           key: ObjectKey(viewModel),
                           latitudeText: viewModel.latitudeText,
                           longitudeText: viewModel.longitudeText,
@@ -1542,7 +1559,11 @@ class _AdminSubmissionEditorScreenState
                   _unfocus();
                   _request(
                     viewModel,
-                    () => viewModel.requestAddAsset(activation: activation),
+                    () => viewModel.requestAddAsset(
+                      activation: activation,
+                      source: _pickerSource,
+                      ownerValid: () => _owns(viewModel),
+                    ),
                   );
                 },
                 onRemoveStaged: (asset) => _request(

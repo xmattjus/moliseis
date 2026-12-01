@@ -204,16 +204,6 @@ final class AdminSaveRouteHarness {
     await tester.pumpAndSettle();
   }
 
-  /// Uses a refused Editor's escape to reopen the active checkpoint session.
-  Future<void> returnToActiveEditor(WidgetTester tester) async {
-    await tester.tap(find.byKey(const ValueKey('admin_return_active_editor')));
-    await tester.pumpAndSettle();
-    // The Dashboard this harness bypasses would now reopen the exact session.
-    final active = owner.activation!.owner;
-    pushEditor(tester, target: active.submissionId, session: active.sessionId);
-    await tester.pumpAndSettle();
-  }
-
   /// Ordinary local Back of the top private page (PopScope applies).
   void back(WidgetTester tester) => workspaceNavigator(tester).maybePop();
 

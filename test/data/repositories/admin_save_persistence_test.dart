@@ -66,6 +66,210 @@ void main() {
     await support.delete(recursive: true);
   });
 
+  test(
+    'explicit Accept creates its first exact ObjectBox checkpoint',
+    () async {
+      owner = AdminDraftOwner(accountId: account, submissionId: 7);
+      expect(await session.activate(owner), isA<Success<void>>());
+      session.setSnapshot(
+        AdminDraftSnapshot(name: 'Unsaved local'),
+        activation: session.captureActivation()!,
+      );
+      final token = session.admitHydration()!;
+      expect(
+        (await session.acceptHydration(
+          token,
+          baseline,
+          associatedCount: 0,
+        )).getOrNull(),
+        isFalse,
+      );
+      final choice = session.captureRecoveryObservation(
+        token,
+        baseline,
+        associatedCount: 0,
+      )!;
+      expect(
+        await session.reconcile(choice, acceptRemote: true),
+        isA<Success<void>>(),
+      );
+      final physical = (await drafts.loadDraftBySession(
+        accountId: account,
+        sessionId: owner.sessionId,
+      )).getOrNull()!;
+      expect(physical.owner, owner);
+      expect(physical.snapshot, baseline.snapshot);
+      expect(physical.remoteBaseline, baseline);
+      expect(session.state!.effective, baseline.snapshot);
+      expect(
+        await session.reconcile(choice, acceptRemote: true),
+        isA<Error<void>>(),
+      );
+    },
+  );
+
+  test(
+    'retirement reserves the first checkpoint for the original account',
+    () async {
+      expect(await session.activate(owner), isA<Success<void>>());
+      final activation = session.captureActivation()!;
+      final fields = AdminDraftSnapshot(name: 'Unsaved original');
+      expect(
+        session.setSnapshot(fields, activation: activation),
+        isA<Success<void>>(),
+      );
+      final saving = session.checkpointOnRetirement(activation)!;
+      session.revoke();
+      expect(session.state, isNull);
+      expect(session.checkpointOnRetirement(activation), isNull);
+
+      const otherAccount = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      expect(
+        await session.activateBySession(
+          accountId: otherAccount,
+          sessionId: owner.sessionId,
+        ),
+        isA<Error<void>>(),
+      );
+      expect(await saving, isA<Success<void>>());
+      expect(
+        await session.activateBySession(
+          accountId: account,
+          sessionId: owner.sessionId,
+        ),
+        isA<Success<void>>(),
+      );
+      expect(session.state!.owner, owner);
+      expect(session.state!.current, fields);
+      expect(session.state!.effective, fields);
+      expect(session.state!.physicalCheckpoint!.snapshot, fields);
+      expect(session.state!.physicalCheckpoint!.remoteBaseline, isNull);
+    },
+  );
+
+  for (final equivalent in [false, true]) {
+    test('retired checkpoint compares R and ordered reopen sees disk '
+        '(equivalent=$equivalent)', () async {
+      owner = AdminDraftOwner(accountId: account, submissionId: 7);
+      final physical = AdminSubmissionDraft(
+        owner: owner,
+        snapshot: baseline.snapshot,
+        remoteBaseline: baseline,
+      );
+      await drafts.saveDraft(physical);
+      await session.activate(owner);
+      final remoteB = AdminRemoteBaseline(
+        snapshot: AdminDraftSnapshot(name: 'B'),
+        status: baseline.status,
+        modifiedAt: baseline.modifiedAt,
+        modifiedAtToken: '2026-10-27T12:00:01.123456+00:00',
+      );
+      final read = session.admitHydration()!;
+      expect(
+        (await session.acceptHydration(
+          read,
+          remoteB,
+          associatedCount: 0,
+        )).getOrNull(),
+        isTrue,
+      );
+      if (equivalent) {
+        final next = session.admitHydration()!;
+        await session.acceptHydration(
+          next,
+          baseline,
+          associatedCount: 0,
+          requireReconciliation: true,
+        );
+        final choice = session.captureRecoveryObservation(
+          next,
+          baseline,
+          associatedCount: 0,
+        )!;
+        expect(
+          await session.reconcile(choice, acceptRemote: false),
+          isA<Success<void>>(),
+        );
+      }
+      final activation = session.captureActivation()!;
+      session.setSnapshot(baseline.snapshot, activation: activation);
+      expect(session.state!.hasUncheckpointedChanges, isTrue);
+      final saving = session.checkpointOnRetirement(activation)!;
+      session.revoke();
+      if (equivalent) {
+        // Success with the store closed proves this case skipped IO.
+        env.close();
+        expect(await saving, isA<Success<void>>());
+        expect(session.state, isNull);
+        return;
+      }
+
+      final reopening = session.activateBySession(
+        accountId: account,
+        sessionId: owner.sessionId,
+        expectedSubmissionId: owner.submissionId,
+      );
+      expect(await reopening, isA<Success<void>>());
+      expect(await saving, isA<Success<void>>());
+      expect(session.state!.physicalCheckpoint!.snapshot, baseline.snapshot);
+      expect(session.state!.physicalCheckpoint!.remoteBaseline, remoteB);
+      expect(session.state!.effective, baseline.snapshot);
+
+      final incompatible = session.admitHydration()!;
+      expect(
+        (await session.acceptHydration(
+          incompatible,
+          AdminRemoteBaseline(
+            snapshot: AdminDraftSnapshot(name: 'C'),
+            status: remoteB.status,
+            modifiedAt: remoteB.modifiedAt,
+            modifiedAtToken: '2026-10-27T12:00:02.123456+00:00',
+          ),
+          associatedCount: 0,
+        )).getOrNull(),
+        isFalse,
+      );
+      expect(session.state!.current, baseline.snapshot);
+    });
+  }
+
+  test(
+    'retirement with closed storage leaves the last checkpoint authoritative',
+    () async {
+      owner = AdminDraftOwner(accountId: account, submissionId: 7);
+      final original = AdminSubmissionDraft(
+        owner: owner,
+        snapshot: baseline.snapshot,
+        remoteBaseline: baseline,
+      );
+      await drafts.saveDraft(original);
+      await session.activate(owner);
+      final activation = session.captureActivation()!;
+      session.setSnapshot(
+        AdminDraftSnapshot(name: 'Unwritten'),
+        activation: activation,
+      );
+      final saving = session.checkpointOnRetirement(activation)!;
+      session.revoke();
+      env.close();
+      expect(await saving, isA<Error<void>>());
+      expect(session.state, isNull);
+      final reopened = await openStore(directory: env.directory.path);
+      addTearDown(reopened.close);
+      final restored = AdminSubmissionDraftRepositoryImpl(
+        objectBoxI: TestObjectBox(reopened),
+        logger: MockLogger(),
+      );
+      expect(
+        (await restored.loadDraftBySession(
+          accountId: account,
+          sessionId: owner.sessionId,
+        )).getOrNull(),
+        original,
+      );
+    },
+  );
+
   for (final failedWrite in ['association receipt', 'descriptor cleanup']) {
     test('$failedWrite failure reopens exact evidence without manufacturing '
         'association confirmation', () async {
@@ -266,135 +470,122 @@ void main() {
     });
   }
 
-  for (final checkpoint in [false, true]) {
-    test(
-      'explicit Accept keeps original disk truth until checkpoint=$checkpoint '
-      'and retains receipt/files after real reopen',
-      () async {
-        owner = AdminDraftOwner(accountId: account, submissionId: 7);
-        await drafts.saveDraft(
-          AdminSubmissionDraft(
-            owner: owner,
-            snapshot: baseline.snapshot,
-            remoteBaseline: baseline,
-          ),
-        );
-        await session.activate(owner);
-        final initialRead = session.admitHydration()!;
-        await session.acceptHydration(
-          initialRead,
-          baseline,
-          associatedCount: 0,
-        );
-        final source = await File(
-          '${support.path}/source',
-        ).writeAsBytes([4, 5, 6]);
-        final asset =
-            (await session.acquire(source, capacity: session.capacityContext)
-                    as Success<AdminSubmissionStagedAsset>)
-                .value;
-        final receipt = AdminStagedAssetProgress(
-          upload: const SubmissionAsset(
-            secureUrl: 'https://example.com/confirmed.jpg',
-            width: 10,
-            height: 10,
-          ),
-          associationId: 42,
-        );
-        await session.saveAssetProgress(
-          asset,
-          receipt,
-          activation: session.captureActivation()!,
-        );
-        final fresh = AdminRemoteBaseline(
-          snapshot: AdminDraftSnapshot(name: 'Remote B'),
-          status: AdminSubmissionStatus.pending,
-          modifiedAt: DateTime.parse('2026-10-29T00:00:00.123456Z'),
-          modifiedAtToken: '2026-10-29T00:00:00.123456Z',
-        );
-        // Persisted local intent forces deliberate review of remote B.
-        session.setSnapshot(
-          AdminDraftSnapshot(name: 'local edit'),
-          activation: session.captureActivation()!,
-        );
-        await session.checkpoint();
-        final read = session.admitHydration()!;
-        await session.acceptHydration(read, fresh, associatedCount: 0);
-        final choice = session.captureRecoveryObservation(
-          read,
-          fresh,
-          associatedCount: 0,
-        )!;
+  for (final previouslyDurable in [false, true]) {
+    test('explicit Accept survives real reopen and preserves staged receipts '
+        '(additional checkpoint=$previouslyDurable)', () async {
+      owner = AdminDraftOwner(accountId: account, submissionId: 7);
+      await drafts.saveDraft(
+        AdminSubmissionDraft(
+          owner: owner,
+          snapshot: baseline.snapshot,
+          remoteBaseline: baseline,
+        ),
+      );
+      await session.activate(owner);
+      final initialRead = session.admitHydration()!;
+      await session.acceptHydration(initialRead, baseline, associatedCount: 0);
+      final source = await File(
+        '${support.path}/source',
+      ).writeAsBytes([4, 5, 6]);
+      final asset =
+          (await session.acquire(source, capacity: session.capacityContext)
+                  as Success<AdminSubmissionStagedAsset>)
+              .value;
+      final receipt = AdminStagedAssetProgress(
+        upload: const SubmissionAsset(
+          secureUrl: 'https://example.com/confirmed.jpg',
+          width: 10,
+          height: 10,
+        ),
+        associationId: 42,
+      );
+      await session.saveAssetProgress(
+        asset,
+        receipt,
+        activation: session.captureActivation()!,
+      );
+      final fresh = AdminRemoteBaseline(
+        snapshot: AdminDraftSnapshot(name: 'Remote B'),
+        status: AdminSubmissionStatus.pending,
+        modifiedAt: DateTime.parse('2026-10-29T00:00:00.123456Z'),
+        modifiedAtToken: '2026-10-29T00:00:00.123456Z',
+      );
+      // Persisted local intent forces deliberate review of remote B.
+      session.setSnapshot(
+        AdminDraftSnapshot(name: 'local edit'),
+        activation: session.captureActivation()!,
+      );
+      await session.checkpoint();
+      final read = session.admitHydration()!;
+      await session.acceptHydration(read, fresh, associatedCount: 0);
+      final choice = session.captureRecoveryObservation(
+        read,
+        fresh,
+        associatedCount: 0,
+      )!;
+      expect(
+        await session.reconcile(choice, acceptRemote: true),
+        isA<Success<void>>(),
+      );
+      expect(session.state!.assets.single.progress, receipt);
+      final privateFile =
+          (await staged.resolveAbsolutePath(asset) as Success<File>).value;
+      expect(await privateFile.readAsBytes(), [4, 5, 6]);
+      if (previouslyDurable) {
+        expect(await session.checkpoint(), isA<Success<void>>());
         expect(
-          await session.reconcile(choice, acceptRemote: true),
+          await session.activate(
+            AdminDraftOwner(accountId: account, submissionId: 8),
+          ),
           isA<Success<void>>(),
         );
-        expect(session.state!.pendingRecoveryCheckpoint, isTrue);
-        expect(session.state!.assets.single.progress, receipt);
-        final privateFile =
-            (await staged.resolveAbsolutePath(asset) as Success<File>).value;
-        expect(await privateFile.readAsBytes(), [4, 5, 6]);
-        if (checkpoint) {
-          expect(await session.checkpoint(), isA<Success<void>>());
-          expect(session.state!.pendingRecoveryCheckpoint, isFalse);
-          expect(
-            await session.activate(
-              AdminDraftOwner(accountId: account, submissionId: 8),
-            ),
-            isA<Success<void>>(),
-          );
-        }
-        env.close();
-        final reopened = await openStore(directory: env.directory.path);
-        addTearDown(reopened.close);
-        final restoredDrafts = AdminSubmissionDraftRepositoryImpl(
-          objectBoxI: TestObjectBox(reopened),
-          logger: MockLogger(),
-        );
-        final restoredStaged = AdminSubmissionStagedAssetRepositoryImpl(
-          objectBoxI: TestObjectBox(reopened),
-          logger: MockLogger(),
-          draftRepository: restoredDrafts,
-          getSupportDirectory: () async => support,
-        );
-        final restored = AdminDraftSession(
-          draftRepository: restoredDrafts,
-          stagedAssetRepository: restoredStaged,
-        );
-        expect(await restored.activate(owner), isA<Success<void>>());
-        expect(
-          restored.state!.current.name,
-          checkpoint ? 'Remote B' : 'local edit',
-        );
-        expect(restored.state!.remoteBaseline, checkpoint ? fresh : baseline);
-        expect(restored.state!.pendingRecoveryCheckpoint, isFalse);
-        expect(restored.state!.acceptedRemoteRevision, isNull);
-        expect(restored.state!.assets.single.progress, receipt);
-        final restoredFile =
-            (await restoredStaged.resolveAbsolutePath(
-                      restored.state!.assets.single,
-                    )
-                    as Success<File>)
-                .value;
-        expect(await restoredFile.readAsBytes(), [4, 5, 6]);
-        expect(
-          await restored.remove(restored.state!.assets.single),
-          isA<Success<void>>(),
-        );
-        expect(
-          (await restoredDrafts.loadDraft(
-            accountId: account,
-            submissionId: 7,
-          )).getOrNull(),
-          isNotNull,
-        );
-        expect(restoredFile.existsSync(), isFalse);
-      },
-    );
+      }
+      env.close();
+      final reopened = await openStore(directory: env.directory.path);
+      addTearDown(reopened.close);
+      final restoredDrafts = AdminSubmissionDraftRepositoryImpl(
+        objectBoxI: TestObjectBox(reopened),
+        logger: MockLogger(),
+      );
+      final restoredStaged = AdminSubmissionStagedAssetRepositoryImpl(
+        objectBoxI: TestObjectBox(reopened),
+        logger: MockLogger(),
+        draftRepository: restoredDrafts,
+        getSupportDirectory: () async => support,
+      );
+      final restored = AdminDraftSession(
+        draftRepository: restoredDrafts,
+        stagedAssetRepository: restoredStaged,
+      );
+      expect(await restored.activate(owner), isA<Success<void>>());
+      expect(restored.state!.current.name, 'Remote B');
+      expect(restored.state!.remoteBaseline, fresh);
+      expect(restored.state!.acceptedRemoteRevision, isNull);
+      expect(restored.state!.assets.single.progress, receipt);
+      final restoredFile =
+          (await restoredStaged.resolveAbsolutePath(
+                    restored.state!.assets.single,
+                  )
+                  as Success<File>)
+              .value;
+      expect(await restoredFile.readAsBytes(), [4, 5, 6]);
+      expect(
+        await restored.remove(restored.state!.assets.single),
+        isA<Success<void>>(),
+      );
+      expect(
+        (await restoredDrafts.loadDraft(
+          accountId: account,
+          submissionId: 7,
+        )).getOrNull(),
+        isNotNull,
+      );
+      expect(restoredFile.existsSync(), isFalse);
+    });
   }
 
   test(
-    'failed real checkpoint keeps acceptance restriction and durable A',
+    'failed Accept with closed storage preserves durable A and local intent',
     () async {
       owner = AdminDraftOwner(accountId: account, submissionId: 7);
       await drafts.saveDraft(
@@ -422,17 +613,14 @@ void main() {
         fresh,
         associatedCount: 0,
       )!;
-      await session.reconcile(choice, acceptRemote: true);
+      final before = session.state;
       env.close();
-      expect(await session.checkpoint(), isA<Error<void>>());
-      expect(session.state!.pendingRecoveryCheckpoint, isTrue);
-      expect(session.state!.physicalCheckpoint!.snapshot, baseline.snapshot);
       expect(
-        await session.activate(
-          AdminDraftOwner(accountId: account, submissionId: 8),
-        ),
+        await session.reconcile(choice, acceptRemote: true),
         isA<Error<void>>(),
       );
+      expect(session.state, same(before));
+      expect(session.state!.physicalCheckpoint!.snapshot, baseline.snapshot);
       final reopened = await openStore(directory: env.directory.path);
       addTearDown(reopened.close);
       final restored = AdminSubmissionDraftRepositoryImpl(

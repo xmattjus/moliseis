@@ -1,3 +1,5 @@
+import 'package:moliseis/utils/result.dart';
+
 /// Live Admin authority consulted at the privileged dispatch boundary.
 ///
 /// The authority value is opaque. Implementations correlate credentials with
@@ -8,8 +10,8 @@ abstract interface class AdminDispatchAuthority {
 
   /// Obtains usable credentials, sharing any SDK refresh already in flight.
   ///
-  /// Throws the SDK's expected exception when no usable credential exists.
-  Future<void> prepareDispatchCredential();
+  /// Reports expected preparation failures and returns their safe result.
+  Future<Result<void>> prepareDispatchCredential();
 
   /// Synchronously returns the request-scoped credential of [authority], or
   /// null when it is no longer current or live evidence contradicts it.

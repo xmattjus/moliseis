@@ -35,7 +35,7 @@ void main() {
   );
 
   test(
-    'typing during adoption survives the storage await and owner rotation',
+    'ordered exact reopen follows adoption and preserves newer typing',
     () async {
       final h = AdminDraftSessionHarness();
       final owner = AdminDraftOwner(
@@ -53,6 +53,14 @@ void main() {
         ),
         activation: activation,
         checkpointAtCapture: h.session.state!.physicalCheckpoint,
+      );
+      const nonce = '22222222-2222-4222-8222-222222222222';
+      expect(
+        await h.session.setNavigationIntent(
+          activation: activation,
+          requestNonce: nonce,
+        ),
+        isA<Success<void>>(),
       );
       final entered = Completer<void>();
       final release = Completer<void>();
@@ -73,8 +81,22 @@ void main() {
         isA<Success<void>>(),
       );
       final effective = h.session.state!.effective;
+      var sessionReads = 0;
+      h.drafts.onLoadBySession = (_, _) async {
+        sessionReads++;
+        return Result.success(h.drafts.drafts.values.single);
+      };
+      final reopen = h.session.activateBySession(
+        accountId: owner.accountId,
+        sessionId: owner.sessionId,
+        navigationNonce: nonce,
+      );
+      await Future<void>(() {});
+      expect(sessionReads, 0);
       release.complete();
       expect(await adopting, isA<Success<void>>());
+      expect(await reopen, isA<Success<void>>());
+      expect(sessionReads, 1);
       expect(h.session.state!.current, b);
       expect(h.session.state!.effective, same(effective));
       expect(h.session.state!.physicalCheckpoint!.snapshot, a);

@@ -13,12 +13,16 @@ class AdminSubmissionSaveProgressScreen extends StatefulWidget {
     required this.viewModel,
     required this.sessionId,
     required this.attemptId,
+    this.originActive,
     super.key,
   });
 
   final AdminSubmissionEditorViewModel viewModel;
   final String? sessionId;
   final int? attemptId;
+
+  /// Qualifies the covered Editor and its enclosing Workspace.
+  final bool Function()? originActive;
 
   @override
   State<AdminSubmissionSaveProgressScreen> createState() =>
@@ -33,6 +37,9 @@ class _AdminSubmissionSaveProgressScreenState
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.viewModel,
     builder: (context, _) {
+      if (widget.originActive?.call() == false) {
+        return const SizedBox.shrink();
+      }
       final viewModel = widget.viewModel;
       final sessionId = widget.sessionId;
       final attemptId = _attemptId;
@@ -47,6 +54,7 @@ class _AdminSubmissionSaveProgressScreenState
       final terminal = !running;
       bool ownsPresentation() =>
           mounted &&
+          widget.originActive?.call() != false &&
           ModalRoute.of(context)?.isCurrent == true &&
           sessionId != null &&
           sessionId == viewModel.sessionId &&
@@ -54,7 +62,11 @@ class _AdminSubmissionSaveProgressScreenState
           _attemptId == viewModel.saveExecutionId &&
           viewModel.isActivationCurrent(activation);
       void returnToEditor() {
-        if (!mounted || viewModel.isSaveRunning) return;
+        if (!mounted ||
+            widget.originActive?.call() == false ||
+            viewModel.isSaveRunning) {
+          return;
+        }
         if (ModalRoute.of(context)?.isCurrent != true) return;
         Navigator.of(context).pop();
       }

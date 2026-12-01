@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/routing/explicit_back.dart';
@@ -26,12 +27,15 @@ class AdminWorkspaceScreen extends StatefulWidget {
   State<AdminWorkspaceScreen> createState() => _AdminWorkspaceScreenState();
 }
 
-class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
+class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen>
+    with WidgetsBindingObserver {
+  ModalRoute<dynamic>? _route;
   var _verificationQueued = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.auth.addListener(_authChanged);
     _queueVerification();
   }
@@ -47,10 +51,24 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted &&
+        _route?.isActive == true &&
+        state == AppLifecycleState.resumed) {
+      widget.auth.reconcileLiveAuthority();
+    }
+  }
+
+  @override
   void dispose() {
-    widget.auth
-      ..removeListener(_authChanged)
-      ..cancelVerification();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.auth.removeListener(_authChanged);
     super.dispose();
   }
 
@@ -66,9 +84,9 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
     _verificationQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _verificationQueued = false;
-      final auth = widget.auth;
-      if (!mounted ||
-          !auth.hasUnverifiedSession ||
+      if (!mounted || _route?.isActive != true) return;
+      final auth = widget.auth..reconcileLiveAuthority();
+      if (!auth.hasUnverifiedSession ||
           auth.isVerifying ||
           auth.verificationFailed) {
         return;
@@ -86,7 +104,13 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
   Widget build(BuildContext context) {
     final auth = widget.auth;
     final authority = auth.authority;
-    if (authority != null) {
+    if (authority != null &&
+        auth.ownsLiveAuthority(
+          authority,
+          deferNotification:
+              SchedulerBinding.instance.schedulerPhase ==
+              SchedulerPhase.persistentCallbacks,
+        )) {
       return _AuthorizedWorkspace(
         // A fresh subtree, Navigator and Dashboard per interval.
         key: ObjectKey(authority),
@@ -96,6 +120,11 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
       );
     }
     if (auth.verificationFailed) {
+      bool ownsFailedPresentation() =>
+          mounted &&
+          _route?.isCurrent == true &&
+          identical(widget.auth, auth) &&
+          auth.verificationFailed;
       return Scaffold(
         appBar: AppBar(
           leading: const CustomBackButton(),
@@ -113,11 +142,17 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen> {
                 spacing: 8,
                 children: [
                   TextButton(
-                    onPressed: auth.requestVerification,
+                    onPressed: () {
+                      if (ownsFailedPresentation()) auth.requestVerification();
+                    },
                     child: const Text('Riprova'),
                   ),
                   TextButton(
-                    onPressed: auth.canLogout ? auth.requestLogout : null,
+                    onPressed: auth.canLogout
+                        ? () {
+                            if (ownsFailedPresentation()) auth.requestLogout();
+                          }
+                        : null,
                     child: const Text('Esci'),
                   ),
                 ],
@@ -162,16 +197,30 @@ class _AuthorizedWorkspace extends StatefulWidget {
 class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   late final AdminSubmissionsViewModel _dashboard;
+  bool _bound = false;
+  ModalRoute<dynamic>? _route;
+
+  bool _sourceActive() => mounted && _route?.isActive == true;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_bound) return;
+    _bound = true;
+    _route = ModalRoute.of(context);
     final auth = widget.auth;
     final authority = widget.authority;
     // Bound before its initial read; never rebound to a successor interval.
     _dashboard = AdminSubmissionsViewModel(
       repository: context.read(),
-      authorityValid: () => identical(auth.authority, authority),
+      authorityValid: () =>
+          _sourceActive() &&
+          auth.ownsLiveAuthority(
+            authority,
+            deferNotification:
+                SchedulerBinding.instance.schedulerPhase ==
+                SchedulerPhase.persistentCallbacks,
+          ),
     );
     unawaited(_dashboard.refreshSubmissions());
   }
@@ -199,6 +248,7 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
               editorViewModel: context.read<AdminSubmissionEditorViewModel>(),
               draftRepository: context.read<AdminSubmissionDraftRepository>(),
               onBack: widget.onBack,
+              workspaceActive: _sourceActive,
             ),
           ),
         ],

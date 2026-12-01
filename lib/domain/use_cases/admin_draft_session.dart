@@ -27,7 +27,6 @@ final class AdminDraftSessionState {
     this.acceptedRemoteRevision,
     this.associatedCount,
     this.fieldRevision = 0,
-    this.recoveryCheckpointRevision,
     List<AdminSubmissionStagedAsset> assets = const [],
   }) : assets = List.unmodifiable(assets);
 
@@ -67,15 +66,6 @@ final class AdminDraftSessionState {
   /// Local field intent ordering, including edit-and-revert sequences.
   final int fieldRevision;
 
-  /// Runtime revision of an explicit acceptance still requiring checkpoint.
-  ///
-  /// Unlike ordinary hydration, this user decision cannot be abandoned by a
-  /// normal target switch merely because current fields equal effective fields.
-  final int? recoveryCheckpointRevision;
-
-  /// Whether an explicit accepted decision is not yet physically represented.
-  bool get pendingRecoveryCheckpoint => recoveryCheckpointRevision != null;
-
   /// Fully reconciled and explicitly ordered exact-owner descriptors.
   final List<AdminSubmissionStagedAsset> assets;
 
@@ -102,7 +92,6 @@ final class AdminDraftSessionState {
     Object? acceptedRemoteRevision = _unchanged,
     Object? associatedCount = _unchanged,
     int? fieldRevision,
-    Object? recoveryCheckpointRevision = _unchanged,
     List<AdminSubmissionStagedAsset>? assets,
   }) => AdminDraftSessionState(
     owner: owner ?? this.owner,
@@ -127,10 +116,6 @@ final class AdminDraftSessionState {
         ? this.associatedCount
         : associatedCount as int?,
     fieldRevision: fieldRevision ?? this.fieldRevision,
-    recoveryCheckpointRevision:
-        identical(recoveryCheckpointRevision, _unchanged)
-        ? this.recoveryCheckpointRevision
-        : recoveryCheckpointRevision as int?,
     assets: assets ?? this.assets,
   );
 }
@@ -241,7 +226,6 @@ final class AdminDraftSession {
   int _hydrationRevision = 0;
   AdminHydrationToken? _activeHydration;
   int _pending = 0;
-  int _recoveryRevision = 0;
 
   /// Current private local context, or null following explicit revocation.
   AdminDraftSessionState? get state => _state;
@@ -254,23 +238,20 @@ final class AdminDraftSession {
   Future<Result<void>> activate(
     AdminDraftOwner provisionalOwner, {
     AdminDraftSnapshot? freshSnapshot,
+    bool Function()? ownerValid,
   }) {
+    if (ownerValid?.call() == false) return Future.value(_unavailable());
     final previous = _state;
     if (previous != null &&
         previous.owner.lookupKey == provisionalOwner.lookupKey) {
-      return initialize();
+      return initialize(ownerValid: ownerValid);
     }
     if (previous != null &&
         (previous.hasUncheckpointedChanges ||
-            previous.pendingRecoveryCheckpoint ||
             _pending != 0 ||
             previous.hydrationPending)) {
       return Future.value(
-        _unavailable(
-          previous.pendingRecoveryCheckpoint
-              ? 'Checkpoint accepted remote fields before switching.'
-              : 'Local work must settle before switching.',
-        ),
+        _unavailable('Local work must settle before switching.'),
       );
     }
     _generation++;
@@ -284,21 +265,25 @@ final class AdminDraftSession {
       effective: fresh,
       durability: AdminDraftDurability.unknown,
     );
-    return initialize();
+    return initialize(ownerValid: ownerValid);
   }
 
   /// Shares one complete loading/reconciliation attempt; failure permits retry.
-  Future<Result<void>> initialize() {
-    if (_state == null) return Future.value(_unavailable());
+  Future<Result<void>> initialize({bool Function()? ownerValid}) {
+    if (ownerValid?.call() == false || _state == null) {
+      return Future.value(_unavailable());
+    }
     if (_state!.ready) return Future.value(const Result.success(null));
     if (_initializing != null) return _initializing!;
     final generation = _generation;
     final owner = _state!.owner;
+    bool current() =>
+        ownerValid?.call() != false && _matches(owner, generation);
     final attempt = _serialize<void>(() async {
-      if (!_matches(owner, generation)) return _unavailable();
+      if (!current()) return _unavailable();
       if (_state!.durability == AdminDraftDurability.durable) {
         final reconciled = await _staged.reconcileAndLoad(owner);
-        if (!_matches(owner, generation)) return _unavailable();
+        if (!current()) return _unavailable();
         if (reconciled case Error<List<AdminSubmissionStagedAsset>>(
           :final error,
         )) {
@@ -315,7 +300,7 @@ final class AdminDraftSession {
         accountId: owner.accountId,
         submissionId: owner.submissionId,
       );
-      if (!_matches(owner, generation)) return _unavailable();
+      if (!current()) return _unavailable();
       if (loaded case Error<AdminSubmissionDraft?>(:final error)) {
         return Result.error(error);
       }
@@ -328,19 +313,13 @@ final class AdminDraftSession {
         return const Result.success(null);
       }
       final restored = await _staged.reconcileAndLoad(draft.owner);
-      if (!_matches(owner, generation)) return _unavailable();
+      if (!current()) return _unavailable();
       if (restored case Error<List<AdminSubmissionStagedAsset>>(:final error)) {
         return Result.error(error);
       }
-      _state = AdminDraftSessionState(
-        owner: draft.owner,
-        current: draft.snapshot,
-        effective: draft.snapshot,
-        physicalCheckpoint: draft,
-        remoteBaseline: draft.remoteBaseline,
-        durability: AdminDraftDurability.durable,
-        ready: true,
-        assets: (restored as Success<List<AdminSubmissionStagedAsset>>).value,
+      _state = _restoredState(
+        draft,
+        (restored as Success<List<AdminSubmissionStagedAsset>>).value,
       );
       return const Result.success(null);
     });
@@ -393,9 +372,7 @@ final class AdminDraftSession {
         current.effective == captured.effective &&
         current.fieldRevision == captured.fieldRevision &&
         current.physicalCheckpoint == captured.physicalCheckpoint &&
-        _sameExitBaseline(current, captured) &&
-        current.recoveryCheckpointRevision ==
-            captured.recoveryCheckpointRevision;
+        _sameExitBaseline(current, captured);
   }
 
   bool _sameExitBaseline(
@@ -409,29 +386,37 @@ final class AdminDraftSession {
   ///
   /// Ordinary checkpoint callers retain their existing capture timing. Once
   /// this write starts, later typing survives as current, uncheckpointed work.
-  Future<Result<void>> checkpointReviewed(AdminDraftExitReview review) =>
-      _serialize(() async {
-        if (!isExitReviewCurrent(review)) return _unavailable();
-        return await _writeCheckpoint(
-          review._state,
-          review.activation.generation,
-          requireDurableOwner: true,
-        );
-      });
+  Future<Result<void>> checkpointReviewed(
+    AdminDraftExitReview review, {
+    bool Function()? ownerValid,
+  }) => _serialize(() async {
+    if (ownerValid?.call() == false || !isExitReviewCurrent(review)) {
+      return _unavailable();
+    }
+    return await _writeCheckpoint(
+      review._state,
+      review.activation.generation,
+      requireDurableOwner: true,
+    );
+  });
 
-  /// Restores only reviewed E, preserving P/R, intents, staging and obligations.
-  Future<Result<void>> discardReviewed(AdminDraftExitReview review) =>
-      _serialize(() async {
-        if (!isExitReviewCurrent(review)) return _unavailable();
-        final captured = review._state;
-        if (captured.current != captured.effective) {
-          _state = _state!._copy(
-            current: captured.effective,
-            fieldRevision: captured.fieldRevision + 1,
-          );
-        }
-        return const Result.success(null);
-      });
+  /// Restores only reviewed E, preserving P/R, intents and staging.
+  Future<Result<void>> discardReviewed(
+    AdminDraftExitReview review, {
+    bool Function()? ownerValid,
+  }) => _serialize(() async {
+    if (ownerValid?.call() == false || !isExitReviewCurrent(review)) {
+      return _unavailable();
+    }
+    final captured = review._state;
+    if (captured.current != captured.effective) {
+      _state = _state!._copy(
+        current: captured.effective,
+        fieldRevision: captured.fieldRevision + 1,
+      );
+    }
+    return const Result.success(null);
+  });
 
   /// Confirms reviewed persistence without treating newer typing as saved.
   bool isExitCheckpointConfirmed(AdminDraftExitReview review) {
@@ -451,8 +436,7 @@ final class AdminDraftSession {
         current.effective == captured.current &&
         current.fieldRevision == captured.fieldRevision &&
         current.physicalCheckpoint == expected &&
-        _sameExitBaseline(current, captured) &&
-        current.recoveryCheckpointRevision == null;
+        _sameExitBaseline(current, captured);
   }
 
   /// Confirms field-only discard without granting authority to another review.
@@ -467,9 +451,7 @@ final class AdminDraftSession {
         current.effective == captured.effective &&
         current.fieldRevision == captured.fieldRevision + (changed ? 1 : 0) &&
         current.physicalCheckpoint == captured.physicalCheckpoint &&
-        _sameExitBaseline(current, captured) &&
-        current.recoveryCheckpointRevision ==
-            captured.recoveryCheckpointRevision;
+        _sameExitBaseline(current, captured);
   }
 
   /// Replaces immutable C only for the caller's captured activation.
@@ -558,74 +540,114 @@ final class AdminDraftSession {
       fieldWriteIntent: captured.physicalCheckpoint?.fieldWriteIntent,
       navigationIntent: captured.physicalCheckpoint?.navigationIntent,
     );
-    if (captured.durability == AdminDraftDurability.durable &&
-        captured.physicalCheckpoint == draft) {
-      _state = _state!._copy(
-        effective: captured.current,
-        recoveryCheckpointRevision: _remainingRecoveryObligation(
-          captured,
-          draft,
-        ),
-      );
-      return const Result.success(null);
-    }
-    final saved = await _drafts.saveDraft(draft);
+    final physical = captured.physicalCheckpoint;
+    final equivalent = physical == draft;
+    final saved = equivalent
+        ? const Result<void>.success(null)
+        : await _drafts.saveDraft(draft);
     if (saved is Success<void> && _matches(owner, generation)) {
       _state = _state!._copy(
-        physicalCheckpoint: draft,
+        physicalCheckpoint: equivalent ? physical : draft,
         effective: captured.current,
-        recoveryCheckpointRevision: _remainingRecoveryObligation(
-          captured,
-          draft,
-        ),
         durability: AdminDraftDurability.durable,
       );
     }
     return saved;
   }
 
-  /// Clears only proof captured for the still-current acceptance decision.
-  int? _remainingRecoveryObligation(
-    AdminDraftSessionState captured,
-    AdminSubmissionDraft persisted,
-  ) {
-    final revision = _state!.recoveryCheckpointRevision;
-    return captured.recoveryCheckpointRevision == revision &&
-            persisted.snapshot == captured.current &&
-            persisted.remoteBaseline == captured.remoteBaseline
-        ? null
-        : revision;
-  }
-
-  /// Restores the exact stable session, including its already-adopted target.
+  /// Reads and installs exact durable evidence inside the local lane.
   ///
-  /// An explicit remote route must match [expectedSubmissionId]. A targetless
-  /// resume hint, such as `/new` after adoption, does not impose this constraint.
-  /// [ownerValid] qualifies the originating request before draft replacement.
+  /// A local-new hint may follow adoption. A navigation request also requires
+  /// its exact [navigationNonce], including when reusing an initialized owner.
   Future<Result<void>> activateBySession({
     required String accountId,
     required String sessionId,
     int? expectedSubmissionId,
+    String? navigationNonce,
     bool Function()? ownerValid,
-  }) async {
+  }) {
     final generation = _generation;
-    final result = await _drafts.loadDraftBySession(
-      accountId: accountId,
-      sessionId: sessionId,
-    );
-    if (generation != _generation) return _unavailable();
-    if (result case Error<AdminSubmissionDraft?>(:final error)) {
-      return Result.error(error);
-    }
-    final draft = (result as Success<AdminSubmissionDraft?>).value;
-    if (draft == null) return _unavailable('Resume session unavailable.');
-    if (expectedSubmissionId != null &&
-        draft.owner.submissionId != expectedSubmissionId) {
-      return _unavailable('Resume session target mismatch.');
-    }
-    if (ownerValid?.call() == false) return _unavailable();
-    return await activate(draft.owner);
+    bool valid() => generation == _generation && ownerValid?.call() != false;
+    return _serialize(() async {
+      if (!valid()) return _unavailable();
+      final result = await _drafts.loadDraftBySession(
+        accountId: accountId,
+        sessionId: sessionId,
+      );
+      if (!valid()) return _unavailable();
+      if (result case Error<AdminSubmissionDraft?>(:final error)) {
+        return Result.error(error);
+      }
+      final draft = (result as Success<AdminSubmissionDraft?>).value;
+      if (draft == null ||
+          draft.owner.accountId != accountId ||
+          draft.owner.sessionId != sessionId ||
+          (expectedSubmissionId != null &&
+              draft.owner.submissionId != expectedSubmissionId) ||
+          (navigationNonce != null &&
+              draft.navigationIntent?.requestNonce != navigationNonce)) {
+        return _unavailable('Resume session unavailable.');
+      }
+      final previous = _state;
+      if (previous?.owner == draft.owner && previous?.ready == true) {
+        return const Result.success(null);
+      }
+      if (previous != null &&
+          (previous.hasUncheckpointedChanges || previous.hydrationPending)) {
+        return _unavailable('Local work must settle before switching.');
+      }
+      final restored = await _staged.reconcileAndLoad(draft.owner);
+      if (!valid()) return _unavailable();
+      if (restored case Error<List<AdminSubmissionStagedAsset>>(:final error)) {
+        return Result.error(error);
+      }
+      if (!identical(previous, _state)) return _unavailable();
+      _generation++;
+      _hydrationRevision = 0;
+      _activeHydration = null;
+      _state = _restoredState(
+        draft,
+        (restored as Success<List<AdminSubmissionStagedAsset>>).value,
+      );
+      return const Result.success(null);
+    });
   }
+
+  /// Reserves an ordinary checkpoint for the stable retiring activation.
+  ///
+  /// Runtime revocation follows synchronously in the caller. The reservation
+  /// owns physical settlement only, and the same lane orders later reopen.
+  Future<Result<void>>? checkpointOnRetirement(
+    AdminDraftActivation activation,
+  ) {
+    if (!_validActivation(activation) || hasPendingLocalWork) return null;
+    final captured = _state!;
+    if (captured.durability == AdminDraftDurability.unknown ||
+        !captured.hasUncheckpointedChanges) {
+      return null;
+    }
+    return _serialize(
+      () => _writeCheckpoint(
+        captured,
+        activation.generation,
+        requireDurableOwner: true,
+      ),
+    );
+  }
+
+  AdminDraftSessionState _restoredState(
+    AdminSubmissionDraft draft,
+    List<AdminSubmissionStagedAsset> assets,
+  ) => AdminDraftSessionState(
+    owner: draft.owner,
+    current: draft.snapshot,
+    effective: draft.snapshot,
+    physicalCheckpoint: draft,
+    remoteBaseline: draft.remoteBaseline,
+    durability: AdminDraftDurability.durable,
+    ready: true,
+    assets: assets,
+  );
 
   /// Checkpoints captured A while preserving a newer explicit checkpoint B.
   ///
@@ -662,10 +684,6 @@ final class AdminDraftSession {
       _state = _state!._copy(
         physicalCheckpoint: draft,
         effective: snapshot,
-        recoveryCheckpointRevision: _remainingRecoveryObligation(
-          current,
-          draft,
-        ),
         durability: AdminDraftDurability.durable,
       );
     }
@@ -816,7 +834,8 @@ final class AdminDraftSession {
     // Typing remains admitted while storage commits. Preserve the latest C/E
     // rather than restoring the state captured before that await.
     final latest = _state!;
-    _generation++;
+    // The target change invalidates old exact tokens, while ordered session
+    // resolution can still follow this adoption in the same editing session.
     _hydrationRevision = 0;
     _activeHydration = null;
     _initializing = null;
@@ -919,14 +938,17 @@ final class AdminDraftSession {
   Future<Result<void>> setNavigationIntent({
     required AdminDraftActivation activation,
     required String requestNonce,
+    bool Function()? ownerValid,
   }) => _serialize(() async {
-    if (!_validActivation(activation)) return _unavailable();
+    bool current() =>
+        ownerValid?.call() != false && _validActivation(activation);
+    if (!current()) return _unavailable();
     final checkpointed = await _checkpoint(
       activation.owner,
       activation.generation,
       requireDurableOwner: true,
     );
-    if (checkpointed is Error<void> || !_validActivation(activation)) {
+    if (checkpointed is Error<void> || !current()) {
       return checkpointed is Error<void> ? checkpointed : _unavailable();
     }
     final saved = await _drafts.saveNavigationIntent(
@@ -1043,43 +1065,58 @@ final class AdminDraftSession {
       _state!.hydrationError == null &&
       _state!.fieldRevision == observation.fieldRevision;
 
-  /// Applies a deliberate whole-field decision without persistence or HTTP.
-  ///
-  /// Accept replaces C/E/R; Keep changes R only. Neither can settle a field
-  /// intent or use another activation's observation. Latest-read checks run
-  /// again after any queued local work, immediately before publication.
+  /// Applies a qualified local decision, persisting explicit Accept only.
   Future<Result<void>> reconcile(
     AdminRecoveryObservation observation, {
     required bool acceptRemote,
+    bool Function()? ownerValid,
   }) => _serialize(() async {
-    if (!isRecoveryObservationCurrent(observation) ||
+    if (ownerValid?.call() == false ||
+        !isRecoveryObservationCurrent(observation) ||
         _state!.physicalCheckpoint?.fieldWriteIntent != null ||
         !acceptRemote &&
             observation.baseline.status != AdminSubmissionStatus.pending) {
       return _unavailable('Recovery observation is unavailable.');
     }
-    final current = _state!;
+    final captured = _state!;
     final baseline = observation.baseline;
-    final physicallyRepresented =
-        current.physicalCheckpoint?.snapshot == baseline.snapshot &&
-        current.physicalCheckpoint?.remoteBaseline == baseline;
-    final obligation = acceptRemote
-        ? (physicallyRepresented ? null : ++_recoveryRevision)
-        : (current.pendingRecoveryCheckpoint ? ++_recoveryRevision : null);
-    _activeHydration = null;
+    if (acceptRemote) {
+      final result = await _writeCheckpoint(
+        captured._copy(current: baseline.snapshot, remoteBaseline: baseline),
+        observation._token.generation,
+        requireDurableOwner: true,
+      );
+      if (result is Error<void> ||
+          !_matches(captured.owner, observation._token.generation)) {
+        return result;
+      }
+    }
+
+    final current = _state!;
+    final sameObservation = _authoritative(observation._token);
+    final useAcceptedFields =
+        acceptRemote && current.fieldRevision == captured.fieldRevision;
+    if (sameObservation) _activeHydration = null;
     _state = current._copy(
-      current: acceptRemote ? baseline.snapshot : current.current,
-      effective: acceptRemote ? baseline.snapshot : current.effective,
+      current: useAcceptedFields ? baseline.snapshot : current.current,
       remoteBaseline: baseline,
       fieldRevision: current.fieldRevision + 1,
-      recoveryCheckpointRevision: obligation,
-      acceptedRemoteRevision: observation._token.revision,
-      associatedCount: observation.associatedCount,
-      hydrationPending: false,
-      hydrationError: null,
+      acceptedRemoteRevision: sameObservation
+          ? observation._token.revision
+          : current.acceptedRemoteRevision,
+      associatedCount: sameObservation
+          ? observation.associatedCount
+          : current.associatedCount,
     );
     return const Result.success(null);
   });
+
+  /// Releases the exact hydration request when its presentation departs.
+  void abandonHydration(AdminHydrationToken token) {
+    if (!_authoritative(token)) return;
+    _activeHydration = null;
+    _state = _state!._copy(hydrationPending: false);
+  }
 
   /// Publishes only the latest supplied response when local intent is safe.
   Future<Result<bool>> acceptHydration(
@@ -1087,7 +1124,12 @@ final class AdminDraftSession {
     AdminRemoteBaseline baseline, {
     required int associatedCount,
     bool requireReconciliation = false,
+    bool Function()? ownerValid,
   }) => _serialize(() async {
+    if (ownerValid?.call() == false) {
+      abandonHydration(token);
+      return const Result.success(false);
+    }
     if (!_authoritative(token)) return const Result.success(false);
     if (associatedCount < 0 || associatedCount > 5) {
       _state = _state!._copy(
@@ -1097,9 +1139,7 @@ final class AdminDraftSession {
       return Result.error(Exception('Unavailable associated capacity.'));
     }
     final current = _state!;
-    if (requireReconciliation ||
-        current.hasUncheckpointedChanges ||
-        current.pendingRecoveryCheckpoint) {
+    if (requireReconciliation || current.hasUncheckpointedChanges) {
       _state = current._copy(hydrationPending: false);
       return const Result.success(false);
     }

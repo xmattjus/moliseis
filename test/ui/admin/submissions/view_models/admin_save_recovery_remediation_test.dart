@@ -182,45 +182,47 @@ void main() {
       },
     );
 
-    test('Accept creates F1 obligation; failed then successful '
-        'checkpoint gates switch', () async {
-      await vm.activate(accountId: account, submissionId: 1);
-      await settleEditorRequest(
-        admitted: vm.requestLoad(activation: vm.activation),
-      );
-      final observation = vm.recoveryObservation!;
-      await settleEditorRequest(
-        admitted: vm.requestReconcile(
-          observation,
-          acceptRemote: true,
-          activation: vm.activation,
-        ),
-      );
-      expect(vm.name, 'Remote W');
-      expect(vm.pendingRecoveryCheckpoint, isTrue);
-      expect(remote.updateIds, isEmpty);
-      expect(local.drafts.saves, isEmpty);
-      expect(
-        await vm.activate(accountId: account, submissionId: 2),
-        isA<Error<void>>(),
-      );
-      local.drafts.onSave = (_) async => Result.error(Exception('disk'));
-      expect(await vm.checkpointLocal(), isA<Error<void>>());
-      expect(vm.pendingRecoveryCheckpoint, isTrue);
-      expect(
-        await vm.activate(accountId: account, submissionId: 2),
-        isA<Error<void>>(),
-      );
-      local.drafts.onSave = null;
-      expect(await vm.checkpointLocal(), isA<Success<void>>());
-      expect(vm.pendingRecoveryCheckpoint, isFalse);
-      expect(
-        await vm.activate(accountId: account, submissionId: 2),
-        isA<Success<void>>(),
-      );
-      await vm.activate(accountId: account, submissionId: 1);
-      expect(vm.name, 'Remote W');
-    });
+    test(
+      'failed durable Accept permits explicit retry and ordinary replacement',
+      () async {
+        await vm.activate(accountId: account, submissionId: 1);
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        final observation = vm.recoveryObservation!;
+        final previous = local.session.state;
+        local.drafts.onSave = (_) async => Result.error(Exception('disk'));
+        await settleEditorRequest(
+          admitted: vm.requestReconcile(
+            observation,
+            acceptRemote: true,
+            activation: vm.activation,
+          ),
+        );
+        expect(local.session.state, same(previous));
+        expect(vm.recoveryObservation, same(observation));
+        local.drafts.onSave = null;
+        await settleEditorRequest(
+          admitted: vm.requestReconcile(
+            observation,
+            acceptRemote: true,
+            activation: vm.activation,
+          ),
+        );
+        expect(vm.name, 'Remote W');
+        expect(
+          local.session.state!.physicalCheckpoint!.snapshot.name,
+          'Remote W',
+        );
+        expect(
+          await vm.activate(accountId: account, submissionId: 2),
+          isA<Success<void>>(),
+        );
+        await vm.activate(accountId: account, submissionId: 1);
+        expect(vm.name, 'Remote W');
+        expect(remote.updateIds, isEmpty);
+      },
+    );
 
     test(
       'unresolved A/V cannot use observed W until existing read-back settlement',
@@ -316,7 +318,6 @@ void main() {
         admitted: vm.requestSave(activation: vm.activation),
       );
       expect(remote.updateIds, isEmpty);
-      expect(vm.pendingRecoveryCheckpoint, isFalse);
       expect(
         local.session.state!.physicalCheckpoint!.snapshot.name,
         'Remote W',

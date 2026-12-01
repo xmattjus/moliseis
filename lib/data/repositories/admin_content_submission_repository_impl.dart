@@ -312,13 +312,9 @@ final class AdminContentSubmissionRepositoryImpl
     final gate = _dispatchAuthority;
     final authority = gate.currentDispatchAuthority;
     if (authority == null) return Result.error(_unauthorized());
-    try {
-      // Shares any SDK refresh; never substitutes a successor's credential.
-      await gate.prepareDispatchCredential();
-    } on Exception catch (error, stackTrace) {
-      _logFailure(operation, error, stackTrace);
-      return Result.error(error);
-    }
+    // Shares any SDK refresh. The Auth boundary owns preparation diagnostics.
+    final prepared = await gate.prepareDispatchCredential();
+    if (prepared case Error<void>(:final error)) return Result.error(error);
     // Final checks, capture and invocation entry share one synchronous span.
     // Functions Client merges request headers before its first async gap, and
     // the SDK HTTP wrapper only fills an absent Authorization header.
