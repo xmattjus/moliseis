@@ -80,6 +80,48 @@ void main() {
       expect(auth.viewModel.isAdmin, isTrue);
     });
 
+    for (final (label, sessionId, expiresAt) in [
+      ('missing session identity', null, 4102444800),
+      ('expired credential', 'admin-session', 1),
+    ]) {
+      test(
+        'rejects a correlated Admin password response with $label',
+        () async {
+          final auth = ControllableAdminAuth();
+          addTearDown(auth.dispose);
+          final user = makeAuthUser(isAdmin: true);
+          final session = Session(
+            accessToken: makeAccessToken(
+              subject: user.id,
+              sessionId: sessionId,
+            ),
+            tokenType: 'bearer',
+            user: user,
+          )..expiresAt = expiresAt;
+          auth.onPassword = () async {
+            auth.setSession(session);
+            return AuthResponse(user: user, session: session);
+          };
+
+          expect(
+            auth.viewModel.requestLogin((
+              email: 'admin@example.com',
+              password: 'secret',
+            )),
+            isTrue,
+          );
+          await pumpEventQueue();
+
+          expect(auth.viewModel.loginSnapshot.hasFailure, isTrue);
+          expect(auth.viewModel.canLogin, isTrue);
+          expect(auth.viewModel.authority, isNull);
+          expect(auth.signOutCalls, 0);
+          expect(auth.anonymousCalls, 0);
+          expect(auth.client.currentSession, same(session));
+        },
+      );
+    }
+
     test('rejects a non-admin login and restores an anonymous user', () async {
       final auth = ControllableAdminAuth();
       addTearDown(auth.dispose);

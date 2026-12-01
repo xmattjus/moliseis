@@ -135,7 +135,7 @@ class _AdminWorkspaceScreenState extends State<AdminWorkspaceScreen>
             child: EmptyView.error(
               text: const Text(
                 'Impossibile verificare l’accesso all’area redazione. '
-                'Il lavoro locale è conservato.',
+                'Il lavoro già salvato nella bozza locale resta conservato.',
               ),
               action: Wrap(
                 alignment: WrapAlignment.center,

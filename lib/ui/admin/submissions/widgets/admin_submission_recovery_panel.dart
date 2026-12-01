@@ -28,7 +28,9 @@ class AdminSubmissionRecoveryPanel extends StatelessWidget {
   /// Status of the observed remote submission, independently of local fields.
   final AdminSubmissionStatus status;
 
-  /// Explicitly replaces editor fields, without writing their local checkpoint.
+  /// Requests explicit acceptance and local checkpointing by the draft owner.
+  ///
+  /// Remote Save remains a separate action.
   final VoidCallback? onAccept;
 
   /// Explicitly retains local fields for a later separately requested Save.

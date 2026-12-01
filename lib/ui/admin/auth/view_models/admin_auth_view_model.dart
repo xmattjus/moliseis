@@ -508,12 +508,14 @@ class AdminAuthViewModel extends ChangeNotifier
       _syncUser();
       return _unavailable();
     }
-    // The password grant's user is fresh server evidence for its session.
     final evidence = _evidence(response.session);
-    if (evidence != null &&
-        _isAdmin(response.user) &&
-        _isAdmin(response.session?.user) &&
-        _usableCredential(response.session)) {
+    if (evidence == null || !_usableCredential(response.session)) {
+      return _unavailable();
+    }
+    // The password grant's user is fresh server evidence for its session.
+    final isAdmin = _isAdmin(response.user);
+    if (isAdmin != _isAdmin(response.session?.user)) return _unavailable();
+    if (isAdmin) {
       _cancelVerification();
       _failedEvidence = null;
       _authority = AdminAuthority._(evidence.account, evidence.session);

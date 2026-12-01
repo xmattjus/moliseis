@@ -311,7 +311,8 @@ class _AdminSubmissionEditorRouteState
                 : EmptyView.error(
                     text: const Text(
                       'Impossibile aprire il contributo. '
-                      'Il lavoro locale è conservato.',
+                      'Il lavoro già salvato nella bozza locale '
+                      'resta conservato.',
                     ),
                     action: Wrap(
                       alignment: WrapAlignment.center,
