@@ -497,6 +497,50 @@ void main() {
       },
     );
 
+    test('failed promotion stays unverified until an explicit retry', () async {
+      unverified();
+      final user = admin();
+      final stale = makeAuthSession(
+        admin(account, false),
+      ).copyWith(refreshToken: 'test-refresh');
+      final fresh = makeAuthSession(
+        user,
+        sessionId: authSessionIdOf(stale.accessToken),
+      );
+      var refreshes = 0;
+      var lookups = 0;
+      final client = GoTrueClient(
+        autoRefreshToken: false,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/token')) {
+            refreshes++;
+            return http.Response(
+              refreshes == 1 ? '[]' : jsonEncode(fresh.toJson()),
+              200,
+            );
+          }
+          lookups++;
+          return http.Response(jsonEncode(user.toJson()), 200);
+        }),
+      );
+      addTearDown(client.dispose);
+      await client.setInitialSession(jsonEncode(stale.toJson()));
+      final vm = AdminAuthViewModel(authClient: client, logger: MockLogger());
+      addTearDown(vm.dispose);
+      expect(vm.requestVerification(), isTrue);
+      await Future<void>(() {});
+      expect(vm.verificationFailed, isTrue);
+      expect(vm.isVerifying, isFalse);
+      expect(vm.authority, isNull);
+      expect(refreshes, 1);
+      expect(lookups, 1);
+      expect(vm.requestVerification(), isTrue);
+      await Future<void>(() {});
+      expect(vm.authority, isNotNull);
+      expect(refreshes, 2);
+      expect(lookups, 3);
+    });
+
     test('obsolete malformed lookup leaves successor pending', () async {
       unverified();
       final old = Completer<UserResponse>();

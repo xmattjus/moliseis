@@ -1,6 +1,7 @@
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/domain/models/admin_submission_draft.dart';
@@ -27,6 +28,7 @@ final class AdminSaveRouteHarness {
   AdminSaveRouteHarness({
     Iterable<int> persistedTargets = const [],
     bool gatedSync = false,
+    ImagePicker? imagePicker,
   }) : sync = SyncHarness(gated: gatedSync) {
     for (final id in persistedTargets) {
       final draftOwner = AdminDraftOwner(
@@ -65,6 +67,7 @@ final class AdminSaveRouteHarness {
       repository: repository,
       contentSubmissionRepository: content,
       draftSession: local.session,
+      imagePicker: imagePicker,
     )..bindAuth(auth.viewModel);
     router = buildAppRouter(syncViewModel: sync.viewModel);
   }
