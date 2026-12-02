@@ -97,15 +97,23 @@ void main() {
       activation: harness.owner.activation,
     );
     await tester.pumpAndSettle();
-    TestFailure? refused;
-    try {
-      await harness.reopen(tester, target: 2);
-    } on TestFailure catch (error) {
-      refused = error;
+    Future<void> expectReopenRefused() async {
+      TestFailure? refused;
+      try {
+        await harness.reopen(tester, target: 2);
+      } on TestFailure catch (error) {
+        refused = error;
+      }
+      expect(
+        refused?.message,
+        contains('Resolve the current Editor departure'),
+      );
+      expect(find.byType(UnsavedChangesDialog), findsOneWidget);
+      expect(harness.owner.submissionId, 1);
     }
-    expect(refused?.message, contains('Resolve the current Editor departure'));
-    expect(find.byType(UnsavedChangesDialog), findsOneWidget);
-    expect(harness.owner.submissionId, 1);
+
+    await expectReopenRefused();
+    await expectReopenRefused();
     await tester.tap(find.text('Esci senza salvare'));
     await tester.pumpAndSettle();
     await harness.reopen(tester, target: 2);

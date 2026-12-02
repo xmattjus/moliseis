@@ -218,7 +218,9 @@ final class AdminSaveRouteHarness {
     int? target,
     String? session,
   }) async {
-    if (find.byType(AdminSubmissionEditorRoute).evaluate().isNotEmpty) {
+    final editor = find.byType(AdminSubmissionEditorRoute);
+    if (editor.evaluate().isNotEmpty &&
+        ModalRoute.of(tester.element(editor))?.isCurrent == true) {
       back(tester);
       await tester.pumpAndSettle();
     }
