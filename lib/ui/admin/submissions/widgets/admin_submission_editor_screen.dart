@@ -131,6 +131,7 @@ class _AdminSubmissionEditorScreenState
     _consumed
       ..clear()
       ..addAll({
+        'reconcile': owner.reconcileExecutionId,
         'save': owner.saveExecutionId,
         'reject': owner.rejectExecutionId,
         'promote': owner.promoteExecutionId,

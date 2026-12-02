@@ -176,6 +176,57 @@ void main() {
     );
   });
 
+  test(
+    'retired refresh needs new remote evidence for the same draft',
+    () async {
+      await vm.activate(accountId: account, submissionId: 1);
+      final activation = vm.activation!;
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: activation),
+      );
+      final original = local.session.state!;
+      expect(vm.canRequestSave, isTrue);
+      expect(original.acceptedRemoteRevision, isNotNull);
+      final entered = Completer<void>();
+      final read = Completer<Result<AdminSubmission>>();
+      remote.onGetById = (_) {
+        entered.complete();
+        return read.future;
+      };
+      var sourceActive = true;
+      expect(
+        vm.requestLoad(activation: activation, ownerValid: () => sourceActive),
+        isTrue,
+      );
+      await entered.future;
+      sourceActive = false;
+      read.complete(
+        Result.success(
+          sampleAdminSubmission(
+            name: 'Retired read',
+            modifiedAtToken: nextVersion,
+          ),
+        ),
+      );
+      await settleEditorRequest(admitted: true);
+      expect(
+        await vm.activate(accountId: account, submissionId: 1),
+        isA<Success<void>>(),
+      );
+      expect(vm.activation, same(activation));
+      expect(vm.name, original.current.name);
+      expect(vm.recoveryObservation, isNull);
+      expect(local.session.state!.acceptedRemoteRevision, isNull);
+      expect(vm.canRequestSave, isFalse);
+      expect(vm.canRefreshSaveAuthority, isTrue);
+      remote.onGetById = null;
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: activation),
+      );
+      expect(vm.canRequestSave, isTrue);
+    },
+  );
+
   group('explicit stale recovery', () {
     setUp(() {
       local.drafts.drafts[owner.lookupKey] = AdminSubmissionDraft(

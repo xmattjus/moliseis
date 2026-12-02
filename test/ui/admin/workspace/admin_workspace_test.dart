@@ -68,23 +68,80 @@ void main() {
     await tester.pumpWidget(harness.app());
     for (
       var frame = 0;
-      frame < 14 && !harness.auth.viewModel.verificationFailed;
+      frame < 4 && !harness.auth.viewModel.verificationFailed;
       frame++
     ) {
       await tester.pump();
     }
     await tester.pump();
+    expect(harness.auth.viewModel.verificationFailed, isTrue);
     final failure = tester.takeException();
     expect(
       failure,
       isA<StateError>().having(
         (error) => error.message,
         'diagnostic',
-        contains('did not install Dashboard'),
+        contains('verification failed'),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+  }, disposeOwners: () => harness.dispose());
+
+  testOwnerUI('queued test push exhausts its frame limit while Auth waits', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness();
+    final lookup = Completer<UserResponse>();
+    harness.auth.onGetUser = (_) => lookup.future;
+    harness.pushEditor(tester);
+    await tester.pumpWidget(harness.app());
+    for (var frame = 0; frame < 12; frame++) {
+      await tester.pump();
+    }
+    expect(harness.auth.viewModel.isVerifying, isTrue);
+    expect(harness.auth.viewModel.verificationFailed, isFalse);
+    final failure = tester.takeException();
+    expect(
+      failure,
+      isA<StateError>().having(
+        (error) => error.message,
+        'diagnostic',
+        contains('frame limit reached'),
+      ),
+    );
+    lookup.complete(
+      UserResponse.fromJson(harness.auth.client.currentUser!.toJson()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminDashboardScreen), findsOneWidget);
+    expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+  }, disposeOwners: () => harness.dispose());
+
+  testOwnerUI('queued test push retires with its Workspace entry', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness();
+    final lookup = Completer<UserResponse>();
+    harness.auth.onGetUser = (_) => lookup.future;
+    harness.pushEditor(tester, target: 1);
+    await tester.pumpWidget(harness.app());
+    await tester.pump();
+    expect(harness.auth.viewModel.isVerifying, isTrue);
+    expect(find.byType(AdminWorkspaceScreen), findsOneWidget);
+    expect(find.byType(AdminDashboardScreen), findsNothing);
+
+    harness.router.go(RoutePaths.settings);
+    await tester.pump();
+    expect(harness.router.state.uri.path, RoutePaths.settings);
+    harness.router.go(RoutePaths.admin);
+    lookup.complete(
+      UserResponse.fromJson(harness.auth.client.currentUser!.toJson()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminDashboardScreen), findsOneWidget);
+    expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+    expect(harness.repository.getByIdIds, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
   testOwnerUI('harness cannot reopen over an unresolved exit decision', (
@@ -743,44 +800,49 @@ void main() {
     await tester.pumpAndSettle();
   }, disposeOwners: () => harness.dispose());
 
-  testOwnerUI('Workspace departure fences a still-mounted private activation', (
-    tester,
-  ) async {
-    harness = AdminSaveRouteHarness(persistedTargets: [1, 2]);
-    harness.repository.listResult = Result.success([
-      sampleAdminSubmission(name: 'Target 1'),
-      sampleAdminSubmission(id: 2, name: 'Target 2'),
-    ]);
-    await openFromSettings(tester);
-    final draft = harness.local.drafts.drafts.values.singleWhere(
-      (draft) => draft.owner.submissionId == 2,
-    );
-    final read = Completer<Result<AdminSubmissionDraft?>>();
-    var entered = false;
-    harness.local.drafts.onLoad = (_, target) {
-      expect(target, 2);
-      entered = true;
-      return read.future;
-    };
-    await tester.tap(find.text('Target 2'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(entered, isTrue);
-    final editor = tester.element(find.byType(AdminSubmissionEditorRoute));
-    final local = ModalRoute.of(editor)!;
-    final workspace = tester.element(find.byType(AdminWorkspaceScreen));
-    final enclosing = ModalRoute.of(workspace)!;
-    Navigator.of(workspace).pop();
-    expect(enclosing.isActive, isFalse);
-    expect(local.isActive, isTrue);
-    expect(editor.mounted, isTrue);
-    read.complete(Result.success(draft));
-    await tester.pump();
-    expect(harness.auth.viewModel.authority, isNotNull);
-    expect(harness.owner.activation, isNull);
-    expect(harness.repository.getByIdIds, isEmpty);
-    await tester.pumpAndSettle();
-  }, disposeOwners: () => harness.dispose());
+  for (final useHarness in [false, true]) {
+    testOwnerUI('Workspace departure fences a still-mounted private '
+        'activation (harness=$useHarness)', (tester) async {
+      harness = AdminSaveRouteHarness(persistedTargets: [1, 2]);
+      harness.repository.listResult = Result.success([
+        sampleAdminSubmission(name: 'Target 1'),
+        sampleAdminSubmission(id: 2, name: 'Target 2'),
+      ]);
+      await openFromSettings(tester);
+      final draft = harness.local.drafts.drafts.values.singleWhere(
+        (draft) => draft.owner.submissionId == 2,
+      );
+      final read = Completer<Result<AdminSubmissionDraft?>>();
+      var entered = false;
+      harness.local.drafts.onLoad = (_, target) {
+        expect(target, 2);
+        entered = true;
+        return read.future;
+      };
+      if (useHarness) {
+        harness.pushEditor(tester, target: 2);
+      } else {
+        await tester.tap(find.text('Target 2'));
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(entered, isTrue);
+      final editor = tester.element(find.byType(AdminSubmissionEditorRoute));
+      final local = ModalRoute.of(editor)!;
+      final workspace = tester.element(find.byType(AdminWorkspaceScreen));
+      final enclosing = ModalRoute.of(workspace)!;
+      Navigator.of(workspace).pop();
+      expect(enclosing.isActive, isFalse);
+      expect(local.isActive, isTrue);
+      expect(editor.mounted, isTrue);
+      read.complete(Result.success(draft));
+      await tester.pump();
+      expect(harness.auth.viewModel.authority, isNotNull);
+      expect(harness.owner.activation, isNull);
+      expect(harness.repository.getByIdIds, isEmpty);
+      await tester.pumpAndSettle();
+    }, disposeOwners: () => harness.dispose());
+  }
 
   testOwnerUI(
     'silent Auth replacement blocks private moderation dialog admission',

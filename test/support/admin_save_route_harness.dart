@@ -94,7 +94,7 @@ final class AdminSaveRouteHarness {
   late final ControllableAdminAuth auth;
   late final AdminSubmissionEditorViewModel owner;
   late final GoRouter router;
-  bool _disposed = false;
+  VoidCallback? _cancelQueuedPush;
 
   /// Seeds an interrupted checkpoint and a private staged asset for its owner.
   void seedNavigationRecovery({required String requestNonce}) {
@@ -167,45 +167,65 @@ final class AdminSaveRouteHarness {
   /// Before the Workspace is mounted and authorized, the push waits for the
   /// Dashboard frame by frame, so callers may request it before pumping.
   void pushEditor(WidgetTester tester, {int? target, String? session}) {
+    _cancelQueuedPush?.call();
+    final dashboard = find.byType(AdminDashboardScreen, skipOffstage: false);
+    if (dashboard.evaluate().isNotEmpty) {
+      _pushEditor(tester, target: target, session: session);
+      return;
+    }
+
+    final locations = router.routeInformationProvider;
+    if (locations.value.uri.path != '/admin') router.go('/admin');
+
+    void observeLocation() {
+      if (locations.value.uri.path != '/admin') _cancelQueuedPush?.call();
+    }
+
+    var cancelled = false;
+    void cancel() {
+      cancelled = true;
+      locations.removeListener(observeLocation);
+      _cancelQueuedPush = null;
+    }
+
+    _cancelQueuedPush = cancel;
+    locations.addListener(observeLocation);
     void pushWhenAuthorized(int framesRemaining) {
-      if (_disposed) return;
-      if (find
-          .byType(AdminDashboardScreen, skipOffstage: false)
-          .evaluate()
-          .isNotEmpty) {
+      if (cancelled) return;
+      if (dashboard.evaluate().isNotEmpty) {
+        cancel();
         _pushEditor(tester, target: target, session: session);
         return;
       }
-      if (framesRemaining == 0 || auth.viewModel.verificationFailed) {
-        throw StateError(
-          'Cannot push a test Editor. '
-          'The Admin Workspace did not install Dashboard.',
-        );
+      if (auth.viewModel.verificationFailed) {
+        cancel();
+        throw StateError('Cannot push a test Editor: verification failed.');
+      }
+      if (framesRemaining == 0) {
+        cancel();
+        throw StateError('Cannot push a test Editor: frame limit reached.');
       }
       WidgetsBinding.instance
         ..addPostFrameCallback((_) => pushWhenAuthorized(framesRemaining - 1))
         ..scheduleFrame();
     }
 
-    if (find
-            .byType(AdminDashboardScreen, skipOffstage: false)
-            .evaluate()
-            .isEmpty &&
-        router.routeInformationProvider.value.uri.path != '/admin') {
-      router.go('/admin');
-    }
     pushWhenAuthorized(12);
   }
 
   void _pushEditor(WidgetTester tester, {int? target, String? session}) {
+    final dashboard = tester.widget<AdminDashboardScreen>(
+      find.byType(AdminDashboardScreen, skipOffstage: false),
+    );
     workspaceNavigator(tester).push<Object?>(
       MaterialPageRoute(
         builder: (_) => AdminSubmissionEditorRoute(
           viewModel: owner,
           auth: auth.viewModel,
-          authority: auth.viewModel.authority!,
+          authority: dashboard.authority,
           submissionId: target,
           sessionId: session,
+          workspaceActive: dashboard.workspaceActive,
         ),
       ),
     );
@@ -244,7 +264,7 @@ final class AdminSaveRouteHarness {
 
   /// Owners are released by testOwnerUI after unmounting the routes.
   void dispose() {
-    _disposed = true;
+    _cancelQueuedPush?.call();
     router.dispose();
     owner.dispose();
     auth.dispose();

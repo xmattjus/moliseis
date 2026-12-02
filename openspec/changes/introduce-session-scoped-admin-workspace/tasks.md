@@ -118,6 +118,9 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
 | 4767437635, 4767437653, 4767437684, 4767437697, 4767437714, 4767437726, 4767437741, 4767437754, 4767437761, 4767437776, 4767437791 | Regressions assert exact lookup arguments, visible Progress, successful no-op Save, real dispatch eligibility and refusals, held-work entry, dialog admission, discovery entry, detail isolation, exact recovery activation and private restoration side effects. |
 | 4767437664, 4767437674, 4767437809 | Harness bounds queued pushes, requires completed departure to reopen and uses the current test's teardown owner. |
 | Review 6148116177 | Shared GoTrue support owns the held storage double. The scenario constructs a fresh instance. |
+| 4769592765 | A reopened Editor binds the last Accept execution as historical, so later notifications cannot replay its failure. |
+| 4769592753 | A retired refresh neither publishes its result nor restores superseded remote evidence. A retained draft remains eligible for an explicit reload under fresh authority. |
+| 4769592775, 4769592790, 4769592800 | The harness retires queued pushes on Workspace departure, forwards the Dashboard source guard and distinguishes verification failure from the frame limit. |
 
 ### Executed checks
 

@@ -77,8 +77,20 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
       expect(find.text(feedback), findsNothing);
+      await harness.reopen(tester, target: 1);
+      expect(
+        find.byKey(const ValueKey('admin_recovery_comparison')),
+        findsOneWidget,
+      );
+      harness.owner.setCandidateSearch(
+        'New Editor',
+        activation: harness.owner.activation,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(feedback), findsNothing);
       harness.local.drafts.onSave = null;
-      await tester.tap(find.byKey(const ValueKey('admin_accept_remote')));
+      await revealAdminEditorWidget(tester, accept);
+      await tester.tap(accept);
       await tester.pumpAndSettle();
       expect(harness.owner.name, 'Remote fields');
       expect(harness.local.session.state!.hasUncheckpointedChanges, isFalse);
