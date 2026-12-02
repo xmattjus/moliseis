@@ -142,18 +142,43 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
   All 246 autonomous tests and 34 steps passed.
 - `git diff --check` and the staged diff whitespace checks passed.
 
-### Remaining environment acceptance
+### Environment acceptance at `152d702c11eba5c75a610db2c7b47602e7ab682d`
 
-ADB found the local `Pixel_10_Pro` emulator profile and no connected device.
-No disposable Admin runtime identity and data were established. Tasks 6.3–6.6
-remain open. Run public isolation and the Workspace thin slice on the configured
-emulator with a disposable backend. On physical Android exercise system and
-predictive Back commit/cancel and the native picker lifecycle. Use actual process
-termination and relaunch to verify the original account's checkpoint, staged
-files and the different-account control. In the authorized disposable runtime,
-demote the test Admin and compare admitted dispatch, server denial and durable
-settlement without recording credentials. Record the tested candidate and keep
-deferred iOS environment acceptance and NAV-01 separate.
+- **6.3 PARTIALLY VERIFIED.** A debug build ran on the Pixel 10 Pro Android 17
+  emulator (API 37, Google APIs 16 KB ARM64, gesture navigation). Production
+  routing, Auth, Sync, privileged client and ObjectBox ran with controlled
+  Supabase responses. Verified the Settings-to-Progress round trip, Dashboard
+  refresh, exact retained Settings and standalone Home Back, rejection of
+  retired paths, startup Sync Retry and retirement of an installed Workspace
+  by Sync while its location picker was open. The public date picker retained
+  root Navigator ownership and dismissed back to its form. Save and Exit
+  preserved the exact draft; Discard kept its effective baseline. The other account received only its own reads and the original
+  account recovered its checkpoint. After ADB force-stop and retained install,
+  a distinct process required fresh authority and recovered the exact original
+  session, field and staged bytes via the recovery card. File acquisition used
+  a controlled image source. The second account received no recovery card or
+  inherited work, and recovery dispatched no Save, upload or association.
+  Private date/time, moderation, feedback retirement and public branch-state
+  checks remain open.
+- **6.4 PARTIALLY VERIFIED.** ADB system Back returned the clean Editor to
+  Dashboard in an observed run. ADB Home and return retained the same Editor
+  with continuous authority and retired it after live Auth changed while
+  backgrounded. The Android picker opened and Back returned to the app.
+  A repeated injected Back produced an Android input-dispatch ANR during the
+  test run. Predictive gestures, Activity recreation and the remaining native
+  picker and busy-Back scenarios remain open.
+- **6.5 NOT EXECUTED.** Physical Android acceptance still requires the device
+  checks above, including the actual restart and different-account control.
+- **6.6 PARTIALLY VERIFIED.** The actual Edge Function and Auth ran against a
+  disposable local stack with the candidate migrations. The original verified
+  Admin created a row. Its same credential received `403 ADMIN_REQUIRED` on
+  Update after demotion. A separate Admin read back the unchanged row. That
+  account's prior credential received `401` after local sign-out. In the
+  emulator, controlled denial retired the originating interval and no further
+  privileged request was observed. In-flight settlement and late responses
+  across real backend authority changes remain open.
+
+Deferred iOS acceptance and independent NAV-01 remain open.
 
 ## Workflow follow-up
 
