@@ -17,7 +17,10 @@ final class AdminNativeTransport {
   final requests = <(String, String?)>[];
   final verification = Completer<void>();
   Completer<void>? syncResponse;
+  Completer<void>? updateResponse;
+  Completer<void>? moderationResponse;
   bool failSync = false;
+  bool failModeration = false;
   bool denyAdmin = false;
   String name = 'Disposable place';
   String modifiedAt = cursor;
@@ -78,7 +81,14 @@ final class AdminNativeTransport {
         requests.add((operation, account));
         if (account == null) throw StateError('Unknown fixture principal');
         if (denyAdmin) return json({'code': 'ADMIN_REQUIRED'}, 403);
+        if (operation == 'changeStatus') {
+          await moderationResponse?.future;
+          if (failModeration) {
+            return json({'code': 'CONTROLLED_FAILURE'}, 500);
+          }
+        }
         if (operation == 'update') {
+          await updateResponse?.future;
           name = (body['input'] as Map<String, dynamic>)['name'] as String;
           modifiedAt = '2026-11-30T12:01:00Z';
         }
@@ -103,6 +113,11 @@ final class AdminNativeTransport {
             'submissions': [submission],
           }),
           'getById' || 'update' => json({'submission': submission}),
+          'changeStatus' => json({
+            'ok': true,
+            'status': 'rejected',
+            'pending_submission_id': null,
+          }),
           'listIgnoredSources' => json({'sources': <Object>[]}),
           _ => throw StateError(
             'Unexpected fixture Admin operation $operation',
