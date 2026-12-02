@@ -94,6 +94,7 @@ final class AdminSaveRouteHarness {
   late final ControllableAdminAuth auth;
   late final AdminSubmissionEditorViewModel owner;
   late final GoRouter router;
+  bool _disposed = false;
 
   /// Seeds an interrupted checkpoint and a private staged asset for its owner.
   void seedNavigationRecovery({required String requestNonce}) {
@@ -166,19 +167,37 @@ final class AdminSaveRouteHarness {
   /// Before the Workspace is mounted and authorized, the push waits for the
   /// Dashboard frame by frame, so callers may request it before pumping.
   void pushEditor(WidgetTester tester, {int? target, String? session}) {
-    if (find
-        .byType(AdminDashboardScreen, skipOffstage: false)
-        .evaluate()
-        .isEmpty) {
-      final location = router.routeInformationProvider.value.uri.path;
-      if (location != '/admin') router.go('/admin');
+    void pushWhenAuthorized(int framesRemaining) {
+      if (_disposed) return;
+      if (find
+          .byType(AdminDashboardScreen, skipOffstage: false)
+          .evaluate()
+          .isNotEmpty) {
+        _pushEditor(tester, target: target, session: session);
+        return;
+      }
+      if (framesRemaining == 0 || auth.viewModel.verificationFailed) {
+        throw StateError(
+          'Cannot push a test Editor. '
+          'The Admin Workspace did not install Dashboard.',
+        );
+      }
       WidgetsBinding.instance
-        ..addPostFrameCallback(
-          (_) => pushEditor(tester, target: target, session: session),
-        )
+        ..addPostFrameCallback((_) => pushWhenAuthorized(framesRemaining - 1))
         ..scheduleFrame();
-      return;
     }
+
+    if (find
+            .byType(AdminDashboardScreen, skipOffstage: false)
+            .evaluate()
+            .isEmpty &&
+        router.routeInformationProvider.value.uri.path != '/admin') {
+      router.go('/admin');
+    }
+    pushWhenAuthorized(12);
+  }
+
+  void _pushEditor(WidgetTester tester, {int? target, String? session}) {
     workspaceNavigator(tester).push<Object?>(
       MaterialPageRoute(
         builder: (_) => AdminSubmissionEditorRoute(
@@ -203,7 +222,18 @@ final class AdminSaveRouteHarness {
       back(tester);
       await tester.pumpAndSettle();
     }
-    pushEditor(tester, target: target, session: session);
+    final dashboard = find.byType(AdminDashboardScreen);
+    if (dashboard.evaluate().length != 1 ||
+        ModalRoute.of(tester.element(dashboard))?.isCurrent != true ||
+        find
+            .byType(AdminSubmissionEditorRoute, skipOffstage: false)
+            .evaluate()
+            .isNotEmpty) {
+      throw TestFailure(
+        'Resolve the current Editor departure before reopening.',
+      );
+    }
+    _pushEditor(tester, target: target, session: session);
     await tester.pumpAndSettle();
   }
 
@@ -212,6 +242,7 @@ final class AdminSaveRouteHarness {
 
   /// Owners are released by testOwnerUI after unmounting the routes.
   void dispose() {
+    _disposed = true;
     router.dispose();
     owner.dispose();
     auth.dispose();

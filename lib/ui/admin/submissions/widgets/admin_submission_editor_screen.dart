@@ -287,6 +287,15 @@ class _AdminSubmissionEditorScreenState
     }
     if (!_owns(owner)) return;
     _syncEventTarget();
+    _consume(
+      owner,
+      'reconcile',
+      owner.reconcileExecutionId,
+      owner.reconcileSnapshot,
+      () {
+        if (owner.reconcileSnapshot.hasFailure) _showModerationError(null);
+      },
+    );
     _consume(owner, 'save', owner.saveExecutionId, owner.saveSnapshot, () {
       // Save never closes the editor, including a completion under a dialog.
       if (owner.saveSnapshot.hasFailure) {

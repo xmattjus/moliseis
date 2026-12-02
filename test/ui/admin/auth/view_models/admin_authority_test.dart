@@ -417,7 +417,7 @@ void main() {
       'real GoTrue delayed sign-out keeps the qualifying successor',
       () async {
         unverified();
-        final storage = _HeldAuthStorage();
+        final storage = HeldAuthStorage();
         final user = admin();
         final client = GoTrueClient(
           autoRefreshToken: false,
@@ -648,6 +648,48 @@ void main() {
   });
 
   group('authentication-session continuity', () {
+    for (final verifyBeforeFrame in [false, true]) {
+      testWidgets('observed contradiction cannot revive an interval '
+          '(fresh grant before frame: $verifyBeforeFrame)', (tester) async {
+        auth = ControllableAdminAuth(initialUser: admin());
+        await tester.pump();
+        final owner = auth.viewModel;
+        final old = owner.authority!;
+        final qualifying = auth.client.currentSession!;
+        var notifications = 0;
+        owner.addListener(() => notifications++);
+        auth.refreshToken(user: admin(account, false));
+
+        expect(owner.ownsLiveAuthority(old, deferNotification: true), isFalse);
+        expect(notifications, 0);
+        auth.setSession(qualifying);
+        expect(owner.authority, isNull);
+        expect(owner.ownsLiveAuthority(old), isFalse);
+        expect(owner.currentDispatchAuthority, isNull);
+        expect(owner.admitDispatch(old), isNull);
+
+        if (verifyBeforeFrame) {
+          expect(owner.requestVerification(), isTrue);
+          await tester.idle();
+        }
+        final beforeFrame = owner.authority;
+        tester.binding.scheduleFrame();
+        await tester.pump();
+        expect(owner.ownsLiveAuthority(old), isFalse);
+        expect(owner.admitDispatch(old), isNull);
+        if (verifyBeforeFrame) {
+          expect(beforeFrame, isNotNull);
+          expect(owner.authority, same(beforeFrame));
+        } else {
+          expect(notifications, 1);
+          expect(owner.requestVerification(), isTrue);
+          await tester.idle();
+        }
+        expect(owner.authority, isNot(same(old)));
+        expect(owner.admitDispatch(owner.authority!), qualifying.accessToken);
+      });
+    }
+
     test('same-session token refresh preserves the exact interval', () async {
       final interval = await established();
       auth
@@ -888,22 +930,4 @@ void main() {
     await pumpEventQueue();
     expect(auth.signOutCalls, 0);
   });
-}
-
-/// Holds SDK storage cleanup so sign-out delivery can follow replacement.
-final class _HeldAuthStorage implements GotrueAsyncStorage {
-  final entered = Completer<void>();
-  final release = Completer<void>();
-
-  @override
-  Future<String?> getItem({required String key}) async => null;
-
-  @override
-  Future<void> setItem({required String key, required String value}) async {}
-
-  @override
-  Future<void> removeItem({required String key}) {
-    entered.complete();
-    return release.future;
-  }
 }

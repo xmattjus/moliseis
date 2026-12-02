@@ -221,7 +221,7 @@ final class AdminDraftSession {
   final AdminSubmissionStagedAssetRepository _staged;
   AdminDraftSessionState? _state;
   Future<void> _tail = Future.value();
-  Future<Result<void>>? _initializing;
+  ({Future<Result<void>> result, bool guarded})? _initializing;
   int _generation = 0;
   int _hydrationRevision = 0;
   AdminHydrationToken? _activeHydration;
@@ -274,21 +274,31 @@ final class AdminDraftSession {
       return Future.value(_unavailable());
     }
     if (_state!.ready) return Future.value(const Result.success(null));
-    if (_initializing != null) return _initializing!;
     final generation = _generation;
     final owner = _state!.owner;
     bool current() =>
         ownerValid?.call() != false && _matches(owner, generation);
+    final existing = _initializing;
+    if (existing != null) {
+      if (ownerValid == null && !existing.guarded) return existing.result;
+      return existing.result.then((result) {
+        if (result case Error<void>(error: _RetiredInitialization())) {
+          if (current()) return initialize(ownerValid: ownerValid);
+        }
+        return result;
+      });
+    }
+    const retired = Result<void>.error(_RetiredInitialization());
     final attempt = _serialize<void>(() async {
-      if (!current()) return _unavailable();
+      if (!current()) return retired;
       if (_state!.durability == AdminDraftDurability.durable) {
         final reconciled = await _staged.reconcileAndLoad(owner);
-        if (!current()) return _unavailable();
         if (reconciled case Error<List<AdminSubmissionStagedAsset>>(
           :final error,
         )) {
           return Result.error(error);
         }
+        if (!current()) return retired;
         _state = _state!._copy(
           ready: true,
           assets:
@@ -300,10 +310,10 @@ final class AdminDraftSession {
         accountId: owner.accountId,
         submissionId: owner.submissionId,
       );
-      if (!current()) return _unavailable();
       if (loaded case Error<AdminSubmissionDraft?>(:final error)) {
         return Result.error(error);
       }
+      if (!current()) return retired;
       final draft = (loaded as Success<AdminSubmissionDraft?>).value;
       if (draft == null) {
         _state = _state!._copy(
@@ -313,25 +323,25 @@ final class AdminDraftSession {
         return const Result.success(null);
       }
       final restored = await _staged.reconcileAndLoad(draft.owner);
-      if (!current()) return _unavailable();
       if (restored case Error<List<AdminSubmissionStagedAsset>>(:final error)) {
         return Result.error(error);
       }
+      if (!current()) return retired;
       _state = _restoredState(
         draft,
         (restored as Success<List<AdminSubmissionStagedAsset>>).value,
       );
       return const Result.success(null);
     });
-    _initializing = attempt;
+    _initializing = (result: attempt, guarded: ownerValid != null);
     // Clear only this attempt; an obsolete completion cannot clear a new one.
     unawaited(
       attempt.then<void>(
         (_) {
-          if (identical(_initializing, attempt)) _initializing = null;
+          if (identical(_initializing?.result, attempt)) _initializing = null;
         },
         onError: (Object _, StackTrace _) {
-          if (identical(_initializing, attempt)) _initializing = null;
+          if (identical(_initializing?.result, attempt)) _initializing = null;
         },
       ),
     );
@@ -353,6 +363,14 @@ final class AdminDraftSession {
   /// Validates this boundary's own token, including private session identity.
   bool isActivationCurrent(AdminDraftActivation? activation) =>
       activation != null && _validActivation(activation);
+
+  /// Whether this exact installed draft needs staged-asset reconciliation.
+  bool needsReadinessRecovery(AdminDraftActivation? activation) =>
+      activation != null &&
+      identical(activation._session, this) &&
+      _matches(activation.owner, activation.generation) &&
+      _state!.durability == AdminDraftDurability.durable &&
+      !_state!.ready;
 
   /// Captures initialized C/E/P/R and existing recovery identities together.
   AdminDraftExitReview? captureExitReview(AdminDraftActivation activation) {
@@ -698,8 +716,11 @@ final class AdminDraftSession {
     required AdminDraftActivation activation,
     required String attemptId,
     required AdminFieldWriteKind kind,
+    bool Function()? ownerValid,
   }) => _serialize(() async {
-    if (!_validActivation(activation)) return _unavailable();
+    if (ownerValid?.call() == false || !_validActivation(activation)) {
+      return _unavailable();
+    }
     final physical = _state!.physicalCheckpoint;
     final intent = physical?.fieldWriteIntent;
     if (intent == null) return const Result.success(null);
@@ -1319,4 +1340,8 @@ final class AdminDraftSession {
       released.complete();
     }
   }
+}
+
+final class _RetiredInitialization implements Exception {
+  const _RetiredInitialization();
 }

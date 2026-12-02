@@ -89,7 +89,11 @@ final class AdminContentSubmissionRepositoryImpl
         ).hasMatch(expectedModifiedAt)) {
       return Future.value(
         const Result.error(
-          FormatException('expectedModifiedAt must be an exact backend token'),
+          AdminUpdateNotDispatched(
+            FormatException(
+              'expectedModifiedAt must be an exact backend token',
+            ),
+          ),
         ),
       );
     }
@@ -309,17 +313,20 @@ final class AdminContentSubmissionRepositoryImpl
     required Map<String, dynamic> body,
     required T Function(Object? data) parse,
   }) async {
+    Result<T> refused(Exception cause) => Result.error(
+      operation == 'update' ? AdminUpdateNotDispatched(cause) : cause,
+    );
     final gate = _dispatchAuthority;
     final authority = gate.currentDispatchAuthority;
-    if (authority == null) return Result.error(_unauthorized());
+    if (authority == null) return refused(_unauthorized());
     // Shares any SDK refresh. The Auth boundary owns preparation diagnostics.
     final prepared = await gate.prepareDispatchCredential();
-    if (prepared case Error<void>(:final error)) return Result.error(error);
+    if (prepared case Error<void>(:final error)) return refused(error);
     // Final checks, capture and invocation entry share one synchronous span.
     // Functions Client merges request headers before its first async gap, and
     // the SDK HTTP wrapper only fills an absent Authorization header.
     final token = gate.admitDispatch(authority);
-    if (token == null) return Result.error(_unauthorized());
+    if (token == null) return refused(_unauthorized());
     try {
       final response = await _supabaseClient.functions.invoke(
         _functionName,

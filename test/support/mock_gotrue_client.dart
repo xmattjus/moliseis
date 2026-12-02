@@ -221,7 +221,11 @@ var _nextAuthSessionId = 0;
 var _nextAuthTokenId = 0;
 
 /// Encodes an unsigned test JWT with the claims Admin authority correlates.
-String makeAccessToken({required String subject, String? sessionId}) {
+String makeAccessToken({
+  required String subject,
+  String? sessionId,
+  int expiresAt = 4102444800,
+}) {
   String encode(Object value) =>
       base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
   return [
@@ -229,7 +233,7 @@ String makeAccessToken({required String subject, String? sessionId}) {
     encode({
       'sub': subject,
       'session_id': ?sessionId,
-      'exp': 4102444800,
+      'exp': expiresAt,
       'jti': 'token-${_nextAuthTokenId++}',
     }),
     encode('signature'),
@@ -264,5 +268,23 @@ final class AdminAuthRecordingLogger extends MockLogger {
   }) {
     super.log(event, error: error, stackTrace: stackTrace, extra: extra);
     onLog?.call(event);
+  }
+}
+
+/// Holds SDK storage cleanup so sign-out delivery can follow replacement.
+final class HeldAuthStorage implements GotrueAsyncStorage {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<String?> getItem({required String key}) async => null;
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+
+  @override
+  Future<void> removeItem({required String key}) {
+    entered.complete();
+    return release.future;
   }
 }

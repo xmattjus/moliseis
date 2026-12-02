@@ -7,7 +7,7 @@ final class FakeAdminDispatchAuthority implements AdminDispatchAuthority {
   Object? authority = Object();
 
   /// Credential returned for the current interval.
-  String token = 'test-staff-access-token';
+  String? token = 'test-staff-access-token';
 
   /// Held or failing credential preparation.
   Future<void> Function()? onPrepare;

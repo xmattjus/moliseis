@@ -82,7 +82,9 @@ void main() {
       );
       final effective = h.session.state!.effective;
       var sessionReads = 0;
-      h.drafts.onLoadBySession = (_, _) async {
+      h.drafts.onLoadBySession = (accountId, sessionId) async {
+        expect(accountId, owner.accountId);
+        expect(sessionId, owner.sessionId);
         sessionReads++;
         return Result.success(h.drafts.drafts.values.single);
       };

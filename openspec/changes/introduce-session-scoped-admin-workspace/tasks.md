@@ -105,6 +105,20 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
 | D02/F05, N01 and N03 | Workspace retirement no longer cancels Auth verification. Promotion requires fresh verification of the refreshed qualifying snapshot. Deferred callbacks and discovery check their original source. |
 | Equivalent checkpoint publication and P02 | Fixed and verified against real ObjectBox, including physical equality with closed storage after runtime revocation and equal fields with a different recorded remote baseline. |
 
+### December 2 CodeRabbit dispositions
+
+| Finding | Durable disposition |
+| --- | --- |
+| 4767437580 | Observed live contradiction ends the originating interval before deferred notification. A fresh grant owns a distinct interval. |
+| 4767437559 | A joined current Editor can initialize after presentation-only retirement. A storage failure remains an explicit retry. |
+| 4767437597 | Successful current Discard clears all three source decisions while preserving durable work. |
+| 4767437611 | Current Editor receives one terminal Accept failure. Qualified comparison and explicit retry remain available. |
+| 4767437623 | Retry reconciles staged descriptors for the installed draft after readiness loss. |
+| 4767437548 | Repository proof of first-Update non-dispatch enables exact-owner local settlement and requires fresh remote qualification before another Save. Historical intent and Create recovery retain their existing handling. |
+| 4767437635, 4767437653, 4767437684, 4767437697, 4767437714, 4767437726, 4767437741, 4767437754, 4767437761, 4767437776, 4767437791 | Regressions assert exact lookup arguments, visible Progress, successful no-op Save, real dispatch eligibility and refusals, held-work entry, dialog admission, discovery entry, detail isolation, exact recovery activation and private restoration side effects. |
+| 4767437664, 4767437674, 4767437809 | Harness bounds queued pushes, requires completed departure to reopen and uses the current test's teardown owner. |
+| Review 6148116177 | Shared GoTrue support owns the held storage double. The scenario constructs a fresh instance. |
+
 ### Executed checks
 
 - The approved and final artifacts validate strictly as active changes. OpenSpec

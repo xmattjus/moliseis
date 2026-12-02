@@ -3,7 +3,10 @@ import 'package:moliseis/utils/result.dart';
 /// Live Admin authority consulted at the privileged dispatch boundary.
 ///
 /// The authority value is opaque. Implementations correlate credentials with
-/// the interval's authentication session; correlation never grants authority.
+/// the interval's authentication session. Correlation never grants authority.
+///
+/// These checks precede privileged invocation. The repository owns the
+/// distinction between a refusal here and an outcome after invocation entry.
 abstract interface class AdminDispatchAuthority {
   /// The current continuous Admin interval, or null when none is established.
   Object? get currentDispatchAuthority;

@@ -134,7 +134,29 @@ class _AdminSubmissionEditorRouteState
     }
     setState(() {
       _ready = false;
-      _activation = null;
+      _error = Exception('La bozza locale non è disponibile.');
+      if (!owner.needsDraftReadinessRecovery(old)) _activation = null;
+    });
+  }
+
+  Future<void> _recoverReadiness(AdminDraftActivation activation) async {
+    if (!mounted || !_sourceActive()) return;
+    final owner = widget.viewModel;
+    final binding = ++_binding;
+    bool sourceActive() => binding == _binding && _sourceActive();
+    setState(() => _error = null);
+    final result = await owner.recoverDraftReadiness(
+      activation,
+      ownerValid: sourceActive,
+    );
+    if (!mounted || !sourceActive()) return;
+    setState(() {
+      _ready = result is Success<void> && owner.isActivationCurrent(activation);
+      _error = result is Error<void>
+          ? result.error
+          : _ready
+          ? null
+          : Exception('La bozza locale non è disponibile.');
     });
   }
 
@@ -295,6 +317,7 @@ class _AdminSubmissionEditorRouteState
     final owner = widget.viewModel;
     if (!_ready) {
       final active = owner.activation;
+      final recovery = _activation;
       final canReturn =
           _error != null &&
           _authorityCurrent() &&
@@ -319,7 +342,11 @@ class _AdminSubmissionEditorRouteState
                       spacing: 8,
                       children: [
                         TextButton(
-                          onPressed: () => unawaited(_activate()),
+                          onPressed: () => unawaited(
+                            recovery == null
+                                ? _activate()
+                                : _recoverReadiness(recovery),
+                          ),
                           child: const Text('Riprova'),
                         ),
                         if (canReturn)

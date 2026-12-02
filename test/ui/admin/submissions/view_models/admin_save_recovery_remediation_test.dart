@@ -11,6 +11,7 @@ import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
@@ -93,6 +94,87 @@ void main() {
     );
   });
   tearDown(() => vm.dispose());
+
+  group('first Update refusal and ambiguous outcomes', () {
+    const refusal = AdminUpdateNotDispatched(FormatException('Credential'));
+    for (final (label, error) in [
+      ('transport timeout', TimeoutException('No response')),
+      ('response decoding', const FormatException('Update response')),
+    ]) {
+      test('$label retains the potentially transmitted intent', () async {
+        await vm.activate(accountId: account, submissionId: 1);
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        vm.setName('New fields', activation: vm.activation);
+        remote.updateResult = Result.error(error);
+        expect(vm.requestSave(activation: vm.activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(vm.savePhase, AdminSavePhase.unknownOutcome);
+        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(remote.updateIds, [1]);
+        expect(
+          local.drafts.drafts.values.single.fieldWriteIntent!.snapshot.name,
+          'New fields',
+        );
+      });
+    }
+
+    test(
+      'a previously attempted Update retains its intent on later refusal',
+      () async {
+        local.drafts.drafts[owner.lookupKey] = restored;
+        await vm.activate(accountId: account, submissionId: 1);
+        expect(vm.requestSaveReadBack(activation: vm.activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(vm.canResumeCapturedSave, isTrue);
+        remote.updateResult = const Result.error(refusal);
+        expect(
+          vm.requestSave(activation: vm.activation, resumeCaptured: true),
+          isTrue,
+        );
+        await settleEditorRequest(admitted: true);
+        expect(vm.savePhase, AdminSavePhase.unknownOutcome);
+        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(remote.updateIds, [1]);
+        expect(local.drafts.drafts.values.single.fieldWriteIntent, intent);
+        expect(vm.name, b.name);
+      },
+    );
+
+    test(
+      'failed non-dispatch settlement requires explicit local repair',
+      () async {
+        await vm.activate(accountId: account, submissionId: 1);
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        vm.setName('New fields', activation: vm.activation);
+        remote.updateResult = const Result.error(refusal);
+        local.drafts.onSave = (draft) async => draft.fieldWriteIntent == null
+            ? Result.error(Exception('Local settlement failed'))
+            : const Result.success(null);
+        expect(vm.requestSave(activation: vm.activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(vm.savePhase, AdminSavePhase.partialFailure);
+        expect(vm.canRequestFieldSettlement, isTrue);
+        expect(vm.canRequestSaveReadBack, isFalse);
+        expect(
+          local.drafts.drafts.values.single.fieldWriteIntent!.snapshot.name,
+          'New fields',
+        );
+        local.drafts.onSave = null;
+        expect(vm.requestFieldSettlement(activation: vm.activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(vm.savePhase, AdminSavePhase.failed);
+        expect(vm.recoveryState, AdminEditorRecoveryState.retryable);
+        expect(vm.canRequestSave, isFalse);
+        expect(local.drafts.drafts.values.single.fieldWriteIntent, isNull);
+        expect(vm.name, 'New fields');
+        expect(remote.updateIds, [1]);
+      },
+    );
+  });
 
   group('explicit stale recovery', () {
     setUp(() {
@@ -201,6 +283,7 @@ void main() {
         );
         expect(local.session.state, same(previous));
         expect(vm.recoveryObservation, same(observation));
+        expect(vm.reconcileSnapshot.data, isA<Error<void>>());
         local.drafts.onSave = null;
         await settleEditorRequest(
           admitted: vm.requestReconcile(
@@ -209,6 +292,7 @@ void main() {
             activation: vm.activation,
           ),
         );
+        expect(vm.reconcileSnapshot.data, isA<Success<void>>());
         expect(vm.name, 'Remote W');
         expect(
           local.session.state!.physicalCheckpoint!.snapshot.name,
@@ -221,6 +305,44 @@ void main() {
         await vm.activate(accountId: account, submissionId: 1);
         expect(vm.name, 'Remote W');
         expect(remote.updateIds, isEmpty);
+      },
+    );
+
+    test(
+      'a retired Accept source cannot publish a locally failed result',
+      () async {
+        await vm.activate(accountId: account, submissionId: 1);
+        final activation = vm.activation!;
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: activation),
+        );
+        final observation = vm.recoveryObservation!;
+        final previous = local.session.state;
+        final entered = Completer<void>();
+        final held = Completer<Result<void>>();
+        local.drafts.onSave = (_) {
+          entered.complete();
+          return held.future;
+        };
+        var sourceActive = true;
+        expect(
+          vm.requestReconcile(
+            observation,
+            acceptRemote: true,
+            activation: activation,
+            ownerValid: () => sourceActive,
+          ),
+          isTrue,
+        );
+        await entered.future;
+        sourceActive = false;
+        held.complete(Result.error(Exception('Late local failure')));
+        await settleEditorRequest(admitted: true);
+        expect(vm.operationRunning, isFalse);
+        expect(vm.reconcileSnapshot.data, isNull);
+        expect(vm.isActivationCurrent(activation), isTrue);
+        expect(local.session.state, same(previous));
+        expect(vm.recoveryObservation, same(observation));
       },
     );
 
@@ -314,9 +436,11 @@ void main() {
           activation: vm.activation,
         ),
       );
-      await settleEditorRequest(
-        admitted: vm.requestSave(activation: vm.activation),
-      );
+      final admitted = vm.requestSave(activation: vm.activation);
+      expect(admitted, isTrue);
+      await settleEditorRequest(admitted: admitted);
+      expect(vm.saveSnapshot.data, isA<Success<void>>());
+      expect(vm.savePhase, AdminSavePhase.completed);
       expect(remote.updateIds, isEmpty);
       expect(
         local.session.state!.physicalCheckpoint!.snapshot.name,

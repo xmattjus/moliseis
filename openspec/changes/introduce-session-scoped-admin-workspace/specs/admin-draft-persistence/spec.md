@@ -17,7 +17,7 @@ A local selection SHALL bind only a current account-owned session compatible wit
 #### Scenario: Pending activation loses its originating owner
 - **WHEN** a pending lookup or initialization completes after originating owner retirement, even with continuous authority
 - **THEN** it installs or publishes no provisional context as ready state, including when the successor selects nothing
-- **AND** same-target retry can reuse valid completed state but cannot inherit obsolete pending success
+- **AND** same-target retry can reuse valid completed state but cannot inherit obsolete pending success. A still-current caller joined to an initialization that stops solely because its source retired may initialize under its own qualification in the serialized lane
 - **AND** safe physical settlement and existing durable recovery evidence remain with their original owners
 
 ### Requirement: Auth retirement checkpoints only stable editing contexts
@@ -99,7 +99,7 @@ Explicit Accept SHALL checkpoint the selected fields and their qualified remote 
 #### Scenario: Entered acceptance fails
 - **WHEN** an Accept write fails
 - **THEN** the previous checkpoint and legitimate current fields and evidence remain intact, and no selected fields or baseline are published as successfully accepted
-- **AND** a still-current Editor offers explicit retry under current choice qualification
+- **AND** the originating current Editor receives one terminal error and offers explicit retry under current choice qualification. Retired presentations receive no feedback
 
 #### Scenario: Retirement after Accept enters persistence
 - **WHEN** presentation or authority retires after Accept enters physical persistence
@@ -138,6 +138,32 @@ Explicit local discard SHALL restore current editable fields C to the effective 
 - **AND** P including its recorded metadata, R, intent identity/input/token, staged order, receipts, files and owner remain unchanged
 
 ## MODIFIED Requirements
+
+### Requirement: Exact field-intent settlement preserves local work
+A proven first-attempt refusal, definitive rejection or observed field-version fence SHALL settle only the matching intent under exact account, session, activation, attempt and kind. Preserve newest C/E/P, historical remote evidence, staging receipts and files, and navigation. Settlement grants no remote success or mutation authority. An empty intent is an idempotent local no-op. A mismatched intent or obsolete activation SHALL fail closed.
+
+#### Scenario: Rejected A with newer checkpoint B
+- **GIVEN** the current live Save first captured A and a typed response proves its only dispatch did not write
+- **WHEN** A is durably settled after B checkpoints
+- **THEN** B and all retained local assets remain unchanged, and reopen does not restore A’s intent
+- **AND** an Update requires compatible fresh remote authority before another field mutation
+
+#### Scenario: First Update is refused before endpoint invocation
+- **GIVEN** this live Save is the first caller to capture the matching Update intent
+- **WHEN** the repository proves it refused the request before endpoint invocation and the exact settlement owner remains current
+- **THEN** local settlement may remove the intent with no remote success or version-conflict claim
+- **AND** a later explicit Save uses current field intent after fresh compatible remote evidence
+
+#### Scenario: Settlement persistence fails
+- **WHEN** removing the matching rejected intent fails locally
+- **THEN** the durable intent remains and normal remote Save is not admitted
+- **AND** an explicit request-bound local-only settlement retry is available while its proof survives
+
+#### Scenario: A later rejection does not settle an earlier ambiguous request
+- **GIVEN** an intent was restored or retried and an earlier request might still have committed
+- **WHEN** the current HTTP request is rejected before dispatch or by its conditional predicate
+- **THEN** that response alone SHALL NOT declare the entire intent unapplied
+- **AND** Update uses observed projection/version recovery; Create retains the original server UUID
 
 ### Requirement: Checkpoint completion confirms only its captured snapshot
 Field mutations SHALL NOT autosave. A successful checkpoint SHALL confirm only the captured immutable snapshot. An equal known physical checkpoint, including its recorded remote baseline, SHALL skip rewriting. Failure SHALL preserve the previous checkpoint and effective baseline. An untouched absent ordinary checkpoint SHALL be a no-op, while required durable ownership SHALL force its first write.

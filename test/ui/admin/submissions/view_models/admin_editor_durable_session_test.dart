@@ -342,6 +342,57 @@ void main() {
     );
 
     test(
+      'Discard clears both source decisions before the same target reopens',
+      () async {
+        final external = AdminExternalEvent(
+          recordId: 7,
+          snapshotHash: 'old',
+          snapshotVersion: 1,
+          snapshot: const {},
+          mode: AdminExternalEventMode.update,
+          currentHash: 'current',
+        );
+        remote.getByIdResults[7] = Result.success(
+          sampleAdminSubmission(
+            id: 7,
+            modifiedAtToken: token,
+            externalEvent: external,
+          ),
+        );
+        await vm.activate(accountId: account, submissionId: 7);
+        final activation = vm.activation!;
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: activation),
+        );
+        expect(vm.isSourceStale, isTrue);
+        vm
+          ..setAcknowledgeCurrentSource(selected: true, activation: activation)
+          ..setIgnoreSource(ignored: true, activation: activation)
+          ..setName('Unsaved', activation: activation);
+        final cancel = vm.beginExitDecision(activation)!;
+        vm.endExitDecision(cancel);
+        expect(vm.acknowledgeCurrentSource, isTrue);
+        expect(vm.ignoreSource, isTrue);
+        final stale = vm.beginExitDecision(activation)!;
+        vm.setName('Superseding edit', activation: activation);
+        expect(await vm.discardForExit(stale), isA<Error<void>>());
+        vm.endExitDecision(stale);
+        expect(vm.acknowledgeCurrentSource, isTrue);
+        expect(vm.ignoreSource, isTrue);
+        final discard = vm.beginExitDecision(activation)!;
+        expect(await vm.discardForExit(discard), isA<Success<void>>());
+        vm.endExitDecision(discard);
+        await vm.activate(accountId: account, submissionId: 7);
+        expect(vm.activation, same(activation));
+        expect(vm.acknowledgeCurrentSource, isFalse);
+        expect(vm.ignoreSource, isFalse);
+        expect(vm.requestReject(activation: activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(remote.sourceOptions.single, ('reject', null, null, null));
+      },
+    );
+
+    test(
       'revocation during write retains original owner but no A2 permission',
       () async {
         await vm.activate(accountId: account);

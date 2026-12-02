@@ -165,7 +165,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
          contributorName: creatorName,
          contributorEmail: creatorEmail,
        ) {
-    _recoveryCommand = _createCommand<void>('reconcile', (_) {});
+    _recoveryCommand = _createCommand<void>('reconcile', (snapshot) {
+      if (_recoveryOwnerValid?.call() == true) _recoverySnapshot = snapshot;
+      _recoveryOwnerValid = null;
+    });
     _loadCommand = _createCommand<void>('load', (snapshot) {
       if (_loadSnapshot.isRunning) _loadSnapshot = snapshot;
     });
@@ -403,10 +406,36 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     return const Result.success(null);
   }
 
+  /// Whether the installed owner lost readiness without being replaced.
+  bool needsDraftReadinessRecovery(AdminDraftActivation? token) =>
+      !_disposed &&
+      !_revoked &&
+      identical(_context.activation, token) &&
+      _draftSession?.needsReadinessRecovery(token) == true;
+
+  /// Restores staged descriptors for the installed draft without remote work.
+  Future<Result<void>> recoverDraftReadiness(
+    AdminDraftActivation token, {
+    required bool Function() ownerValid,
+  }) async {
+    bool current() =>
+        ownerValid() &&
+        identical(_context.activation, token) &&
+        (_auth?.ownsLiveAuthority(_context.authority) ?? true);
+    if (!needsDraftReadinessRecovery(token) || !current()) {
+      return _unavailable();
+    }
+    final result = await _draftSession!.initialize(ownerValid: current);
+    return current() ? result : _unavailable();
+  }
+
   void _clearPresentation() {
     _exitReview = null;
     _localCheckpointRequests.clear();
     _isDirty = false;
+    _recoveryOwnerValid = null;
+    _recoveryEffectId = null;
+    _recoverySnapshot = const commands.CommandResult(null, null, null, false);
     _loadEffectId = null;
     _saveEffectId = null;
     _rejectEffectId = null;
@@ -531,7 +560,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       ownerValid: current,
     );
     if (!current()) return _unavailable();
-    if (result is Success<void>) {
+    if (result is Success<void> && isExitDiscardConfirmed(review)) {
+      _context.acknowledgeCurrentSource = false;
+      _context.acknowledgedSourceHash = null;
+      _context.ignoreSource = false;
       _eventTimeIssue = null;
       _hydrationRevision++;
       _markDirty();
@@ -614,6 +646,17 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Latest complete association evidence, separate from field-version tokens.
   late final ResultCommand<_EditorAction<void>, void> _recoveryCommand;
+  bool Function()? _recoveryOwnerValid;
+  int? _recoveryEffectId;
+  commands.CommandResult<void, Result<void>?> _recoverySnapshot =
+      const commands.CommandResult(null, null, null, false);
+
+  /// Last reconciliation result still owned by its originating presentation.
+  commands.CommandResult<void, Result<void>?> get reconcileSnapshot =>
+      _recoverySnapshot;
+
+  /// Identity of the most recently admitted local reconciliation.
+  int? get reconcileExecutionId => _recoveryEffectId;
 
   /// Classified remote availability, independently of local ownership.
   AdminEditorRecoveryState get recoveryState => _context.recoveryState;
@@ -656,6 +699,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       return false;
     }
     final generation = _generation;
+    bool current() =>
+        !_obsolete(generation) &&
+        _authority(activation) &&
+        ownerValid?.call() != false;
+    _recoveryOwnerValid = current;
+    _recoveryEffectId = ++_nextEffectId;
+    _recoverySnapshot = const commands.CommandResult.isLoading();
     return _admit(_recoveryCommand, () async {
       final result = await _draftSession!.reconcile(
         observation._authority,
@@ -1927,6 +1977,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       activation: token,
       attemptId: rejected.intent.attemptId,
       kind: rejected.intent.kind,
+      ownerValid: rejected.error is AdminUpdateNotDispatched
+          ? () => !_obsolete(generation) && _authority(token)
+          : null,
     );
     if (_obsolete(generation) || !_authority(token)) return _unavailable();
     if (saved is Error<void>) {
@@ -1941,6 +1994,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _context.modifiedAtToken = null;
       _context.remoteUnavailable = true;
       _context.recoveryState = switch (rejected.error) {
+        AdminUpdateNotDispatched() => AdminEditorRecoveryState.retryable,
         AdminContentSubmissionApiException(
           statusCode: 404,
           code: 'NOT_FOUND',
@@ -1964,11 +2018,15 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     AdminDraftActivation token, {
     required bool noEarlierDispatch,
   }) async {
-    if (noEarlierDispatch && _definitiveFieldRejection(error, intent.kind)) {
+    final refused =
+        intent.kind == AdminFieldWriteKind.update &&
+        error is AdminUpdateNotDispatched;
+    if (noEarlierDispatch &&
+        (refused || _definitiveFieldRejection(error, intent.kind))) {
       return await _settleRejectedWrite((
         intent: intent,
         error: error,
-        conflict: intent.kind == AdminFieldWriteKind.update,
+        conflict: !refused && intent.kind == AdminFieldWriteKind.update,
       ), token);
     }
     if (intent.kind == AdminFieldWriteKind.create &&

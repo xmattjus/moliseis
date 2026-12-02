@@ -254,6 +254,11 @@ The decision area SHALL emphasize one appropriate next action while retaining ap
 ### Requirement: Unresolved Update recovery distinguishes version and projection
 Read-back SHALL compare captured A/V with the authoritative row. Compatible pending A SHALL confirm only its observed row/token. A compatible pending row still at V SHALL permit explicit original A/V retry through the existing Save Command. Other outcomes SHALL follow the scenarios below without borrowing a fresh token or inferring old HTTP settlement. All branches SHALL preserve newer C/P.
 
+#### Scenario: A first Update has a proven pre-invocation refusal
+- **WHEN** the repository proves that the newly captured Update never entered endpoint invocation and exact local settlement succeeds
+- **THEN** the current Editor retains its fields, reports a recoverable failure and requires fresh compatible remote evidence before another explicit Save
+- **AND** an error after invocation entry provides no such proof, including a timeout or response decoding failure. A restored or previously attempted intent still requires conservative recovery
+
 #### Scenario: Intent committed before dispatch and remote remains V
 - **GIVEN** durable Update A/V and newer local checkpoint B survive process death
 - **WHEN** explicit read-back observes the compatible pending row at V with fields different from A
@@ -319,6 +324,11 @@ Save and Exit SHALL checkpoint only immutable reviewed fields for the exact acti
 
 ### Requirement: Cancel and discard retain private work boundaries
 Cancel or dismissal SHALL retain a still-current Editor unchanged. Discard and Exit SHALL authorize voluntary departure only after successful restoration to the reviewed effective baseline with current authority. It SHALL preserve physical checkpoints, accepted remote evidence, staged work, unresolved intents and navigation evidence. Mandatory retirement remains independent of this decision.
+
+#### Scenario: Source decisions after voluntary exit
+- **WHEN** a current Editor successfully completes Discard
+- **THEN** the source acknowledgment, its hash and the ignore-source choice are cleared before reopening
+- **AND** Cancel and unsuccessful or obsolete Discard retain those choices
 
 #### Scenario: Discard succeeds with different physical baseline
 - **GIVEN** P=A and E=B with current edits C

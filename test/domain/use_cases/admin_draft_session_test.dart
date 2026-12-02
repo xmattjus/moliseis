@@ -801,6 +801,56 @@ void main() {
   });
 
   group('initialization and checkpoints', () {
+    for (final scenario in ['replace', 'storage failure', 'both retire']) {
+      test('joined initialization after retirement: $scenario', () async {
+        h.seed();
+        final entered = Completer<void>();
+        final read = Completer<Result<AdminSubmissionDraft?>>();
+        final draft = h.drafts.drafts[h.owner.lookupKey]!;
+        final failure = Exception('Storage failed');
+        h.drafts.onLoad = (_, _) {
+          if (entered.isCompleted) return Future.value(Result.success(draft));
+          entered.complete();
+          return read.future;
+        };
+        var firstCurrent = true;
+        var secondCurrent = true;
+        final first = h.session.activate(
+          h.owner,
+          ownerValid: () => firstCurrent,
+        );
+        await entered.future;
+        firstCurrent = false;
+        final second = h.session.activate(
+          h.owner,
+          ownerValid: () => secondCurrent,
+        );
+        expect(h.drafts.loadCalls, 1);
+        if (scenario == 'both retire') secondCurrent = false;
+        read.complete(
+          scenario == 'storage failure'
+              ? Result.error(failure)
+              : Result.success(draft),
+        );
+        expect(await first, isA<Error<void>>());
+        final result = await second;
+        if (scenario == 'replace') {
+          expect(result, isA<Success<void>>());
+        } else {
+          expect(result, isA<Error<void>>());
+          expect(h.drafts.loadCalls, 1);
+          expect(h.session.state!.ready, isFalse);
+          if (scenario == 'storage failure') {
+            expect((result as Error<void>).error, same(failure));
+          }
+          expect(await h.session.initialize(), isA<Success<void>>());
+        }
+        expect(h.drafts.loadCalls, 2);
+        expect(h.session.state!.ready, isTrue);
+        expect(h.session.state!.owner, draft.owner);
+      });
+    }
+
     test(
       'restoration is shared and waits for complete reconciliation',
       () async {

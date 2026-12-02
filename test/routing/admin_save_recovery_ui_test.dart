@@ -59,6 +59,25 @@ void main() {
         tester,
         find.byKey(const ValueKey('admin_accept_remote')),
       );
+      final accept = find.byKey(const ValueKey('admin_accept_remote'));
+      final previous = harness.local.session.state!.physicalCheckpoint;
+      final failure = Exception('Checkpoint unavailable');
+      const feedback = 'Si è verificato un errore, riprova più tardi';
+      harness.local.drafts.onSave = (_) async => Result.error(failure);
+      await tester.tap(accept);
+      await tester.pumpAndSettle();
+      expect(find.text(feedback), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('admin_recovery_comparison')),
+        findsOneWidget,
+      );
+      expect(harness.local.session.state!.physicalCheckpoint, same(previous));
+      expect(harness.owner.name, 'Local fields');
+      // Keep listening across rebuilds until the original feedback expires.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.text(feedback), findsNothing);
+      harness.local.drafts.onSave = null;
       await tester.tap(find.byKey(const ValueKey('admin_accept_remote')));
       await tester.pumpAndSettle();
       expect(harness.owner.name, 'Remote fields');
@@ -67,7 +86,7 @@ void main() {
         harness.local.session.state!.physicalCheckpoint!.snapshot.name,
         'Remote fields',
       );
-      expect(harness.local.drafts.saves, hasLength(1));
+      expect(harness.local.drafts.saves, hasLength(2));
       expect(harness.repository.rejectIds, isEmpty);
       final session = harness.owner.sessionId;
       await harness.reopen(tester, target: 1, session: session);
@@ -84,6 +103,49 @@ void main() {
     },
     disposeOwners: () => harness.dispose(),
   );
+
+  testOwnerUI('Retired Editor receives no late Accept failure feedback', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness(persistedTargets: [1]);
+    final original = harness.local.drafts.drafts.values.single;
+    harness.local.drafts.drafts[original.owner.lookupKey] =
+        AdminSubmissionDraft(
+          owner: original.owner,
+          snapshot: original.snapshot.copyWith(name: 'Local fields'),
+          remoteBaseline: original.remoteBaseline,
+        );
+    harness.repository.getByIdResults[1] = Result.success(
+      sampleAdminSubmission(
+        name: 'Remote fields',
+        description: null,
+        modifiedAtToken: nextVersion,
+      ),
+    );
+    await harness.openEditor(tester, target: 1);
+    final held = Completer<Result<void>>();
+    harness.local.drafts.onSave = (_) => held.future;
+    final accept = find.byKey(const ValueKey('admin_accept_remote'));
+    await revealAdminEditorWidget(tester, accept);
+    tester.widget<FilledButton>(accept).onPressed!();
+    await pumpCommandTurns(tester);
+    expect(harness.local.drafts.saves, hasLength(1));
+    expect(harness.auth.viewModel.requestLogout(), isTrue);
+    await tester.pumpAndSettle();
+    held.complete(Result.error(Exception('Late local failure')));
+    await tester.pumpAndSettle();
+    expect(
+      harness.local.drafts.drafts.values.single.snapshot.name,
+      'Local fields',
+    );
+    expect(harness.owner.reconcileExecutionId, isNull);
+    expect(harness.owner.reconcileSnapshot.data, isNull);
+    expect(
+      find.text('Si è verificato un errore, riprova più tardi'),
+      findsNothing,
+    );
+    expect(find.byType(AdminSubmissionEditorScreen), findsNothing);
+  }, disposeOwners: () => harness.dispose());
 
   testOwnerUI(
     'Keep performs no Update and obsolete Accept cannot act in A2 or logout',
@@ -486,6 +548,15 @@ void main() {
         await tester.tap(find.text('Ripristina salvataggio locale'));
         await tester.pumpAndSettle();
         expect(harness.owner.saveExecutionId, isNot(failedExecution));
+        expect(find.byType(AdminSubmissionSaveProgressScreen), findsOneWidget);
+        expect(
+          find.textContaining('Il contributo remoto è cambiato.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Nessun salvataggio in corso'),
+          findsNothing,
+        );
         if (fromEditor) {
           final progress = tester.widget<AdminSubmissionSaveProgressScreen>(
             find.byType(AdminSubmissionSaveProgressScreen),

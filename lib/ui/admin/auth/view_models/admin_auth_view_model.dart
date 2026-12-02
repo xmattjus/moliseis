@@ -80,7 +80,6 @@ class AdminAuthViewModel extends ChangeNotifier
   _Evidence? _failedEvidence;
   _Evidence? _logoutEvidence;
   Session? _logoutSession;
-  bool _reconciliationQueued = false;
   bool _disposed = false;
 
   late final ResultCommand<void, void> _loginCommand;
@@ -638,14 +637,12 @@ class AdminAuthViewModel extends ChangeNotifier
     }
     if (_liveQualifies(interval)) return true;
     if (deferNotification) {
-      // A rendering check must hide private data before notifying other owners.
-      if (!_reconciliationQueued) {
-        _reconciliationQueued = true;
-        SchedulerBinding.instance.addPostFrameCallback((_) {
-          _reconciliationQueued = false;
-          reconcileLiveAuthority();
-        });
-      }
+      // Retire the interval now. Only listener notification is frame-bound.
+      _authority = null;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        // A successor's installation already notified the retiring listeners.
+        if (_authority == null) _syncUser(verificationChanged: true);
+      });
     } else {
       reconcileLiveAuthority();
     }

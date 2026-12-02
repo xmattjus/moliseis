@@ -21,3 +21,14 @@ Checkpoint, staged commit, removal, local activation and baseline publication SH
 - **WHEN** the owner reserves a stable-context checkpoint during Auth retirement under `admin-draft-persistence`
 - **THEN** that checkpoint alone may enter after revocation while its original ownership and required resources remain valid
 - **AND** no new work is admitted and the reserved checkpoint grants no runtime publication or staged-asset ownership change
+
+
+## ADDED Requirements
+
+### Requirement: Staged reconciliation failure permits exact draft recovery
+A current Editor whose installed durable draft loses readiness after staged intake SHALL offer an explicit local Retry when no reconciliation is running.
+
+#### Scenario: Retry reconciles persisted descriptors
+- **WHEN** the originating Editor retries under its exact account, owner, target and applicable navigation request
+- **THEN** it reconciles existing staged descriptors without creating another draft, selecting the photo again or starting remote work
+- **AND** failure leaves Retry available. Retirement suppresses publication and leaves committed work with its original owner
