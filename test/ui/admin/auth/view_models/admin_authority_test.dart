@@ -875,6 +875,48 @@ void main() {
       },
     );
 
+    test(
+      'obsolete same-session denial leaves the verified successor active',
+      () async {
+        final old = await established();
+        final vm = auth.viewModel;
+        final oldToken = vm.admitDispatch(old)!;
+        auth
+          ..refreshToken(user: admin(account, false))
+          ..emit(AuthChangeEvent.tokenRefreshed);
+        await auth.settle();
+        expect(vm.authority, isNull);
+        expect(vm.admitDispatch(old), isNull);
+
+        auth
+          ..refreshToken(user: admin())
+          ..emit(AuthChangeEvent.tokenRefreshed);
+        await auth.settle();
+        expect(vm.authority, isNull);
+        final lookups = auth.getUserCalls;
+        expect(vm.requestVerification(), isTrue);
+        await auth.settle();
+        expect(auth.getUserCalls, lookups + 1);
+        final successor = vm.authority!;
+        expect(successor, isNot(same(old)));
+        expect(successor.accountId, old.accountId);
+        expect(successor.sessionId, old.sessionId);
+        expect(authSessionIdOf(oldToken), successor.sessionId);
+        final currentToken = auth.client.currentSession!.accessToken;
+        expect(currentToken, isNot(oldToken));
+
+        vm.reportAdminDenied(old, oldToken);
+        expect(
+          vm.authority,
+          same(successor),
+          reason: 'an obsolete ADMIN_REQUIRED must not retire the successor',
+        );
+        expect(vm.verificationFailed, isFalse);
+        expect(vm.isAdmin, isTrue);
+        expect(vm.admitDispatch(successor), currentToken);
+      },
+    );
+
     for (final replacement in [account, other]) {
       test(
         'denial does not mark an unannounced replacement failed ($replacement)',

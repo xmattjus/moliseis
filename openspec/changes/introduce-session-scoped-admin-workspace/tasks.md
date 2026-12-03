@@ -38,8 +38,8 @@ For each implementation task, record the observable outcomes covered, focused re
 - [x] 6.1 Classify each changed regression observed on the repository baseline and candidate by changed requirement, obsolete-only setup, invariant retained, actual regression or evidence of invalidity/redundancy. Replace F1-only refusal and obligation revision tests with durable Accept and ordinary replacement coverage. Adapt old failure, Discard, no-op Save, real-store reopen and revocation tests to retain their independent invariants. Preserve R07–R10, including covered-Dashboard refresh settlement, verified exact recovery suppression and Progress following the same admitted Save through Create adoption. Treat the unavailable C1b and B1-merge artifacts and nine historical failures as reported context. Run analyzer, focused suites and the full Flutter suite on the implementation candidate.
 - [x] 6.2 Run the real Settings → Workspace → fresh authority → Dashboard → Editor → Progress → same Editor → Dashboard → Settings thin slice. Exercise explicit Back from local Dashboard through the enclosing Workspace Page, both to the exact retained Settings route and to Home for an eligible standalone entry. Retire Workspace with the location picker open and with a shared date/time picker open, covering Material and Cupertino paths. Verify retired content, focus, input, semantics and callbacks cannot survive under another owner. Include held work, ordinary exact-session reopen, recovery retry, the real Sync gate, a bounded public isolation control covering shared picker ownership and dismissal, and the selective masking ancestry of affected private surfaces. Widget ancestry is not evidence of native Replay pixels. Run focused Flutter regressions, including widget-level iOS gesture eligibility, and analyzer for the affected code.
 - [x] 6.3 Run the integrated supported flows on an Android emulator. Include public navigation and real Sync isolation, local Back and private surfaces, resume, real-store checkpoint and staged-file recovery, and the original-account and different-account cases. Use physical-device checks for native acceptance.
-- [x] 6.4 On Android verify system/predictive Back commit and cancel, clean departure, dirty/busy blocking, explicit dirty confirmation, modal and Progress ownership, retirement during a gesture or modal and background/resume. Distinguish Activity recreation from process death. Exercise ordinary picker selection, cancellation, repeated selection, live resume and Workspace retirement while selection is pending. Verify existing error settlement and later explicit retry if native `already_active` occurs.
-- [ ] 6.5 On physical Android verify explicit Back from Dashboard to retained Settings and the eligible standalone Home fallback, focus, accessible interaction, the secondary `Annulla` action and its non-cancellation description for both refresh entry points, absence of retired content/feedback or successor pops, and real process restart with original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. Functional gestures are required. Keep public NAV-01 separate.
+- [x] 6.4 On the Android emulator verify system Back, clean predictive Back commit and cancel, dirty/busy blocking, explicit dirty confirmation, modal and Progress ownership, retirement with a modal open and background/resume. Exercise native picker selection, cancellation, repeated selection and retirement while a selection is pending. If native `already_active` occurs, verify error settlement and later explicit retry. The remaining native scenarios are assigned to 6.5.
+- [ ] 6.5 Complete physical Android acceptance using the checklist below. Keep public NAV-01 and iOS acceptance independent.
 - [x] 6.6 In an authorized disposable environment, verify current Admin dispatch and server denial after demotion. Record prior-credential behavior after logout/replacement, outgoing principal and zero new privileged invocations after client-observed loss or a current `403 ADMIN_REQUIRED`, without conflating invocation admission with physical transmission timing. Verify settlement or durable pending evidence for already-entered work. Record candidate revision and outcomes without credentials.
 
 ## Implementation evidence
@@ -319,6 +319,68 @@ The picker-only run skipped the intermediate cancellation because the native
 Back cancellation was verified separately.
 
 Deferred iOS acceptance and independent NAV-01 remain open.
+
+### Final independent review dispositions
+
+The host regressions used the production implementation at
+`917dfb44c182707d1e0c27c04d52bd141288d09b`.
+
+- **R-01 (3.2 and 3.3).** `admin_draft_session_storage_test.dart` holds
+  the real ObjectBox checkpoint at write entry. `admin_draft_session_test.dart`
+  reaches equivalence by hydrating normalized text and then restoring the
+  exact physical fields through a field edit. Both tests install a successor
+  before settlement. Both pass on the candidate and
+  fail under M5 because the retired fields become the successor's effective
+  baseline. The real write retains the original durable owner and staged
+  asset. The equivalent case performs zero physical writes.
+- **R-02 (3.2).** `admin_editor_durable_session_test.dart` holds a Save
+  repository response after intent persistence. Auth retirement admits
+  no extra checkpoint with Save reserved. The settled unknown-outcome
+  control retains the same intent
+  and admits one checkpoint of the newer fields. M4 admits one extra
+  checkpoint while Save remains reserved. The candidate retains the original
+  intent and checkpoint after the late response.
+- **R-03 (4.3).** In `admin_authority_test.dart`, fresh verification
+  after observed role loss establishes a distinct interval for the same
+  authentication session. Delayed `ADMIN_REQUIRED` for the old interval
+  leaves the successor able to admit dispatch. M2 retires that successor.
+  The current-interval denial continues to revoke authority.
+
+The clean Admin and Workspace host regressions, Flutter analysis, Dart
+format check, strict OpenSpec validation and whitespace check passed.
+Production files match the baseline.
+
+### Physical Android checklist for 6.5
+
+The 6.4 checkbox covers the emulator scenarios in its current scope, using
+the recorded evidence above. The warm Activity replacement check ran from
+public Home. The distinct-process recovery check used explicit fixture-session
+recovery. Native picker selection, cancellation and pending-request retirement
+were observed on the emulator. No native `already_active` occurred.
+
+- Verify explicit Dashboard Back to the retained Settings route and the
+  eligible standalone Home fallback. Check focus, accessible interaction
+  and the secondary `Annulla` action for toolbar and pull refresh, including
+  its description and continuation of the admitted update after dismissal.
+- Exercise functional predictive Back commit and cancel. Retire
+  authority during an active gesture and verify the retired gesture cannot
+  pop a stale route or the successor. Verify absence of retired content and
+  feedback.
+- Recreate the Activity with the Admin Workspace and Editor installed.
+  Verify the resulting route and owner, including absence of obsolete
+  private presentation. Observe this separately from process death.
+- Select, cancel and repeat selection in the native picker. On return and
+  live resume with continuous authority, verify the same installed owner and
+  the exact account and draft session of the resulting staged photo. If
+  `already_active` occurs, verify settlement and explicit retry.
+- Kill the process and relaunch with the SDK's normally persisted
+  authentication session. If the persisted session remains valid, verify
+  restore without fixture recovery or a second sign-in. Recover the exact
+  draft and native staged photo for the original account. Verify a different
+  account sees neither and no automatic Save, upload or association occurs.
+- Observe app Back responsiveness after native picker dismissal,
+  preferably in a production-representative profile or release build.
+  The historical `MainActivity` input-dispatch ANR remains unresolved.
 
 ## Workflow follow-up
 

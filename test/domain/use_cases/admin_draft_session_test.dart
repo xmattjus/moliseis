@@ -801,6 +801,67 @@ void main() {
   });
 
   group('initialization and checkpoints', () {
+    test('retiring equivalent checkpoint cannot publish into B', () async {
+      h.seed(name: ' A ');
+      final disk = h.drafts.drafts[h.owner.lookupKey]!;
+      expect(await h.session.activate(h.owner), isA<Success<void>>());
+      final a = h.session.captureActivation()!;
+      // Hydration accepts the normalized remote text without changing disk.
+      final baseline = disk.remoteBaseline!;
+      expect(
+        (await h.session.acceptHydration(
+          h.session.admitHydration()!,
+          baseline,
+          associatedCount: 0,
+        )).getOrNull(),
+        isTrue,
+      );
+      expect(
+        h.session.setSnapshot(disk.snapshot, activation: a),
+        isA<Success<void>>(),
+      );
+      final captured = h.session.state!;
+      expect(captured.effective, baseline.snapshot);
+      expect(captured.hasUncheckpointedChanges, isTrue);
+      expect(captured.currentMatchesDisk, isTrue);
+      expect(captured.remoteBaseline, disk.remoteBaseline);
+      expect(h.session.hasPendingLocalWork, isFalse);
+
+      final retirement = h.session.checkpointOnRetirement(a);
+      expect(retirement, isNotNull);
+      expect(h.session.hasPendingLocalWork, isTrue);
+      // The serialized reservation yields before testing equivalence.
+      h.session.revoke();
+      final ownerB = AdminDraftOwner(
+        accountId: AdminDraftSessionHarness.accountB,
+      );
+      final freshB = AdminDraftSnapshot(name: 'Fresh B');
+      final openingB = h.session.activate(ownerB, freshSnapshot: freshB);
+      final b = h.session.captureActivation()!;
+      expect(b.owner, ownerB);
+      expect(b.generation, isNot(a.generation));
+      expect(h.session.state!.ready, isFalse);
+      expect(h.session.state!.effective, freshB);
+      expect(h.drafts.loadCalls, 1, reason: 'B is waiting behind A');
+
+      expect(await retirement, isA<Success<void>>());
+      expect(await openingB, isA<Success<void>>());
+      expect(h.drafts.saves, isEmpty);
+      expect(h.drafts.drafts.values, [disk]);
+      expect(
+        h.session.state!.effective,
+        freshB,
+        reason: 'equivalent A must not replace the effective baseline of B',
+      );
+      expect(h.session.state!.current, freshB);
+      expect(h.session.state!.owner, ownerB);
+      expect(h.session.state!.physicalCheckpoint, isNull);
+      expect(h.session.state!.remoteBaseline, isNull);
+      expect(h.session.state!.durability, AdminDraftDurability.absent);
+      expect(h.session.state!.assets, isEmpty);
+      expect(h.session.isActivationCurrent(b), isTrue);
+    });
+
     for (final scenario in ['replace', 'storage failure', 'both retire']) {
       test('joined initialization after retirement: $scenario', () async {
         h.seed();
