@@ -2087,6 +2087,14 @@ void main() {
             }
             expect(find.text('Caricamento in corso'), findsOneWidget);
             expect(find.text('Annulla').hitTestable(), findsOneWidget);
+            final dismissSemantics = tester
+                .getSemantics(find.bySemanticsLabel('Annulla'))
+                .getSemanticsData();
+            expect(dismissSemantics.hasAction(SemanticsAction.tap), isTrue);
+            expect(
+              dismissSemantics.hint,
+              contains('aggiornamento può continuare'),
+            );
             await tester.pump(const Duration(seconds: 30));
             expect(pending.isCompleted, isFalse);
             expect(find.text('Annulla').hitTestable(), findsOneWidget);

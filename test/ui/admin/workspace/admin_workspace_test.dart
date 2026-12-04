@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDatePicker;
 import 'package:flutter/foundation.dart'
@@ -50,6 +51,17 @@ void main() {
     await tester.tap(find.text('Target 1'));
     await tester.pumpAndSettle();
     expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+  }
+
+  void expectAccessibleTap(WidgetTester tester, Finder finder) {
+    expect(
+      tester
+          .getSemantics(finder)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
+      reason: 'Accessible tap for $finder',
+    );
   }
 
   void seedList() => harness.repository.listResult = Result.success([
@@ -185,20 +197,40 @@ void main() {
       seedList();
       await tester.binding.setSurfaceSize(const Size(600, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await openFromSettings(tester);
       expect(harness.router.state.uri.path, RoutePaths.admin);
       expect(harness.auth.getUserCalls, 1, reason: 'fresh online lookup');
       expect(find.byType(AdminDashboardScreen), findsOneWidget);
+      for (final control in [
+        find.bySemanticsLabel('Back'),
+        find.bySemanticsLabel('Nuovo contributo'),
+      ]) {
+        expectAccessibleTap(tester, control);
+      }
 
       await openItem(tester);
+      final name = find.widgetWithText(TextField, 'Luogo o evento');
+      expect(
+        tester
+            .getSemantics(name)
+            .getSemanticsData()
+            .flagsCollection
+            .isTextField,
+        isTrue,
+      );
       final editor = harness.owner.activation;
       harness.owner.setName('Slice Save', activation: editor);
       await tester.pumpAndSettle();
       final save = find.widgetWithText(FilledButton, 'Salva modifiche');
       await revealAdminEditorWidget(tester, save);
+      expectAccessibleTap(tester, save);
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(find.byType(AdminSubmissionSaveProgressScreen), findsOneWidget);
+      expect(find.bySemanticsLabel('Salvataggio contributo'), findsOneWidget);
+      expectAccessibleTap(tester, find.text('Torna all’editor'));
       expect(harness.repository.updateInputs, hasLength(1));
       // The global location never names a private destination.
       expect(harness.router.state.uri.path, RoutePaths.admin);
@@ -283,6 +315,9 @@ void main() {
 
     harness.back(tester);
     await tester.pumpAndSettle();
+    for (final label in ['Annulla', 'Salva ed esci', 'Esci senza salvare']) {
+      expectAccessibleTap(tester, find.bySemanticsLabel(label));
+    }
     await tester.tap(find.text('Annulla'));
     await tester.pumpAndSettle();
     expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
@@ -1005,6 +1040,16 @@ void main() {
       seedList();
       await openFromSettings(tester);
       final first = tester.state(find.byType(AdminDashboardScreen));
+      await openItem(tester);
+      final name = find.widgetWithText(TextField, 'Luogo o evento');
+      await revealAdminEditorWidget(tester, name);
+      await tester.enterText(name, 'Retired focused draft');
+      await tester.pumpAndSettle();
+      final retiredEditable = tester.widget<EditableText>(
+        find.descendant(of: name, matching: find.byType(EditableText)),
+      );
+      expect(retiredEditable.focusNode.hasPrimaryFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
       harness.auth
         ..setUser(harness.auth.client.currentUser)
         ..emit(AuthChangeEvent.signedIn);
@@ -1015,6 +1060,26 @@ void main() {
       expect(harness.auth.getUserCalls, 2);
       final second = tester.state(find.byType(AdminDashboardScreen));
       expect(second, isNot(same(first)));
+      expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+      expect(find.bySemanticsLabel('Luogo o evento'), findsNothing);
+      expect(find.bySemanticsLabel('Salva modifiche'), findsNothing);
+      expect(
+        FocusManager.instance.primaryFocus,
+        isNot(same(retiredEditable.focusNode)),
+      );
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await openItem(tester);
+      final successorEditable = tester.widget<EditableText>(
+        find.descendant(of: name, matching: find.byType(EditableText)),
+      );
+      expect(
+        successorEditable.focusNode,
+        isNot(same(retiredEditable.focusNode)),
+      );
+      expect(successorEditable.focusNode.hasFocus, isFalse);
+      await tester.enterText(name, 'Successor input');
+      await tester.pumpAndSettle();
+      expect(harness.owner.name, 'Successor input');
     },
     disposeOwners: () => harness.dispose(),
   );
@@ -1027,8 +1092,11 @@ void main() {
           requestNonce: '22222222-2222-4222-8222-222222222222',
         );
       await openFromSettings(tester);
+      await tester.pumpAndSettle();
       final card = find.byKey(const ValueKey('admin_recovery_card'));
       expect(card, findsOneWidget);
+      expectAccessibleTap(tester, find.bySemanticsLabel('Riprendi'));
+      expectAccessibleTap(tester, find.bySemanticsLabel('Ignora'));
       await tester.tap(
         find.descendant(of: card, matching: find.text('Ignora')),
       );

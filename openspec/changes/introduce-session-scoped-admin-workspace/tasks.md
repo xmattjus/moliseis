@@ -39,7 +39,7 @@ For each implementation task, record the observable outcomes covered, focused re
 - [x] 6.2 Run the real Settings → Workspace → fresh authority → Dashboard → Editor → Progress → same Editor → Dashboard → Settings thin slice. Exercise explicit Back from local Dashboard through the enclosing Workspace Page, both to the exact retained Settings route and to Home for an eligible standalone entry. Retire Workspace with the location picker open and with a shared date/time picker open, covering Material and Cupertino paths. Verify retired content, focus, input, semantics and callbacks cannot survive under another owner. Include held work, ordinary exact-session reopen, recovery retry, the real Sync gate, a bounded public isolation control covering shared picker ownership and dismissal, and the selective masking ancestry of affected private surfaces. Widget ancestry is not evidence of native Replay pixels. Run focused Flutter regressions, including widget-level iOS gesture eligibility, and analyzer for the affected code.
 - [x] 6.3 Run the integrated supported flows on an Android emulator. Include public navigation and real Sync isolation, local Back and private surfaces, resume, real-store checkpoint and staged-file recovery, and the original-account and different-account cases. Use physical-device checks for native acceptance.
 - [x] 6.4 On the Android emulator verify system Back, clean predictive Back commit and cancel, dirty/busy blocking, explicit dirty confirmation, modal and Progress ownership, retirement with a modal open and background/resume. Exercise native picker selection, cancellation, repeated selection and retirement while a selection is pending. If native `already_active` occurs, verify error settlement and later explicit retry. The remaining native scenarios are assigned to 6.5.
-- [ ] 6.5 Complete physical Android acceptance using the checklist below. Keep public NAV-01 and iOS acceptance independent.
+- [ ] 6.5 Complete Android acceptance using owner-confirmed physical-device observations, retained controlled-runtime and emulator evidence, and targeted automated Android and Flutter checks as recorded below. Keep public NAV-01 and iOS acceptance independent.
 - [x] 6.6 In an authorized disposable environment, verify current Admin dispatch and server denial after demotion. Record prior-credential behavior after logout/replacement, outgoing principal and zero new privileged invocations after client-observed loss or a current `403 ADMIN_REQUIRED`, without conflating invocation admission with physical transmission timing. Verify settlement or durable pending evidence for already-entered work. Record candidate revision and outcomes without credentials.
 
 ## Implementation evidence
@@ -350,37 +350,82 @@ The clean Admin and Workspace host regressions, Flutter analysis, Dart
 format check, strict OpenSpec validation and whitespace check passed.
 Production files match the baseline.
 
-### Physical Android checklist for 6.5
+### Final Android acceptance for 6.5
 
-The 6.4 checkbox covers the emulator scenarios in its current scope, using
-the recorded evidence above. The warm Activity replacement check ran from
-public Home. The distinct-process recovery check used explicit fixture-session
-recovery. Native picker selection, cancellation and pending-request retirement
-were observed on the emulator. No native `already_active` occurred.
+The owner authorized combined physical-device, emulator, controlled-runtime and
+host evidence for the production code at `90f43943d4ff1aecb1477d755ea2e2904b8ad923`.
+Automated Semantics, focus and Android accessibility-node checks are accepted
+for this change. TalkBack usability and broad accessibility conformance were
+unverified and do not add a release gate under this scope.
 
-- Verify explicit Dashboard Back to the retained Settings route and the
-  eligible standalone Home fallback. Check focus, accessible interaction
-  and the secondary `Annulla` action for toolbar and pull refresh, including
-  its description and continuation of the admitted update after dismissal.
-- Exercise functional predictive Back commit and cancel. Retire
-  authority during an active gesture and verify the retired gesture cannot
-  pop a stale route or the successor. Verify absence of retired content and
-  feedback.
-- Recreate the Activity with the Admin Workspace and Editor installed.
-  Verify the resulting route and owner, including absence of obsolete
-  private presentation. Observe this separately from process death.
-- Select, cancel and repeat selection in the native picker. On return and
-  live resume with continuous authority, verify the same installed owner and
-  the exact account and draft session of the resulting staged photo. If
-  `already_active` occurs, verify settlement and explicit retry.
-- Kill the process and relaunch with the SDK's normally persisted
-  authentication session. If the persisted session remains valid, verify
-  restore without fixture recovery or a second sign-in. Recover the exact
-  draft and native staged photo for the original account. Verify a different
-  account sees neither and no automatic Save, upload or association occurs.
-- Observe app Back responsiveness after native picker dismissal,
-  preferably in a production-representative profile or release build.
-  The historical `MainActivity` input-dispatch ANR remains unresolved.
+- **Owner-confirmed physical Android.** Dashboard Back returned to the retained
+  Settings route. Toolbar and pull refresh `Annulla` dismissed the wait while
+  the admitted update continued. The owner accepted `RefreshIndicator.noSpinner`.
+  Predictive Back cancelled and completed in ordinary use. Native photo selection,
+  cancellation and repeated selection preserved the continuous Editor owner on
+  resume and staged the photo under the exact account and draft. Back responded
+  after picker dismissal. After actual process termination with app data retained,
+  the normally persisted SDK session restored without another sign-in or fixture
+  recovery. The recovery card restored the original account's exact committed
+  draft and native photo. These observations were performed by the owner.
+- **Retained emulator evidence.** The supported standalone `/admin` entry used
+  Dashboard Back and reached public Home in
+  `integration_test/admin_workspace_native_test.dart`. The prior Android picker
+  and controlled process-death runs establish settlement and durable recovery
+  with their recorded fixture limitations.
+- **Host accessibility and focus.** Focused Admin tests exercised Dashboard
+  Back and New, editable name and Save, dirty-exit actions, Save Progress
+  and return, and recovery `Riprendi` and `Ignora`. The integrated slice ran
+  at 1.3× text scale. After authority replacement the retired Editor lost
+  focus, semantics and its input client. The successor accepted its own input.
+  Existing tests cover both refresh paths, including the actionable `Annulla`
+  label and the description that the admitted update can continue. At 1.3× on
+  the emulator, Android accessibility nodes also exposed Dashboard navigation
+  and menu refresh, editable text, the photo action, the dirty-exit dialog and
+  the recovery action.
+- **Predictive Back retirement fails on Android.** An actual edge gesture
+  started on the original verified clean Editor. Android reported an animation
+  callback and Flutter's original Navigator reported an active user gesture.
+  The touchscreen input remained down while that authority and Navigator
+  retired and a newly verified successor Editor became current. Android then
+  committed the gesture (`ACTION_UP`, `triggerBack=true`) in the same process,
+  Activity and window. The successor Editor was popped to its Dashboard.
+  Progress, dialogs and obsolete feedback were absent, and the successor
+  could open the Editor again. Keep the gesture's original dispatch ownership
+  through native settlement so a retired commit cannot reach the successor
+  through ordinary Back fallback.
+- **Installed-Editor Activity recreation fails on Android.** A verified Editor,
+  a committed local checkpoint and exact A-owned native staged bytes were
+  present before recreation. The Editor had an open dirty-exit dialog. Android
+  replaced `MainActivity` (221625438 → 226296128) and its window
+  (e174720 → dc21fa0) within PID 12619. The replacement Flutter engine failed
+  at `openStore` on the retained path with ObjectBox 10001, because the old
+  native store was still open. Public Home, fresh authority and private
+  presentation retirement could not be verified in the replacement Activity.
+  The probe used the same generated store opener as production on an isolated
+  path. A correction belongs at same-process ObjectBox initialization and must
+  verify the replacement's store ownership and recovery.
+- **Emulator account isolation passed with real local Supabase and ObjectBox.**
+  The disposable probe staged a native pick under A, then used the production
+  staged-file repository to put the exact bytes under A's existing remote draft
+  and seeded an unresolved Update intent and a recovery request. A recovered
+  the same session, checkpoint, unresolved intent and verified file digest.
+  B had neither an eligible request nor an exact-session repository lookup
+  for A's work. B opened the same remote target with its own session, remote
+  fields and no inherited checkpoint, photo or unresolved intent. Returning to
+  A restored the original remote-target work. The probe observed no automatic
+  Save execution and no create, update, upload preparation, upload or asset
+  association during recovery and switching. Auth, list and detail requests
+  were allowed. The fixture process was reset after the Activity startup
+  failure to run this independent check.
+- **Historical ANR.** The cause of the historical `MainActivity` input-dispatch
+  ANR remains undetermined. Responsive Back after repeated picker use on a
+  physical Android device is additional owner-confirmed evidence.
+
+Task 6.5 remains open for the two demonstrated Android failures. Acceptance
+requires preserving the successor during a retired predictive gesture and
+restoring usable application state and committed work after Activity
+replacement within the same process.
 
 ## Workflow follow-up
 
