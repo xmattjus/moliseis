@@ -1,30 +1,48 @@
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/core/ui/empty_box.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/result_command.dart';
 
-/// Observes an admitted Admin Save; construction never starts remote work.
-class AdminSubmissionSaveProgressScreen extends StatelessWidget {
+/// Ordinary local Progress page observing one admitted Admin Save.
+///
+/// Construction never starts remote work. Explicit Retry or repair rebinds
+/// this page to the execution it admitted; dismissal reveals the same Editor.
+class AdminSubmissionSaveProgressScreen extends StatefulWidget {
   const AdminSubmissionSaveProgressScreen({
     required this.viewModel,
     required this.sessionId,
     required this.attemptId,
-    this.editorTarget,
+    this.originActive,
     super.key,
   });
 
   final AdminSubmissionEditorViewModel viewModel;
   final String? sessionId;
   final int? attemptId;
-  final String? editorTarget;
+
+  /// Qualifies the covered Editor and its enclosing Workspace.
+  final bool Function()? originActive;
+
+  @override
+  State<AdminSubmissionSaveProgressScreen> createState() =>
+      _AdminSubmissionSaveProgressScreenState();
+}
+
+class _AdminSubmissionSaveProgressScreenState
+    extends State<AdminSubmissionSaveProgressScreen> {
+  late int? _attemptId = widget.attemptId;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: viewModel,
+    listenable: widget.viewModel,
     builder: (context, _) {
+      if (widget.originActive?.call() == false) {
+        return const SizedBox.shrink();
+      }
+      final viewModel = widget.viewModel;
+      final sessionId = widget.sessionId;
+      final attemptId = _attemptId;
       final matches =
           sessionId != null &&
           sessionId == viewModel.sessionId &&
@@ -35,61 +53,33 @@ class AdminSubmissionSaveProgressScreen extends StatelessWidget {
       final activation = viewModel.activation;
       final terminal = !running;
       bool ownsPresentation() =>
-          context.mounted &&
+          mounted &&
+          widget.originActive?.call() != false &&
           ModalRoute.of(context)?.isCurrent == true &&
           sessionId != null &&
           sessionId == viewModel.sessionId &&
-          attemptId != null &&
-          attemptId == viewModel.saveExecutionId &&
+          _attemptId != null &&
+          _attemptId == viewModel.saveExecutionId &&
           viewModel.isActivationCurrent(activation);
-      final router = GoRouter.of(context);
-      final routes = router.routerDelegate.currentConfiguration;
-      final stack = routes.matches;
-      final previous = stack.length > 1 ? stack[stack.length - 2] : null;
-      final previousUri = previous is ImperativeRouteMatch
-          ? previous.matches.uri
-          : routes.uri;
-      final previousTarget = previous is ImperativeRouteMatch
-          ? previous.matches.pathParameters['id']
-          : routes.pathParameters['id'];
-      final exactEditorBelow =
-          previous is RouteMatch &&
-          [
-            RouteNames.adminSubmissionNew,
-            RouteNames.adminSubmissionEditor,
-          ].contains(previous.route.name) &&
-          (previousUri.queryParameters['session'] == sessionId ||
-              matches &&
-                  editorTarget != null &&
-                  (previous.route.name == RouteNames.adminSubmissionNew
-                      ? editorTarget == 'new'
-                      : previousTarget == editorTarget));
       void returnToEditor() {
-        if (viewModel.isSaveRunning) return;
-        if (matches && !ownsPresentation()) return;
-        if (!viewModel.isActivationCurrent(activation)) {
-          context.goNamed(RouteNames.adminDashboard);
+        if (!mounted ||
+            widget.originActive?.call() == false ||
+            viewModel.isSaveRunning) {
           return;
         }
-        if (exactEditorBelow && context.canPop()) {
-          context.pop();
-        } else {
-          final target = viewModel.submissionId;
-          context.goNamed(
-            target == null
-                ? RouteNames.adminSubmissionNew
-                : RouteNames.adminSubmissionEditor,
-            pathParameters: target == null ? const {} : {'id': '$target'},
-            queryParameters: {'session': ?sessionId},
-          );
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        Navigator.of(context).pop();
+      }
+
+      void rebind() {
+        if (mounted && viewModel.isActivationCurrent(activation)) {
+          setState(() => _attemptId = viewModel.saveExecutionId);
         }
       }
 
       return PopScope(
-        canPop: terminal && (exactEditorBelow || !matches),
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && terminal) returnToEditor();
-        },
+        // Running Progress owns Back and refuses ordinary dismissal.
+        canPop: terminal,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('Salvataggio contributo'),
@@ -146,18 +136,7 @@ class AdminSubmissionSaveProgressScreen extends StatelessWidget {
                                 )) {
                               return;
                             }
-                            if (!context.mounted ||
-                                !viewModel.isActivationCurrent(activation)) {
-                              return;
-                            }
-                            context.replaceNamed(
-                              RouteNames.adminSubmissionSaveProgress,
-                              queryParameters: {
-                                'session': sessionId,
-                                'attempt': '${viewModel.saveExecutionId}',
-                                'editor': ?editorTarget,
-                              },
-                            );
+                            rebind();
                           },
                           child: const Text('Ripristina salvataggio locale'),
                         ),
@@ -188,18 +167,7 @@ class AdminSubmissionSaveProgressScreen extends StatelessWidget {
                                 )) {
                               return;
                             }
-                            if (!context.mounted ||
-                                !viewModel.isActivationCurrent(activation)) {
-                              return;
-                            }
-                            context.replaceNamed(
-                              RouteNames.adminSubmissionSaveProgress,
-                              queryParameters: {
-                                'session': sessionId,
-                                'attempt': '${viewModel.saveExecutionId}',
-                                'editor': ?editorTarget,
-                              },
-                            );
+                            rebind();
                           },
                           child: const Text('Riprova'),
                         ),

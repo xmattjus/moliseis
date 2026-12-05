@@ -18,6 +18,8 @@ class ContentSubmissionDateChip extends StatefulWidget {
     this.selectedDate,
     this.leading,
     this.nowUtc,
+    this.useRootNavigator = true,
+    this.ownerValid,
     super.key,
   }) : _mode = _ContentSubmissionDateChipMode.date,
        onTimePicked = null,
@@ -30,6 +32,8 @@ class ContentSubmissionDateChip extends StatefulWidget {
     this.selectedTime,
     this.leading,
     this.nowUtc,
+    this.useRootNavigator = true,
+    this.ownerValid,
     super.key,
   }) : _mode = _ContentSubmissionDateChipMode.time,
        onDatePicked = null,
@@ -47,6 +51,13 @@ class ContentSubmissionDateChip extends StatefulWidget {
 
   /// Testable UTC source for Rome-based picker defaults.
   final DateTime? nowUtc;
+
+  /// Whether the picker belongs to the root Navigator. Private presentations
+  /// pass false so pickers retire with their owning Navigator.
+  final bool useRootNavigator;
+
+  /// Optional originating presentation check for owned private pickers.
+  final bool Function()? ownerValid;
 
   /// Label rendered inside the chip.
   final Widget label;
@@ -95,6 +106,9 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
   }
 
   Future<void> _openPicker() async {
+    if (!mounted) return;
+    final ownerValid = widget.ownerValid;
+    if (ownerValid?.call() == false) return;
     final selectedDate = widget.selectedDate ?? _defaultDate;
     final selectedTime = widget.selectedTime ?? _defaultTime;
     final requestedFirstDate =
@@ -112,6 +126,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
         context.windowSizeClass.isCompact) {
       _selectedDateTime = initial;
       await _showCupertinoPicker(
+        ownerValid: ownerValid,
         initial: initial,
         firstDate: widget._mode == _ContentSubmissionDateChipMode.date
             ? _dateCarrier(requestedFirstDate)
@@ -124,6 +139,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
     }
 
     await _showMaterialPicker(
+      ownerValid: ownerValid,
       initial: initial,
       firstDate: _dateCarrier(requestedFirstDate),
       lastDate: _dateCarrier(lastDate),
@@ -131,14 +147,18 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
   }
 
   Future<void> _showCupertinoPicker({
+    required bool Function()? ownerValid,
     required DateTime initial,
     required DateTime? firstDate,
     required DateTime? lastDate,
   }) async {
     await showCupertinoModalPopup<void>(
       context: context,
+      useRootNavigator: widget.useRootNavigator,
       builder: (dialogContext) {
-        if (!mounted) return const SizedBox.shrink();
+        if (!mounted || ownerValid?.call() == false) {
+          return const SizedBox.shrink();
+        }
         return Container(
           constraints: const BoxConstraints.expand(height: 216),
           margin: EdgeInsets.only(
@@ -161,7 +181,14 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
                         children: [
                           CupertinoButton(
                             sizeStyle: CupertinoButtonSize.medium,
-                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            onPressed: () {
+                              if (!dialogContext.mounted ||
+                                  ModalRoute.of(dialogContext)?.isCurrent !=
+                                      true) {
+                                return;
+                              }
+                              Navigator.of(dialogContext).pop();
+                            },
                             child: const Text('Annulla'),
                           ),
                           Expanded(
@@ -179,6 +206,13 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
                           CupertinoButton(
                             sizeStyle: CupertinoButtonSize.medium,
                             onPressed: () {
+                              if (!mounted ||
+                                  !dialogContext.mounted ||
+                                  ownerValid?.call() == false ||
+                                  ModalRoute.of(dialogContext)?.isCurrent !=
+                                      true) {
+                                return;
+                              }
                               final value = _selectedDateTime;
                               if (value != null) _emit(value);
                               Navigator.of(dialogContext).pop();
@@ -213,6 +247,7 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
   }
 
   Future<void> _showMaterialPicker({
+    required bool Function()? ownerValid,
     required DateTime initial,
     required DateTime firstDate,
     required DateTime lastDate,
@@ -221,18 +256,20 @@ class _ContentSubmissionDateChipState extends State<ContentSubmissionDateChip> {
       case _ContentSubmissionDateChipMode.date:
         final selected = await showDatePicker(
           context: context,
+          useRootNavigator: widget.useRootNavigator,
           initialDate: initial,
           firstDate: firstDate,
           lastDate: lastDate,
         );
-        if (!mounted || selected == null) return;
+        if (!mounted || selected == null || ownerValid?.call() == false) return;
         _emit(selected);
       case _ContentSubmissionDateChipMode.time:
         final selected = await showTimePicker(
           context: context,
+          useRootNavigator: widget.useRootNavigator,
           initialTime: TimeOfDay.fromDateTime(initial),
         );
-        if (!mounted || selected == null) return;
+        if (!mounted || selected == null || ownerValid?.call() == false) return;
         _emit(DateTime(2000, 1, 1, selected.hour, selected.minute));
     }
   }

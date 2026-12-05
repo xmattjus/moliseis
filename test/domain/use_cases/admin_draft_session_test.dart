@@ -241,52 +241,41 @@ void main() {
       },
     );
 
-    test(
-      'discard preserves accepted recovery obligation; checkpoint proves it',
-      () async {
-        h.seed(name: 'local');
-        await h.session.activate(h.owner);
-        final read = h.session.admitHydration()!;
-        final remote = AdminRemoteBaseline(
-          snapshot: AdminDraftSnapshot(name: 'accepted B'),
-          status: AdminSubmissionStatus.pending,
-          modifiedAt: DateTime.utc(2026, 10, 29),
-          modifiedAtToken: '2026-10-29T00:00:00.123456Z',
-        );
-        await h.session.acceptHydration(read, remote, associatedCount: 0);
-        final observation = h.session.captureRecoveryObservation(
-          read,
-          remote,
-          associatedCount: 0,
-        )!;
-        await h.session.reconcile(observation, acceptRemote: true);
-        final activation = h.session.captureActivation()!;
-        h.session.setSnapshot(
-          AdminDraftSnapshot(name: 'new C'),
-          activation: activation,
-        );
-        final before = h.session.state!;
-        var review = h.session.captureExitReview(activation)!;
-        await h.session.discardReviewed(review);
-        expect(h.session.state!.current.name, 'accepted B');
-        expect(
-          h.session.state!.recoveryCheckpointRevision,
-          before.recoveryCheckpointRevision,
-        );
-        expect(
-          h.session.state!.physicalCheckpoint,
-          same(before.physicalCheckpoint),
-        );
-        expect(h.session.isExitDiscardConfirmed(review), isTrue);
-        review = h.session.captureExitReview(activation)!;
-        expect(
-          await h.session.checkpointReviewed(review),
-          isA<Success<void>>(),
-        );
-        expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
-        expect(h.session.isExitCheckpointConfirmed(review), isTrue);
-      },
-    );
+    test('discard restores the durably accepted effective baseline', () async {
+      h.seed(name: 'local');
+      await h.session.activate(h.owner);
+      final read = h.session.admitHydration()!;
+      final remote = AdminRemoteBaseline(
+        snapshot: AdminDraftSnapshot(name: 'accepted B'),
+        status: AdminSubmissionStatus.pending,
+        modifiedAt: DateTime.utc(2026, 10, 29),
+        modifiedAtToken: '2026-10-29T00:00:00.123456Z',
+      );
+      await h.session.acceptHydration(read, remote, associatedCount: 0);
+      final observation = h.session.captureRecoveryObservation(
+        read,
+        remote,
+        associatedCount: 0,
+      )!;
+      await h.session.reconcile(observation, acceptRemote: true);
+      final activation = h.session.captureActivation()!;
+      h.session.setSnapshot(
+        AdminDraftSnapshot(name: 'new C'),
+        activation: activation,
+      );
+      final before = h.session.state!;
+      var review = h.session.captureExitReview(activation)!;
+      await h.session.discardReviewed(review);
+      expect(h.session.state!.current.name, 'accepted B');
+      expect(
+        h.session.state!.physicalCheckpoint,
+        same(before.physicalCheckpoint),
+      );
+      expect(h.session.isExitDiscardConfirmed(review), isTrue);
+      review = h.session.captureExitReview(activation)!;
+      expect(await h.session.checkpointReviewed(review), isA<Success<void>>());
+      expect(h.session.isExitCheckpointConfirmed(review), isTrue);
+    });
 
     test('failed reviewed checkpoint preserves all local baselines', () async {
       h.seed();
@@ -313,52 +302,44 @@ void main() {
       modifiedAtToken: '2026-10-29T00:00:00.123456Z',
     );
 
-    test('Accept preserves P and refuses switching until checkpoint', () async {
-      h.seed(name: 'local');
-      await h.session.activate(h.owner);
-      final before = h.session.state!;
-      final read = h.session.admitHydration()!;
-      expect(
-        await h.session.acceptHydration(read, remoteB, associatedCount: 1),
-        isA<Success<bool>>(),
-      );
-      final choice = h.session.captureRecoveryObservation(
-        read,
-        remoteB,
-        associatedCount: 1,
-      )!;
-      expect(
-        await h.session.reconcile(choice, acceptRemote: true),
-        isA<Success<void>>(),
-      );
-      expect(h.session.state!.current, remoteB.snapshot);
-      expect(h.session.state!.effective, remoteB.snapshot);
-      expect(
-        h.session.state!.physicalCheckpoint,
-        same(before.physicalCheckpoint),
-      );
-      expect(h.session.state!.remoteBaseline, remoteB);
-      expect(h.session.state!.hasUncheckpointedChanges, isFalse);
-      expect(h.session.state!.pendingRecoveryCheckpoint, isTrue);
-      expect(h.drafts.saves, isEmpty);
-      expect(
-        await h.session.activate(
-          AdminDraftOwner(accountId: h.owner.accountId, submissionId: 99),
-        ),
-        isA<Error<void>>(),
-      );
-      expect(await h.session.activate(h.owner), isA<Success<void>>());
-      expect(h.session.state!.pendingRecoveryCheckpoint, isTrue);
-      expect(await h.session.checkpoint(), isA<Success<void>>());
-      expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
-      expect(h.session.state!.physicalCheckpoint!.snapshot, remoteB.snapshot);
-      expect(
-        await h.session.activate(
-          AdminDraftOwner(accountId: h.owner.accountId, submissionId: 99),
-        ),
-        isA<Success<void>>(),
-      );
-    });
+    test(
+      'Accept commits fields and baseline before ordinary replacement',
+      () async {
+        h.seed(name: 'local');
+        await h.session.activate(h.owner);
+        final before = h.session.state!;
+        final read = h.session.admitHydration()!;
+        expect(
+          await h.session.acceptHydration(read, remoteB, associatedCount: 1),
+          isA<Success<bool>>(),
+        );
+        final choice = h.session.captureRecoveryObservation(
+          read,
+          remoteB,
+          associatedCount: 1,
+        )!;
+        expect(
+          await h.session.reconcile(choice, acceptRemote: true),
+          isA<Success<void>>(),
+        );
+        expect(h.session.state!.current, remoteB.snapshot);
+        expect(h.session.state!.effective, remoteB.snapshot);
+        expect(h.session.state!.physicalCheckpoint!.remoteBaseline, remoteB);
+        expect(h.session.state!.remoteBaseline, remoteB);
+        expect(h.session.state!.hasUncheckpointedChanges, isFalse);
+        expect(h.drafts.saves, hasLength(1));
+        expect(h.drafts.saves.single.owner, before.owner);
+        expect(await h.session.checkpoint(), isA<Success<void>>());
+        expect(h.drafts.saves, hasLength(1));
+        expect(h.session.state!.physicalCheckpoint!.snapshot, remoteB.snapshot);
+        expect(
+          await h.session.activate(
+            AdminDraftOwner(accountId: h.owner.accountId, submissionId: 99),
+          ),
+          isA<Success<void>>(),
+        );
+      },
+    );
 
     test(
       'known replay conflict requires choice even with matching recorded R',
@@ -418,7 +399,6 @@ void main() {
             activation: activation,
             checkpointAtCapture: h.session.state!.physicalCheckpoint,
           );
-          expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
           expect(
             await h.session.confirmFieldWrite(
               activation: activation,
@@ -458,7 +438,6 @@ void main() {
         same(before.physicalCheckpoint),
       );
       expect(h.session.state!.remoteBaseline, remoteB);
-      expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
       expect(h.session.state!.associatedCount, 2);
       expect(h.drafts.saves, isEmpty);
       expect(
@@ -468,7 +447,7 @@ void main() {
     });
 
     test(
-      'failed Accept checkpoint retains obligation and physical A',
+      'failed Accept preserves current evidence and allows explicit retry',
       () async {
         h.seed(name: 'local');
         await h.session.activate(h.owner);
@@ -480,18 +459,21 @@ void main() {
           remoteB,
           associatedCount: 0,
         )!;
-        await h.session.reconcile(choice, acceptRemote: true);
+        final before = h.session.state;
         h.drafts.onSave = (_) async => Result.error(Exception('disk failure'));
-        expect(await h.session.checkpoint(), isA<Error<void>>());
-        expect(h.session.state!.physicalCheckpoint, same(physical));
-        expect(h.session.state!.current, remoteB.snapshot);
-        expect(h.session.state!.pendingRecoveryCheckpoint, isTrue);
         expect(
-          await h.session.activate(
-            AdminDraftOwner(accountId: h.owner.accountId, submissionId: 99),
-          ),
+          await h.session.reconcile(choice, acceptRemote: true),
           isA<Error<void>>(),
         );
+        expect(h.session.state, same(before));
+        expect(h.session.state!.physicalCheckpoint, same(physical));
+        expect(h.session.isRecoveryObservationCurrent(choice), isTrue);
+        h.drafts.onSave = null;
+        expect(
+          await h.session.reconcile(choice, acceptRemote: true),
+          isA<Success<void>>(),
+        );
+        expect(h.session.state!.physicalCheckpoint!.snapshot, remoteB.snapshot);
       },
     );
 
@@ -502,7 +484,6 @@ void main() {
       await h.session.acceptHydration(read, remoteB, associatedCount: 0);
       expect(h.session.state!.current, remoteB.snapshot);
       expect(h.session.state!.currentMatchesDisk, isFalse);
-      expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
       expect(
         await h.session.activate(
           AdminDraftOwner(accountId: h.owner.accountId, submissionId: 99),
@@ -534,7 +515,6 @@ void main() {
         isA<Error<void>>(),
       );
       expect(h.session.state!.current, original);
-      expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
       expect(h.drafts.saves, isEmpty);
     });
 
@@ -626,14 +606,13 @@ void main() {
           remoteB,
           associatedCount: 0,
         )!;
-        await h.session.reconcile(choice, acceptRemote: true);
         final started = Completer<void>();
         final release = Completer<Result<void>>();
         h.drafts.onSave = (_) {
           started.complete();
           return release.future;
         };
-        final checkpoint = h.session.checkpoint();
+        final checkpoint = h.session.reconcile(choice, acceptRemote: true);
         await started.future;
         h.session.setSnapshot(
           AdminDraftSnapshot(name: 'typing C'),
@@ -641,7 +620,6 @@ void main() {
         );
         release.complete(const Result.success(null));
         await checkpoint;
-        expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
         expect(h.session.state!.physicalCheckpoint!.snapshot, remoteB.snapshot);
         expect(h.session.state!.current.name, 'typing C');
         expect(h.session.state!.hasUncheckpointedChanges, isTrue);
@@ -651,61 +629,6 @@ void main() {
           ),
           isA<Error<void>>(),
         );
-      },
-    );
-
-    test(
-      'old checkpoint and acceptance cannot clear a newer obligation',
-      () async {
-        h.seed(name: 'local');
-        await h.session.activate(h.owner);
-        final read = h.session.admitHydration()!;
-        await h.session.acceptHydration(read, remoteB, associatedCount: 0);
-        final first = h.session.captureRecoveryObservation(
-          read,
-          remoteB,
-          associatedCount: 0,
-        )!;
-        await h.session.reconcile(first, acceptRemote: true);
-        final remoteC = AdminRemoteBaseline(
-          snapshot: AdminDraftSnapshot(name: 'C'),
-          status: remoteB.status,
-          modifiedAt: remoteB.modifiedAt,
-          modifiedAtToken: '2026-10-29T00:00:01.123456Z',
-        );
-        final readC = h.session.admitHydration()!;
-        await h.session.acceptHydration(readC, remoteC, associatedCount: 0);
-        expect(h.session.state!.current, remoteB.snapshot);
-        final second = h.session.captureRecoveryObservation(
-          readC,
-          remoteC,
-          associatedCount: 0,
-        )!;
-        final started = Completer<void>();
-        final release = Completer<Result<void>>();
-        h.drafts.onSave = (_) {
-          started.complete();
-          return release.future;
-        };
-        final checkpoint = h.session.checkpoint();
-        await started.future;
-        final reconcile = h.session.reconcile(second, acceptRemote: true);
-        release.complete(const Result.success(null));
-        await checkpoint;
-        expect(await reconcile, isA<Success<void>>());
-        expect(h.session.state!.physicalCheckpoint!.snapshot, remoteB.snapshot);
-        expect(h.session.state!.current, remoteC.snapshot);
-        expect(h.session.state!.pendingRecoveryCheckpoint, isTrue);
-        expect(
-          await h.session.reconcile(first, acceptRemote: false),
-          isA<Error<void>>(),
-        );
-        expect(h.session.state!.pendingRecoveryCheckpoint, isTrue);
-        h.session.revoke();
-        expect(h.session.state, isNull);
-        await h.session.activate(h.owner);
-        expect(h.session.state!.current, remoteB.snapshot);
-        expect(h.session.state!.pendingRecoveryCheckpoint, isFalse);
       },
     );
   });
@@ -878,6 +801,117 @@ void main() {
   });
 
   group('initialization and checkpoints', () {
+    test('retiring equivalent checkpoint cannot publish into B', () async {
+      h.seed(name: ' A ');
+      final disk = h.drafts.drafts[h.owner.lookupKey]!;
+      expect(await h.session.activate(h.owner), isA<Success<void>>());
+      final a = h.session.captureActivation()!;
+      // Hydration accepts the normalized remote text without changing disk.
+      final baseline = disk.remoteBaseline!;
+      expect(
+        (await h.session.acceptHydration(
+          h.session.admitHydration()!,
+          baseline,
+          associatedCount: 0,
+        )).getOrNull(),
+        isTrue,
+      );
+      expect(
+        h.session.setSnapshot(disk.snapshot, activation: a),
+        isA<Success<void>>(),
+      );
+      final captured = h.session.state!;
+      expect(captured.effective, baseline.snapshot);
+      expect(captured.hasUncheckpointedChanges, isTrue);
+      expect(captured.currentMatchesDisk, isTrue);
+      expect(captured.remoteBaseline, disk.remoteBaseline);
+      expect(h.session.hasPendingLocalWork, isFalse);
+
+      final retirement = h.session.checkpointOnRetirement(a);
+      expect(retirement, isNotNull);
+      expect(h.session.hasPendingLocalWork, isTrue);
+      // The serialized reservation yields before testing equivalence.
+      h.session.revoke();
+      final ownerB = AdminDraftOwner(
+        accountId: AdminDraftSessionHarness.accountB,
+      );
+      final freshB = AdminDraftSnapshot(name: 'Fresh B');
+      final openingB = h.session.activate(ownerB, freshSnapshot: freshB);
+      final b = h.session.captureActivation()!;
+      expect(b.owner, ownerB);
+      expect(b.generation, isNot(a.generation));
+      expect(h.session.state!.ready, isFalse);
+      expect(h.session.state!.effective, freshB);
+      expect(h.drafts.loadCalls, 1, reason: 'B is waiting behind A');
+
+      expect(await retirement, isA<Success<void>>());
+      expect(await openingB, isA<Success<void>>());
+      expect(h.drafts.saves, isEmpty);
+      expect(h.drafts.drafts.values, [disk]);
+      expect(
+        h.session.state!.effective,
+        freshB,
+        reason: 'equivalent A must not replace the effective baseline of B',
+      );
+      expect(h.session.state!.current, freshB);
+      expect(h.session.state!.owner, ownerB);
+      expect(h.session.state!.physicalCheckpoint, isNull);
+      expect(h.session.state!.remoteBaseline, isNull);
+      expect(h.session.state!.durability, AdminDraftDurability.absent);
+      expect(h.session.state!.assets, isEmpty);
+      expect(h.session.isActivationCurrent(b), isTrue);
+    });
+
+    for (final scenario in ['replace', 'storage failure', 'both retire']) {
+      test('joined initialization after retirement: $scenario', () async {
+        h.seed();
+        final entered = Completer<void>();
+        final read = Completer<Result<AdminSubmissionDraft?>>();
+        final draft = h.drafts.drafts[h.owner.lookupKey]!;
+        final failure = Exception('Storage failed');
+        h.drafts.onLoad = (_, _) {
+          if (entered.isCompleted) return Future.value(Result.success(draft));
+          entered.complete();
+          return read.future;
+        };
+        var firstCurrent = true;
+        var secondCurrent = true;
+        final first = h.session.activate(
+          h.owner,
+          ownerValid: () => firstCurrent,
+        );
+        await entered.future;
+        firstCurrent = false;
+        final second = h.session.activate(
+          h.owner,
+          ownerValid: () => secondCurrent,
+        );
+        expect(h.drafts.loadCalls, 1);
+        if (scenario == 'both retire') secondCurrent = false;
+        read.complete(
+          scenario == 'storage failure'
+              ? Result.error(failure)
+              : Result.success(draft),
+        );
+        expect(await first, isA<Error<void>>());
+        final result = await second;
+        if (scenario == 'replace') {
+          expect(result, isA<Success<void>>());
+        } else {
+          expect(result, isA<Error<void>>());
+          expect(h.drafts.loadCalls, 1);
+          expect(h.session.state!.ready, isFalse);
+          if (scenario == 'storage failure') {
+            expect((result as Error<void>).error, same(failure));
+          }
+          expect(await h.session.initialize(), isA<Success<void>>());
+        }
+        expect(h.drafts.loadCalls, 2);
+        expect(h.session.state!.ready, isTrue);
+        expect(h.session.state!.owner, draft.owner);
+      });
+    }
+
     test(
       'restoration is shared and waits for complete reconciliation',
       () async {

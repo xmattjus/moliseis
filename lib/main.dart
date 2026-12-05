@@ -17,7 +17,6 @@ import 'package:moliseis/data/services/objectbox.dart';
 import 'package:moliseis/data/services/supabase_anonymous_session.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/routing/router.dart';
-import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/core/app_scroll_behavior.dart';
 import 'package:moliseis/ui/core/themes/app_theme_data.dart';
 import 'package:moliseis/ui/settings/view_models/theme_view_model.dart';
@@ -166,10 +165,7 @@ class _MoliseIsAppState extends State<MoliseIsApp> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _router ??= buildAppRouter(
-      syncViewModel: context.read<SyncViewModel>(),
-      adminAuthViewModel: context.read<AdminAuthViewModel>(),
-    );
+    _router ??= buildAppRouter(syncViewModel: context.read<SyncViewModel>());
   }
 
   @override

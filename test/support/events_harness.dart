@@ -84,10 +84,7 @@ final class EventsRouteHarness {
       ),
     );
     auth = ControllableAdminAuth();
-    router = buildAppRouter(
-      syncViewModel: syncViewModel,
-      adminAuthViewModel: auth.viewModel,
-    );
+    router = buildAppRouter(syncViewModel: syncViewModel);
   }
 
   final FakeEventRepository eventRepository;

@@ -212,9 +212,12 @@ void main() {
     await tester.pumpAndSettle();
     final feedback = find.byKey(const ValueKey('admin_validation_feedback'));
     final obsoleteReveal = tester.widget<TextButton>(feedback).onPressed!;
-    harness.router.go('/admin/submissions/2');
+    // One local departure decision precedes Dashboard's next selection.
+    harness.back(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Esci senza salvare'));
+    await tester.pumpAndSettle();
+    harness.pushEditor(tester, target: 2);
     await tester.pumpAndSettle();
     expect(harness.owner.submissionId, 2);
     expect(feedback, findsNothing);
@@ -451,7 +454,7 @@ void main() {
               ],
             ),
           );
-          harness.router.go('/admin/submissions/1');
+          harness.pushEditor(tester, target: 1);
           await tester.pumpWidget(
             Builder(
               builder: (context) =>
@@ -605,7 +608,7 @@ void main() {
             pendingWarnings: const [],
           ),
         );
-        harness.router.go('/admin/submissions/1');
+        harness.pushEditor(tester, target: 1);
         await tester.pumpWidget(
           Builder(
             builder: (context) =>

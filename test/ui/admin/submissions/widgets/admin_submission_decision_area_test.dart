@@ -85,15 +85,15 @@ void main() {
           );
           expect(primary.hitTestable(), findsOneWidget);
           expect(find.text('Applica aggiornamento'), findsOneWidget);
-          final toggle = find.byKey(
-            const ValueKey('admin_secondary_toggle'),
-          );
+          final toggle = find.byKey(const ValueKey('admin_secondary_toggle'));
           final initialNode = tester.getSemantics(toggle);
           expect(initialNode.label, 'Altre azioni');
           expect(initialNode.flagsCollection.isButton, isTrue);
           expect(initialNode.flagsCollection.isExpanded, isNot(Tristate.none));
-          expect(initialNode.flagsCollection.isExpanded,
-            expanded ? Tristate.isTrue : Tristate.isFalse);
+          expect(
+            initialNode.flagsCollection.isExpanded,
+            expanded ? Tristate.isTrue : Tristate.isFalse,
+          );
           if (!expanded) {
             await tester.tap(find.text('Altre azioni'));
             await tester.pumpAndSettle();

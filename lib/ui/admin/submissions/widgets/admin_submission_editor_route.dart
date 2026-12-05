@@ -1,153 +1,128 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
-import 'package:moliseis/routing/admin_submission_exit_policy.dart';
-import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
+import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
+import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
 
-/// Binds a restorable route to the application-owned private Admin session.
+/// Result of a local Editor visit that asks Dashboard to reopen the active
+/// checkpoint session under ordinary admission.
+const adminEditorResumeActive = #adminEditorResumeActive;
+
+/// One local Editor page of the private Workspace Navigator.
 ///
-/// Rebuilding this binding never admits a Save or picker operation.
+/// It binds the application-owned Editor to the Dashboard's [authority] and
+/// owns the single voluntary departure decision. Rebuilding never admits a
+/// Save or picker operation, and nothing here is restorable.
 class AdminSubmissionEditorRoute extends StatefulWidget {
   /// Selects a target, or resumes its stable local [sessionId] after adoption.
   const AdminSubmissionEditorRoute({
     required this.viewModel,
     required this.auth,
+    required this.authority,
     this.submissionId,
     this.sessionId,
-    this.child,
-    this.exitPolicy,
-    this.exitLocation,
+    this.navigationNonce,
+    this.onRecoveryAttempt,
+    this.workspaceActive,
     super.key,
   });
 
   final AdminSubmissionEditorViewModel viewModel;
   final AdminAuthViewModel auth;
+
+  /// The originating Dashboard's interval; never rebound.
+  final AdminAuthority authority;
   final int? submissionId;
   final String? sessionId;
 
-  /// Optional observer route sharing the same activation binding.
-  final Widget? child;
+  /// Exact navigation request selected on the originating Dashboard.
+  final String? navigationNonce;
 
-  /// Router-owned exit arbitration; absent for isolated presentations.
-  final AdminSubmissionExitPolicy? exitPolicy;
+  /// Reports the current authoritative activation outcome, including retry.
+  final ValueChanged<bool>? onRecoveryAttempt;
 
-  /// Concrete source supplied by the router builder before async restoration.
-  final String? exitLocation;
+  /// Qualifies the owning Workspace Page independently of local route coverage.
+  final bool Function()? workspaceActive;
 
   @override
   State<AdminSubmissionEditorRoute> createState() =>
       _AdminSubmissionEditorRouteState();
 }
 
-class _AdminSubmissionEditorRouteState extends State<AdminSubmissionEditorRoute>
-    with RestorationMixin {
-  final _restoredSession = RestorableStringN(null);
-
-  @override
-  String get restorationId => 'admin_editor_${widget.submissionId ?? 'new'}';
-
-  @override
-  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
-    registerForRestoration(_restoredSession, 'session');
-    unawaited(_activate());
-  }
-
+class _AdminSubmissionEditorRouteState
+    extends State<AdminSubmissionEditorRoute> {
   var _binding = 0;
   var _ready = false;
   Exception? _error;
   AdminDraftActivation? _activation;
-  var _rebindQueued = false;
-  AdminEditorExitVisit? _exitVisit;
-  AdminSubmissionExitPolicy? _exitPolicy;
-  ModalRoute<dynamic>? _editorRoute;
-  var _allowExplicitPop = false;
-  ModalRoute<dynamic>? _registeredProgress;
+  AdminDraftExitReview? _decision;
+  var _closed = false;
+  ModalRoute<dynamic>? _route;
 
   @override
   void initState() {
     super.initState();
-    _exitPolicy = widget.exitPolicy;
     widget.auth.addListener(_authChanged);
     widget.viewModel.addListener(_ownerChanged);
   }
 
   @override
-  void didUpdateWidget(covariant AdminSubmissionEditorRoute oldWidget) {
-    if (!identical(oldWidget.exitPolicy, widget.exitPolicy)) {
-      final visit = _exitVisit;
-      if (visit != null) _exitPolicy?.unregister(visit);
-      _exitVisit = null;
-      _exitPolicy = widget.exitPolicy;
-    }
-    if (oldWidget.submissionId != widget.submissionId ||
-        oldWidget.sessionId != widget.sessionId ||
-        !identical(oldWidget.viewModel, widget.viewModel)) {
-      // Reused route State must not carry A's resume hint into target B.
-      _allowExplicitPop = false;
-      _restoredSession.value = null;
-      _activation = null;
-      _ready = false;
-    }
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.auth, widget.auth)) {
-      oldWidget.auth.removeListener(_authChanged);
-      widget.auth.addListener(_authChanged);
-    }
-    if (!identical(oldWidget.viewModel, widget.viewModel)) {
-      oldWidget.viewModel.removeListener(_ownerChanged);
-      widget.viewModel.addListener(_ownerChanged);
-    }
-    if (!identical(oldWidget.viewModel, widget.viewModel) ||
-        oldWidget.submissionId != widget.submissionId ||
-        oldWidget.sessionId != widget.sessionId ||
-        !identical(oldWidget.auth, widget.auth)) {
-      unawaited(_activate());
-    }
-    _syncExitVisit();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_route != null) return;
+    _route = ModalRoute.of(context);
+    unawaited(_activate());
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _editorRoute = ModalRoute.of(context);
-    _syncExitVisit();
-    if (!_ready &&
-        _activation != null &&
-        ModalRoute.of(context)?.isCurrent == true) {
-      _queueRebind();
+  void dispose() {
+    _binding++;
+    // Mandatory retirement bypasses the voluntary decision without waiting.
+    final decision = _decision;
+    if (decision != null) {
+      widget.viewModel.endExitDecision(decision, notify: false);
     }
+    widget.auth.removeListener(_authChanged);
+    widget.viewModel.removeListener(_ownerChanged);
+    super.dispose();
   }
 
-  void _queueRebind() {
-    if (_rebindQueued) return;
-    _rebindQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _rebindQueued = false;
-      if (!mounted) return;
-      if (ModalRoute.of(context)?.isCurrent == true) unawaited(_activate());
-    });
+  bool _authorityCurrent() => widget.auth.ownsLiveAuthority(
+    widget.authority,
+    deferNotification:
+        SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks,
+  );
+
+  bool _sourceActive() =>
+      mounted &&
+      _route?.isActive == true &&
+      widget.workspaceActive?.call() != false &&
+      _authorityCurrent();
+
+  void _authChanged() {
+    if (!mounted || _authorityCurrent()) return;
+    // The Workspace retires this subtree; publish nothing in the meantime.
+    setState(() => _ready = false);
   }
 
   void _ownerChanged() {
-    if (!mounted || !_ready) return;
+    if (!mounted || !_ready || !_sourceActive()) return;
     final owner = widget.viewModel;
-    if (owner.isActivationCurrent(_activation)) {
-      if (owner.hasDurableDraft) _restoredSession.value = owner.sessionId;
-      _syncExitVisit();
-      return;
-    }
+    if (owner.isActivationCurrent(_activation)) return;
     final next = owner.activation;
     final old = _activation;
+    // Create adoption keeps the same durable session.
     if (old != null &&
         next != null &&
         old.owner.submissionId == null &&
@@ -155,178 +130,200 @@ class _AdminSubmissionEditorRouteState extends State<AdminSubmissionEditorRoute>
         old.owner.accountId == next.owner.accountId &&
         old.owner.sessionId == next.owner.sessionId) {
       _activation = next;
-      if (owner.hasDurableDraft) _restoredSession.value = owner.sessionId;
-      _syncExitVisit();
       return;
     }
-    setState(() => _ready = false);
-    _syncExitVisit();
-    if (ModalRoute.of(context)?.isCurrent == true) _queueRebind();
+    setState(() {
+      _ready = false;
+      _error = Exception('La bozza locale non è disponibile.');
+      if (!owner.needsDraftReadinessRecovery(old)) _activation = null;
+    });
   }
 
-  void _authChanged() {
-    if (!mounted) return;
-    unawaited(_activate());
+  Future<void> _recoverReadiness(AdminDraftActivation activation) async {
+    if (!mounted || !_sourceActive()) return;
+    final owner = widget.viewModel;
+    final binding = ++_binding;
+    bool sourceActive() => binding == _binding && _sourceActive();
+    setState(() => _error = null);
+    final result = await owner.recoverDraftReadiness(
+      activation,
+      ownerValid: sourceActive,
+    );
+    if (!mounted || !sourceActive()) return;
+    setState(() {
+      _ready = result is Success<void> && owner.isActivationCurrent(activation);
+      _error = result is Error<void>
+          ? result.error
+          : _ready
+          ? null
+          : Exception('La bozza locale non è disponibile.');
+    });
   }
 
   Future<void> _activate() async {
     if (!mounted) return;
-    _allowExplicitPop = false;
     final owner = widget.viewModel;
     final auth = widget.auth;
-    final account = auth.isAdmin ? auth.currentUser?.id : null;
-    final target = widget.submissionId;
-    final session = widget.sessionId ?? _restoredSession.value;
     final binding = ++_binding;
-    _ready = false;
-    _error = null;
-    _syncExitVisit();
-    if (account == null) {
-      setState(() {});
-      return;
-    }
+    bool sourceActive() => binding == _binding && _sourceActive();
+    setState(() {
+      _ready = false;
+      _error = null;
+    });
+    if (!sourceActive()) return;
     final result = await owner.activate(
-      accountId: account,
-      submissionId: target,
-      sessionId: session,
+      accountId: widget.authority.accountId,
+      submissionId: widget.submissionId,
+      sessionId: widget.sessionId,
+      navigationNonce: widget.navigationNonce,
       creatorName: auth.displayName ?? auth.email,
       creatorEmail: auth.email,
+      ownerValid: sourceActive,
     );
-    if (!mounted) return;
-    if (binding != _binding ||
-        !auth.isAdmin ||
-        auth.currentUser?.id != account) {
-      return;
-    }
+    if (!mounted || !sourceActive()) return;
     setState(() {
       _ready = result is Success<void>;
       if (_ready) _activation = owner.activation;
       _error = result is Error<void> ? result.error : null;
     });
-    _syncExitVisit();
-    if (_ready && owner.isEditMode && !owner.hasLoadedDetail) {
-      owner.requestLoad(activation: owner.activation);
-    }
-    if (_ready && owner.hasDurableDraft) {
-      _restoredSession.value = owner.sessionId;
+    widget.onRecoveryAttempt?.call(_ready);
+    if (_ready &&
+        sourceActive() &&
+        owner.isEditMode &&
+        !owner.hasLoadedDetail) {
+      owner.requestLoad(activation: owner.activation, ownerValid: sourceActive);
     }
   }
 
-  @override
-  void dispose() {
-    _binding++;
-    final visit = _exitVisit;
-    if (visit != null) _exitPolicy?.unregister(visit);
-    final progress = _registeredProgress;
-    if (progress != null) _exitPolicy?.unregisterProgress(progress);
-    widget.auth.removeListener(_authChanged);
-    widget.viewModel.removeListener(_ownerChanged);
-    _restoredSession.dispose();
-    super.dispose();
-  }
+  /// This page still owns its interval, activation and local route.
+  bool _current(AdminDraftActivation? activation) =>
+      _sourceActive() && widget.viewModel.isActivationCurrent(activation);
 
-  /// Binds actual page handles, independently from the root router context.
-  void _syncExitVisit() {
-    if (!mounted) return;
-    final policy = _exitPolicy;
-    final route = _editorRoute;
+  /// One voluntary departure decision; mandatory retirement bypasses it.
+  Future<void> _requestExit() async {
+    final owner = widget.viewModel;
     final activation = _activation;
-    final location = widget.exitLocation;
-    if (policy == null) return;
-    if (widget.child != null) {
-      if (_ready &&
-          route != null &&
-          activation != null &&
-          widget.viewModel.isActivationCurrent(activation)) {
-        _registeredProgress = route;
-        policy.registerProgress(route, widget.viewModel);
-      }
+    if (_decision != null ||
+        !_current(activation) ||
+        ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    if (!_ready ||
-        widget.child != null ||
-        route == null ||
-        activation == null ||
-        location == null ||
-        !widget.viewModel.isActivationCurrent(activation)) {
-      final old = _exitVisit;
-      if (old != null) policy.unregister(old);
-      _exitVisit = null;
-      return;
-    }
-    _exitVisit = policy.register(
-      context,
-      route,
-      widget.viewModel,
-      activation,
-      location,
-    );
-  }
-
-  /// Explicit iOS Back initiates router policy without enabling native swipe.
-  void _requestBack(
-    AdminSubmissionEditorViewModel owner,
-    AdminDraftActivation? activation,
-    ModalRoute<dynamic>? route,
-  ) {
-    if (!mounted) return;
-    if (!identical(widget.viewModel, owner) ||
-        !identical(_editorRoute, route)) {
-      return;
-    }
-    final router = GoRouter.of(context);
-    if (route?.isCurrent != true ||
-        !owner.isActivationCurrent(activation) ||
-        owner.exitDecisionPending) {
-      return;
-    }
-    if (defaultTargetPlatform != TargetPlatform.iOS ||
-        !owner.hasUncheckpointedChanges) {
-      if (router.canPop()) {
-        router.pop();
-      } else {
-        router.goNamed(RouteNames.adminDashboard);
-      }
-      return;
-    }
-    setState(() => _allowExplicitPop = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!identical(widget.viewModel, owner) ||
-          !identical(_editorRoute, route) ||
-          !owner.isActivationCurrent(activation)) {
+    final review = owner.beginExitDecision(activation);
+    if (review == null) return;
+    _decision = review;
+    var leaving = false;
+    try {
+      if (!owner.hasUncheckpointedChanges) {
+        leaving = true;
         return;
       }
-      if (route?.isCurrent == true && owner.isActivationCurrent(activation)) {
-        if (router.canPop()) {
-          router.pop();
-        } else {
-          router.goNamed(RouteNames.adminDashboard);
+      final choice = await showDialog<UnsavedChangesDecision>(
+        context: context,
+        useRootNavigator: false,
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+        builder: (_) => const UnsavedChangesDialog(
+          supportingText:
+              'Salva ed esci conserva i campi nella bozza locale '
+              'su questo dispositivo: '
+              'non salva il contributo sul server. '
+              'Usa Salva per inviare le modifiche. '
+              'Esci senza salvare annulla solo le modifiche ai campi '
+              'successive alla '
+              'bozza locale o alla versione remota accettata. '
+              'Foto in attesa e lavoro '
+              'già salvato nella bozza restano conservati.',
+        ),
+      );
+      if (!mounted || !identical(_decision, review) || !_current(activation)) {
+        return;
+      }
+      bool ownsDecision() =>
+          mounted && identical(_decision, review) && _current(activation);
+      final result = switch (choice) {
+        UnsavedChangesDecision.saveAndExit => await owner.checkpointForExit(
+          review,
+          ownerValid: ownsDecision,
+        ),
+        UnsavedChangesDecision.discardAndExit => await owner.discardForExit(
+          review,
+          ownerValid: ownsDecision,
+        ),
+        UnsavedChangesDecision.cancel || null => null,
+      };
+      if (!mounted ||
+          result == null ||
+          !identical(_decision, review) ||
+          !_current(activation)) {
+        return;
+      }
+      final confirmed = choice == UnsavedChangesDecision.saveAndExit
+          ? owner.isExitCheckpointConfirmed(review)
+          : owner.isExitDiscardConfirmed(review);
+      if (result is Error<void> || !confirmed) {
+        showSnackBarGenericError(context: context);
+        return;
+      }
+      leaving = true;
+    } finally {
+      if (identical(_decision, review)) {
+        _decision = null;
+        owner.endExitDecision(review, notify: !leaving);
+        if (leaving &&
+            mounted &&
+            _current(activation) &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
         }
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (!identical(widget.viewModel, owner) ||
-            !identical(_editorRoute, route) ||
-            !owner.isActivationCurrent(activation)) {
-          return;
-        }
-        setState(() => _allowExplicitPop = false);
-      });
-    });
+    }
+  }
+
+  /// Qualifies a consumed moderation effect before its own single pop.
+  bool _closeAfterModeration(
+    AdminDraftActivation? activation,
+    String lane,
+    int? execution,
+  ) {
+    final owner = widget.viewModel;
+    if (_closed ||
+        _decision != null ||
+        activation == null ||
+        execution == null ||
+        !_current(activation) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    final valid = switch (lane) {
+      'reject' =>
+        execution == owner.rejectExecutionId && owner.rejectSnapshot.completed,
+      'promote' =>
+        execution == owner.promoteExecutionId &&
+            owner.promoteSnapshot.completed,
+      'link' =>
+        execution == owner.linkExecutionId && owner.linkSnapshot.completed,
+      'apply' =>
+        execution == owner.applyExecutionId && owner.applySnapshot.completed,
+      _ => false,
+    };
+    if (!valid) return false;
+    _closed = true;
+    Navigator.of(context).pop(true);
+    return true;
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_sourceActive()) return const SizedBox.shrink();
     final owner = widget.viewModel;
-    final auth = widget.auth;
-    final active = owner.activation;
-    final canReturn =
-        active != null &&
-        auth.isAdmin &&
-        auth.currentUser?.id == active.owner.accountId &&
-        owner.isActivationCurrent(active);
     if (!_ready) {
+      final active = owner.activation;
+      final recovery = _activation;
+      final canReturn =
+          _error != null &&
+          _authorityCurrent() &&
+          active != null &&
+          active.owner.accountId == widget.authority.accountId &&
+          owner.isActivationCurrent(active);
       return Scaffold(
         appBar: AppBar(),
         body: Center(
@@ -335,44 +332,36 @@ class _AdminSubmissionEditorRouteState extends State<AdminSubmissionEditorRoute>
             child: _error == null
                 ? const EmptyView.loading(text: Text('Apertura editor...'))
                 : EmptyView.error(
-                    text: Text(
-                      canReturn && owner.pendingRecoveryCheckpoint
-                          ? 'Salva nella bozza locale i campi remoti '
-                                'accettati prima di aprire un altro contributo.'
-                          : 'Impossibile aprire il contributo. '
-                                'Il lavoro locale è conservato.',
+                    text: const Text(
+                      'Impossibile aprire il contributo. '
+                      'Il lavoro già salvato nella bozza locale '
+                      'resta conservato.',
                     ),
                     action: Wrap(
                       alignment: WrapAlignment.center,
                       spacing: 8,
                       children: [
                         TextButton(
-                          onPressed: () => unawaited(_activate()),
+                          onPressed: () => unawaited(
+                            recovery == null
+                                ? _activate()
+                                : _recoverReadiness(recovery),
+                          ),
                           child: const Text('Riprova'),
                         ),
                         if (canReturn)
                           TextButton(
                             key: const ValueKey('admin_return_active_editor'),
+                            // Dashboard reopens the exact active session.
                             onPressed: () {
-                              if (!mounted) return;
-                              if (!identical(widget.viewModel, owner) ||
-                                  !identical(widget.auth, auth) ||
-                                  !auth.isAdmin ||
-                                  auth.currentUser?.id !=
-                                      active.owner.accountId ||
-                                  !owner.isActivationCurrent(active)) {
+                              if (!mounted ||
+                                  !_current(active) ||
+                                  _route?.isCurrent != true) {
                                 return;
                               }
-                              final id = active.owner.submissionId;
-                              context.goNamed(
-                                id == null
-                                    ? RouteNames.adminSubmissionNew
-                                    : RouteNames.adminSubmissionEditor,
-                                pathParameters: {if (id != null) 'id': '$id'},
-                                queryParameters: {
-                                  'session': active.owner.sessionId,
-                                },
-                              );
+                              Navigator.of(
+                                context,
+                              ).pop(adminEditorResumeActive);
                             },
                             child: const Text('Torna all’editor corrente'),
                           ),
@@ -383,10 +372,10 @@ class _AdminSubmissionEditorRouteState extends State<AdminSubmissionEditorRoute>
         ),
       );
     }
-    if (widget.child case final child?) return child;
-    final backActivation = _activation;
-    final backRoute = _editorRoute;
-    void requestBack() => _requestBack(owner, backActivation, backRoute);
+    void requestBack() {
+      if (mounted) Navigator.maybePop(context);
+    }
+
     return ListenableBuilder(
       listenable: owner,
       builder: (context, _) => CallbackShortcuts(
@@ -400,28 +389,43 @@ class _AdminSubmissionEditorRouteState extends State<AdminSubmissionEditorRoute>
           autofocus: true,
           skipTraversal: true,
           child: PopScope<Object?>(
+            // Clean, settled work leaves directly; anything else asks or waits.
             canPop:
-                defaultTargetPlatform != TargetPlatform.iOS ||
-                !(owner.hasUncheckpointedChanges ||
-                    owner.exitDecisionPending) ||
-                _allowExplicitPop,
+                _decision == null &&
+                owner.canRequestExit &&
+                !owner.hasUncheckpointedChanges,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) unawaited(_requestExit());
+            },
             child: AdminSubmissionEditorScreen(
               viewModel: owner,
               onBack: requestBack,
-              onModerationClose: (activation, lane, execution) {
-                if (!mounted) return false;
-                final visit = _exitVisit;
-                return visit != null &&
-                    (_exitPolicy?.closeAfterModeration(
-                          visit,
-                          activation,
-                          lane,
-                          execution,
-                        ) ??
-                        false);
-              },
+              onSaveAdmitted: _openSaveProgress,
+              onModerationClose: _closeAfterModeration,
+              sourceActive: _sourceActive,
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Presents ordinary local Progress for the execution just admitted.
+  void _openSaveProgress(AdminDraftActivation activation, int execution) {
+    if (!mounted) return;
+    final owner = widget.viewModel;
+    if (!_current(activation) ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        owner.saveExecutionId != execution) {
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AdminSubmissionSaveProgressScreen(
+          viewModel: owner,
+          sessionId: activation.owner.sessionId,
+          attemptId: execution,
+          originActive: _sourceActive,
         ),
       ),
     );

@@ -4,21 +4,14 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/domain/use-cases/geo_map_use_case.dart';
-import 'package:moliseis/routing/admin_submission_exit_policy.dart';
 import 'package:moliseis/routing/core_routes.dart';
 import 'package:moliseis/routing/explicit_back.dart';
 import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/routing/route_parameters.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
-import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
-import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
-import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
-import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_progress_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_screen.dart';
@@ -57,11 +50,7 @@ final _favouritesShellNavigatorKey = GlobalKey<NavigatorState>();
 final _mapShellNavigatorKey = GlobalKey<NavigatorState>();
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
-GoRouter buildAppRouter({
-  required SyncViewModel syncViewModel,
-  required AdminAuthViewModel adminAuthViewModel,
-}) {
-  final adminExit = AdminSubmissionExitPolicy(adminAuthViewModel);
+GoRouter buildAppRouter({required SyncViewModel syncViewModel}) {
   Object? contentSubmissionTransitionOwner;
 
   Object? acquireContentSubmissionTransition() {
@@ -90,24 +79,13 @@ GoRouter buildAppRouter({
     refreshListenable: Listenable.merge([
       syncViewModel.sync.results,
       syncViewModel.sync.isRunning,
-      adminAuthViewModel,
     ]),
-    onEnter: (context, current, next, router) {
-      final decision = adminExit.onEnter(context, current, next, router);
-      if (next.matchedLocation != RoutePaths.gallery) return decision;
-
-      OnEnterResult observe(OnEnterResult result) {
-        if (result is Block) GalleryPreviewScreen.refuseOpening(next.extra);
-        return result;
-      }
-
-      return decision is OnEnterResult
-          ? observe(decision)
-          : decision.then(observe);
-    },
+    // No route guard remains, but go_router 18.0.2 takes a different path for
+    // redirected imperative pushes without onEnter: a Sync-redirected Gallery
+    // push would replace the retained Post. Keep the established path.
+    onEnter: (_, _, _, _) => const Allow(),
     redirect: (context, state) =>
-        _redirectForSync(context, syncViewModel, state) ??
-        _redirectForAdminAuth(adminAuthViewModel, state),
+        _redirectForSync(context, syncViewModel, state),
     errorBuilder: (_, state) => RouteErrorScreen(
       uri: state.uri,
       error: state.error,
@@ -237,112 +215,10 @@ GoRouter buildAppRouter({
           builder: (_, _) => LoggingScreen(talker: $talker!),
         ),
       GoRoute(
-        path: RoutePaths.adminLoginLocation,
-        name: RouteNames.adminLogin,
-        builder: (context, _) =>
-            AdminLoginScreen(viewModel: context.read<AdminAuthViewModel>()),
-      ),
-      GoRoute(
         path: RoutePaths.admin,
-        name: RouteNames.adminDashboard,
-        builder: (context, _) {
-          return ChangeNotifierProvider<AdminSubmissionsViewModel>(
-            create: (context) {
-              final viewModel = AdminSubmissionsViewModel(
-                repository: context.read(),
-              );
-              unawaited(viewModel.refreshSubmissions());
-              return viewModel;
-            },
-            builder: (context, _) => AdminDashboardScreen(
-              viewModel: context.read<AdminSubmissionsViewModel>(),
-              authViewModel: context.read<AdminAuthViewModel>(),
-              draftRepository: context.read<AdminSubmissionDraftRepository>(),
-            ),
-          );
-        },
-        routes: <RouteBase>[
-          GoRoute(
-            path: RoutePaths.adminSubmissionsNew,
-            name: RouteNames.adminSubmissionNew,
-            onExit: adminExit.exit,
-            builder: (context, state) {
-              final auth = context.read<AdminAuthViewModel>();
-              return AdminSubmissionEditorRoute(
-                viewModel: context.read<AdminSubmissionEditorViewModel>(),
-                auth: auth,
-                exitPolicy: adminExit,
-                exitLocation: state.matchedLocation,
-                sessionId: state.uri.queryParameters['session'],
-              );
-            },
-          ),
-          GoRoute(
-            path: RoutePaths.adminSubmissionSaveProgress,
-            name: RouteNames.adminSubmissionSaveProgress,
-            onExit: (context, state) {
-              final owner = context.read<AdminSubmissionEditorViewModel>();
-              final session = state.uri.queryParameters['session'];
-              final attempt = int.tryParse(
-                state.uri.queryParameters['attempt'] ?? '',
-              );
-              return !adminAuthViewModel.isAdmin ||
-                  owner.sessionId != session ||
-                  owner.saveExecutionId != attempt ||
-                  !owner.isSaveRunning;
-            },
-            builder: (context, state) {
-              final owner = context.read<AdminSubmissionEditorViewModel>();
-              final session = state.uri.queryParameters['session'];
-              final progress = AdminSubmissionSaveProgressScreen(
-                viewModel: owner,
-                sessionId: session,
-                attemptId: int.tryParse(
-                  state.uri.queryParameters['attempt'] ?? '',
-                ),
-                editorTarget: state.uri.queryParameters['editor'],
-              );
-              // Missing or malformed presentation metadata cannot admit work.
-              if (session == null) return progress;
-              return AdminSubmissionEditorRoute(
-                viewModel: owner,
-                auth: context.read<AdminAuthViewModel>(),
-                sessionId: session,
-                exitPolicy: adminExit,
-                child: progress,
-              );
-            },
-          ),
-          GoRoute(
-            path: RoutePaths.adminSubmission,
-            name: RouteNames.adminSubmissionEditor,
-            onExit: adminExit.exit,
-            builder: (context, state) {
-              final id = RouteParameters.submissionId(
-                state.pathParameters['id'],
-              );
-              if (id == null) {
-                return RouteErrorScreen(
-                  uri: state.uri,
-                  error: GoException(
-                    'Invalid submission id "${state.pathParameters['id']}"',
-                  ),
-                  onBack: (context) =>
-                      requestExplicitBack(context, predecessorOnly: true),
-                );
-              }
-
-              return AdminSubmissionEditorRoute(
-                viewModel: context.read<AdminSubmissionEditorViewModel>(),
-                auth: context.read<AdminAuthViewModel>(),
-                submissionId: id,
-                exitPolicy: adminExit,
-                exitLocation: state.matchedLocation,
-                sessionId: state.uri.queryParameters['session'],
-              );
-            },
-          ),
-        ],
+        name: RouteNames.admin,
+        builder: (context, _) =>
+            AdminWorkspaceScreen(auth: context.read<AdminAuthViewModel>()),
       ),
       GoRoute(
         path: RoutePaths.gallery,
@@ -607,28 +483,6 @@ String? _redirectForSync(
 
   return _validatedFrom(context, state.uri.queryParameters['from']) ??
       RoutePaths.home;
-}
-
-/// Guards the staff-only route subtree after the sync redirect declined.
-///
-/// Authenticated staff are sent from the login page to the dashboard. Everyone
-/// else is sent from a protected admin location to the full login location;
-/// public routes remain reachable for every session type.
-String? _redirectForAdminAuth(
-  AdminAuthViewModel adminAuthViewModel,
-  GoRouterState state,
-) {
-  final location = state.matchedLocation;
-  final isAdminRoute =
-      location == RoutePaths.admin ||
-      location.startsWith('${RoutePaths.admin}/');
-  if (!isAdminRoute) return null;
-
-  if (location == RoutePaths.adminLoginLocation) {
-    return adminAuthViewModel.isAdmin ? RoutePaths.admin : null;
-  }
-
-  return adminAuthViewModel.isAdmin ? null : RoutePaths.adminLoginLocation;
 }
 
 /// Returns the [from] query value only when it is a safe internal URI.

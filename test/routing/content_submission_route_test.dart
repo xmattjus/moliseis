@@ -1701,10 +1701,7 @@ final class _ContentSubmissionRouteHarness {
       logger: MockLogger(),
       externalUrlService: externalUrlService,
     );
-    router = buildAppRouter(
-      syncViewModel: syncViewModel,
-      adminAuthViewModel: auth.viewModel,
-    );
+    router = buildAppRouter(syncViewModel: syncViewModel);
   }
 
   final FakeContentSubmissionDraftRepository draftRepository;

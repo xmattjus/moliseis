@@ -54,10 +54,6 @@ void main() {
             builder: (_, _) => const SettingsScreen(),
           ),
           GoRoute(
-            path: RoutePaths.adminLoginLocation,
-            builder: (_, _) => const Scaffold(body: Text('LOGIN_MARKER')),
-          ),
-          GoRoute(
             path: RoutePaths.admin,
             builder: (_, _) => const Scaffold(body: Text('ADMIN_MARKER')),
           ),
@@ -633,18 +629,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     });
 
-    testWidgets('pushes anonymous users to login and preserves settings', (
+    testWidgets('pushes anonymous users to the Workspace above settings', (
       tester,
     ) async {
       await tester.pumpWidget(app);
       await tester.tap(find.text('Area redazione'));
       await tester.pumpAndSettle();
 
-      expect(
-        router.routerDelegate.state.uri.path,
-        RoutePaths.adminLoginLocation,
-      );
-      expect(find.text('LOGIN_MARKER'), findsOneWidget);
+      expect(router.routerDelegate.state.uri.path, RoutePaths.admin);
+      expect(find.text('ADMIN_MARKER'), findsOneWidget);
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

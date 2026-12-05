@@ -82,7 +82,7 @@ void main() {
               ],
             ),
           );
-          harness.router.go('/admin/submissions/1');
+          harness.pushEditor(tester, target: 1);
           await tester.pumpWidget(
             Builder(
               builder: (context) =>
@@ -264,7 +264,7 @@ void main() {
             pendingWarnings: const [],
           ),
         );
-        harness.router.go('/admin/submissions/1');
+        harness.pushEditor(tester, target: 1);
         await tester.pumpWidget(
           Builder(
             builder: (context) =>
@@ -351,9 +351,7 @@ void main() {
         findsOneWidget,
       );
       expect(harness.repository.updateIds, isEmpty);
-      final decisionToggle = find.byKey(
-        const ValueKey('admin_open_decisions'),
-      );
+      final decisionToggle = find.byKey(const ValueKey('admin_open_decisions'));
       expect(decisionToggle.hitTestable(), findsOneWidget);
       expect(
         tester.widget<Tooltip>(decisionToggle).message,

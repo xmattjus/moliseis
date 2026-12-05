@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -16,11 +17,13 @@ import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
 import '../../../../support/admin_draft_repositories.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
+import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
 
 void main() {
@@ -57,6 +60,154 @@ void main() {
       if (!result.isCompleted) result.complete(null);
     }
   });
+
+  for (final selectSuccessor in [false, true]) {
+    test(
+      'retired resume cannot replace or initialize a draft ($selectSuccessor)',
+      () async {
+        await vm.activate(accountId: account);
+        final candidate = AdminSubmissionDraft(
+          owner: AdminDraftOwner(accountId: account, submissionId: 7),
+          snapshot: AdminDraftSnapshot(),
+        );
+        local.drafts.drafts[candidate.owner.lookupKey] = candidate;
+        final lookup = Completer<Result<AdminSubmissionDraft?>>();
+        local.drafts.onLoadBySession = (_, _) => lookup.future;
+        var live = true;
+        final attempt = vm.activate(
+          accountId: account,
+          sessionId: candidate.owner.sessionId,
+          ownerValid: () => live,
+        );
+        live = false;
+        if (selectSuccessor) {
+          await vm.activate(accountId: account, submissionId: 8);
+        }
+        final retained = local.session.state!.owner;
+        final loads = local.drafts.loadCalls;
+        lookup.complete(Result.success(candidate));
+        expect(await attempt, isA<Error<void>>());
+        expect(local.session.state!.owner, retained);
+        expect(local.drafts.loadCalls, loads);
+
+        local.drafts.onLoadBySession = null;
+        expect(
+          await vm.activate(
+            accountId: account,
+            sessionId: candidate.owner.sessionId,
+          ),
+          isA<Success<void>>(),
+        );
+        expect(local.session.state!.owner, candidate.owner);
+      },
+    );
+  }
+
+  for (final saveReserved in [true, false]) {
+    test(
+      saveReserved
+          ? 'Auth retirement skips emergency preservation '
+                'while Save is reserved'
+          : 'Auth retirement preserves stable dirty fields after Save settles',
+      () async {
+        final auth = ControllableAdminAuth(
+          initialUser: makeAuthUser(id: account, isAdmin: true),
+        );
+        addTearDown(auth.dispose);
+        await auth.settle();
+        final interval = auth.viewModel.authority!;
+        vm.bindAuth(auth.viewModel);
+        expect(await vm.activate(accountId: account), isA<Success<void>>());
+        final activation = vm.activation!;
+        vm
+          ..setName('Admitted fields', activation: activation)
+          ..setCity('Campobasso', activation: activation)
+          ..setCategory(ContentCategory.history, activation: activation);
+        final reply = Completer<Result<AdminSubmission>>();
+        remote.pendingCreate = reply;
+        addTearDown(() {
+          if (!reply.isCompleted) {
+            reply.complete(Result.error(Exception('test ended')));
+          }
+        });
+        expect(vm.requestSave(activation: activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(remote.createInputs.single.name, 'Admitted fields');
+        expect(
+          remote.createClientSubmissionIds.single,
+          activation.owner.sessionId,
+        );
+        expect(vm.isSaveRunning, isTrue);
+        expect(reply.isCompleted, isFalse);
+        final admittedDraft = local.drafts.drafts[activation.owner.lookupKey]!;
+        final intent = admittedDraft.fieldWriteIntent!;
+        expect(intent.snapshot.name, 'Admitted fields');
+        expect(local.session.state!.effective, admittedDraft.snapshot);
+
+        vm.setName('Edited during Save', activation: activation);
+        if (!saveReserved) {
+          reply.complete(Result.error(Exception('response lost')));
+          await settleEditorRequest(admitted: true);
+          expect(vm.savePhase, AdminSavePhase.unknownOutcome);
+        }
+        final state = local.session.state!;
+        expect(state.current.name, 'Edited during Save');
+        expect(state.effective, admittedDraft.snapshot);
+        expect(state.physicalCheckpoint, admittedDraft);
+        expect(vm.hasUncheckpointedChanges, isTrue);
+        expect(local.session.hasPendingLocalWork, isFalse);
+        expect(state.hydrationPending, isFalse);
+        expect(vm.loading, isFalse);
+        expect(vm.pickerWaiting, isFalse);
+        expect(vm.canCheckpoint, isTrue);
+        expect(vm.isSaveRunning, saveReserved);
+        expect(vm.canRequestExit, !saveReserved);
+        expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
+        final writesBeforeRetirement = local.drafts.saves.length;
+        expect(writesBeforeRetirement, greaterThan(0));
+
+        auth
+          ..setUser(null)
+          ..emit(AuthChangeEvent.signedOut);
+        await auth.settle();
+        await settleEditorRequest(admitted: true);
+        expect(auth.viewModel.authority, isNull);
+        expect(vm.activation, isNull);
+        expect(local.session.state, isNull);
+        expect(
+          local.drafts.saves.skip(writesBeforeRetirement),
+          hasLength(saveReserved ? 0 : 1),
+          reason: saveReserved
+              ? 'Save still owns its reservation at retirement'
+              : 'stable dirty retirement admits preservation once Save settles',
+        );
+        if (saveReserved) {
+          expect(reply.isCompleted, isFalse);
+          expect(vm.isSaveRunning, isTrue);
+          reply.complete(
+            Result.success(
+              sampleAdminSubmission(
+                name: 'Admitted fields',
+                description: null,
+                modifiedAtToken: token,
+              ),
+            ),
+          );
+          await settleEditorRequest(admitted: true);
+          expect(vm.isSaveRunning, isFalse);
+          expect(local.drafts.saves, hasLength(writesBeforeRetirement));
+        }
+        final retained = local.drafts.drafts[activation.owner.lookupKey]!;
+        expect(retained.owner, activation.owner);
+        expect(retained.fieldWriteIntent, intent);
+        expect(
+          retained.snapshot,
+          saveReserved ? admittedDraft.snapshot : state.current,
+        );
+        expect(remote.createInputs, hasLength(1));
+      },
+    );
+  }
 
   group('local exit review', () {
     test(
@@ -295,6 +446,57 @@ void main() {
         expect(local.drafts.saves, isEmpty);
         expect(remote.updateInputs, isEmpty);
         vm.endExitDecision(review);
+      },
+    );
+
+    test(
+      'Discard clears both source decisions before the same target reopens',
+      () async {
+        final external = AdminExternalEvent(
+          recordId: 7,
+          snapshotHash: 'old',
+          snapshotVersion: 1,
+          snapshot: const {},
+          mode: AdminExternalEventMode.update,
+          currentHash: 'current',
+        );
+        remote.getByIdResults[7] = Result.success(
+          sampleAdminSubmission(
+            id: 7,
+            modifiedAtToken: token,
+            externalEvent: external,
+          ),
+        );
+        await vm.activate(accountId: account, submissionId: 7);
+        final activation = vm.activation!;
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: activation),
+        );
+        expect(vm.isSourceStale, isTrue);
+        vm
+          ..setAcknowledgeCurrentSource(selected: true, activation: activation)
+          ..setIgnoreSource(ignored: true, activation: activation)
+          ..setName('Unsaved', activation: activation);
+        final cancel = vm.beginExitDecision(activation)!;
+        vm.endExitDecision(cancel);
+        expect(vm.acknowledgeCurrentSource, isTrue);
+        expect(vm.ignoreSource, isTrue);
+        final stale = vm.beginExitDecision(activation)!;
+        vm.setName('Superseding edit', activation: activation);
+        expect(await vm.discardForExit(stale), isA<Error<void>>());
+        vm.endExitDecision(stale);
+        expect(vm.acknowledgeCurrentSource, isTrue);
+        expect(vm.ignoreSource, isTrue);
+        final discard = vm.beginExitDecision(activation)!;
+        expect(await vm.discardForExit(discard), isA<Success<void>>());
+        vm.endExitDecision(discard);
+        await vm.activate(accountId: account, submissionId: 7);
+        expect(vm.activation, same(activation));
+        expect(vm.acknowledgeCurrentSource, isFalse);
+        expect(vm.ignoreSource, isFalse);
+        expect(vm.requestReject(activation: activation), isTrue);
+        await settleEditorRequest(admitted: true);
+        expect(remote.sourceOptions.single, ('reject', null, null, null));
       },
     );
 
@@ -1296,8 +1498,31 @@ void main() {
     });
   }
 
+  test('native already_active settles; a later explicit retry works', () async {
+    await vm.activate(accountId: account);
+    final activation = vm.activation;
+    vm.requestAddAsset(activation: activation);
+    await settleEditorRequest(admitted: true);
+    pickerResults.single.completeError(
+      PlatformException(code: 'already_active'),
+    );
+    await settleEditorRequest(admitted: true);
+    expect(vm.pickerWaiting, isFalse);
+    expect(vm.canRequestAddAsset, isTrue);
+    expect(vm.stagedAssets, isEmpty);
+    // No automatic retry: only an explicit request opens the picker again.
+    expect(pickerResults, hasLength(1));
+    vm.requestAddAsset(activation: activation);
+    await settleEditorRequest(admitted: true);
+    expect(pickerResults, hasLength(2));
+    pickerResults.last.complete(XFile('/retry.jpg'));
+    await settleEditorRequest(admitted: true);
+    expect(vm.stagedAssets, hasLength(1));
+    expect(remote.addAssetCalls, isEmpty);
+  });
+
   test(
-    'explicit abandonment releases admission and late A cannot clear B nonce',
+    'retirement releases admission and late A cannot clear B nonce',
     () async {
       await vm.activate(accountId: account);
       final authority = vm.activation;
@@ -1309,14 +1534,17 @@ void main() {
           .physicalCheckpoint!
           .navigationIntent!
           .requestNonce;
-      vm.abandonPicker(requestNonce: vm.pickerRequestNonce!);
+      // Owner retirement settles A's reservation while its Future is pending.
+      vm.revoke();
+      await vm.activate(accountId: account);
+      final retained = vm.activation;
       await settleEditorRequest(admitted: true);
       expect(vm.canRequestAddAsset, isTrue);
       expect(
         local.session.state!.physicalCheckpoint!.navigationIntent!.requestNonce,
         aNonce,
       );
-      vm.requestAddAsset(activation: authority);
+      vm.requestAddAsset(activation: retained);
       await settleEditorRequest(admitted: true);
       final bNonce = local
           .session

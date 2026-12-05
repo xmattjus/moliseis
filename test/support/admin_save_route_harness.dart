@@ -1,6 +1,7 @@
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/domain/models/admin_submission_draft.dart';
@@ -11,6 +12,8 @@ import 'package:moliseis/domain/repositories/admin_submission_draft_repository.d
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/routing/router.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -22,7 +25,11 @@ import 'sync_harness.dart';
 
 /// Production Admin routes composed with the existing sync and local fakes.
 final class AdminSaveRouteHarness {
-  AdminSaveRouteHarness({Iterable<int> persistedTargets = const []}) {
+  AdminSaveRouteHarness({
+    Iterable<int> persistedTargets = const [],
+    bool gatedSync = false,
+    ImagePicker? imagePicker,
+  }) : sync = SyncHarness(gated: gatedSync) {
     for (final id in persistedTargets) {
       final draftOwner = AdminDraftOwner(
         accountId: AdminDraftSessionHarness.accountA,
@@ -60,14 +67,12 @@ final class AdminSaveRouteHarness {
       repository: repository,
       contentSubmissionRepository: content,
       draftSession: local.session,
+      imagePicker: imagePicker,
     )..bindAuth(auth.viewModel);
-    router = buildAppRouter(
-      syncViewModel: sync.viewModel,
-      adminAuthViewModel: auth.viewModel,
-    );
+    router = buildAppRouter(syncViewModel: sync.viewModel);
   }
 
-  final sync = SyncHarness(gated: false);
+  final SyncHarness sync;
   final local = AdminDraftSessionHarness();
   final repository = FakeAdminContentSubmissionRepository(
     createResult: Result.success(
@@ -89,6 +94,7 @@ final class AdminSaveRouteHarness {
   late final ControllableAdminAuth auth;
   late final AdminSubmissionEditorViewModel owner;
   late final GoRouter router;
+  VoidCallback? _cancelQueuedPush;
 
   /// Seeds an interrupted checkpoint and a private staged asset for its owner.
   void seedNavigationRecovery({required String requestNonce}) {
@@ -138,21 +144,127 @@ final class AdminSaveRouteHarness {
         ),
       );
 
-  /// Opens the real editor routes with their dashboard page underneath.
+  /// Opens the Workspace entry and one local Editor above its Dashboard.
   Future<void> openEditor(
     WidgetTester tester, {
     int? target,
     ThemeData? theme,
   }) async {
-    router.go(
-      target == null ? '/admin/submissions/new' : '/admin/submissions/$target',
-    );
+    router.go('/admin');
     await tester.pumpWidget(app(theme: theme));
+    await tester.pumpAndSettle();
+    pushEditor(tester, target: target);
     await tester.pumpAndSettle();
   }
 
+  /// The authorized private Navigator owning Dashboard and Editor pages.
+  NavigatorState workspaceNavigator(WidgetTester tester) => Navigator.of(
+    tester.element(find.byType(AdminDashboardScreen, skipOffstage: false)),
+  );
+
+  /// Pushes a local Editor exactly as Dashboard does for [target]/[session].
+  ///
+  /// Before the Workspace is mounted and authorized, the push waits for the
+  /// Dashboard frame by frame, so callers may request it before pumping.
+  void pushEditor(WidgetTester tester, {int? target, String? session}) {
+    _cancelQueuedPush?.call();
+    final dashboard = find.byType(AdminDashboardScreen, skipOffstage: false);
+    if (dashboard.evaluate().isNotEmpty) {
+      _pushEditor(tester, target: target, session: session);
+      return;
+    }
+
+    final locations = router.routeInformationProvider;
+    if (locations.value.uri.path != '/admin') router.go('/admin');
+
+    void observeLocation() {
+      if (locations.value.uri.path != '/admin') _cancelQueuedPush?.call();
+    }
+
+    var cancelled = false;
+    void cancel() {
+      cancelled = true;
+      locations.removeListener(observeLocation);
+      _cancelQueuedPush = null;
+    }
+
+    _cancelQueuedPush = cancel;
+    locations.addListener(observeLocation);
+    void pushWhenAuthorized(int framesRemaining) {
+      if (cancelled) return;
+      if (dashboard.evaluate().isNotEmpty) {
+        cancel();
+        _pushEditor(tester, target: target, session: session);
+        return;
+      }
+      if (auth.viewModel.verificationFailed) {
+        cancel();
+        throw StateError('Cannot push a test Editor: verification failed.');
+      }
+      if (framesRemaining == 0) {
+        cancel();
+        throw StateError('Cannot push a test Editor: frame limit reached.');
+      }
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => pushWhenAuthorized(framesRemaining - 1))
+        ..scheduleFrame();
+    }
+
+    pushWhenAuthorized(12);
+  }
+
+  void _pushEditor(WidgetTester tester, {int? target, String? session}) {
+    final dashboard = tester.widget<AdminDashboardScreen>(
+      find.byType(AdminDashboardScreen, skipOffstage: false),
+    );
+    workspaceNavigator(tester).push<Object?>(
+      MaterialPageRoute(
+        builder: (_) => AdminSubmissionEditorRoute(
+          viewModel: owner,
+          auth: auth.viewModel,
+          authority: dashboard.authority,
+          submissionId: target,
+          sessionId: session,
+          workspaceActive: dashboard.workspaceActive,
+        ),
+      ),
+    );
+  }
+
+  /// Leaves a current Editor through ordinary Back, then opens the next one,
+  /// as Dashboard admits one Editor at a time.
+  Future<void> reopen(
+    WidgetTester tester, {
+    int? target,
+    String? session,
+  }) async {
+    final editor = find.byType(AdminSubmissionEditorRoute);
+    if (editor.evaluate().isNotEmpty &&
+        ModalRoute.of(tester.element(editor))?.isCurrent == true) {
+      back(tester);
+      await tester.pumpAndSettle();
+    }
+    final dashboard = find.byType(AdminDashboardScreen);
+    if (dashboard.evaluate().length != 1 ||
+        ModalRoute.of(tester.element(dashboard))?.isCurrent != true ||
+        find
+            .byType(AdminSubmissionEditorRoute, skipOffstage: false)
+            .evaluate()
+            .isNotEmpty) {
+      throw TestFailure(
+        'Resolve the current Editor departure before reopening.',
+      );
+    }
+    _pushEditor(tester, target: target, session: session);
+    await tester.pumpAndSettle();
+  }
+
+  /// Ordinary local Back of the top private page (PopScope applies).
+  void back(WidgetTester tester) => workspaceNavigator(tester).maybePop();
+
   /// Owners are released by testOwnerUI after unmounting the routes.
   void dispose() {
+    _cancelQueuedPush?.call();
     router.dispose();
     owner.dispose();
     auth.dispose();

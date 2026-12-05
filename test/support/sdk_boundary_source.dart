@@ -65,9 +65,7 @@ List<String> findSdkBoundaryViolations(Map<String, String> sources) {
     multiLine: true,
   );
   final directGlobalTalkerUse = RegExp(r'\$talker\s*[!?]?\s*\.\s*\w+\s*\(');
-  final directTalkerConstruction = RegExp(
-    r'\b(?:\w+\s*\.\s*)?Talker\s*\(',
-  );
+  final directTalkerConstruction = RegExp(r'\b(?:\w+\s*\.\s*)?Talker\s*\(');
   final talkerFlutterInitialization = RegExp(
     r'\bTalkerFlutter\s*\.\s*init\s*\(',
   );

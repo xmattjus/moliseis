@@ -362,9 +362,10 @@ void main() {
         harness.release();
         await pumpSyncRedirects(tester);
 
+        // The validated return reaches the sole Workspace entry.
         expect(
           router.router.routeInformationProvider.value.uri.path,
-          RoutePaths.adminLoginLocation,
+          RoutePaths.admin,
         );
       },
     );

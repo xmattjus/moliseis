@@ -1,6 +1,7 @@
 import 'dart:async' show Completer, unawaited;
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -10,8 +11,11 @@ import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/routing/route_names.dart';
+import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
 import 'package:moliseis/ui/core/ui/custom_ink_well.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
@@ -21,11 +25,18 @@ import 'package:moliseis/utils/result_command.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../../support/admin_draft_repositories.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
 import '../../../../support/ordinary_view_model_lifecycle_support.dart';
+
+const _delegates = <LocalizationsDelegate<dynamic>>[
+  FlutterQuillLocalizations.delegate,
+  ...GlobalMaterialLocalizations.delegates,
+];
+const _locales = [Locale('en'), Locale('it')];
 
 void main() {
   testWidgets('private row masks wrap at narrow large text size', (
@@ -122,26 +133,56 @@ void main() {
     late AdminSubmissionsViewModel viewModel;
     late GoRouter router;
     late ValueNotifier<AdminSubmissionsViewModel> owner;
+    late AdminAuthority authority;
+    AdminDraftSessionHarness? local;
+    AdminSubmissionEditorViewModel? editor;
+    // Created inside the fake-async test zone on first build.
+    AdminDraftSessionHarness drafts() => local ??= AdminDraftSessionHarness();
+    AdminSubmissionEditorViewModel editorOwner() =>
+        editor ??= AdminSubmissionEditorViewModel(
+          repository: repository,
+          contentSubmissionRepository: FakeContentSubmissionRepository(),
+          draftSession: drafts().session,
+        )..bindAuth(auth.viewModel);
+    late int backs;
     bool? editorChanged;
 
-    setUp(() {
+    setUp(() async {
       editorChanged = true;
-      auth = ControllableAdminAuth(initialUser: makeAuthUser(isAdmin: true));
-      repository = FakeAdminContentSubmissionRepository();
-      viewModel = AdminSubmissionsViewModel(repository: repository);
+      backs = 0;
+      auth = ControllableAdminAuth(
+        initialUser: User.fromJson({
+          ...makeAuthUser(isAdmin: true).toJson(),
+          'id': AdminDraftSessionHarness.accountA,
+        }),
+      );
+      await auth.settle();
+      authority = auth.viewModel.authority!;
+      repository = FakeAdminContentSubmissionRepository(
+        getByIdResults: {1: Result.success(sampleAdminSubmission())},
+      );
+      local = null;
+      editor = null;
+      viewModel = AdminSubmissionsViewModel(
+        repository: repository,
+        authorityValid: () => identical(auth.viewModel.authority, authority),
+      );
       owner = ValueNotifier(viewModel);
       router = GoRouter(
         initialLocation: '/dashboard',
         routes: <RouteBase>[
           GoRoute(
             path: '/dashboard',
-            name: RouteNames.adminDashboard,
             builder: (_, _) => ValueListenableBuilder(
               valueListenable: owner,
               builder: (_, currentOwner, _) => AdminDashboardScreen(
                 key: ValueKey(currentOwner),
                 viewModel: currentOwner,
                 authViewModel: auth.viewModel,
+                authority: authority,
+                editorViewModel: editorOwner(),
+                draftRepository: drafts().drafts,
+                onBack: () => backs++,
               ),
             ),
           ),
@@ -150,36 +191,23 @@ void main() {
             name: RouteNames.home,
             builder: (_, _) => const Scaffold(body: Text('HOME_MARKER')),
           ),
-          GoRoute(
-            path: '/new',
-            name: RouteNames.adminSubmissionNew,
-            builder: (context, _) => Scaffold(
-              body: TextButton(
-                onPressed: () => context.pop(editorChanged),
-                child: const Text('CREATE_EDITOR_MARKER'),
-              ),
-            ),
-          ),
-          GoRoute(
-            path: '/editor/:id',
-            name: RouteNames.adminSubmissionEditor,
-            builder: (context, state) => Scaffold(
-              key: ValueKey('editor_${state.pathParameters['id']}'),
-              body: TextButton(
-                onPressed: () => context.pop(editorChanged),
-                child: const Text('EDIT_EDITOR_MARKER'),
-              ),
-            ),
-          ),
         ],
       );
     });
+
+    /// Leaves the local Editor the way its ordinary Back does.
+    Future<void> leaveEditor(WidgetTester tester) async {
+      final route = tester.element(find.byType(AdminSubmissionEditorRoute));
+      Navigator.of(route).pop(editorChanged);
+      await tester.pumpAndSettle();
+    }
 
     tearDown(() {
       clearAppSnackBars();
       owner.dispose();
       router.dispose();
       viewModel.dispose();
+      editor?.dispose();
       auth.dispose();
     });
 
@@ -206,6 +234,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -227,8 +257,15 @@ void main() {
         expect(viewModel.items.single.id, 8);
         await tester.tap(find.text('Apri revisione in attesa'));
         await tester.pumpAndSettle();
-        expect(find.text('EDIT_EDITOR_MARKER'), findsOneWidget);
-        expect(find.byKey(const ValueKey('editor_8')), findsOneWidget);
+        expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+        expect(
+          tester
+              .widget<AdminSubmissionEditorRoute>(
+                find.byType(AdminSubmissionEditorRoute),
+              )
+              .submissionId,
+          8,
+        );
       },
       disposeOwners: () {
         viewModel.dispose();
@@ -256,6 +293,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -289,6 +328,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -316,6 +357,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -345,6 +388,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -368,6 +413,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -436,6 +483,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -464,6 +513,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -489,6 +540,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -519,6 +572,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -526,8 +581,7 @@ void main() {
         await tester.tap(find.byType(CustomInkWell));
         await tester.pumpAndSettle();
 
-        expect(router.routerDelegate.state.uri.path, '/editor/1');
-        expect(find.text('EDIT_EDITOR_MARKER'), findsOneWidget);
+        expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
       },
       disposeOwners: () {
         viewModel.dispose();
@@ -541,14 +595,15 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
         await tester.tap(find.text('Nuovo contributo'));
         await tester.pumpAndSettle();
 
-        expect(router.routerDelegate.state.uri.path, '/new');
-        expect(find.text('CREATE_EDITOR_MARKER'), findsOneWidget);
+        expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
       },
       disposeOwners: () {
         viewModel.dispose();
@@ -567,6 +622,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -597,6 +654,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -624,6 +683,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -641,11 +702,13 @@ void main() {
     );
 
     testOwnerUI(
-      'navigates home before executing logout',
+      'logout ends the interval in place without global navigation',
       (tester) async {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -654,13 +717,14 @@ void main() {
         await tester.tap(find.byIcon(Symbols.logout));
         await tester.pump();
 
-        expect(router.routeInformationProvider.value.uri.path, '/home');
+        expect(auth.viewModel.authority, isNull);
         await pumpCommandTurns(tester);
         expect(auth.signOutCalls, 1);
 
         await tester.pumpAndSettle();
 
-        expect(find.text('HOME_MARKER'), findsOneWidget);
+        expect(router.routeInformationProvider.value.uri.path, '/dashboard');
+        expect(find.text('HOME_MARKER'), findsNothing);
       },
       disposeOwners: () {
         viewModel.dispose();
@@ -678,14 +742,15 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
         await tester.pumpAndSettle();
         await tester.tap(find.byType(CustomInkWell));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('EDIT_EDITOR_MARKER'));
-        await tester.pumpAndSettle();
+        await leaveEditor(tester);
 
         expect(repository.listCallCount, 2);
       },
@@ -727,6 +792,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -777,7 +844,14 @@ void main() {
           expect(find.text('Apri revisione in attesa'), findsOneWidget);
           await tester.tap(find.text('Apri revisione in attesa'));
           await tester.pumpAndSettle();
-          expect(find.byKey(const ValueKey('editor_8')), findsOneWidget);
+          expect(
+            tester
+                .widget<AdminSubmissionEditorRoute>(
+                  find.byType(AdminSubmissionEditorRoute),
+                )
+                .submissionId,
+            8,
+          );
           expect(repository.unIgnoreCalls, [12]);
         },
         disposeOwners: () {
@@ -803,13 +877,16 @@ void main() {
             password: 'sentinel',
           ));
           await pumpCommandTurns(tester);
+          // Same-session credential refresh keeps the interval current.
           auth
-            ..setUser(makeAuthUser(isAdmin: true))
-            ..emit(AuthChangeEvent.signedIn);
+            ..refreshToken()
+            ..emit(AuthChangeEvent.tokenRefreshed);
           await pumpCommandTurns(tester);
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -842,25 +919,9 @@ void main() {
           await pumpCommandTurns(tester);
           await tester.pumpAndSettle();
           expect(auth.viewModel.canLogout, isTrue);
-          if (compact) {
-            expect(
-              tester
-                  .widget<MenuItemButton>(
-                    find.widgetWithText(MenuItemButton, 'Logout'),
-                  )
-                  .onPressed,
-              isNotNull,
-            );
-          } else {
-            expect(
-              tester
-                  .widget<IconButton>(
-                    find.widgetWithIcon(IconButton, Symbols.logout),
-                  )
-                  .onPressed,
-              isNotNull,
-            );
-          }
+          // A completed login grants a new interval; this Dashboard retires.
+          expect(identical(auth.viewModel.authority, authority), isFalse);
+          expect(find.byIcon(Symbols.logout), findsNothing);
         },
         disposeOwners: () {
           viewModel.dispose();
@@ -875,6 +936,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -899,41 +962,6 @@ void main() {
     );
 
     testOwnerUI(
-      'R4 admitted Logout reentrant navigation causes no local Home go',
-      (tester) async {
-        await tester.pumpWidget(
-          MaterialApp.router(
-            scaffoldMessengerKey: $scaffoldMessengerKey,
-            routerConfig: router,
-          ),
-        );
-        await tester.pumpAndSettle();
-        var moved = false;
-        final locations = <String>[];
-        router.routeInformationProvider.addListener(() {
-          locations.add(router.routeInformationProvider.value.uri.path);
-        });
-        auth.viewModel.addListener(() {
-          if (!moved && auth.viewModel.isAuthenticating) {
-            moved = true;
-            router.go('/new');
-          }
-        });
-        await tester.tap(find.byIcon(Symbols.logout));
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(auth.signOutCalls, 1);
-        expect(router.state.uri.path, '/new');
-        expect(locations, isNot(contains('/home')));
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () {
-        viewModel.dispose();
-        auth.dispose();
-      },
-    );
-
-    testOwnerUI(
       'R4 replaced Dashboard owner receives no old editor refresh',
       (tester) async {
         repository.listResult = Result.success([sampleAdminSubmission()]);
@@ -943,6 +971,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -955,8 +985,7 @@ void main() {
         );
         owner.value = replacement;
         await tester.pump();
-        await tester.tap(find.text('EDIT_EDITOR_MARKER'));
-        await tester.pumpAndSettle();
+        await leaveEditor(tester);
         expect(repository.listCallCount, 1);
         expect(replacementRepository.listCallCount, 0);
         expect(tester.takeException(), isNull);
@@ -983,6 +1012,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1027,6 +1058,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -1071,6 +1104,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1104,6 +1139,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -1115,7 +1152,7 @@ void main() {
           final oldRead = viewModel.refreshSubmissions();
           await pumpCommandTurns(tester);
           expect(repository.listCallCount, 2);
-          await tester.tap(find.text('EDIT_EDITOR_MARKER'));
+          await leaveEditor(tester);
           await pumpCommandTurns(tester);
           expect(repository.listCallCount, 2);
           stale.complete(
@@ -1157,6 +1194,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1169,8 +1208,7 @@ void main() {
         );
         owner.value = replacement;
         await tester.pumpAndSettle();
-        await tester.tap(find.text('EDIT_EDITOR_MARKER'));
-        await tester.pumpAndSettle();
+        await leaveEditor(tester);
         expect(repository.listCallCount, 1);
         expect(replacementRepository.listCallCount, 0);
         expect(tester.takeException(), isNull);
@@ -1193,6 +1231,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1203,7 +1243,7 @@ void main() {
         repository.pendingList = stale;
         final oldRead = viewModel.refreshSubmissions();
         await pumpCommandTurns(tester);
-        await tester.tap(find.text('EDIT_EDITOR_MARKER'));
+        await leaveEditor(tester);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(const SizedBox.shrink());
         stale.complete(const Result.success([]));
@@ -1232,6 +1272,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -1239,8 +1281,7 @@ void main() {
           await tester.tap(find.byType(CustomInkWell));
           await tester.pumpAndSettle();
           viewModel.setIgnoredFilter();
-          await tester.tap(find.text('EDIT_EDITOR_MARKER'));
-          await tester.pumpAndSettle();
+          await leaveEditor(tester);
           expect(repository.listCallCount, 2);
           expect(repository.ignoredListCalls, 1);
         },
@@ -1258,6 +1299,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1289,6 +1332,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1324,6 +1369,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1388,6 +1435,8 @@ void main() {
             await tester.pumpWidget(
               MaterialApp.router(
                 scaffoldMessengerKey: $scaffoldMessengerKey,
+                localizationsDelegates: _delegates,
+                supportedLocales: _locales,
                 routerConfig: router,
               ),
             );
@@ -1510,6 +1559,8 @@ void main() {
               await tester.pumpWidget(
                 MaterialApp.router(
                   scaffoldMessengerKey: $scaffoldMessengerKey,
+                  localizationsDelegates: _delegates,
+                  supportedLocales: _locales,
                   routerConfig: router,
                   builder: (context, child) => MediaQuery(
                     data: MediaQuery.of(context).copyWith(
@@ -1645,6 +1696,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -1678,7 +1731,7 @@ void main() {
           expect(pending.isCompleted, isFalse);
           await tester.tap(find.byType(FloatingActionButton));
           await tester.pumpAndSettle();
-          expect(find.text('CREATE_EDITOR_MARKER'), findsOneWidget);
+          expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
           pending.complete(Result.error(TestException('dismissed')));
           await pumpCommandTurns(tester);
           await tester.pumpAndSettle();
@@ -1713,6 +1766,8 @@ void main() {
             await tester.pumpWidget(
               MaterialApp.router(
                 scaffoldMessengerKey: $scaffoldMessengerKey,
+                localizationsDelegates: _delegates,
+                supportedLocales: _locales,
                 routerConfig: router,
               ),
             );
@@ -1867,6 +1922,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -2000,6 +2057,8 @@ void main() {
             await tester.pumpWidget(
               MaterialApp.router(
                 scaffoldMessengerKey: $scaffoldMessengerKey,
+                localizationsDelegates: _delegates,
+                supportedLocales: _locales,
                 routerConfig: router,
               ),
             );
@@ -2028,6 +2087,14 @@ void main() {
             }
             expect(find.text('Caricamento in corso'), findsOneWidget);
             expect(find.text('Annulla').hitTestable(), findsOneWidget);
+            final dismissSemantics = tester
+                .getSemantics(find.bySemanticsLabel('Annulla'))
+                .getSemanticsData();
+            expect(dismissSemantics.hasAction(SemanticsAction.tap), isTrue);
+            expect(
+              dismissSemantics.hint,
+              contains('aggiornamento può continuare'),
+            );
             await tester.pump(const Duration(seconds: 30));
             expect(pending.isCompleted, isFalse);
             expect(find.text('Annulla').hitTestable(), findsOneWidget);
@@ -2081,10 +2148,8 @@ void main() {
     for (final revoke in [
       'none',
       'selection',
-      'cover',
       'owner',
       'auth',
-      'back',
       'dispose',
       'logout',
     ]) {
@@ -2100,6 +2165,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -2109,9 +2176,7 @@ void main() {
           await tester.tap(find.byTooltip('Aggiorna i contenuti'));
           await pumpCommandTurns(tester);
           expect(find.text('Caricamento in corso'), findsOneWidget);
-          if (revoke == 'back') {
-            await tester.tap(find.byType(IconButton).first);
-          } else if (revoke == 'dispose') {
+          if (revoke == 'dispose') {
             await tester.pumpWidget(const SizedBox.shrink());
           } else if (revoke == 'logout') {
             await tester.tap(find.byTooltip('Esegui il logout'));
@@ -2119,10 +2184,6 @@ void main() {
             viewModel
               ..setFilter(AdminSubmissionStatus.accepted)
               ..setFilter(null);
-          } else if (revoke == 'cover') {
-            unawaited(router.pushNamed<Object?>(RouteNames.adminSubmissionNew));
-            await tester.pumpAndSettle();
-            router.pop();
           } else if (revoke == 'owner') {
             final replacement = AdminSubmissionsViewModel(
               repository: repository,
@@ -2189,6 +2250,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -2229,6 +2292,8 @@ void main() {
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
               routerConfig: router,
             ),
           );
@@ -2302,6 +2367,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -2334,6 +2401,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
+            localizationsDelegates: _delegates,
+            supportedLocales: _locales,
             routerConfig: router,
           ),
         );
@@ -2354,8 +2423,7 @@ void main() {
           ..setUser(accountA)
           ..emit(AuthChangeEvent.userUpdated);
         await pumpCommandTurns(tester);
-        await tester.tap(find.text('EDIT_EDITOR_MARKER'));
-        await tester.pumpAndSettle();
+        await leaveEditor(tester);
         expect(repository.listCallCount, 1);
       },
       disposeOwners: () {
@@ -2395,6 +2463,8 @@ void main() {
             await tester.pumpWidget(
               MaterialApp.router(
                 scaffoldMessengerKey: $scaffoldMessengerKey,
+                localizationsDelegates: _delegates,
+                supportedLocales: _locales,
                 routerConfig: router,
                 builder: (context, child) => MediaQuery(
                   data: MediaQuery.of(

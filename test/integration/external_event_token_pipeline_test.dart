@@ -8,6 +8,7 @@ import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../support/external_event_token_bridge.dart';
+import '../support/fake_admin_dispatch_authority.dart';
 import '../support/mock_logger.dart';
 
 void main() {
@@ -37,9 +38,12 @@ void main() {
       );
       expect(session.user!.id, fixture['admin_id']);
       expect(session.user!.id, isNot(fixture['importer_id']));
+      final dispatch = FakeAdminDispatchAuthority()
+        ..token = session.session!.accessToken;
       final repository = AdminContentSubmissionRepositoryImpl(
         logger: MockLogger(),
         supabaseClient: client,
+        dispatchAuthority: dispatch,
       );
       final eventId = fixture['event_id'] as int;
       final initial = fixture['submission_id'] as int;

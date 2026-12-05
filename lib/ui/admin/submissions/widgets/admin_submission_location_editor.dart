@@ -35,11 +35,15 @@ class AdminSubmissionLocationEditor extends StatefulWidget {
     required this.onMapCoordinatesSelected,
     required this.formKey,
     this.revealCoordinatesRevision = 0,
+    this.ownerValid,
     super.key,
   });
 
   /// Changes only when validation explicitly requests the coordinate inputs.
   final int revealCoordinatesRevision;
+
+  /// Checks the originating presentation when opening or completing the map.
+  final bool Function()? ownerValid;
 
   /// Raw latitude draft from the view model.
   final String latitudeText;
@@ -181,6 +185,8 @@ class _AdminSubmissionLocationEditorState
 
   Future<void> _openMap() async {
     if (!mounted) return;
+    final ownerValid = widget.ownerValid;
+    if (ownerValid?.call() == false) return;
     final pair = _parseRangedPair(
       _latitudeController.text,
       _longitudeController.text,
@@ -192,7 +198,7 @@ class _AdminSubmissionLocationEditorState
       context,
       initialLocation: pair == null ? null : LatLng(pair.$1, pair.$2),
     );
-    if (!mounted || point == null) return;
+    if (!mounted || point == null || ownerValid?.call() == false) return;
     // Reconfirming the original marker must not round or dirty raw drafts.
     if (pair != null &&
         point.latitude == pair.$1 &&

@@ -28,7 +28,9 @@ class AdminSubmissionRecoveryPanel extends StatelessWidget {
   /// Status of the observed remote submission, independently of local fields.
   final AdminSubmissionStatus status;
 
-  /// Explicitly replaces editor fields, without writing their local checkpoint.
+  /// Requests explicit acceptance and local checkpointing by the draft owner.
+  ///
+  /// Remote Save remains a separate action.
   final VoidCallback? onAccept;
 
   /// Explicitly retains local fields for a later separately requested Save.
@@ -130,9 +132,8 @@ class AdminSubmissionRecoveryPanel extends StatelessWidget {
                 ],
               ),
             const Text(
-              'Accettare i campi remoti cambia solo l’editor. '
-              'Salva la bozza locale prima di aprire un altro contributo: '
-              'fino ad allora resta su disco la copia precedente.',
+              'Accettare i campi remoti sostituisce la copia già salvata '
+              'nella bozza locale con i campi mostrati qui.',
             ),
             Wrap(
               spacing: 8,
@@ -141,7 +142,7 @@ class AdminSubmissionRecoveryPanel extends StatelessWidget {
                 FilledButton(
                   key: const ValueKey('admin_accept_remote'),
                   onPressed: onAccept,
-                  child: const Text('Accetta campi remoti'),
+                  child: const Text('Accetta e salva nella bozza locale'),
                 ),
                 OutlinedButton(
                   key: const ValueKey('admin_keep_local'),

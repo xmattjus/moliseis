@@ -109,13 +109,18 @@ final class AdminDashboardRefresh {
 /// they never rethrow failures already reported by their private Commands.
 class AdminSubmissionsViewModel extends ChangeNotifier {
   /// Creates the submissions dashboard state backed by [repository].
+  ///
+  /// [authorityValid] binds the Dashboard to the Admin interval it was built
+  /// for; once false, nothing is admitted or published again.
   AdminSubmissionsViewModel({
     required AdminContentSubmissionRepository repository,
-  }) : _repository = repository {
+    bool Function()? authorityValid,
+  }) : _repository = repository,
+       _authorityValid = authorityValid {
     _load = createResultCommandNoParam(() async {
       final execution = _submissionRead!;
       try {
-        if (_disposed) return _unavailable<List<AdminSubmission>>();
+        if (_retired) return _unavailable<List<AdminSubmission>>();
         return await _repository.list();
       } finally {
         _actionSettled(execution);
@@ -124,7 +129,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     _loadIgnored = createResultCommandNoParam(() async {
       final execution = _ignoredRead!;
       try {
-        if (_disposed) return _unavailable<List<AdminIgnoredSource>>();
+        if (_retired) return _unavailable<List<AdminIgnoredSource>>();
         return await _repository.listIgnoredSources();
       } finally {
         _actionSettled(execution);
@@ -133,7 +138,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     _unIgnore = createResultCommand<int, AdminEventResolution>((id) async {
       final execution = _mutation!;
       try {
-        if (_disposed) return _unavailable<AdminEventResolution>();
+        if (_retired) return _unavailable<AdminEventResolution>();
         return await _repository.unIgnoreSource(id);
       } finally {
         _actionSettled(execution);
@@ -168,6 +173,10 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   AdminSubmissionStatus? _filter;
   bool _showIgnored = false;
   bool _disposed = false;
+  final bool Function()? _authorityValid;
+
+  /// Disposed, or its construction-bound Admin authority has ended.
+  bool get _retired => _disposed || !(_authorityValid?.call() ?? true);
   bool _postCommit = false;
   int? _unignoredPendingId;
 
@@ -184,21 +193,21 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   get unIgnoreSnapshot => _unIgnoreSnapshot;
 
   /// Whether this route owner has revoked publication and admission.
-  bool get isDisposed => _disposed;
+  bool get isDisposed => _retired;
 
   /// Whether a reactivation or its coordinated refresh is reserved.
-  bool get isUnIgnoring => !_disposed && _mutation != null;
+  bool get isUnIgnoring => !_retired && _mutation != null;
 
   /// Whether reactivation can reserve both idle read lanes immediately.
   bool get canUnIgnore =>
-      !_disposed &&
+      !_retired &&
       _mutation == null &&
       _submissionRead == null &&
       _ignoredRead == null;
 
   /// Whether the committed revision is safe to open after both refreshes.
   bool get canOpenPendingSubmission =>
-      !_disposed &&
+      !_retired &&
       _mutation == null &&
       _unIgnoreSnapshot.completed &&
       _unignoredPendingId != null;
@@ -229,7 +238,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   /// Whether a submissions read remains reserved through safe settlement.
-  bool get loading => !_disposed && _submissionRead != null;
+  bool get loading => !_retired && _submissionRead != null;
 
   /// Whether the last submissions read failed in either error channel.
   bool get error => _loadSnapshot.hasFailure;
@@ -239,14 +248,14 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
 
   /// Updates selection without admitting remote work.
   void setIgnoredFilter() {
-    if (_disposed) return;
+    if (_retired) return;
     _showIgnored = true;
     notifyListeners();
   }
 
   /// Updates the local status filter without reloading.
   void setFilter(AdminSubmissionStatus? status) {
-    if (_disposed) return;
+    if (_retired) return;
     _showIgnored = false;
     _filter = status;
     notifyListeners();
@@ -283,14 +292,14 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   /// Manual refresh can recover stale rows. Assertions have no normal terminal
   /// snapshot and must not permit a subsequent ignored-source read.
   Future<void> refreshAfterEditorChange() async {
-    if (_disposed) return;
+    if (_retired) return;
     await refreshSubmissions();
-    if (_disposed || _loadSnapshot.isRunning || _loadSnapshot.idle) return;
+    if (_retired || _loadSnapshot.isRunning || _loadSnapshot.idle) return;
     if (_showIgnored) await refreshIgnoredSources();
   }
 
   bool _canRead(Object? token) =>
-      !_disposed &&
+      !_retired &&
       (_mutation == null || (_postCommit && identical(token, _mutation)));
 
   _AdminExecution<void, List<AdminSubmission>>? _startSubmissions([
@@ -331,7 +340,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   void _run<P, T>(_AdminExecution<P, T> execution, [P? parameter]) {
-    if (_disposed) {
+    if (_retired) {
       execution.actionSettled = true;
       _scheduleSettlement(execution);
       return;
@@ -374,7 +383,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   void _forwardSubmissions() {
-    if (_disposed) return;
+    if (_retired) return;
     _loadSnapshot = _load.results.value;
     if (_loadSnapshot.data case Success<List<AdminSubmission>>(:final value)) {
       _items
@@ -385,7 +394,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   void _forwardIgnored() {
-    if (_disposed) return;
+    if (_retired) return;
     _loadIgnoredSnapshot = _loadIgnored.results.value;
     if (_loadIgnoredSnapshot.data case Success<List<AdminIgnoredSource>>(
       :final value,
@@ -398,7 +407,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   void _forwardMutation() {
-    if (_disposed) return;
+    if (_retired) return;
     final snapshot = _unIgnore.results.value;
     if (snapshot.completed) {
       _postCommit = true;
@@ -445,18 +454,18 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     if (execution.settled) return;
     execution
       ..settled = true
-      ..revoked = _disposed;
+      ..revoked = _retired;
     if (identical(_submissionRead, execution)) _submissionRead = null;
     if (identical(_ignoredRead, execution)) _ignoredRead = null;
     final mutation = identical(_mutation, execution);
     final continueMutation =
-        mutation && !_disposed && execution.terminal?.completed == true;
+        mutation && !_retired && execution.terminal?.completed == true;
     if (mutation && !continueMutation) {
       _mutation = null;
       _postCommit = false;
     }
     execution.completion.complete();
-    if (_disposed) {
+    if (_retired) {
       _release(execution.command);
       return;
     }
@@ -497,7 +506,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   }
 
   bool _ownsMutation(_AdminExecution<int, AdminEventResolution> mutation) =>
-      !_disposed && identical(_mutation, mutation) && _postCommit;
+      !_retired && identical(_mutation, mutation) && _postCommit;
 
   void _abortRefresh(_AdminExecution<int, AdminEventResolution> mutation) {
     if (!_ownsMutation(mutation)) return;

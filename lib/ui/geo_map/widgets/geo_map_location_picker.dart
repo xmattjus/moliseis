@@ -12,7 +12,8 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 /// The initial map center is not a selection.
 const LatLng _fallbackCenter = LatLng(41.5575078, 14.6485406);
 
-/// Opens a location picker on the root navigator as a modal route.
+/// Opens a location picker as a modal route of the nearest Navigator, so a
+/// private presentation's picker retires with it.
 ///
 /// Cancellation and system Back return null; only explicit confirmation
 /// supplies a coordinate. Callers retain ownership of draft mutations.
@@ -22,6 +23,7 @@ Future<LatLng?> showGeoMapLocationPicker(
 }) {
   return showDialog<LatLng>(
     context: context,
+    useRootNavigator: false,
     barrierDismissible: false,
     builder: (dialogContext) {
       final compact = dialogContext.windowSizeClass.isCompact;

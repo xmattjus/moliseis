@@ -18,7 +18,7 @@ void main() {
       expect(auth.viewModel.isAnonymous, isTrue);
     });
 
-    test('exposes staff user metadata for an admin user', () {
+    test('exposes staff user metadata for an admin user', () async {
       final user = makeAuthUser(
         isAdmin: true,
         email: 'redazione@example.com',
@@ -26,6 +26,8 @@ void main() {
       );
       final auth = ControllableAdminAuth(initialUser: user);
       addTearDown(auth.dispose);
+      expect(auth.viewModel.isAdmin, isFalse, reason: 'needs fresh lookup');
+      await auth.settle();
 
       expect(auth.viewModel.isAdmin, isTrue);
       expect(auth.viewModel.isAnonymous, isFalse);
@@ -78,6 +80,48 @@ void main() {
       expect(auth.viewModel.isAdmin, isTrue);
     });
 
+    for (final (label, sessionId, expiresAt) in [
+      ('missing session identity', null, 4102444800),
+      ('expired credential', 'admin-session', 1),
+    ]) {
+      test(
+        'rejects a correlated Admin password response with $label',
+        () async {
+          final auth = ControllableAdminAuth();
+          addTearDown(auth.dispose);
+          final user = makeAuthUser(isAdmin: true);
+          final session = Session(
+            accessToken: makeAccessToken(
+              subject: user.id,
+              sessionId: sessionId,
+            ),
+            tokenType: 'bearer',
+            user: user,
+          )..expiresAt = expiresAt;
+          auth.onPassword = () async {
+            auth.setSession(session);
+            return AuthResponse(user: user, session: session);
+          };
+
+          expect(
+            auth.viewModel.requestLogin((
+              email: 'admin@example.com',
+              password: 'secret',
+            )),
+            isTrue,
+          );
+          await pumpEventQueue();
+
+          expect(auth.viewModel.loginSnapshot.hasFailure, isTrue);
+          expect(auth.viewModel.canLogin, isTrue);
+          expect(auth.viewModel.authority, isNull);
+          expect(auth.signOutCalls, 0);
+          expect(auth.anonymousCalls, 0);
+          expect(auth.client.currentSession, same(session));
+        },
+      );
+    }
+
     test('rejects a non-admin login and restores an anonymous user', () async {
       final auth = ControllableAdminAuth();
       addTearDown(auth.dispose);
@@ -126,7 +170,7 @@ void main() {
     });
 
     test(
-      'refreshes state and notifies listeners after an auth event',
+      'refreshes cached state after an auth event without granting authority',
       () async {
         final auth = ControllableAdminAuth();
         addTearDown(auth.dispose);
@@ -138,32 +182,38 @@ void main() {
           ..emit(AuthChangeEvent.signedIn);
         await pumpEventQueue();
 
-        expect(auth.viewModel.isAdmin, isTrue);
+        expect(auth.viewModel.isAdmin, isFalse);
+        expect(auth.viewModel.hasUnverifiedSession, isTrue);
         expect(notificationCount, 1);
       },
     );
 
-    test('revokes private authority and logs auth stream errors', () async {
-      final auth = ControllableAdminAuth();
-      addTearDown(auth.dispose);
-      auth
-        ..setUser(makeAuthUser(isAdmin: true))
-        ..emit(AuthChangeEvent.signedIn);
-      await pumpEventQueue();
-      expect(auth.viewModel.isAdmin, isTrue);
-      const error = AuthException('Synthetic auth-state failure');
+    test(
+      'logs stream errors and revokes when the live session is absent',
+      () async {
+        final auth = ControllableAdminAuth();
+        addTearDown(auth.dispose);
+        auth
+          ..setUser(makeAuthUser(isAdmin: true))
+          ..emit(AuthChangeEvent.signedIn);
+        auth.viewModel.requestVerification();
+        await pumpEventQueue();
+        expect(auth.viewModel.isAdmin, isTrue);
+        const error = AuthException('Synthetic auth-state failure');
 
-      auth.events.addError(error, StackTrace.current);
-      await pumpEventQueue();
+        auth.setUser(null);
+        auth.events.addError(error, StackTrace.current);
+        await pumpEventQueue();
 
-      expect(auth.viewModel.currentUser, isNull);
-      expect(auth.viewModel.isAdmin, isFalse);
-      expect(auth.logger.eventsOfType<AdminAuthStateError>(), hasLength(1));
-      expect(
-        auth.logger.firstCallOfType<AdminAuthStateError>()!.error,
-        same(error),
-      );
-    });
+        expect(auth.viewModel.currentUser, isNull);
+        expect(auth.viewModel.isAdmin, isFalse);
+        expect(auth.logger.eventsOfType<AdminAuthStateError>(), hasLength(1));
+        expect(
+          auth.logger.firstCallOfType<AdminAuthStateError>()!.error,
+          same(error),
+        );
+      },
+    );
 
     test(
       'reports an error when anonymous restoration fails on logout',
@@ -222,7 +272,8 @@ void main() {
           ..setUser(makeAuthUser(isAdmin: true))
           ..emit(AuthChangeEvent.signedIn);
         await pumpEventQueue();
-        expect(auth.viewModel.isAdmin, isTrue);
+        // An external session event grants nothing while login is pending.
+        expect(auth.viewModel.isAdmin, isFalse);
         expect(auth.viewModel.canLogout, isFalse);
         gate.complete(
           AuthResponse(
