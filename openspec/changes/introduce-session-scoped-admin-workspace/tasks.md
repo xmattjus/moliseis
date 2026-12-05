@@ -394,17 +394,20 @@ unverified and do not add a release gate under this scope.
   could open the Editor again. Keep the gesture's original dispatch ownership
   through native settlement so a retired commit cannot reach the successor
   through ordinary Back fallback.
-- **Installed-Editor Activity recreation fails on Android.** A verified Editor,
-  a committed local checkpoint and exact A-owned native staged bytes were
-  present before recreation. The Editor had an open dirty-exit dialog. Android
-  replaced `MainActivity` (221625438 → 226296128) and its window
-  (e174720 → dc21fa0) within PID 12619. The replacement Flutter engine failed
-  at `openStore` on the retained path with ObjectBox 10001, because the old
-  native store was still open. Public Home, fresh authority and private
-  presentation retirement could not be verified in the replacement Activity.
-  The probe used the same generated store opener as production on an isolated
-  path. A correction belongs at same-process ObjectBox initialization and must
-  verify the replacement's store ownership and recovery.
+- **ObjectBox startup remediation verified on Android.** The original
+  application initializer and bootstrap reached the setup fallback with
+  ObjectBox 10001 on both the PR candidate (\`3cd304b\`) and its merge base
+  (\`8c0e61e\`) after a Settings write. The replacement engine started while
+  the original handle was still open. In a disposable Android API 37 fixture,
+  three successive replacements brought up public Home with the same PID,
+  different Activities and windows, and retained Settings and Sync content.
+  The installed Editor and its dirty-exit dialog retired. Fresh Admin
+  verification and explicit recovery reopened the exact committed draft and
+  staged photo without a remote mutation or media operation. Force-stop and
+  relaunch preserved the same data. The instrumented run matched each of
+  three retired native handles to a successful close while one native Store
+  served the successor engines. The cross-isolate regression reproduced
+  10001 with the original opener.
 - **Emulator account isolation passed with real local Supabase and ObjectBox.**
   The disposable probe staged a native pick under A, then used the production
   staged-file repository to put the exact bytes under A's existing remote draft
@@ -422,10 +425,8 @@ unverified and do not add a release gate under this scope.
   ANR remains undetermined. Responsive Back after repeated picker use on a
   physical Android device is additional owner-confirmed evidence.
 
-Task 6.5 remains open for the two demonstrated Android failures. Acceptance
-requires preserving the successor during a retired predictive gesture and
-restoring usable application state and committed work after Activity
-replacement within the same process.
+Task 6.5 remains open until the retired predictive Back gesture can no longer
+pop the successor Editor. NAV-01 and deferred iOS acceptance remain independent.
 
 ## Workflow follow-up
 
