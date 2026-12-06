@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
@@ -20,6 +23,7 @@ import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/event/widgets/events_screen.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
+import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/logging/log_event.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:provider/provider.dart';
@@ -132,13 +136,17 @@ void main() {
         unawaited(router.push(RoutePaths.settings));
         await waitFor(() => settingsPage.evaluate().isNotEmpty, 'Settings');
         final settingsIdentity = tester.element(settingsPage);
+        final settingsRoute = ModalRoute.of(settingsIdentity);
 
         Future<void> enterWorkspace() async {
           await waitFor(
             () =>
                 settingsPage.evaluate().length == 1 &&
-                ModalRoute.of(tester.element(settingsPage))?.isCurrent == true,
-            'current Settings route',
+                ModalRoute.of(tester.element(settingsPage))?.isCurrent ==
+                    true &&
+                dashboard.evaluate().isEmpty &&
+                editor.evaluate().isEmpty,
+            'current Settings route after any outgoing Workspace',
           );
           await tap(
             find.descendant(
@@ -159,14 +167,16 @@ void main() {
 
         Future<void> openSubmission() async {
           await tap(target);
-          await waitFor(() => editor.evaluate().isNotEmpty, 'Editor route');
-          await waitFor(
-            () => tester
-                .widget<AdminSubmissionEditorRoute>(editor)
-                .viewModel
-                .hasLoadedDetail,
-            'submission detail',
-          );
+          await waitFor(() {
+            if (editor.evaluate().length != 1) return false;
+            final element = tester.element(editor);
+            final route = ModalRoute.of(element);
+            final owner =
+                (element.widget as AdminSubmissionEditorRoute).viewModel;
+            return route?.isCurrent == true &&
+                route?.animation?.isCompleted == true &&
+                owner.hasLoadedDetail;
+          }, 'current Editor with loaded submission detail');
         }
 
         Future<void> revealReject(Finder reject) async {
@@ -227,10 +237,18 @@ void main() {
         );
         await tester.ensureVisible(eventCheckbox);
         await tap(eventCheckbox);
+        final cupertino =
+            Platform.isIOS && tester.element(editor).windowSizeClass.isCompact;
         final dateChip = find.text('Seleziona data di inizio');
         await tester.ensureVisible(dateChip);
         await tap(dateChip);
-        final dateDialog = find.byType(DatePickerDialog);
+        final dateDialog = cupertino
+            ? find.byWidgetPredicate(
+                (widget) =>
+                    widget is CupertinoDatePicker &&
+                    widget.mode == CupertinoDatePickerMode.date,
+              )
+            : find.byType(DatePickerDialog);
         await waitFor(
           () => dateDialog.evaluate().isNotEmpty,
           'private date picker',
@@ -240,20 +258,36 @@ void main() {
           same(privateNavigator),
         );
         await tap(
-          find.descendant(of: dateDialog, matching: find.text('Cancel')),
+          cupertino
+              ? find.widgetWithText(CupertinoButton, 'Annulla')
+              : find.descendant(of: dateDialog, matching: find.text('Cancel')),
         );
         await waitFor(() => dateDialog.evaluate().isEmpty, 'date dismissal');
         expect(editor, findsOneWidget);
 
         await tap(dateChip);
         await waitFor(() => dateDialog.evaluate().isNotEmpty, 'date selection');
-        await tap(find.descendant(of: dateDialog, matching: find.text('OK')));
+        await tap(
+          cupertino
+              ? find.widgetWithText(CupertinoButton, 'Conferma')
+              : find.descendant(of: dateDialog, matching: find.text('OK')),
+        );
+        await waitFor(
+          () => dateDialog.evaluate().isEmpty,
+          'date confirmation dismissed',
+        );
         await waitFor(
           () => find.text('Seleziona ora di inizio').evaluate().isNotEmpty,
           'time action after date selection',
         );
         await tap(find.text('Seleziona ora di inizio'));
-        final timeDialog = find.byType(TimePickerDialog);
+        final timeDialog = cupertino
+            ? find.byWidgetPredicate(
+                (widget) =>
+                    widget is CupertinoDatePicker &&
+                    widget.mode == CupertinoDatePickerMode.time,
+              )
+            : find.byType(TimePickerDialog);
         await waitFor(
           () => timeDialog.evaluate().isNotEmpty,
           'private time picker',
@@ -263,7 +297,9 @@ void main() {
           same(privateNavigator),
         );
         await tap(
-          find.descendant(of: timeDialog, matching: find.text('Cancel')),
+          cupertino
+              ? find.widgetWithText(CupertinoButton, 'Annulla')
+              : find.descendant(of: timeDialog, matching: find.text('Cancel')),
         );
         await waitFor(() => timeDialog.evaluate().isEmpty, 'time dismissal');
         expect(editor, findsOneWidget);
@@ -275,18 +311,25 @@ void main() {
         );
         await tap(find.text('Esci senza salvare'));
         await waitFor(() {
-          if (dashboard.evaluate().isEmpty) return false;
+          if (editor.evaluate().isNotEmpty ||
+              dashboard.evaluate().length != 1) {
+            return false;
+          }
           final route = ModalRoute.of(tester.element(dashboard));
           return route?.isCurrent == true &&
               route?.animation?.isCompleted == true &&
               dashboardBack.hitTestable().evaluate().isNotEmpty;
-        }, 'current Dashboard after Editor departure');
+        }, 'outgoing Editor removed and Dashboard current');
         await tap(dashboardBack);
         await waitFor(
-          () => settingsPage.evaluate().isNotEmpty,
+          () => settingsRoute?.isCurrent == true,
           'ordinary Workspace departure to retained Settings',
         );
         expect(tester.element(settingsPage), same(settingsIdentity));
+        expect(
+          ModalRoute.of(tester.element(settingsPage)),
+          same(settingsRoute),
+        );
         expect(router.state.uri.path, RoutePaths.settings);
         router.pop();
         await waitFor(

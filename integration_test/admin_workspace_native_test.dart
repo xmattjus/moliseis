@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -22,6 +24,7 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dar
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_screen.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/route_error_screen.dart';
@@ -31,6 +34,7 @@ import 'package:moliseis/ui/geo_map/widgets/geo_map_location_picker.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/ui/sync/view_models/sync_view_model.dart';
 import 'package:moliseis/ui/sync/widgets/sync_screen.dart';
+import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -44,7 +48,7 @@ import '../test/support/mock_logger.dart';
 import '../test/support/objectbox_test_store.dart';
 import '../test/support/test_image_files.dart';
 
-/// Production routing, Auth, repositories, Sync and Android ObjectBox with
+/// Production routing, Auth, repositories, Sync and native ObjectBox with
 /// controlled Supabase responses and telemetry disabled.
 ///
 /// Run without defines for the routing and checkpoint flow. On a disposable
@@ -59,7 +63,7 @@ void main() {
   const restartPhase = String.fromEnvironment('ADMIN_RESTART_PHASE');
   const controlledPicker = restartPhase != '';
 
-  testWidgets('Android Workspace survives local routes and retires for Sync', (
+  testWidgets('Workspace survives local routes and retires for Sync', (
     tester,
   ) async {
     final firstSyncResponse = Completer<void>();
@@ -209,6 +213,14 @@ void main() {
         AdminSubmissionListItem,
         'Native update',
       );
+      Future<void> waitForEditorDeparture() => until(
+        () =>
+            editor.evaluate().isEmpty &&
+            dashboard.evaluate().length == 1 &&
+            ModalRoute.of(tester.element(dashboard))?.isCurrent == true,
+        'outgoing Editor removed and Dashboard current',
+      );
+
       if (restartPhase != 'resume') {
         await visible(find.text('Aggiornamento dei contenuti in corso...'));
         firstSyncResponse.complete();
@@ -245,7 +257,11 @@ void main() {
       );
       Future<void> openWorkspace() async {
         await until(() {
-          if (settingsPage.evaluate().length != 1) return false;
+          if (settingsPage.evaluate().length != 1 ||
+              dashboard.evaluate().isNotEmpty ||
+              editor.evaluate().isNotEmpty) {
+            return false;
+          }
           return ModalRoute.of(tester.element(settingsPage))?.isCurrent == true;
         }, 'Settings owns the current route');
         await tester.scrollUntilVisible(
@@ -271,6 +287,7 @@ void main() {
       Future<void> editName(String text) async {
         await visible(name);
         await until(() {
+          if (editor.evaluate().length != 1) return false;
           final route = ModalRoute.of(tester.element(editor));
           return route?.isCurrent == true &&
               route?.animation?.isCompleted == true;
@@ -322,7 +339,7 @@ void main() {
               .first;
           await tester.scrollUntilVisible(asset, 250, scrollable: scrollable);
           await tap(asset);
-          await until(() => staged.count() == 1, 'Android photo staged');
+          await until(() => staged.count() == 1, 'controlled photo staged');
           final owner = tester
               .widget<AdminSubmissionEditorRoute>(editor)
               .viewModel;
@@ -354,11 +371,13 @@ void main() {
           'Restarted local fields',
         );
         final draft = drafts.getAll().single;
+        expect(draft.accountId, AdminNativeTransport.original);
         expect(
           draft.sessionId,
           await File('${restartDirectory.path}/draft-session').readAsString(),
         );
         final descriptor = staged.getAll().single;
+        expect(descriptor.accountId, draft.accountId);
         expect(descriptor.sessionId, draft.sessionId);
         final file = File(
           '${support.path}/admin_submission/staged/${descriptor.relativePath}',
@@ -378,6 +397,20 @@ void main() {
         expect(find.text('Riprendi'), findsNothing);
         expect(drafts.getAll().single.sessionId, draft.sessionId);
         expect(staged.getAll().single.id, descriptor.id);
+        await supabase.client.auth.recoverSession(
+          transport.sessionJson(AdminNativeTransport.original),
+        );
+        router.go(RoutePaths.settings);
+        await openWorkspace();
+        await tap(find.text('Riprendi'));
+        await visible(name);
+        expect(
+          tester.widget<TextField>(name).controller?.text,
+          'Restarted local fields',
+        );
+        expect(drafts.getAll().single.sessionId, draft.sessionId);
+        expect(staged.getAll().single.id, descriptor.id);
+        expect(sha1.convert(await file.readAsBytes()).toString(), pickerDigest);
         expect(
           transport.requests.where((request) => request.$1 != 'list'),
           isEmpty,
@@ -414,6 +447,7 @@ void main() {
           .where((request) => request.$1 == 'list')
           .length;
       await tap(editorBack);
+      await waitForEditorDeparture();
       await visible(updated);
       expect(
         transport.requests.where((request) => request.$1 == 'list').length,
@@ -427,6 +461,7 @@ void main() {
       await visible(find.text('Salva ed esci'));
       expect(Navigator.of(tester.element(dirty)), same(privateNavigator));
       await tap(find.text('Salva ed esci'));
+      await waitForEditorDeparture();
       await visible(updated);
       final draftBox = store.box<AdminSubmissionDraftEntity>();
       final draft = draftBox.getAll().single;
@@ -442,12 +477,14 @@ void main() {
       await editName('Discard this change');
       await tap(editorBack);
       await tap(find.text('Esci senza salvare'));
+      await waitForEditorDeparture();
       await visible(updated);
       expect(draftBox.getAll().single.sessionId, draft.sessionId);
       expect(draftBox.getAll().single.payload, draft.payload);
       await tap(dashboardBack);
       await visible(find.text('Impostazioni'));
       expect(tester.element(settingsPage), same(retainedSettings));
+      expect(ModalRoute.of(retainedSettings)?.isCurrent, isTrue);
 
       if (exerciseAndroidOs) {
         await openWorkspace();
@@ -611,8 +648,20 @@ void main() {
       expect(draftBox.get(draft.id)?.sessionId, draft.sessionId);
       expect(draftBox.get(draft.id)?.payload, draft.payload);
       await tap(editorBack);
+      await waitForEditorDeparture();
       await visible(updated);
+      final pushedDashboard = tester.element(dashboard);
       router.go(RoutePaths.admin);
+      final workspace = find.byType(AdminWorkspaceScreen);
+      await until(() {
+        if (pushedDashboard.mounted || workspace.evaluate().length != 1) {
+          return false;
+        }
+        final route = ModalRoute.of(tester.element(workspace));
+        return route?.isFirst == true &&
+            route?.isCurrent == true &&
+            route?.animation?.isCompleted == true;
+      }, 'standalone Workspace replaced the pushed presentation');
       await visible(updated);
       await tap(dashboardBack);
       await until(
@@ -650,7 +699,16 @@ void main() {
         scrollable: publicScroll,
       );
       await tap(dateChoice);
-      final dateDialog = find.byType(DatePickerDialog);
+      final cupertino =
+          Platform.isIOS &&
+          tester.element(publicForm).windowSizeClass.isCompact;
+      final dateDialog = cupertino
+          ? find.byWidgetPredicate(
+              (widget) =>
+                  widget is CupertinoDatePicker &&
+                  widget.mode == CupertinoDatePickerMode.date,
+            )
+          : find.byType(DatePickerDialog);
       await until(
         () => dateDialog.evaluate().isNotEmpty,
         'public date picker visible',
@@ -659,7 +717,11 @@ void main() {
         Navigator.of(tester.element(dateDialog)),
         same(Navigator.of(tester.element(publicForm), rootNavigator: true)),
       );
-      await tap(find.text('Cancel'));
+      await tap(
+        cupertino
+            ? find.widgetWithText(CupertinoButton, 'Annulla')
+            : find.descendant(of: dateDialog, matching: find.text('Cancel')),
+      );
       await until(
         () => dateDialog.evaluate().isEmpty,
         'public picker dismissed',

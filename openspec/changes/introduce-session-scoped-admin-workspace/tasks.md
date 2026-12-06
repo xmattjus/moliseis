@@ -511,11 +511,120 @@ obligations.
   remediation is deferred by the owner to [Notion TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c)
   and remains a separate production release obligation.
 
+### PR #54 virtual-device acceptance
+
+The production candidate was `d4fba5bb98fc3d494a6450b5a4a059960d0d33fb`.
+The follow-up changes the integration tests and this record. The run used
+Flutter 3.47.5, Dart 3.13.4 and native ObjectBox 5.3.2 on an arm64 macOS host.
+The Pixel 10 Pro AVD was `emulator-5554`, Android 17 API 37 build
+`CP41.260828.004.A7`, ARM64 Google APIs with 16 KB pages and gesture
+navigation, on emulator 37.2.13.0. The iPhone 18 Pro simulator was
+`DFC43F16-EEEA-4D69-8310-2123600B8608`, iOS 27.2 build `24B8117`,
+arm64, on Xcode 27.2 build `27B52` with Cupertino route transitions.
+The fixtures disabled telemetry and used synthetic accounts and media,
+controlled Supabase Auth and HTTP, and native local files. Fresh real
+backend acceptance and physical-device acceptance were **NOT EXECUTED**.
+
+- **PASSED, Android system and predictive Back.** The Back-only driver
+  observed dirty confirmation, cancellation with the original Editor, and
+  busy Progress remaining visible before the held Update settled once.
+  Cancellation preserved the dirty field. Return restored the same Editor
+  and route, and a fresh native Back closed that clean Editor. The predictive
+  driver also verified ordinary native Back from a successor and Settings.
+  Android admitted all eleven gestures and reported commit or cancellation.
+  `successor-commit` and `same-account-cancel` retained the successor Editor,
+  route and activation. `live-cancel` retained the original Editor and
+  `live-commit` landed on Dashboard. `no-successor-commit` and
+  `no-successor-cancel` kept the Workspace without private content.
+  `exit-workspace-commit` and `retired-landing` kept the exact retained
+  Settings route and element. `replaced-landing` kept the successor
+  Dashboard, `live-landing` returned to retained Settings, and a fresh
+  `public-settings` gesture returned to Explore. The pre-frame interleaving
+  passed separately through the host Flutter platform-channel regression.
+- **PASSED, Android native picker.** The complete picker driver ran without
+  skipping cancellation. System picker selection and dismissal returned to
+  the same app process, Activity, input window, Editor element and route.
+  The fixture digest and ObjectBox account and draft ownership matched,
+  cancellation staged no additional image, and a second selection settled
+  after retirement without changing the original staged descriptor. The
+  successor kept its own Editor, selected and staged independently, and
+  native Back returned to its Dashboard. No picker error or input-dispatch
+  ANR was observed.
+- **PASSED, actual restart on both virtual devices.** The preparation phase
+  verified durable fields and exact staged bytes, then blocked at the
+  controlled picker marker. Android force-stop and iOS simulator termination
+  removed the original processes while leaving their app containers readable.
+  The interrupted prepare runner result was expected. Resume checked a new
+  PID, fresh verification, original-account recovery, different-account
+  isolation, and original-account recovery again with the same session and
+  digest. Recovery made only list requests. Media came from a controlled
+  image source and Auth used explicit SDK fixture-session recovery.
+- **PASSED, host controls.** 143 Flutter tests covered Workspace routing,
+  Dashboard refresh and semantics, and date/time pickers. This includes
+  iOS clean/dirty gesture eligibility and both refresh paths' actionable
+  `Annulla` with the description that the admitted operation can continue.
+  These assertions establish Flutter semantics coverage.
+- **PASSED, integrated Workspace flow on both virtual devices.** SDK
+  verification gated entry. Dashboard, Editor and Progress kept their
+  intended owners, one controlled Update settled, and return restored the
+  original Editor and retained Settings. Standalone Back made the Home
+  fallback. Sync retired the private location picker and Workspace.
+  The original account reopened its checkpoint and the other account
+  received its own remote fields. The public date picker used the public
+  Navigator, and obsolete Admin paths followed ordinary route errors.
+- **PASSED, private surfaces on both virtual devices.** Private Material
+  pickers and compact Cupertino date and time popups used the private
+  Navigator. Dirty exit and moderation confirmations were local. An obsolete
+  moderation callback admitted no request. Visible private failure feedback
+  retired, and a held failure settled without showing feedback in the
+  successor. The Events branch and public form retained their elements.
+  Flutter host tests separately verified retired focus and text input
+  removal and successful successor input.
+- **PASSED, continuous-process lifecycle on both virtual devices.** The
+  Android `ADMIN_ANDROID_OS` run used ADB Home and task return. The iOS
+  diagnostic used `simctl launch` to switch to simulator Settings and back.
+  Both followed the pause and fixture authority-replacement markers and
+  observed the same PID across the transitions. The continuously authorized
+  Editor survived. The obsolete Editor and Dashboard disappeared after the
+  second foreground return without an intervening privileged request.
+  Fresh verification and original-account recovery followed.
+- **PASSED, Android engine replacement in the same process.** A separate
+  disposable debug package reused the production bootstrap and ObjectBox
+  initializer with telemetry disabled and controlled Auth and HTTP.
+  Three Activity and window replacements retained PID 21189 and started
+  distinct Dart isolates through the app's normal FlutterActivity engine
+  creation. Startup returned to public Home and read the committed Settings,
+  Sync cursor and synthetic city. The obsolete Editor and its dirty-exit
+  dialog stayed retired. Fresh verification and explicit recovery restored
+  the exact checkpoint and native staged image with only an Admin list
+  request. A separate force-stop control changed PID from 21189 to 23463
+  and recovered the same data. The fixture kept the Sentry SDK disabled.
+- **PARTIALLY VERIFIED, iOS gestures and accessibility.** A temporary
+  simulator test sent Flutter test gestures and observed clean swipe
+  cancellation preserving the Editor and its route, clean commitment to
+  Dashboard, and dirty Editor and busy Progress refusing a swipe.
+  Actual simulator edge-swipe input, held-gesture retirement and system
+  photo picker interactions were **NOT EXECUTED**. This run had no usable
+  Simulator GUI input target or `simctl` touch command.
+  The refresh action and focus assertions are from the Flutter host tests.
+  VoiceOver usability and physical iOS acceptance remain open.
+- **Test harness findings.** The original Android suites stopped on
+  transient Editor overlap and a Back tap before the outgoing Editor had
+  unmounted. Both platforms also exposed a tap against the outgoing
+  Dashboard during replacement with a standalone entry. Waiting for the
+  outgoing route to retire and asserting current route identity preserved
+  the owner checks. The compact iOS picker checks use the Cupertino date
+  and time modes and their controls, including settlement of the date
+  popup before opening time. The iOS feedback check waited for the Editor
+  entrance to settle after duplicate feedback matches during the transition.
+  No production changes were made.
+
 ## Workflow follow-up
 
 - Keep this change active in PR #54. Integration requires the revised implementation and automated verification, resolution or evidence-based disposition of material findings, independent review and explicit owner authorization.
 - **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility. Review NAV-01, deferred iOS device acceptance and the separate Sentry consent obligation before release. Sync and archive require separate authorization.
-- Defer iOS simulator and physical-device acceptance to a subsequent PR. Simulator smoke checks are optional for PR #54. On the applicable iOS release candidate, run the integrated Workspace flow with public navigation, Sync isolation, private surfaces and restart recovery. On physical iOS verify edge-swipe commit and cancel, dirty/busy departure restrictions and explicit dirty Back, modal and Progress ownership and dismissal, retirement during a gesture or modal, and background/resume. Exercise native picker selection, cancellation, repeated use, live resume and retirement while pending. Verify Back from Dashboard to retained Settings or eligible Home, private content and feedback retirement, no successor pops, focus and accessibility, and the secondary `Annulla` action and its non-cancellation description for toolbar and pull refresh. Verify real process restart, original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. This acceptance remains an iOS production release gate.
+- The [Sentry Major review thread](https://github.com/xmattjus/moliseis/pull/54#discussion_r4816802429) remains open under TASK-60.
+- The PR #54 simulator evidence is recorded above. On the applicable iOS release candidate, run the integrated Workspace flow with public navigation, Sync isolation, private surfaces and restart recovery. On physical iOS verify edge-swipe commit and cancel, dirty/busy departure restrictions and explicit dirty Back, modal and Progress ownership and dismissal, retirement during a gesture or modal, and background/resume. Exercise native picker selection, cancellation, repeated use, live resume and retirement while pending. Verify Back from Dashboard to retained Settings or eligible Home, private content and feedback retirement, no successor pops, focus and accessibility, and the secondary `Annulla` action and its non-cancellation description for toolbar and pull refresh. Verify real process restart, original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. This acceptance remains an iOS production release gate.
 - PR #53 remains open and unchanged. Any later closure requires separate owner authorization.
 
 ### Physical Android release gate

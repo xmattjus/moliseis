@@ -19,7 +19,6 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_ro
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
-import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
@@ -509,6 +508,7 @@ void main() {
               .viewModel;
           final editorElement = tester.element(editor);
           final privateNavigator = Navigator.of(editorElement);
+          final editorRoute = ModalRoute.of(editorElement)!;
 
           editorOwner.setName(
             'Dirty system Back acceptance',
@@ -540,6 +540,7 @@ void main() {
           await tap(find.text('Annulla'));
           await visible(name);
           expect(tester.element(editor), same(editorElement));
+          expect(editorOwner.name, 'Dirty system Back acceptance');
 
           transport.updateResponse = Completer<void>();
           editorOwner.setName(
@@ -575,7 +576,16 @@ void main() {
           await tap(find.text('Torna all’editor'));
           await visible(name);
           expect(tester.element(editor), same(editorElement));
-          await tap(find.byType(CustomBackButton));
+          expect(ModalRoute.of(tester.element(editor)), same(editorRoute));
+          expect(
+            transport.requests.where((request) => request.$1 == 'update'),
+            [('update', AdminNativeTransport.original)],
+          );
+          await until(
+            () => editorRoute.isCurrent && editorRoute.popGestureEnabled,
+            'Clean Editor eligible for Back after Save',
+          );
+          debugPrint('ADMIN_ANDROID_CLEAN_BACK_READY');
           await visible(
             find.widgetWithText(AdminSubmissionListItem, transport.name),
           );
@@ -587,6 +597,8 @@ void main() {
         }
         await tap(find.text('Nuovo contributo'));
         await visible(name);
+        final originalPickerEditor = tester.element(editor);
+        final originalPickerRoute = ModalRoute.of(originalPickerEditor);
         final pickerOwner = tester
             .widget<AdminSubmissionEditorRoute>(editor)
             .viewModel;
@@ -637,6 +649,11 @@ void main() {
           '${pickerDiagnostics(pickerOwner)}',
           timeout: const Duration(seconds: 120),
         );
+        expect(tester.element(editor), same(originalPickerEditor));
+        expect(
+          ModalRoute.of(tester.element(editor)),
+          same(originalPickerRoute),
+        );
         final selectedDigest = pickerOwner.stagedAssets.single.digest;
         if (expectedPickerDigest.isNotEmpty) {
           expect(selectedDigest, expectedPickerDigest);
@@ -661,6 +678,11 @@ void main() {
             'Native picker cancellation settled. '
             '${pickerDiagnostics(pickerOwner)}',
             timeout: const Duration(seconds: 120),
+          );
+          expect(tester.element(editor), same(originalPickerEditor));
+          expect(
+            ModalRoute.of(tester.element(editor)),
+            same(originalPickerRoute),
           );
           expect(pickerOwner.stagedAssets.single.digest, selectedDigest);
           expect(pickerOwner.imageCount, 1);
@@ -745,6 +767,7 @@ void main() {
         );
         debugPrint('ADMIN_ANDROID_SUCCESSOR_DASHBOARD_READY');
         await visible(target);
+        final successorDashboard = tester.element(dashboard);
         final successorNewContribution = find.descendant(
           of: dashboard,
           matching: find.text('Nuovo contributo'),
@@ -756,6 +779,8 @@ void main() {
         await tap(successorNewContribution);
         debugPrint('ADMIN_ANDROID_SUCCESSOR_TAP_DONE');
         await visible(name);
+        final successorPickerEditor = tester.element(editor);
+        final successorPickerRoute = ModalRoute.of(successorPickerEditor)!;
         final successorOwner = tester
             .widget<AdminSubmissionEditorRoute>(editor)
             .viewModel;
@@ -799,7 +824,23 @@ void main() {
         expect(successorDraft.accountId, AdminNativeTransport.successor);
         expect(successorStagedAsset.accountId, AdminNativeTransport.successor);
         expect(successorStagedAsset.sessionId, isNot(originalSessionId));
+        expect(successorStagedAsset.digest, selectedDigest);
         expect(stagedBox.get(originalStagedAsset.id)?.digest, selectedDigest);
+        expect(tester.element(editor), same(successorPickerEditor));
+        expect(
+          ModalRoute.of(tester.element(editor)),
+          same(successorPickerRoute),
+        );
+        await until(
+          () => successorOwner.canRequestExit && successorPickerRoute.isCurrent,
+          'Successor Editor ready for native Back after picker returns',
+        );
+        debugPrint('ADMIN_ANDROID_PICKER_BACK_READY');
+        await until(
+          () => !successorPickerEditor.mounted,
+          'Picker Editor closed',
+        );
+        expect(tester.element(dashboard), same(successorDashboard));
 
         expect(tester.takeException(), isNull);
       } finally {

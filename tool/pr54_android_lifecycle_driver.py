@@ -354,6 +354,7 @@ if not back_only and not predictive_only:
         'ADMIN_ANDROID_PICKER_CANCEL_READY': cancel_picker,
         'ADMIN_ANDROID_PICKER_RETIRE_READY': lambda: select_image('late retired-owner selection'),
         'ADMIN_ANDROID_PICKER_SUCCESSOR_READY': lambda: select_image('successor selection'),
+        'ADMIN_ANDROID_PICKER_BACK_READY': lambda: send_back('Editor after picker settlement'),
     })
 if skip_cancel:
     markers.pop('ADMIN_ANDROID_PICKER_CANCEL_READY', None)
@@ -361,6 +362,7 @@ if not picker_only and not predictive_only:
     markers.update({
         'ADMIN_ANDROID_DIRTY_BACK_READY': lambda: send_back('dirty Editor'),
         'ADMIN_ANDROID_BUSY_BACK_READY': busy_back,
+        'ADMIN_ANDROID_CLEAN_BACK_READY': lambda: send_back('clean Editor after Save'),
     })
 
 seen = set()
