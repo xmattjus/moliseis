@@ -59,7 +59,7 @@ void main() {
       final local = await TestObjectBoxEnvironment.create();
       addTearDown(local.dispose);
       final logger = MockLogger();
-      final restoreReporting = installCommandTestReporting(logger);
+      addTearDown(installCommandTestReporting(logger));
       final settings = SettingsRepositoryImpl(
         SettingsLocalDataSource(local.store, logger: logger),
       );
@@ -74,6 +74,7 @@ void main() {
         httpClient: transport.client,
         debug: false,
       );
+      addTearDown(supabase.dispose);
       final auth = supabase.client.auth;
       await auth.recoverSession(
         transport.sessionJson(AdminNativeTransport.original),
@@ -664,6 +665,8 @@ void main() {
         }
 
         final authorityChanged = Completer<bool>();
+        // Lifecycle callbacks can run before requestNativePick returns.
+        authorityChanged.future.ignore();
         final appResumed = Completer<void>();
         var replaceForNativePicker = false;
         var replacementStarted = false;
@@ -675,18 +678,20 @@ void main() {
           );
           if (!pickerOwner.pickerWaiting || replacementStarted) return;
           replacementStarted = true;
-          unawaited(
-            auth
-                .recoverSession(
-                  transport.sessionJson(AdminNativeTransport.successor),
-                )
-                .then((_) {
-                  authOwner.reconcileLiveAuthority();
-                  authorityChanged.complete(
-                    !authOwner.ownsLiveAuthority(originalAuthority),
-                  );
-                }),
-          );
+          unawaited(() async {
+            try {
+              await auth.recoverSession(
+                transport.sessionJson(AdminNativeTransport.successor),
+              );
+              authOwner.reconcileLiveAuthority();
+              authorityChanged.complete(
+                !authOwner.ownsLiveAuthority(originalAuthority),
+              );
+            } on Object catch (error, stackTrace) {
+              // Platform callbacks can run outside the test's error zone.
+              authorityChanged.completeError(error, stackTrace);
+            }
+          }());
         }
 
         lifecycle = AppLifecycleListener(
@@ -800,8 +805,6 @@ void main() {
         final update = transport.updateResponse;
         if (update != null && !update.isCompleted) update.complete();
         await tester.pumpWidget(const SizedBox.shrink());
-        await supabase.dispose();
-        restoreReporting();
       }
     },
     skip: expectedPickerDigest.isEmpty && !backOnly && !predictiveOnly,

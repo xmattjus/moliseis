@@ -9,7 +9,9 @@ Examples:
 
 import argparse
 import hashlib
+import math
 import re
+import signal
 import struct
 import subprocess
 import time
@@ -302,13 +304,39 @@ def install_media():
         return hashlib.sha1(image_file.read()).hexdigest()
 
 
+class FlutterTimeout(TimeoutError):
+    pass
+
+
+def flutter_timed_out(_signal, _frame):
+    raise FlutterTimeout(
+        f'Flutter exceeded the {args.timeout:g}s deadline. '
+        f'Missing expected markers: {sorted(expected - seen)}'
+    )
+
+
+def stop_flutter(run):
+    run.terminate()
+    try:
+        run.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        run.kill()
+        run.wait()
+
+
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    '--timeout', type=float, default=900, metavar='SECONDS',
+    help='wall-clock limit for Flutter, including build and test (default: 900)',
+)
 parser.add_argument('--serial', required=True, help='ADB emulator serial, such as emulator-5564')
 parser.add_argument('--predictive-only', action='store_true', help='run native predictive Back scenarios')
 parser.add_argument('--picker-only', action='store_true', help='run native picker scenarios only')
 parser.add_argument('--back-only', action='store_true', help='run dirty and busy Back scenarios only')
 parser.add_argument('--skip-cancel', action='store_true', help='skip the intermediate native cancellation control')
 args = parser.parse_args()
+if not math.isfinite(args.timeout) or args.timeout <= 0:
+    parser.error('--timeout must be a positive finite number of seconds')
 serial = args.serial
 if re.fullmatch(r'emulator-[A-Za-z0-9._-]+', serial) is None:
     parser.error('serial must identify an emulator-* device')
@@ -336,6 +364,17 @@ if not picker_only and not predictive_only:
     })
 
 seen = set()
+expected = set(markers)
+if predictive_only:
+    expected.add('ADMIN_ANDROID_GESTURE_KEY')
+    expected.update(
+        f'ADMIN_ANDROID_GESTURE_PASSED {scenario}'
+        for scenario in (
+            'successor-commit', 'same-account-cancel', 'live-cancel', 'live-commit',
+            'no-successor-commit', 'no-successor-cancel', 'exit-workspace-commit',
+            'replaced-landing', 'live-landing', 'retired-landing', 'public-settings',
+        )
+    )
 command = [
     'flutter', 'test', '--no-pub', '--no-uninstall',
     'integration_test/admin_workspace_android_lifecycle_test.dart',
@@ -352,37 +391,55 @@ if skip_cancel:
 if predictive_only:
     command.append('--dart-define=ADMIN_ANDROID_PREDICTIVE_ONLY=true')
     adb('shell', 'cmd', 'protolog', 'logcat', 'enable', 'WM_DEBUG_BACK_PREVIEW')
-run = None
+
 gesture_app = None
+gesture_pending = False
 try:
-    run = subprocess.Popen(
+    with subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, bufsize=1,
-    )
-    for line in run.stdout:
-        print(line, end='', flush=True)
-        marker = line.strip()
-        if marker in markers and marker not in seen:
-            seen.add(marker)
-            markers[marker]()
-        if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_START '):
-            assert gesture_app is None
-            gesture_app = start_gesture()
-        if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_SETTLE '):
-            settle_gesture(marker.split()[-1], gesture_app)
-            gesture_app = None
-        if predictive_only and marker == 'ADMIN_ANDROID_GESTURE_KEY':
-            send_back('predictive Back control')
-    status = run.wait(timeout=45)
+    ) as run:
+        previous_handler = signal.signal(signal.SIGALRM, flutter_timed_out)
+        try:
+            # A wall-clock timer also interrupts a blocked read or native action.
+            signal.setitimer(signal.ITIMER_REAL, args.timeout)
+            for line in run.stdout:
+                print(line, end='', flush=True)
+                marker = line.strip()
+                if marker in markers and marker not in seen:
+                    markers[marker]()
+                if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_START '):
+                    assert not gesture_pending
+                    gesture_pending = True
+                    gesture_app = start_gesture()
+                if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_SETTLE '):
+                    settle_gesture(marker.split()[-1], gesture_app)
+                    gesture_app = None
+                    gesture_pending = False
+                if predictive_only and marker == 'ADMIN_ANDROID_GESTURE_KEY':
+                    send_back('predictive Back control')
+                if marker in expected:
+                    seen.add(marker)
+            status = run.wait()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
+            if run.returncode is None:
+                stop_flutter(run)
     if status:
         raise SystemExit(status)
+except FlutterTimeout as error:
+    raise SystemExit(str(error)) from None
 finally:
     if predictive_only:
-        if gesture_app is not None:
-            adb('shell', 'input', 'motionevent', 'CANCEL', '600', '1400')
-        adb('shell', 'cmd', 'protolog', 'logcat', 'disable', 'WM_DEBUG_BACK_PREVIEW')
-    if run is not None and run.poll() is None:
-        run.terminate()
+        cleanup = [('cmd', 'protolog', 'logcat', 'disable', 'WM_DEBUG_BACK_PREVIEW')]
+        if gesture_pending:
+            cleanup.insert(0, ('input', 'motionevent', 'CANCEL', '600', '1400'))
+        for action in cleanup:
+            try:
+                adb('shell', *action)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f'Could not complete native Back cleanup: {error}', flush=True)
     try:
         top = adb('shell', 'dumpsys', 'activity', 'activities')
         focused = next(
@@ -396,10 +453,10 @@ finally:
                 flush=True,
             )
             adb('shell', 'input', 'keyevent', 'KEYCODE_BACK', timeout=18)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+    except (OSError, subprocess.SubprocessError) as error:
         print(f'Could not verify native picker cleanup state: {error}', flush=True)
 
-missing = set(markers) - seen
+missing = expected - seen
 if missing:
     raise RuntimeError(f'Host driver did not observe markers: {sorted(missing)}')
 print('All bounded native Android actions completed', flush=True)

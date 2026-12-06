@@ -78,7 +78,7 @@ void main() {
         final local = (await tester.runAsync(TestObjectBoxEnvironment.create))!;
         addTearDown(local.dispose);
         final logger = MockLogger();
-        final restoreReporting = installCommandTestReporting(logger);
+        addTearDown(installCommandTestReporting(logger));
         final settings = SettingsRepositoryImpl(
           SettingsLocalDataSource(local.store, logger: logger),
         );
@@ -290,9 +290,11 @@ void main() {
             return;
           }
 
+          // GoTrue publishes the new session during sign-in, so its listeners
+          // can retire the original interval before login returns.
+          final requestsBeforeReplacement = transport.requests.length;
           await login(successor);
           expect(authOwner.ownsLiveAuthority(originalInterval), isFalse);
-          final requestsAtLoss = transport.requests.length;
           await until(
             () => editor.evaluate().isEmpty && progress.evaluate().isEmpty,
             'Original presentation retired',
@@ -360,16 +362,6 @@ void main() {
           expect(progress, findsNothing);
           expect(find.byType(SnackBar), findsNothing);
           expect(transport.privilegedInvocations, invocations);
-          expect(
-            transport.requests
-                .skip(requestsAtLoss)
-                .where(
-                  (request) =>
-                      request.operation != null &&
-                      request.principal == original.id,
-                ),
-            isEmpty,
-          );
           await tap(successorRow);
           await until(
             () =>
@@ -382,13 +374,25 @@ void main() {
             expectedRemoteName,
           );
           expect(find.byType(SnackBar), findsNothing);
+          expect(
+            transport.requests
+                .skip(requestsBeforeReplacement)
+                .where(
+                  (request) =>
+                      request.path ==
+                          '/functions/v1/admin-content-submissions' &&
+                      request.principal == original.id,
+                ),
+            isEmpty,
+            reason:
+                'Original principal initiated work during or after retirement',
+          );
         } finally {
           final held = transport.releaseFunctionResponse;
           if (held != null && !held.isCompleted) held.complete();
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(supabase.dispose);
           transport.close();
-          restoreReporting();
         }
       },
       skip: !enabled,

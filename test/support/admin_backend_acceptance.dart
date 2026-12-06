@@ -215,14 +215,37 @@ final class AdminBackendFixture {
   }
 
   Future<void> close() async {
-    for (final account in accounts) {
-      await _deleteSubmissions(account.id);
-      await _adminRequest(
-        '/auth/v1/admin/users/${account.id}',
-        method: 'DELETE',
-      );
+    final failures = <AsyncError>[];
+    try {
+      for (final account in accounts) {
+        try {
+          await _deleteSubmissions(account.id);
+          await _adminRequest(
+            '/auth/v1/admin/users/${account.id}',
+            method: 'DELETE',
+          );
+        } on Object catch (error, stackTrace) {
+          failures.add(AsyncError(error, stackTrace));
+        }
+      }
+    } finally {
+      try {
+        _adminClient.close();
+      } on Object catch (error, stackTrace) {
+        failures.add(AsyncError(error, stackTrace));
+      }
     }
-    _adminClient.close();
+    if (failures.isEmpty) return;
+    final first = failures.first;
+    if (failures.length == 1) {
+      Error.throwWithStackTrace(first.error, first.stackTrace);
+    }
+    throw ParallelWaitError<void, List<AsyncError>>(
+      null,
+      failures,
+      errorCount: failures.length,
+      defaultError: first,
+    );
   }
 }
 

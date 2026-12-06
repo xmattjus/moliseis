@@ -92,11 +92,18 @@ void main() {
     );
 
     final retirement = session.checkpointOnRetirement(a);
-    expect(retirement, isNotNull);
     late final Future<Result<void>> openingB;
     late final AdminDraftActivation b;
     try {
-      expect(await entered.future, expectedA);
+      expect(retirement, isNotNull);
+      final checkpoint = await Future.any([
+        entered.future,
+        retirement!.then<AdminSubmissionDraft>((result) {
+          if (result case Error<void>(:final error)) throw error;
+          fail('Retirement completed before entering the checkpoint write');
+        }),
+      ]).timeout(const Duration(seconds: 5));
+      expect(checkpoint, expectedA);
       expect(
         (await drafts.loadDraftBySession(
           accountId: ownerA.accountId,

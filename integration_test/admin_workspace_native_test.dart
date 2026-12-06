@@ -89,6 +89,7 @@ void main() {
     final local = restartPhase.isEmpty
         ? await TestObjectBoxEnvironment.create()
         : null;
+    if (local != null) addTearDown(local.dispose);
     if (restartPhase == 'prepare') {
       await restartDirectory.create();
     } else if (restartPhase == 'resume') {
@@ -98,8 +99,9 @@ void main() {
     }
     final store =
         local?.store ?? await openStore(directory: restartDirectory.path);
+    if (local == null) addTearDown(store.close);
     final logger = MockLogger();
-    final restoreReporting = installCommandTestReporting(logger);
+    addTearDown(installCommandTestReporting(logger));
     final settings = SettingsRepositoryImpl(
       SettingsLocalDataSource(store, logger: logger),
     );
@@ -114,6 +116,7 @@ void main() {
       httpClient: transport.client,
       debug: false,
     );
+    addTearDown(supabase.dispose);
     await supabase.client.auth.recoverSession(
       transport.sessionJson(AdminNativeTransport.original),
     );
@@ -454,24 +457,31 @@ void main() {
         final pause = Completer<void>();
         final resume = Completer<void>();
         var loseAuthority = false;
+        var replacementStarted = false;
         final authorityLost = Completer<void>();
+        // A pause can arrive before the test starts waiting for replacement.
+        authorityLost.future.ignore();
         final revokedResume = Completer<void>();
         final lifecycle = AppLifecycleListener(
           onPause: () {
             if (loseAuthority) {
-              unawaited(
-                supabase.client.auth
-                    .recoverSession(
-                      transport.sessionJson(
-                        AdminNativeTransport.original,
-                        admin: false,
-                      ),
-                    )
-                    .then((_) {
-                      authorityLost.complete();
-                      debugPrint('ADMIN_OS_AUTH_REPLACED');
-                    }),
-              );
+              if (replacementStarted) return;
+              replacementStarted = true;
+              unawaited(() async {
+                try {
+                  await supabase.client.auth.recoverSession(
+                    transport.sessionJson(
+                      AdminNativeTransport.original,
+                      admin: false,
+                    ),
+                  );
+                  debugPrint('ADMIN_OS_AUTH_REPLACED');
+                  authorityLost.complete();
+                } on Object catch (error, stackTrace) {
+                  // Platform callbacks can run outside the test's error zone.
+                  authorityLost.completeError(error, stackTrace);
+                }
+              }());
             } else if (!pause.isCompleted) {
               pause.complete();
               debugPrint('ADMIN_OS_CONTINUOUS_PAUSED');
@@ -694,13 +704,6 @@ void main() {
         transport.verification.complete();
       }
       await tester.pumpWidget(const SizedBox.shrink());
-      await supabase.dispose();
-      if (local != null) {
-        await local.dispose();
-      } else {
-        store.close();
-      }
-      restoreReporting();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 }

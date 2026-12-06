@@ -38,6 +38,7 @@ void main() {
     (tester) async {
       final transport = AdminNativeTransport();
       final local = await TestObjectBoxEnvironment.create();
+      addTearDown(local.dispose);
       final logger = MockLogger();
       final settings = SettingsRepositoryImpl(
         SettingsLocalDataSource(local.store, logger: logger),
@@ -53,6 +54,7 @@ void main() {
         httpClient: transport.client,
         debug: false,
       );
+      addTearDown(supabase.dispose);
       await supabase.client.auth.recoverSession(
         transport.sessionJson(AdminNativeTransport.original),
       );
@@ -94,6 +96,10 @@ void main() {
           if (finder.hitTestable().evaluate().isEmpty) {
             await tester.ensureVisible(finder);
           }
+          await waitFor(
+            () => finder.hitTestable().evaluate().isNotEmpty,
+            '$finder hit-testable',
+          );
           await tester.tap(finder);
           await tester.pump();
         }
@@ -573,8 +579,6 @@ void main() {
           transport.moderationResponse!.complete();
         }
         await tester.pumpWidget(const SizedBox.shrink());
-        await supabase.dispose();
-        await local.dispose();
       }
     },
     timeout: const Timeout(Duration(minutes: 4)),
