@@ -114,6 +114,30 @@ Use ordinary local routes and the existing Back architecture. Flutter 3.47.5 doc
 
 Save Progress is an ordinary opaque local page for the execution admitted by its Editor. Use the existing theme and Page adapters, checking gesture impact before using any fullscreen-dialog transition flag. Running Progress owns Back and refuses ordinary dismissal. Terminal dismissal reveals the same Editor. Explicit Retry or repair can bind Progress to its newly admitted execution. No Progress is required when retirement wins before installation.
 
+On Android, preserve native settlement for a gesture admitted by an Editor,
+terminal Progress or the enclosing Workspace page at its landing. Flutter
+3.47.5 dispatches start to all registered observers in order, and removes an
+unregistered observer from the selected set. Commit falls back to ordinary
+system Back when that set is empty. The Admin routes register a second
+observer after the Material observer. It joins the selected set only when
+the exact route reported admission in that dispatch. The Material observer
+continues to drive animation and navigation. If the route is removed before
+settlement, it releases its Navigator's active user gesture. The additional
+observer survives until native commit or cancel without retaining a route,
+Navigator, authority or callback. A new native start supersedes a previous
+selection. The observer releases its selection after terminal dispatch.
+
+At the Dashboard landing, the enclosing Workspace page can admit the
+gesture while the private Navigator is at its first route. If that Dashboard
+retires while the entry stays installed, its disposal revokes the landing
+gesture's navigation effect. The entry settles a subsequent commit using
+the Material cancellation path. The Workspace page adapter retains the
+GoRouter key, name, arguments and restoration identity. Ordinary Back and
+Cupertino keep their existing dispatch. Verify observer ordering and removal
+on Flutter upgrades because the pinned implementation dispatches to multiple
+observers while the observer API documentation describes single-observer
+selection.
+
 All Flutter modal routes, dialogs, pickers, popups, menus and overlays originating in private Admin presentation belong to the appropriate private presentation owner and retire with it. This includes the location/coordinate picker, Material date and time pickers, Cupertino date/time popups, and moderation, photo removal and dirty-exit dialogs. Use the smallest caller-specific or context-derived ownership change supported by the API and preserve the behavior and Navigator ownership of shared public callers. Dismiss route-backed surfaces via their actual owning route or dialog context. Dismiss other surfaces through their own presentation owner and fence all obsolete results from successors. Scope focus, semantics and the ScaffoldMessenger to the private subtree. Ordinary finite feedback keeps its behavior and selective Replay masking. Admin media thumbnails do not open the public root Gallery. External native `image_picker` activity or controller lifetime follows the separate native request contract and can interrupt Flutter or complete late. Supported Admin flows do not put a public form or Upload above Workspace. The historical synthetic public cover is isolation evidence. A general visibility or history coordinator has no supported caller.
 
 ### Recovery and restart

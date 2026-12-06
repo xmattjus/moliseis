@@ -9,6 +9,7 @@ import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_page_route.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:provider/provider.dart';
@@ -227,6 +228,10 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
 
   @override
   void dispose() {
+    final entry = _route;
+    if (entry is AdminWorkspacePageRoute<void>) {
+      entry.retirePresentationGesture();
+    }
     _dashboard.dispose();
     super.dispose();
   }

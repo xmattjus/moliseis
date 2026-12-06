@@ -39,7 +39,7 @@ For each implementation task, record the observable outcomes covered, focused re
 - [x] 6.2 Run the real Settings → Workspace → fresh authority → Dashboard → Editor → Progress → same Editor → Dashboard → Settings thin slice. Exercise explicit Back from local Dashboard through the enclosing Workspace Page, both to the exact retained Settings route and to Home for an eligible standalone entry. Retire Workspace with the location picker open and with a shared date/time picker open, covering Material and Cupertino paths. Verify retired content, focus, input, semantics and callbacks cannot survive under another owner. Include held work, ordinary exact-session reopen, recovery retry, the real Sync gate, a bounded public isolation control covering shared picker ownership and dismissal, and the selective masking ancestry of affected private surfaces. Widget ancestry is not evidence of native Replay pixels. Run focused Flutter regressions, including widget-level iOS gesture eligibility, and analyzer for the affected code.
 - [x] 6.3 Run the integrated supported flows on an Android emulator. Include public navigation and real Sync isolation, local Back and private surfaces, resume, real-store checkpoint and staged-file recovery, and the original-account and different-account cases. Use physical-device checks for native acceptance.
 - [x] 6.4 On the Android emulator verify system Back, clean predictive Back commit and cancel, dirty/busy blocking, explicit dirty confirmation, modal and Progress ownership, retirement with a modal open and background/resume. Exercise native picker selection, cancellation, repeated selection and retirement while a selection is pending. If native `already_active` occurs, verify error settlement and later explicit retry. The remaining native scenarios are assigned to 6.5.
-- [ ] 6.5 Complete Android acceptance using owner-confirmed physical-device observations, retained controlled-runtime and emulator evidence, and targeted automated Android and Flutter checks as recorded below. Keep public NAV-01 and iOS acceptance independent.
+- [x] 6.5 Complete Android acceptance using owner-confirmed physical-device observations, retained controlled-runtime and emulator evidence, and targeted automated Android and Flutter checks as recorded below. Keep public NAV-01 and iOS acceptance independent.
 - [x] 6.6 In an authorized disposable environment, verify current Admin dispatch and server denial after demotion. Record prior-credential behavior after logout/replacement, outgoing principal and zero new privileged invocations after client-observed loss or a current `403 ADMIN_REQUIRED`, without conflating invocation admission with physical transmission timing. Verify settlement or durable pending evidence for already-entered work. Record candidate revision and outcomes without credentials.
 
 ## Implementation evidence
@@ -383,7 +383,7 @@ unverified and do not add a release gate under this scope.
   the emulator, Android accessibility nodes also exposed Dashboard navigation
   and menu refresh, editable text, the photo action, the dirty-exit dialog and
   the recovery action.
-- **Predictive Back retirement fails on Android.** An actual edge gesture
+- **Historical predictive Back retirement failure on Android.** An actual edge gesture
   started on the original verified clean Editor. Android reported an animation
   callback and Flutter's original Navigator reported an active user gesture.
   The touchscreen input remained down while that authority and Navigator
@@ -425,8 +425,46 @@ unverified and do not add a release gate under this scope.
   ANR remains undetermined. Responsive Back after repeated picker use on a
   physical Android device is additional owner-confirmed evidence.
 
-Task 6.5 remains open until the retired predictive Back gesture can no longer
-pop the successor Editor. NAV-01 and deferred iOS acceptance remain independent.
+### Predictive Back ownership follow-up
+
+- **Baseline and negative controls.** At
+  `a9228091b6dcf7d823934926b8e93aac7112fdf8`, Android API 37 reported
+  an animation callback and the original private Navigator reported an
+  active gesture before the Editor and Navigator were removed. The same
+  touch committed with a newly verified successor Editor current in the
+  same process, Activity and window. The successor was popped. Removing
+  only the settlement observer's registration from the corrected private
+  route failed the retained native test at its successor Editor assertion.
+  Host probes also observed ordinary Back dismiss a public dialog after the
+  owning Workspace page was removed, and an admitted landing commit pop
+  the still-installed Workspace after its Dashboard was replaced.
+- **Corrected native dispatch.** On the same disposable emulator with a
+  controlled Auth transport and temporary local store, commit with a
+  different-account successor and cancellation with a same-account
+  successor preserved the exact Editor route, current authority and Editor
+  activation. Commit and cancellation with denied verification and no
+  successor preserved the Workspace. Commit after removing the enclosing
+  Workspace during a private gesture preserved retained Settings. A
+  landing gesture on the enclosing page preserved the successor Dashboard
+  after same-account replacement. A landing gesture on a removed Workspace
+  page preserved Settings and released the root Navigator for a fresh
+  Settings gesture. Normal Editor commit and cancellation, subsequent
+  native gestures and ordinary system Back, and Dashboard return to the
+  same Settings route passed. The driver waits for Flutter admission and
+  origin retirement or successor installation before releasing the edge
+  touch. Run it with
+  `python3 tool/pr54_android_lifecycle_driver.py --predictive-only --serial emulator-5564`.
+- **Host boundaries.** The regressions exercise Progress as an originating
+  route and the Workspace as a landing route. Each can retire before commit
+  while a public dialog remains on Settings. Ordinary Back can still
+  dismiss that dialog. Existing regressions cover dirty confirmation,
+  busy Progress, eligible standalone Home, public branch and modal
+  ownership, and widget-level Cupertino gesture eligibility.
+
+Task 6.5 is complete on the combined owner-confirmed physical-device,
+controlled-runtime, emulator and host evidence. NAV-01, deferred iOS device
+acceptance and application-wide Sentry TASK-60 remain independent release
+obligations.
 
 ### ObjectBox acquisition follow-up
 
@@ -446,11 +484,12 @@ pop the successor Editor. NAV-01 and deferred iOS acceptance remain independent.
   Sentry initialization and enabled the Dart SDK, Android SDK, and custom
   forwarding. A fresh-process control also enabled them as expected. Same-PID
   activation contradicts the approved fresh-process requirement. Consent
-  behavior remains unchanged pending a separate resolution.
+  remediation is deferred by the owner to [Notion TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c)
+  and remains a separate production release obligation.
 
 ## Workflow follow-up
 
 - Keep this change active in PR #54. Integration requires the revised implementation and automated verification, resolution or evidence-based disposition of material findings, independent review and explicit owner authorization.
-- **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility, and complete the remaining Android checks listed above on the applicable candidate. Keep incomplete tasks open and review NAV-01 and other independent release gates separately. Sync and archive require separate authorization.
+- **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility. Review NAV-01, deferred iOS device acceptance and the separate Sentry consent obligation before release. Sync and archive require separate authorization.
 - Defer iOS simulator and physical-device acceptance to a subsequent PR. Simulator smoke checks are optional for PR #54. On the applicable iOS release candidate, run the integrated Workspace flow with public navigation, Sync isolation, private surfaces and restart recovery. On physical iOS verify edge-swipe commit and cancel, dirty/busy departure restrictions and explicit dirty Back, modal and Progress ownership and dismissal, retirement during a gesture or modal, and background/resume. Exercise native picker selection, cancellation, repeated use, live resume and retirement while pending. Verify Back from Dashboard to retained Settings or eligible Home, private content and feedback retirement, no successor pops, focus and accessibility, and the secondary `Annulla` action and its non-cancellation description for toolbar and pull refresh. Verify real process restart, original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. This acceptance remains an iOS production release gate.
 - PR #53 remains open and unchanged. Any later closure requires separate owner authorization.

@@ -10,6 +10,7 @@ import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_edito
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_page_route.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
@@ -241,7 +242,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final authority = widget.authority;
     final workspaceActive = widget.workspaceActive;
     final result = await Navigator.of(context).push<Object?>(
-      MaterialPageRoute(
+      AdminWorkspacePageRoute(
         builder: (_) => AdminSubmissionEditorRoute(
           viewModel: editor,
           auth: auth,

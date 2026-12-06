@@ -2,6 +2,7 @@
 
 Examples:
   python3 tool/pr54_android_lifecycle_driver.py --serial emulator-5564
+  python3 tool/pr54_android_lifecycle_driver.py --predictive-only --serial emulator-5564
   python3 tool/pr54_android_lifecycle_driver.py --back-only --serial emulator-5564
   python3 tool/pr54_android_lifecycle_driver.py --picker-only --skip-cancel --serial emulator-5564
 """
@@ -91,6 +92,49 @@ def send_back(label):
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK', timeout=18)
     identity(f'after {label}')
     print(f'ADB delivered app Back for {label} in {time.monotonic() - started:.2f}s', flush=True)
+
+
+def signal_back_delivery():
+    adb('shell', f'run-as {package} touch files/pr54-native-back-gate')
+
+
+def busy_back():
+    send_back('running Save Progress')
+    signal_back_delivery()
+
+
+def predictive_log(pattern, since):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        lines = adb('logcat', '-d', '-T', since, '-s', 'CoreBackPreview')
+        match = next((line for line in lines.splitlines() if re.search(pattern, line)), None)
+        if match:
+            print(match, flush=True)
+            return
+        time.sleep(0.15)
+    raise RuntimeError(f'Android did not report {pattern}')
+
+
+def start_gesture():
+    app = (adb('shell', 'pidof', package).strip(), activity('app'), current_focus())
+    since = adb('shell', "date '+%m-%d %H:%M:%S.%N'").strip()[:-6]
+    adb(
+        'shell', 'input motionevent DOWN 5 1400; '
+        'for x in 35 70 115 180 260 400 600; do '
+        'input motionevent MOVE "$x" 1400; sleep 0.06; done',
+    )
+    predictive_log(r'startBackNavigation.*mIsAnimationCallback=true', since)
+    return app
+
+
+def settle_gesture(action, app):
+    assert action in {'UP', 'CANCEL'}
+    assert app == (adb('shell', 'pidof', package).strip(), activity('app'), current_focus())
+    since = adb('shell', "date '+%m-%d %H:%M:%S.%N'").strip()[:-6]
+    adb('shell', 'input', 'motionevent', action, '600', '1400')
+    result = 'true' if action == 'UP' else 'false'
+    predictive_log(fr'onBackNavigationDone.*triggerBack={result}', since)
+    signal_back_delivery()
 
 
 def cancel_picker():
@@ -260,6 +304,7 @@ def install_media():
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--serial', required=True, help='ADB emulator serial, such as emulator-5564')
+parser.add_argument('--predictive-only', action='store_true', help='run native predictive Back scenarios')
 parser.add_argument('--picker-only', action='store_true', help='run native picker scenarios only')
 parser.add_argument('--back-only', action='store_true', help='run dirty and busy Back scenarios only')
 parser.add_argument('--skip-cancel', action='store_true', help='skip the intermediate native cancellation control')
@@ -270,11 +315,12 @@ if re.fullmatch(r'emulator-[A-Za-z0-9._-]+', serial) is None:
 picker_only = args.picker_only
 back_only = args.back_only
 skip_cancel = args.skip_cancel
-if back_only and picker_only:
-    parser.error('--back-only and --picker-only are mutually exclusive')
-image_digest = '' if back_only else install_media()
+predictive_only = args.predictive_only
+if sum((back_only, picker_only, predictive_only)) > 1:
+    parser.error('choose at most one --*-only mode')
+image_digest = '' if back_only or predictive_only else install_media()
 markers = {}
-if not back_only:
+if not back_only and not predictive_only:
     markers.update({
         'ADMIN_ANDROID_PICKER_SELECT_READY': lambda: select_image('initial selection'),
         'ADMIN_ANDROID_PICKER_CANCEL_READY': cancel_picker,
@@ -283,10 +329,10 @@ if not back_only:
     })
 if skip_cancel:
     markers.pop('ADMIN_ANDROID_PICKER_CANCEL_READY', None)
-if not picker_only:
+if not picker_only and not predictive_only:
     markers.update({
         'ADMIN_ANDROID_DIRTY_BACK_READY': lambda: send_back('dirty Editor'),
-        'ADMIN_ANDROID_BUSY_BACK_READY': lambda: send_back('running Save Progress'),
+        'ADMIN_ANDROID_BUSY_BACK_READY': busy_back,
     })
 
 seen = set()
@@ -303,7 +349,11 @@ if back_only:
     command.append('--dart-define=ADMIN_ANDROID_BACK_ONLY=true')
 if skip_cancel:
     command.append('--dart-define=ADMIN_ANDROID_SKIP_NATIVE_PICKER_CANCEL=true')
+if predictive_only:
+    command.append('--dart-define=ADMIN_ANDROID_PREDICTIVE_ONLY=true')
+    adb('shell', 'cmd', 'protolog', 'logcat', 'enable', 'WM_DEBUG_BACK_PREVIEW')
 run = None
+gesture_app = None
 try:
     run = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -315,10 +365,22 @@ try:
         if marker in markers and marker not in seen:
             seen.add(marker)
             markers[marker]()
+        if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_START '):
+            assert gesture_app is None
+            gesture_app = start_gesture()
+        if predictive_only and marker.startswith('ADMIN_ANDROID_GESTURE_SETTLE '):
+            settle_gesture(marker.split()[-1], gesture_app)
+            gesture_app = None
+        if predictive_only and marker == 'ADMIN_ANDROID_GESTURE_KEY':
+            send_back('predictive Back control')
     status = run.wait(timeout=45)
     if status:
         raise SystemExit(status)
 finally:
+    if predictive_only:
+        if gesture_app is not None:
+            adb('shell', 'input', 'motionevent', 'CANCEL', '600', '1400')
+        adb('shell', 'cmd', 'protolog', 'logcat', 'disable', 'WM_DEBUG_BACK_PREVIEW')
     if run is not None and run.poll() is None:
         run.terminate()
     try:

@@ -8,6 +8,7 @@ import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_page_route.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
@@ -420,7 +421,7 @@ class _AdminSubmissionEditorRouteState
       return;
     }
     Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      AdminWorkspacePageRoute(
         builder: (_) => AdminSubmissionSaveProgressScreen(
           viewModel: owner,
           sessionId: activation.owner.sessionId,

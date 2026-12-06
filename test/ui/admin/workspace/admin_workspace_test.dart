@@ -18,6 +18,7 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_ro
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_add_asset_button.dart';
+import 'package:moliseis/ui/core/themes/base_theme_data.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/route_error_screen.dart';
@@ -33,15 +34,16 @@ import '../../../support/admin_save_route_harness.dart';
 import '../../../support/command_test_support.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
+import '../../../support/predictive_back.dart';
 
 /// Integrated Workspace slice on the production router and composition
 /// (tasks 2.1–2.4 and 3.2). Widget ancestry is not native Replay evidence.
 void main() {
   late AdminSaveRouteHarness harness;
 
-  Future<void> openFromSettings(WidgetTester tester) async {
+  Future<void> openFromSettings(WidgetTester tester, {ThemeData? theme}) async {
     harness.router.go(RoutePaths.settings);
-    await tester.pumpWidget(harness.app());
+    await tester.pumpWidget(harness.app(theme: theme));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Area redazione'));
     await tester.pumpAndSettle();
@@ -713,6 +715,109 @@ void main() {
       expect(harness.repository.getByIdIds, isEmpty);
     }, disposeOwners: () => harness.dispose());
   }
+
+  for (final fromProgress in [false, true]) {
+    final source = fromProgress ? 'Progress' : 'Workspace landing';
+    testOwnerUI(
+      'retired $source predictive commit leaves the public dialog installed',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        try {
+          harness = AdminSaveRouteHarness(persistedTargets: [1]);
+          seedList();
+          await openFromSettings(tester, theme: BaseThemeData.get());
+          if (fromProgress) {
+            await openItem(tester);
+            harness.owner.setName(
+              'Saved before retirement',
+              activation: harness.owner.activation,
+            );
+            await tester.pumpAndSettle();
+            final save = find.widgetWithText(FilledButton, 'Salva modifiche');
+            await revealAdminEditorWidget(tester, save);
+            await tester.tap(save);
+            await tester.pumpAndSettle();
+          }
+          final origin = tester.element(
+            fromProgress
+                ? find.byType(AdminSubmissionSaveProgressScreen)
+                : find.byType(AdminWorkspaceScreen),
+          );
+          final route = ModalRoute.of(origin)!;
+          final navigator = route.navigator!;
+          expect(route.popGestureEnabled, isTrue);
+          await startPredictiveBack(tester);
+          await updatePredictiveBack(tester, 0.4);
+          expect(navigator.userGestureInProgress, isTrue);
+
+          harness.router.pop();
+          await tester.pumpAndSettle();
+          expect(origin.mounted, isFalse);
+          expect(navigator.mounted, !fromProgress);
+          if (!fromProgress) expect(navigator.userGestureInProgress, isFalse);
+          final settings = tester.element(find.byType(SettingsScreen));
+          showDialog<void>(
+            context: settings,
+            builder: (_) => const AlertDialog(content: Text('Public dialog')),
+          );
+          await tester.pumpAndSettle();
+          final dialog = tester.element(find.text('Public dialog'));
+
+          await commitPredictiveBack(tester);
+          expect(find.text('Public dialog'), findsOneWidget);
+          expect(tester.element(find.text('Public dialog')), same(dialog));
+          expect(harness.router.state.uri.path, RoutePaths.settings);
+
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.text('Public dialog'), findsNothing);
+          expect(tester.element(find.byType(SettingsScreen)), same(settings));
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+      disposeOwners: () => harness.dispose(),
+    );
+  }
+
+  testOwnerUI(
+    'retired Dashboard cannot commit a gesture against its Workspace entry',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        harness = AdminSaveRouteHarness(persistedTargets: [1]);
+        seedList();
+        await openFromSettings(tester, theme: BaseThemeData.get());
+        final workspace = tester.element(find.byType(AdminWorkspaceScreen));
+        final route = ModalRoute.of(workspace)!;
+        final owner = route.navigator!;
+        expect(route.popGestureEnabled, isTrue);
+        await startPredictiveBack(tester);
+        await updatePredictiveBack(tester, 0.3);
+        expect(owner.userGestureInProgress, isTrue);
+        final authority = harness.auth.viewModel.authority;
+        final origin = tester.element(find.byType(AdminDashboardScreen));
+        harness.auth
+          ..setUser(harness.auth.client.currentUser)
+          ..emit(AuthChangeEvent.signedIn);
+        await tester.pumpAndSettle();
+        expect(harness.auth.viewModel.authority, isNot(same(authority)));
+        expect(origin.mounted, isFalse);
+        final dashboard = tester.element(find.byType(AdminDashboardScreen));
+        await commitPredictiveBack(tester);
+        expect(owner.userGestureInProgress, isFalse);
+        expect(find.byType(AdminWorkspaceScreen), findsOneWidget);
+        expect(
+          tester.element(find.byType(AdminDashboardScreen)),
+          same(dashboard),
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 
   testOwnerUI('iOS Editor gesture admits clean Back and blocks dirty fields', (
     tester,

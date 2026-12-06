@@ -11,6 +11,7 @@ import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/routing/route_parameters.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_page_route.dart';
 import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_progress_screen.dart';
@@ -217,8 +218,16 @@ GoRouter buildAppRouter({required SyncViewModel syncViewModel}) {
       GoRoute(
         path: RoutePaths.admin,
         name: RouteNames.admin,
-        builder: (context, _) =>
-            AdminWorkspaceScreen(auth: context.read<AdminAuthViewModel>()),
+        pageBuilder: (context, state) => AdminWorkspacePage(
+          key: state.pageKey,
+          name: state.name ?? state.path,
+          arguments: <String, String>{
+            ...state.pathParameters,
+            ...state.uri.queryParameters,
+          },
+          restorationId: state.pageKey.value,
+          child: AdminWorkspaceScreen(auth: context.read<AdminAuthViewModel>()),
+        ),
       ),
       GoRoute(
         path: RoutePaths.gallery,

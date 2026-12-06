@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
@@ -16,11 +18,13 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dar
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_list_item.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
+import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_screen.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -34,10 +38,12 @@ import '../test/support/objectbox_test_store.dart';
 /// The bounded host driver responds to ADMIN_ANDROID_PICKER_* markers with one
 /// actual Photo Picker selection or cancellation at a time.
 /// Run with `python3 tool/pr54_android_lifecycle_driver.py --serial emulator-5564`.
-/// Add `--picker-only` for picker scenarios or `--back-only` for Back controls.
+/// Choose `--predictive-only` for held edge gestures, `--back-only` for system
+/// Back, or `--picker-only` for picker scenarios.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const pickerOnly = bool.fromEnvironment('ADMIN_ANDROID_PICKER_ONLY');
+  const predictiveOnly = bool.fromEnvironment('ADMIN_ANDROID_PREDICTIVE_ONLY');
   const backOnly = bool.fromEnvironment('ADMIN_ANDROID_BACK_ONLY');
   const skipPickerCancel = bool.fromEnvironment(
     'ADMIN_ANDROID_SKIP_NATIVE_PICKER_CANCEL',
@@ -210,7 +216,288 @@ void main() {
         );
         await tap(find.byTooltip('Altro'));
         await tap(find.text('Impostazioni'));
+        if (predictiveOnly) {
+          await visible(settingsPage);
+          await tester.pumpAndSettle();
+          debugPrint('ADMIN_ANDROID_GESTURE_KEY');
+          await visible(explore);
+          await until(
+            () => settingsPage.evaluate().isEmpty,
+            'Public Settings closed',
+          );
+          await tap(find.byTooltip('Altro'));
+          await tap(find.text('Impostazioni'));
+        }
         await openWorkspace();
+        final support = await getApplicationSupportDirectory();
+        final gate = File('${support.path}/pr54-native-back-gate');
+        if (gate.existsSync()) gate.deleteSync();
+        if (predictiveOnly) {
+          final workspace = find.byType(AdminWorkspaceScreen);
+          final router = GoRouter.of(tester.element(workspace));
+          for (final scenario in [
+            'successor-commit',
+            'same-account-cancel',
+            'live-cancel',
+            'live-commit',
+            'no-successor-commit',
+            'no-successor-cancel',
+            'exit-workspace-commit',
+          ]) {
+            if (editor.evaluate().isEmpty) await tap(target);
+            await visible(name);
+            final origin = tester.element(editor);
+            final originatingRoute = ModalRoute.of(origin)!;
+            final originatingNavigator = originatingRoute.navigator!;
+            final originatingAuthority = authOwner.authority!;
+            await until(
+              () =>
+                  originatingRoute.isCurrent &&
+                  originatingRoute.popGestureEnabled &&
+                  origin.read<AdminSubmissionEditorViewModel>().hasLoadedDetail,
+              'Clean, verified Editor eligible for $scenario',
+            );
+            debugPrint('ADMIN_ANDROID_GESTURE_START $scenario');
+            await until(
+              () => originatingNavigator.userGestureInProgress,
+              'Origin admitted native gesture for $scenario',
+            );
+
+            final withoutSuccessor = scenario.startsWith('no-successor');
+            final exitsWorkspace = scenario.startsWith('exit-workspace');
+            final replacesAuthority =
+                withoutSuccessor ||
+                scenario == 'successor-commit' ||
+                scenario == 'same-account-cancel';
+            final commits = scenario.endsWith('commit');
+            final nextAccount = scenario == 'successor-commit'
+                ? AdminNativeTransport.successor
+                : originatingAuthority.accountId;
+            if (replacesAuthority) {
+              await auth.recoverSession(
+                transport.sessionJson(nextAccount, admin: !withoutSuccessor),
+              );
+              authOwner.reconcileLiveAuthority();
+            }
+            if (replacesAuthority) {
+              expect(
+                authOwner.ownsLiveAuthority(originatingAuthority),
+                isFalse,
+              );
+            }
+            if (exitsWorkspace) router.pop();
+            if (replacesAuthority || exitsWorkspace) {
+              await until(
+                () => !origin.mounted && !originatingNavigator.mounted,
+                'Origin fully removed before $scenario settlement',
+              );
+            }
+
+            Element? expectedEditor;
+            if (exitsWorkspace) {
+              expect(workspace, findsNothing);
+              await visible(settingsPage);
+            } else if (withoutSuccessor) {
+              expect(dashboard, findsNothing);
+              expect(editor, findsNothing);
+              expect(authOwner.authority, isNull);
+              expect(workspace, findsOneWidget);
+              await until(
+                () => authOwner.verificationFailed,
+                'Denied verification displayed before $scenario settlement',
+              );
+            } else if (replacesAuthority) {
+              await visible(target);
+              expect(authOwner.authority, isNot(same(originatingAuthority)));
+              expect(authOwner.authority!.accountId, nextAccount);
+              await tap(target);
+              await visible(name);
+              expectedEditor = tester.element(editor);
+              expect(
+                Navigator.of(expectedEditor),
+                isNot(same(originatingNavigator)),
+              );
+            } else if (!commits) {
+              expectedEditor = origin;
+            }
+            final expectedRoute = expectedEditor == null
+                ? null
+                : ModalRoute.of(expectedEditor);
+            final expectedActivation = expectedEditor
+                ?.read<AdminSubmissionEditorViewModel>()
+                .activation;
+            if (replacesAuthority && expectedRoute != null) {
+              await until(
+                () =>
+                    expectedRoute.isCurrent && expectedRoute.popGestureEnabled,
+                'Independent successor Editor ready for $scenario',
+              );
+            }
+            final expectedAuthority = authOwner.authority;
+            debugPrint(
+              'ADMIN_ANDROID_GESTURE_SETTLE ${commits ? 'UP' : 'CANCEL'}',
+            );
+            await until(gate.existsSync, 'Android settled $scenario');
+            gate.deleteSync();
+            await tester.pumpAndSettle();
+
+            if (expectedEditor != null) {
+              expect(editor, findsOneWidget, reason: scenario);
+              expect(
+                tester.element(editor),
+                same(expectedEditor),
+                reason: scenario,
+              );
+              expect(ModalRoute.of(expectedEditor), same(expectedRoute));
+              expect(expectedRoute!.isCurrent, isTrue);
+              expect(
+                expectedEditor
+                    .read<AdminSubmissionEditorViewModel>()
+                    .activation,
+                same(expectedActivation),
+              );
+              expect(
+                Navigator.of(expectedEditor).userGestureInProgress,
+                isFalse,
+              );
+            } else {
+              expect(editor, findsNothing, reason: scenario);
+            }
+            expect(authOwner.authority, same(expectedAuthority));
+            expect(progress, findsNothing);
+            expect(find.byType(UnsavedChangesDialog), findsNothing);
+            expect(find.byType(SnackBar), findsNothing);
+
+            if (exitsWorkspace) {
+              expect(workspace, findsNothing);
+              expect(
+                ModalRoute.of(tester.element(settingsPage))!.isCurrent,
+                isTrue,
+              );
+            } else {
+              expect(workspace, findsOneWidget);
+            }
+            if (withoutSuccessor) {
+              expect(dashboard, findsNothing);
+              await auth.recoverSession(
+                transport.sessionJson(originatingAuthority.accountId),
+              );
+              authOwner.reconcileLiveAuthority();
+              await until(
+                () =>
+                    authOwner.authority != null &&
+                    dashboard.evaluate().isNotEmpty,
+                'Fresh Dashboard after $scenario',
+              );
+            }
+            if (scenario == 'successor-commit' ||
+                scenario == 'same-account-cancel') {
+              debugPrint('ADMIN_ANDROID_GESTURE_KEY');
+              await visible(target);
+              await until(
+                () => !expectedEditor!.mounted,
+                'Ordinary Back from successor',
+              );
+            }
+            if (scenario == 'live-commit') await visible(target);
+            debugPrint('ADMIN_ANDROID_GESTURE_PASSED $scenario');
+          }
+          final retainedSettings = tester.element(settingsPage);
+          for (final scenario in [
+            'replaced-landing',
+            'live-landing',
+            'retired-landing',
+          ]) {
+            if (workspace.evaluate().isEmpty) await openWorkspace();
+            final entry = tester.element(workspace);
+            final route = ModalRoute.of(entry)!;
+            final rootNavigator = route.navigator!;
+            await until(
+              () => route.isCurrent && route.popGestureEnabled,
+              'Workspace landing eligible for native Back',
+            );
+            final landing = tester.element(dashboard);
+            final authority = authOwner.authority!;
+            debugPrint('ADMIN_ANDROID_GESTURE_START $scenario');
+            await until(
+              () => rootNavigator.userGestureInProgress,
+              'Enclosing Workspace page admitted $scenario',
+            );
+
+            Element? successorLanding;
+            if (scenario == 'retired-landing') {
+              router.pop();
+              await until(
+                () => !entry.mounted && !rootNavigator.userGestureInProgress,
+                'Workspace page retired and released the root Navigator',
+              );
+            } else if (scenario == 'replaced-landing') {
+              await auth.recoverSession(
+                transport.sessionJson(authority.accountId),
+              );
+              authOwner.reconcileLiveAuthority();
+              await until(
+                () =>
+                    !landing.mounted &&
+                    authOwner.authority != null &&
+                    dashboard.evaluate().isNotEmpty,
+                'Freshly verified Dashboard replaced the source landing',
+              );
+              expect(authOwner.authority, isNot(same(authority)));
+              successorLanding = tester.element(dashboard);
+            }
+            final settledAuthority = authOwner.authority;
+            debugPrint('ADMIN_ANDROID_GESTURE_SETTLE UP');
+            await until(gate.existsSync, 'Android settled $scenario');
+            gate.deleteSync();
+            await tester.pumpAndSettle();
+            if (successorLanding != null) {
+              expect(workspace, findsOneWidget);
+              expect(tester.element(workspace), same(entry));
+              expect(tester.element(dashboard), same(successorLanding));
+              expect(authOwner.authority, same(settledAuthority));
+            } else {
+              expect(workspace, findsNothing);
+              expect(tester.element(settingsPage), same(retainedSettings));
+            }
+            expect(rootNavigator.userGestureInProgress, isFalse);
+            debugPrint('ADMIN_ANDROID_GESTURE_PASSED $scenario');
+          }
+
+          final settingsRoute = ModalRoute.of(retainedSettings)!;
+          await until(
+            () => settingsRoute.popGestureEnabled,
+            'Public Settings admits a new native Back',
+          );
+          debugPrint('ADMIN_ANDROID_GESTURE_START public-settings');
+          await until(
+            () => settingsRoute.navigator!.userGestureInProgress,
+            'Public Settings owns the new native gesture',
+          );
+          debugPrint('ADMIN_ANDROID_GESTURE_SETTLE UP');
+          await until(gate.existsSync, 'Android settled public Settings');
+          gate.deleteSync();
+          await tester.pumpAndSettle();
+          await until(
+            () => !retainedSettings.mounted,
+            'Public Settings popped',
+          );
+          await visible(explore);
+          debugPrint('ADMIN_ANDROID_GESTURE_PASSED public-settings');
+
+          await tap(find.byTooltip('Altro'));
+          await tap(find.text('Impostazioni'));
+          await visible(settingsPage);
+          await tester.pumpAndSettle();
+          debugPrint('ADMIN_ANDROID_GESTURE_KEY');
+          await visible(explore);
+          await until(
+            () => settingsPage.evaluate().isEmpty,
+            'Public Settings closed again',
+          );
+          expect(tester.takeException(), isNull);
+          return;
+        }
         if (!pickerOnly) {
           await tap(target);
           await visible(name);
@@ -269,7 +556,12 @@ void main() {
             same(privateNavigator),
           );
           debugPrint('ADMIN_ANDROID_BUSY_BACK_READY');
-          await tester.pump(const Duration(seconds: 2));
+          await until(
+            gate.existsSync,
+            'Android delivered Back to busy Progress',
+          );
+          gate.deleteSync();
+          await pumpFrame();
           expect(progress, findsOneWidget);
           expect(
             transport.requests.where((request) => request.$1 == 'update'),
@@ -281,7 +573,10 @@ void main() {
           await visible(name);
           expect(tester.element(editor), same(editorElement));
           await tap(find.byType(CustomBackButton));
-          await visible(target);
+          await visible(
+            find.widgetWithText(AdminSubmissionListItem, transport.name),
+          );
+          await until(() => !editorElement.mounted, 'Saved Editor closed');
         }
         if (backOnly) {
           expect(tester.takeException(), isNull);
@@ -509,7 +804,7 @@ void main() {
         restoreReporting();
       }
     },
-    skip: expectedPickerDigest.isEmpty && !backOnly,
+    skip: expectedPickerDigest.isEmpty && !backOnly && !predictiveOnly,
     timeout: const Timeout(Duration(minutes: 8)),
   );
 }
