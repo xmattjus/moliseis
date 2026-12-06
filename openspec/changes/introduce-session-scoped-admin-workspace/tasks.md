@@ -460,6 +460,17 @@ unverified and do not add a release gate under this scope.
   dismiss that dialog. Existing regressions cover dirty confirmation,
   busy Progress, eligible standalone Home, public branch and modal
   ownership, and widget-level Cupertino gesture eligibility.
+- **Pre-frame landing retirement.** A widget regression sends the Flutter
+  predictive Back commit after deferred-notification authority retirement
+  while the originating Dashboard is mounted and before pumping the next
+  frame. The baseline pops the Workspace. The corrected route checks the
+  interval captured at admission, cancels the retired gesture and preserves
+  the entry through Login reconciliation. A same-account successor can
+  cancel and commit fresh gestures. The native predictive suite passed all
+  11 scenarios, including preservation of the original Settings element and
+  route after Workspace removal and obsolete Editor settlement. A temporary
+  Settings replacement passed the old visibility and currency checks and
+  failed the identity assertion.
 
 Task 6.5 is complete on the combined owner-confirmed physical-device,
 controlled-runtime, emulator and host evidence. NAV-01, deferred iOS device
@@ -478,6 +489,15 @@ obligations.
   longer open. The real-store test retains the pinned SDK error contract, and
   an injected worker startup failure surfaced immediately during readiness.
   The incidence during ordinary replacement is unknown.
+- **ObjectBox test worker teardown.** The baseline readiness timeout left a
+  late worker holding an open Store. The test now owns the isolate before
+  waiting for readiness and receives the release port before Store startup.
+  Host probes covered failure before readiness with the remote stack,
+  readiness timeout with late graceful closure, termination without a
+  release port, and forced termination after an unresponsive worker opened
+  the Store. Cleanup observed worker exit and closed its event port. Store
+  closure after forced exit was observed with the pinned macOS runtime.
+  That observation is limited to the tested runtime.
 - **Unresolved consent lifecycle finding.** A separate Android probe began
   with stored opt-out. Runtime opt-in saved the preference while both SDKs and
   custom forwarding stayed disabled. Same-PID engine replacement then called

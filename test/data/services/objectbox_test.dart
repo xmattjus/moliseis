@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -67,22 +68,66 @@ void main() {
   test(
     'startup attaches to another isolate’s store with its own lifetime',
     () async {
-      final ready = ReceivePort();
-      final original = _startOriginal(database, ready.sendPort);
-      final release = await Future.any<SendPort>([
-        ready.first.then((message) => message as SendPort),
-        original.then<SendPort>(
-          (_) => throw StateError(
-            'Original Store isolate exited before readiness',
-          ),
-        ),
-      ]).timeout(const Duration(seconds: 5)).whenComplete(ready.close);
-      var released = false;
-      addTearDown(() async {
-        if (!released) release.send(null);
-        await original;
+      const timeout = Duration(seconds: 5);
+      final ready = Completer<bool>();
+      final exited = Completer<void>();
+      Isolate? original;
+      SendPort? release;
+      RemoteError? workerFailure;
+      // Use one port so the exit message follows any startup error.
+      final events = RawReceivePort((Object? message) {
+        switch (message) {
+          case SendPort():
+            release = message;
+          case true:
+            ready.complete(true);
+          case [final String error, final String stack]:
+            workerFailure = RemoteError(error, stack);
+          case null:
+            if (!ready.isCompleted) ready.complete(false);
+            exited.complete();
+        }
       });
+      addTearDown(events.close);
 
+      void checkWorkerFailure() {
+        final failure = workerFailure;
+        if (failure == null) return;
+        workerFailure = null;
+        Error.throwWithStackTrace(failure, failure.stackTrace);
+      }
+
+      Future<bool> stopWorker() async {
+        final worker = original;
+        original = null;
+        if (worker == null) return true;
+        final port = release;
+        if (!exited.isCompleted && port != null) {
+          port.send(null);
+          await exited.future.timeout(timeout, onTimeout: () {});
+        }
+        final exitedGracefully = exited.isCompleted;
+        if (!exitedGracefully) {
+          worker.kill(priority: Isolate.immediate);
+          await exited.future.timeout(timeout);
+        }
+        checkWorkerFailure();
+        return exitedGracefully;
+      }
+
+      addTearDown(stopWorker);
+      original = await Isolate.spawn(
+        _openOriginal,
+        (database, events.sendPort),
+        onError: events.sendPort,
+        onExit: events.sendPort,
+      );
+      if (!await ready.future.timeout(timeout)) {
+        checkWorkerFailure();
+        throw StateError('Original Store isolate exited before readiness');
+      }
+
+      expect(Store.isOpen(database), isTrue);
       final successor = await ObjectBox.create();
       addTearDown(successor.store.close);
       final settings = SettingsRepositoryImpl(
@@ -92,9 +137,7 @@ void main() {
       expect(settings.themeBrightness, ThemeBrightness.dark);
       expect(await ObjectBox.create(), same(successor));
 
-      release.send(null);
-      released = true;
-      await original;
+      expect(await stopWorker(), isTrue, reason: 'Graceful Store release');
       expect(
         (await settings.setThemeBrightness(ThemeBrightness.light)).isSuccess,
         isTrue,
@@ -155,19 +198,20 @@ void main() {
   );
 }
 
-Future<void> _startOriginal(String directory, SendPort ready) =>
-    Isolate.run(() => _openOriginal(directory, ready));
-
 /// Holds the first Store open until the test explicitly releases it.
-Future<void> _openOriginal(String directory, SendPort ready) async {
-  final store = await openStore(directory: directory);
+Future<void> _openOriginal((String, SendPort) request) async {
+  final (directory, events) = request;
   final release = ReceivePort();
+  Store? store;
   try {
+    // Cleanup can queue a graceful release while the Store is opening.
+    events.send(release.sendPort);
+    store = await openStore(directory: directory);
     store.box<AppSettings>().put(AppSettings(brightness: ThemeBrightness.dark));
-    ready.send(release.sendPort);
+    events.send(true);
     await release.first;
   } finally {
     release.close();
-    store.close();
+    store?.close();
   }
 }

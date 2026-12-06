@@ -229,6 +229,9 @@ void main() {
           await tap(find.byTooltip('Altro'));
           await tap(find.text('Impostazioni'));
         }
+        await visible(settingsPage);
+        final retainedSettings = tester.element(settingsPage);
+        final settingsRoute = ModalRoute.of(retainedSettings)!;
         await openWorkspace();
         final support = await getApplicationSupportDirectory();
         final gate = File('${support.path}/pr54-native-back-gate');
@@ -298,6 +301,7 @@ void main() {
             if (exitsWorkspace) {
               expect(workspace, findsNothing);
               await visible(settingsPage);
+              expect(tester.element(settingsPage), same(retainedSettings));
             } else if (withoutSuccessor) {
               expect(dashboard, findsNothing);
               expect(editor, findsNothing);
@@ -371,10 +375,10 @@ void main() {
 
             if (exitsWorkspace) {
               expect(workspace, findsNothing);
-              expect(
-                ModalRoute.of(tester.element(settingsPage))!.isCurrent,
-                isTrue,
-              );
+              final settings = tester.element(settingsPage);
+              expect(settings, same(retainedSettings));
+              expect(ModalRoute.of(settings), same(settingsRoute));
+              expect(settingsRoute.isCurrent, isTrue);
             } else {
               expect(workspace, findsOneWidget);
             }
@@ -403,7 +407,6 @@ void main() {
             if (scenario == 'live-commit') await visible(target);
             debugPrint('ADMIN_ANDROID_GESTURE_PASSED $scenario');
           }
-          final retainedSettings = tester.element(settingsPage);
           for (final scenario in [
             'replaced-landing',
             'live-landing',
@@ -465,7 +468,6 @@ void main() {
             debugPrint('ADMIN_ANDROID_GESTURE_PASSED $scenario');
           }
 
-          final settingsRoute = ModalRoute.of(retainedSettings)!;
           await until(
             () => settingsRoute.popGestureEnabled,
             'Public Settings admits a new native Back',

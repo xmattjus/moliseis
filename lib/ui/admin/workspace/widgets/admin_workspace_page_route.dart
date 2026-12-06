@@ -28,11 +28,22 @@ class AdminWorkspacePageRoute<T> extends MaterialPageRoute<T> {
   AdminWorkspacePageRoute({required super.builder, super.settings});
 
   final _settlement = _PredictiveBackSettlement();
+  ValueGetter<bool>? _landingAuthorityValid;
+  ValueGetter<bool>? _gestureAuthorityValid;
   bool _presentationRetired = false;
 
-  /// Revokes an admitted landing gesture when its Dashboard retires.
-  void retirePresentationGesture() {
-    _presentationRetired = _settlement.selected;
+  /// Binds a Dashboard's authority and returns its disposal callback.
+  VoidCallback bindLandingAuthority(ValueGetter<bool> isValid) {
+    _landingAuthorityValid = isValid;
+    return () {
+      if (identical(_landingAuthorityValid, isValid)) {
+        _landingAuthorityValid = null;
+      }
+      if (identical(_gestureAuthorityValid, isValid)) {
+        _gestureAuthorityValid = null;
+        _presentationRetired = true;
+      }
+    };
   }
 
   @override
@@ -49,28 +60,37 @@ class AdminWorkspacePageRoute<T> extends MaterialPageRoute<T> {
 
   @override
   void handleStartBackGesture({double progress = 0.0}) {
+    _presentationRetired = false;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _gestureAuthorityValid = _landingAuthorityValid;
+    }
     super.handleStartBackGesture(progress: progress);
     _settlement.routeStarted = true;
-    _presentationRetired = false;
   }
 
   @override
   void handleCommitBackGesture() {
-    if (_presentationRetired) {
+    // Authority can end before listeners run or the Dashboard is disposed.
+    final isValid = _gestureAuthorityValid;
+    _gestureAuthorityValid = null;
+    if (_presentationRetired || isValid?.call() == false) {
       handleCancelBackGesture();
-    } else {
-      super.handleCommitBackGesture();
+      return;
     }
+    super.handleCommitBackGesture();
   }
 
   @override
   void handleCancelBackGesture() {
+    _gestureAuthorityValid = null;
     _presentationRetired = false;
     super.handleCancelBackGesture();
   }
 
   @override
   void dispose() {
+    _landingAuthorityValid = null;
+    _gestureAuthorityValid = null;
     final owner = navigator;
     if (_settlement.retire() && owner != null && owner.userGestureInProgress) {
       // The removed Material observer cannot stop this Navigator's gesture.
@@ -86,8 +106,6 @@ class _PredictiveBackSettlement with WidgetsBindingObserver {
   bool routeStarted = false;
   bool _selected = false;
   bool _retired = false;
-
-  bool get selected => _selected;
 
   void register() {
     if (!_retired) WidgetsBinding.instance.addObserver(this);

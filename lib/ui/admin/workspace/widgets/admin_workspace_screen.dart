@@ -200,6 +200,7 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
   late final AdminSubmissionsViewModel _dashboard;
   bool _bound = false;
   ModalRoute<dynamic>? _route;
+  VoidCallback? _unbindLandingAuthority;
 
   bool _sourceActive() => mounted && _route?.isActive == true;
 
@@ -211,6 +212,12 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
     _route = ModalRoute.of(context);
     final auth = widget.auth;
     final authority = widget.authority;
+    final entry = _route;
+    if (entry is AdminWorkspacePageRoute<void>) {
+      _unbindLandingAuthority = entry.bindLandingAuthority(
+        () => auth.ownsLiveAuthority(authority),
+      );
+    }
     // Bound before its initial read; never rebound to a successor interval.
     _dashboard = AdminSubmissionsViewModel(
       repository: context.read(),
@@ -228,10 +235,7 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
 
   @override
   void dispose() {
-    final entry = _route;
-    if (entry is AdminWorkspacePageRoute<void>) {
-      entry.retirePresentationGesture();
-    }
+    _unbindLandingAuthority?.call();
     _dashboard.dispose();
     super.dispose();
   }

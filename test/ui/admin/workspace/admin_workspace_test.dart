@@ -4,6 +4,7 @@ import 'dart:ui' show SemanticsAction;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDatePicker;
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -13,6 +14,7 @@ import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/routing/route_paths.dart';
+import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
@@ -780,6 +782,83 @@ void main() {
       disposeOwners: () => harness.dispose(),
     );
   }
+
+  testOwnerUI(
+    'landing commit after deferred authority retirement preserves Workspace',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        harness = AdminSaveRouteHarness(persistedTargets: [1]);
+        seedList();
+        await openFromSettings(tester, theme: BaseThemeData.get());
+        final workspaceFinder = find.byType(AdminWorkspaceScreen);
+        final workspace = tester.element(workspaceFinder);
+        final route = ModalRoute.of(workspace)!;
+        final owner = route.navigator!;
+        final dashboard = find.byType(AdminDashboardScreen);
+        final origin = tester.element(dashboard);
+        final auth = harness.auth.viewModel;
+        final authority = auth.authority!;
+        final session = harness.auth.client.currentSession!;
+        var notifications = 0;
+        auth.addListener(() => notifications++);
+        expect(route.popGestureEnabled, isTrue);
+        await startPredictiveBack(tester);
+        await updatePredictiveBack(tester, 0.3);
+        expect(owner.userGestureInProgress, isTrue);
+
+        harness.auth.setSession(null);
+        expect(
+          auth.ownsLiveAuthority(authority, deferNotification: true),
+          isFalse,
+        );
+        expect(auth.authority, isNull);
+        expect(notifications, 0);
+        expect(origin.mounted, isTrue);
+
+        // Deliver the native channel message without pumping a frame.
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/backgesture',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('commitBackGesture'),
+          ),
+          (_) {},
+        );
+        expect(notifications, 0);
+        expect(origin.mounted, isTrue);
+        expect(route.isCurrent, isTrue);
+
+        await tester.pumpAndSettle();
+        expect(owner.userGestureInProgress, isFalse);
+        expect(origin.mounted, isFalse);
+        expect(find.byType(AdminLoginScreen), findsOneWidget);
+        expect(tester.element(workspaceFinder), same(workspace));
+
+        harness.auth
+          ..setSession(session)
+          ..emit(AuthChangeEvent.signedIn);
+        await tester.pumpAndSettle();
+        expect(auth.authority, isNot(same(authority)));
+        final successor = tester.element(dashboard);
+
+        await startPredictiveBack(tester);
+        expect(owner.userGestureInProgress, isTrue);
+        await cancelPredictiveBack(tester);
+        expect(owner.userGestureInProgress, isFalse);
+        expect(tester.element(dashboard), same(successor));
+
+        await startPredictiveBack(tester);
+        expect(owner.userGestureInProgress, isTrue);
+        await commitPredictiveBack(tester);
+        expect(owner.userGestureInProgress, isFalse);
+        expect(workspaceFinder, findsNothing);
+        expect(find.byType(SettingsScreen), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 
   testOwnerUI(
     'retired Dashboard cannot commit a gesture against its Workspace entry',
