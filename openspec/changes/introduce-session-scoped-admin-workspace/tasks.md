@@ -167,8 +167,10 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
   A repeated injected Back produced an Android input-dispatch ANR during the
   test run. Predictive gestures, Activity recreation and the remaining native
   picker and busy-Back scenarios remain open.
-- **6.5 NOT EXECUTED.** Physical Android acceptance still requires the device
-  checks above, including the actual restart and different-account control.
+- **6.5 NOT EXECUTED at this stage.** Physical Android acceptance still
+  required the device checks above, including actual restart and the
+  different-account control. The later combined acceptance record supersedes
+  this historical task status.
 - **6.6 PARTIALLY VERIFIED.** The actual Edge Function and Auth ran against a
   disposable local stack with the candidate migrations. The original verified
   Admin created a row. Its same credential received `403 ADMIN_REQUIRED` on
@@ -350,10 +352,12 @@ The clean Admin and Workspace host regressions, Flutter analysis, Dart
 format check, strict OpenSpec validation and whitespace check passed.
 Production files match the baseline.
 
-### Final Android acceptance for 6.5
+### Android acceptance for 6.5
 
 The owner authorized combined physical-device, emulator, controlled-runtime and
 host evidence for the production code at `90f43943d4ff1aecb1477d755ea2e2904b8ad923`.
+The physical observations below are attributed to that production state in the
+acceptance record added by `3cd304b`, which changed tests and documentation.
 Automated Semantics, focus and Android accessibility-node checks are accepted
 for this change. TalkBack usability and broad accessibility conformance were
 unverified and do not add a release gate under this scope.
@@ -513,3 +517,30 @@ obligations.
 - **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility. Review NAV-01, deferred iOS device acceptance and the separate Sentry consent obligation before release. Sync and archive require separate authorization.
 - Defer iOS simulator and physical-device acceptance to a subsequent PR. Simulator smoke checks are optional for PR #54. On the applicable iOS release candidate, run the integrated Workspace flow with public navigation, Sync isolation, private surfaces and restart recovery. On physical iOS verify edge-swipe commit and cancel, dirty/busy departure restrictions and explicit dirty Back, modal and Progress ownership and dismissal, retirement during a gesture or modal, and background/resume. Exercise native picker selection, cancellation, repeated use, live resume and retirement while pending. Verify Back from Dashboard to retained Settings or eligible Home, private content and feedback retirement, no successor pops, focus and accessibility, and the secondary `Annulla` action and its non-cancellation description for toolbar and pull refresh. Verify real process restart, original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. This acceptance remains an iOS production release gate.
 - PR #53 remains open and unchanged. Any later closure requires separate owner authorization.
+
+### Physical Android release gate
+
+Task 6.5 remains complete on the combined evidence above. Subsequent
+production changes to ObjectBox attachment and acquisition (`7f5b53f`,
+`a922809`), predictive Back settlement (`f7d8ca2`), and the pre-frame landing
+authority check (`63650a8`) have the emulator, controlled-runtime and host
+evidence recorded above. Physical Android acceptance of the final release
+candidate remains **NOT EXECUTED** and is mandatory before production release.
+
+- Verify predictive Back commitment and cancellation during ordinary use.
+  Reuse the held edge-touch reproduction with the applicable physical device
+  and a controlled Auth fixture. Retire the originating interval, then settle
+  the gesture with a successor Editor and with a successor landing
+  presentation. Verify the surviving Workspace and retained public navigation
+  keep their owners, including retained Settings when the Workspace itself
+  retires. Verify subsequent ordinary Back works on the current owner.
+- Replace the Flutter engine within the same native process. Verify startup
+  from the retained ObjectBox store, retirement of obsolete private
+  presentation, and recovery of the original account's committed draft and
+  staged photo after fresh authority verification.
+- Separately terminate the native process and launch normally with app data
+  retained. Verify fresh-process startup and durable recovery through the
+  normally persisted SDK session and explicit recovery action.
+
+Carry this release gate forward through future OpenSpec synchronization and
+archival until physical Android evidence for the release candidate is recorded.

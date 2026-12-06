@@ -801,6 +801,61 @@ void main() {
   });
 
   group('initialization and checkpoints', () {
+    test(
+      'retirement reserves no checkpoint while local work is pending',
+      () async {
+        h.seed();
+        expect(await h.session.activate(h.owner), isA<Success<void>>());
+        final activation = h.session.captureActivation()!;
+        expect(
+          h.session.setSnapshot(
+            AdminDraftSnapshot(name: 'First checkpoint'),
+            activation: activation,
+          ),
+          isA<Success<void>>(),
+        );
+        final entered = Completer<void>();
+        final released = Completer<Result<void>>();
+        h.drafts.onSave = (_) {
+          if (entered.isCompleted) {
+            return Future.value(const Result.success(null));
+          }
+          entered.complete();
+          return released.future;
+        };
+        final pending = h.session.checkpoint();
+        await entered.future;
+        Future<Result<void>>? retirement;
+        try {
+          expect(
+            h.session.setSnapshot(
+              AdminDraftSnapshot(name: 'Newer uncheckpointed name'),
+              activation: activation,
+            ),
+            isA<Success<void>>(),
+          );
+          expect(h.session.isActivationCurrent(activation), isTrue);
+          expect(h.session.state!.durability, AdminDraftDurability.durable);
+          expect(h.session.state!.hasUncheckpointedChanges, isTrue);
+          expect(h.session.hasPendingLocalWork, isTrue);
+          retirement = h.session.checkpointOnRetirement(activation);
+        } finally {
+          released.complete(const Result.success(null));
+          expect(await pending, isA<Success<void>>());
+          await retirement;
+        }
+
+        expect(
+          retirement,
+          isNull,
+          reason: 'pending work owns the checkpoint lane',
+        );
+        expect(h.drafts.saves.single.snapshot.name, 'First checkpoint');
+        expect(h.session.hasPendingLocalWork, isFalse);
+        expect(h.session.state!.hasUncheckpointedChanges, isTrue);
+      },
+    );
+
     test('retiring equivalent checkpoint cannot publish into B', () async {
       h.seed(name: ' A ');
       final disk = h.drafts.drafts[h.owner.lookupKey]!;
