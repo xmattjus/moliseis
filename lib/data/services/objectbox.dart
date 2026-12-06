@@ -32,14 +32,30 @@ class ObjectBox {
     final current = _instance;
     if (current != null && !current.store.isClosed()) return current;
 
-    // Keep the native check and acquisition synchronous after plugin setup.
-    final store = Store.isOpen(directory)
-        ? Store.attach(getObjectBoxModel(), directory)
-        : Store(
-            getObjectBoxModel(),
-            directory: directory,
-            macosApplicationGroup: macOSAppGroup,
-          );
-    return _instance = ObjectBox._create(store);
+    if (Store.isOpen(directory)) {
+      try {
+        return _instance = ObjectBox._create(
+          Store.attach(getObjectBoxModel(), directory),
+        );
+      } on ObjectBoxException catch (error) {
+        // A retiring engine's worker can release the last handle after the
+        // check. ObjectBox 5.3.2 reports that case without a native error code.
+        final missingStore =
+            error.message ==
+            'could not attach to the store at given path - '
+                'please ensure it was opened before';
+        if (!missingStore || Store.isOpen(directory)) {
+          rethrow;
+        }
+      }
+    }
+
+    return _instance = ObjectBox._create(
+      Store(
+        getObjectBoxModel(),
+        directory: directory,
+        macosApplicationGroup: macOSAppGroup,
+      ),
+    );
   }
 }

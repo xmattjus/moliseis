@@ -396,8 +396,8 @@ unverified and do not add a release gate under this scope.
   through ordinary Back fallback.
 - **ObjectBox startup remediation verified on Android.** The original
   application initializer and bootstrap reached the setup fallback with
-  ObjectBox 10001 on both the PR candidate (\`3cd304b\`) and its merge base
-  (\`8c0e61e\`) after a Settings write. The replacement engine started while
+  ObjectBox 10001 on both the PR candidate (`3cd304b`) and its merge base
+  (`8c0e61e`) after a Settings write. The replacement engine started while
   the original handle was still open. In a disposable Android API 37 fixture,
   three successive replacements brought up public Home with the same PID,
   different Activities and windows, and retained Settings and Sync content.
@@ -427,6 +427,26 @@ unverified and do not add a release gate under this scope.
 
 Task 6.5 remains open until the retired predictive Back gesture can no longer
 pop the successor Editor. NAV-01 and deferred iOS acceptance remain independent.
+
+### ObjectBox acquisition follow-up
+
+- **Acquisition race reproduced and corrected.** On Android API 37, a real
+  ObjectBox worker survived Activity and engine destruction. A controlled
+  same-PID replacement observed the Store open, then let that worker close the
+  last handle before attachment. ObjectBox 5.3.2 threw an uncoded missing-Store
+  exception on the baseline. With the correction, the same control opened the
+  retained database and read committed Settings. The initializer attempts one
+  cold open only for that exact exception after confirming the path is no
+  longer open. The real-store test retains the pinned SDK error contract, and
+  an injected worker startup failure surfaced immediately during readiness.
+  The incidence during ordinary replacement is unknown.
+- **Unresolved consent lifecycle finding.** A separate Android probe began
+  with stored opt-out. Runtime opt-in saved the preference while both SDKs and
+  custom forwarding stayed disabled. Same-PID engine replacement then called
+  Sentry initialization and enabled the Dart SDK, Android SDK, and custom
+  forwarding. A fresh-process control also enabled them as expected. Same-PID
+  activation contradicts the approved fresh-process requirement. Consent
+  behavior remains unchanged pending a separate resolution.
 
 ## Workflow follow-up
 

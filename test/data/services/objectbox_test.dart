@@ -69,8 +69,14 @@ void main() {
     () async {
       final ready = ReceivePort();
       final original = _startOriginal(database, ready.sendPort);
-      final release =
-          await ready.first.timeout(const Duration(seconds: 5)) as SendPort;
+      final release = await Future.any<SendPort>([
+        ready.first.then((message) => message as SendPort),
+        original.then<SendPort>(
+          (_) => throw StateError(
+            'Original Store isolate exited before readiness',
+          ),
+        ),
+      ]).timeout(const Duration(seconds: 5)).whenComplete(ready.close);
       var released = false;
       addTearDown(() async {
         if (!released) release.send(null);
@@ -96,6 +102,31 @@ void main() {
       expect(settings.themeBrightness, ThemeBrightness.light);
       successor.store.close();
       expect(Store.isOpen(database), isFalse);
+    },
+  );
+
+  test(
+    'a Store closed after the open check reports a missing attachment',
+    () async {
+      final original = await openStore(directory: database);
+      addTearDown(original.close);
+      expect(Store.isOpen(database), isTrue);
+      original.close();
+      expect(Store.isOpen(database), isFalse);
+
+      expect(
+        () => Store.attach(getObjectBoxModel(), database).close(),
+        throwsA(
+          isA<ObjectBoxException>()
+              .having((error) => error.runtimeType, 'type', ObjectBoxException)
+              .having(
+                (error) => error.message,
+                'message',
+                'could not attach to the store at given path - '
+                    'please ensure it was opened before',
+              ),
+        ),
+      );
     },
   );
 
@@ -129,8 +160,8 @@ Future<void> _startOriginal(String directory, SendPort ready) =>
 
 /// Holds the first Store open until the test explicitly releases it.
 Future<void> _openOriginal(String directory, SendPort ready) async {
-  final release = ReceivePort();
   final store = await openStore(directory: directory);
+  final release = ReceivePort();
   try {
     store.box<AppSettings>().put(AppSettings(brightness: ThemeBrightness.dark));
     ready.send(release.sendPort);
