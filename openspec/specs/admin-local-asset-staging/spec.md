@@ -186,6 +186,11 @@ Checkpoint, staged commit, removal, local activation and baseline publication SH
 - **WHEN** a field snapshot changes before or after a staged commit and the component restarts
 - **THEN** the session and its valid staged file restore together regardless of field checkpoint timing
 
+#### Scenario: An Auth retirement checkpoint already owns the lane
+- **WHEN** the owner reserves a stable-context checkpoint during Auth retirement under `admin-draft-persistence`
+- **THEN** that checkpoint alone may enter after revocation while its original ownership and required resources remain valid
+- **AND** no new work is admitted and the reserved checkpoint grants no runtime publication or staged-asset ownership change
+
 ### Requirement: Confirmed asset progress is durable and exact-owner
 Confirmed upload receipts and association IDs SHALL persist separately from local descriptor identity, bound to the exact account/session/digest/remote target. Legacy descriptors SHALL restore as local-only. Malformed progress SHALL not erase valid private bytes or authorize remote retry.
 
@@ -280,3 +285,11 @@ A confirmed association receipt SHALL remain historical evidence when its ID is 
 - **WHEN** an explicitly admitted eligible association returns its own confirmed result and its receipt is persisted
 - **THEN** that item may complete existing exact-owner local cleanup without another upload or association
 - **AND** receipt persistence or descriptor-removal failure preserves its evidence and bytes for safe repair; after restart historical cleanup requires complete current evidence
+
+### Requirement: Staged reconciliation failure permits exact draft recovery
+A current Editor whose installed durable draft loses readiness after staged intake SHALL offer an explicit local Retry when no reconciliation is running.
+
+#### Scenario: Retry reconciles persisted descriptors
+- **WHEN** the originating Editor retries under its exact account, owner, target and applicable navigation request
+- **THEN** it reconciles existing staged descriptors without creating another draft, selecting the photo again or starting remote work
+- **AND** failure leaves Retry available. Retirement suppresses publication and leaves committed work with its original owner

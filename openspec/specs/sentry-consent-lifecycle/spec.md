@@ -27,6 +27,11 @@ The application SHALL resolve existing local consent before initializing telemet
 - **WHEN** local database initialization fails before consent can be resolved
 - **THEN** the existing setup-error fallback remains usable and no telemetry initializes to report that failure
 
+#### Scenario: Android starts a replacement Flutter engine in the same process
+- **WHEN** Android replaces the Activity and its Flutter engine while the previous engine's Store is still open
+- **THEN** startup obtains a usable handle to the same local database and reads committed settings before telemetry initialization
+- **AND** releasing the previous engine's handle leaves the replacement engine's handle and committed data usable
+
 ### Requirement: Unrelated settings writes preserve committed consent
 
 An update to another setting SHALL NOT restore an older consent value through a stale full-settings snapshot. Expected persistence failure SHALL retain the previously committed consent, without imposing a global preference write queue or changing independent command admission.

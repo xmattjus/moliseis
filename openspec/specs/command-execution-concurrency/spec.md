@@ -71,15 +71,21 @@ Superseding or disposing a restartable owner SHALL stop public forwarding immedi
 
 ### Requirement: Only authoritative completion can commit asynchronous data
 
-For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits. A synchronous completion observer owned by the live ViewModel SHALL perform commits only for authoritative completions. Superseded, invalidated or disposed executions SHALL NOT commit data or presentation state, including when their physical work continues. These guarantees SHALL continue to apply to the existing Search and Map selection lanes.
+For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits.
 
-For ordinary single-flight operations, the feature SHALL be allowed to retain its intended optimistic updates, progressive publication and presentation rollback within its asynchronous continuations. Every local commit SHALL require a live ViewModel and an execution that still holds the authority required for that state. This allowance SHALL NOT permit obsolete restartable work to commit, introduce latest-intent semantics into ordinary operations, or force terminal-only staging on features with observable intermediate publication.
+#### Scenario: Commit authority across asynchronous work and disposal
+- **WHEN** a ViewModel owns an asynchronous operation or its work remains in flight after disposal
+- **THEN** A synchronous completion observer owned by the live ViewModel SHALL perform commits only for authoritative completions. Superseded, invalidated or disposed executions SHALL NOT commit data or presentation state, including when their physical work continues. These guarantees SHALL continue to apply to the existing Search and Map selection lanes.
+- **AND** For ordinary single-flight operations, the feature SHALL be allowed to retain its intended optimistic updates, progressive publication and presentation rollback within its asynchronous continuations. Every local commit SHALL require a live ViewModel and an execution that still holds the authority required for that state. This allowance SHALL NOT permit obsolete restartable work to commit, introduce latest-intent semantics into ordinary operations, or force terminal-only staging on features with observable intermediate publication.
+- **AND** Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback or ViewModel notifications. New repository phases SHALL remain prohibited except for separately authorized application-owned persistence under the narrow exceptions below. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
+- **AND** Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
+- **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
 
-Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback, ViewModel notifications or repository phases that have not already started. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
-
-Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
-
-Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
+#### Scenario: Admitted Admin retirement preservation crosses disposal
+- **WHEN** the responsible application owner qualifies a stable dirty installed context and reserves its checkpoint during Auth-driven retirement before destroying the required runtime evidence
+- **THEN** the reserved checkpoint may enter its ordinary local phase after presentation or editing-context retirement or subsequent disposal only while its ownership and required resources remain valid under `admin-draft-persistence`
+- **AND** obsolete or disposed continuations cannot accept new preservation, publish state or effects, or start privileged work
+- **AND** this exception changes no disposal or settlement guarantee for Search, Map, Settings or other features
 
 #### Scenario: Superseded retrieval returns data
 - **WHEN** obsolete retrieval returns content after a newer request
@@ -961,53 +967,21 @@ Password credentials SHALL NOT be retained in observable command parameters, sna
 - **WHEN** the auth owner is disposed before deferred login entry
 - **THEN** its pending credential reference is cleared and no sign-in starts
 
-### Requirement: Actual Supabase session owns Admin authorization
-
-The actual Supabase client session SHALL remain authoritative throughout authentication operations. Admin access SHALL require a non-anonymous user with admin metadata exactly true. Live auth events SHALL update routing; completions SHALL reread current session rather than install responses. A response SHALL serve only as login-attempt correlation evidence and SHALL NOT authorize cleanup or success when uncorrelated.
-
-#### Scenario: External auth event during password request
-- **WHEN** an external auth event occurs while password sign-in is pending
-- **THEN** the live owner observes the actual client session immediately and a later completion cannot install its captured response as authority
-
-#### Scenario: External identity replaces rejected account
-- **WHEN** a newer identity is current before rejected-account sign-out starts
-- **THEN** cleanup does not sign out that newer identity
-
-#### Scenario: Wrong password
-- **WHEN** password sign-in returns an expected authentication exception
-- **THEN** it is logged and exposed as an expected Result failure, without unexpected-error reporting
-
-#### Scenario: Non-Admin account
-- **WHEN** sign-in settles with a demonstrably correlated current non-Admin attempt session
-- **THEN** the live owner rechecks correlation before cleanup, attempts anonymous restoration only with no current user, and returns access denied without granting dashboard access
-
-#### Scenario: Sign-out failure with real session remaining
-- **WHEN** sign-out fails and a non-anonymous session remains current
-- **THEN** the failure is logged, restoration respects the existing session, and logout exposes expected restore failure
-
-#### Scenario: Sign-out failure after session clearance
-- **WHEN** sign-out logs an expected failure after clearing the session and anonymous restoration succeeds
-- **THEN** logout succeeds according to the final anonymous session
-
-#### Scenario: Anonymous restoration fails
-- **WHEN** anonymous restoration has an expected authentication failure
-- **THEN** it is logged, no anonymous session is fabricated, and logout returns expected failure if final session is not anonymous
-
 ### Requirement: Rejected login cleanup requires attempt correlation
 
-A login SHALL succeed only with a correlated current attempt session and current Admin authorization. Its SDK response SHALL supply correlation evidence, never authorization. Rejected-account cleanup SHALL require a live owner and the same correlated current non-Admin session immediately before invocation. Missing or replaced-session evidence SHALL yield expected login failure without cleanup or session replacement.
+A login SHALL succeed only with a correlated current attempt session and current Admin authorization. The returned snapshot SHALL never substitute for qualifying live SDK evidence. Rejected-account cleanup SHALL require a live owner and the same correlated current non-Admin session immediately before invocation. Missing or replaced-session evidence SHALL yield expected login failure without cleanup or session replacement.
 
 #### Scenario: Correlated Admin login
-- **WHEN** response identity and session demonstrably match the current attempt session and the current user is Admin
-- **THEN** login succeeds using current-session authorization without installing the response as state
+- **WHEN** a fresh Admin password grant correlates to the current attempt and qualifying live account, session and credential
+- **THEN** login may use that fresh grant as online evidence under Current verified session owns Admin authorization and does not install the returned snapshot as state
 
 #### Scenario: Correlated rejected login
 - **WHEN** response A and the actual current session demonstrate the same non-Admin login attempt
-- **THEN** cleanup may start once after a final live correlation check and the login remains access denied
+- **THEN** cleanup can start once after a final live correlation check, anonymous restoration requires an absent session, and login remains access denied
 
 #### Scenario: Different current Admin identity
 - **WHEN** login returns A but actual current session belongs to B Admin
-- **THEN** A's login reports expected session-changed failure, sign-out and anonymous restoration are not started, and B's actual Admin session alone may authorize dashboard routing
+- **THEN** A's login reports expected session-changed failure, sign-out and anonymous restoration are not started, and only current valid evidence for B can establish Admin authority
 
 #### Scenario: Different current nonadmin identity
 - **WHEN** login returns A but actual current session belongs to distinct B non-Admin
@@ -1029,76 +1003,28 @@ A login SHALL succeed only with a correlated current attempt session and current
 - **WHEN** the owner is revoked after password completion but before cleanup invocation
 - **THEN** no sign-out, restore, state publication or follow-up phase starts from the revoked owner
 
-### Requirement: Admin navigation follows session once
-
-Session-driven declarative redirects and pushed-login replacement SHALL preserve protected-route denial, dashboard access and Settings Back navigation. Command success SHALL NOT add a second navigation path. Logout navigation SHALL use admitted intent and captured live UI ownership before its deferred SDK action. Owner replacement SHALL revoke old callbacks and observations.
-
-#### Scenario: Unauthorized protected route
-- **WHEN** an anonymous or authenticated non-Admin user requests the dashboard
-- **THEN** the dashboard is not built and the user reaches login
-
-#### Scenario: Declarative login succeeds
-- **WHEN** an Admin session is established on declarative login
-- **THEN** routing reaches dashboard once despite both event and operation completion
-
-#### Scenario: Login pushed from Settings
-- **WHEN** a pushed login establishes Admin session
-- **THEN** its replacement reaches dashboard once and Back still reaches Settings
-
-#### Scenario: External sign-out on dashboard
-- **WHEN** the authoritative session loses Admin access
-- **THEN** protected dashboard access redirects to login without a second command-driven navigation
-
-#### Scenario: Logout unmounts dashboard synchronously
-- **WHEN** an admitted logout navigates home and authentication changes unmount the dashboard
-- **THEN** no later callback accesses that widget or navigates on its behalf
-
-#### Scenario: Auth widget owner replacement
-- **WHEN** the login widget receives a replacement auth owner
-- **THEN** it listens to the new owner only and old notifications cannot trigger navigation
-
-#### Scenario: NAV-01 Dashboard Back preserves the actual Settings entry
-- **GIVEN** an authenticated Admin opens the dashboard by pushing from Settings above an existing navigation ancestor
-- **WHEN** the explicit accessible dashboard Back control is activated
-- **THEN** the existing dashboard route is popped and the preserved underlying Settings Navigator route and meaningful user state required by its lifecycle are revealed
-- **AND** another Back reaches the original ancestor without reconstructing Settings or changing authentication
-
-#### Scenario: NAV-02 Pushed Login is replaced above Settings
-- **GIVEN** an unauthenticated user enters from an existing Settings route
-- **WHEN** authentication succeeds and dashboard Back is activated
-- **THEN** the preserved underlying Settings Navigator route, meaningful retained state and ancestry are revealed, a second Back reaches the original ancestor without recreating Settings, Login does not reopen, and authentication-event plus command completion causes no duplicate navigation
-
-#### Scenario: NAV-03 Direct dashboard entry has a fallback
-- **GIVEN** authorized direct dashboard entry has no poppable previous route
-- **WHEN** the dashboard Back control is activated
-- **THEN** Home is reached once without logout, an exception or a routing loop
-- **AND** system Back retains the platform/router root-exit behavior; when a previous route exists it pops the same route as the explicit control
-
-#### Scenario: NAV-04 Editor removal retains its own safeguards
-- **GIVEN** the dashboard has opened a new or existing editor
-- **WHEN** AppBar Back, system Back or another existing removal path is requested
-- **THEN** the established editor dirty-field, running-operation, checkpoint, session and exact-transition protections remain authoritative
-
-#### Scenario: NAV-05 Authentication and owner transitions remain single-owned
-- **GIVEN** dashboard or pushed Login has deferred callbacks
-- **WHEN** logout, external authentication change, auth-owner replacement or route replacement occurs
-- **THEN** protected-route denial and existing admission remain effective and obsolete callbacks cause no extra navigation or logout
-
 ### Requirement: Logout availability matches shared Auth admission
 
-Logout SHALL be visibly disabled whenever the live shared Auth admission boundary cannot accept it. The callback SHALL still perform definitive admission, navigate locally to Home at most once only on acceptance and valid originating UI ownership, and use no widget/context after navigation. Rejected intent SHALL cause no sign-out, local navigation or success feedback. Auth events SHALL not create another local navigation callback.
+Logout SHALL use the shared Auth gate and require a live originating control and any Admin interval that authorizes it at admission. Admission withdraws private Admin authority without invalidating its own reservation. SDK sign-out SHALL require the still-valid admitted reservation, live application Auth owner and current authentication-session evidence matching the captured session. Obsolete intents SHALL cause no sign-out or feedback.
 
 #### Scenario: Logout unavailable during local login
-- **WHEN** an external Admin event exposes the dashboard while a local login remains pending
-- **THEN** compact and wide Logout controls remain disabled until shared admission safely reopens, with no sign-out or Home navigation from attempts to activate them
+- **WHEN** another Auth operation owns admission, including a login whose fresh authority already opened Dashboard
+- **THEN** compact and wide Logout controls are disabled and a stale callback admits nothing
 
 #### Scenario: Stale enabled logout callback
 - **WHEN** a previously enabled Logout callback runs after another Auth operation reserves admission
-- **THEN** definitive admission rejects it and no sign-out, local navigation or success feedback occurs
+- **THEN** definitive admission rejects it without sign-out or feedback
+
+#### Scenario: Admitted logout withdraws private authority before invocation
+- **WHEN** a current Logout is admitted and its captured authentication session remains live
+- **THEN** private authority is withdrawn immediately and the application's still-valid reservation invokes SDK sign-out exactly once
+- **AND** the deliberate withdrawal and resulting presentation retirement do not invalidate that reservation
 
 #### Scenario: Reentrant admitted logout navigation
-- **WHEN** an admitted logout notifies synchronously and its originating route is replaced or unmounted
-- **THEN** the callback rechecks ownership before navigating, issues no redundant Home navigation and performs no later widget access or completion-driven navigation
+- **WHEN** a reentrant notification or navigation occurs before deferred sign-out
+- **THEN** only the still-valid reservation under the live application Auth owner and matching captured session can invoke sign-out
+- **AND** replacement, invalidation of the captured session, supersession of the intent or Auth-owner disposal prevents an obsolete invocation
+- **AND** no obsolete result publishes effects or authorizes anonymous restoration over a successor session
 
 ### Requirement: Dashboard reads and reactivation share coordinated admission
 
@@ -1180,120 +1106,6 @@ Successful reactivation SHALL retain resolution and pending ID privately and ref
 - **WHEN** a previously rendered pending-link callback runs after a new mutation starts or its owner is replaced
 - **THEN** it rechecks current owner, ID and navigation readiness and does not open the obsolete pending revision
 
-### Requirement: Dashboard entry and refresh consumers retain behavior
-
-Route entry SHALL initialize submissions once. Manual refresh, pull-to-refresh and retries SHALL use the selected list through owner admission; accepted pull refresh SHALL await its admitted execution's safe settlement, independently of presentation revocation. An editor returning changed SHALL request submissions and then selected ignored sources through ordinary admission; busy requests may be ignored and manual refresh provides recovery. List loading, empty, error, retry and prior-data retention rendering SHALL be preserved.
-
-Admitted toolbar and pull refreshes SHALL share one centered `EmptyView.loading` presentation displaying `Caricamento in corso` within the available Dashboard content region. The Dashboard AppBar SHALL remain visible; the entire filter bar and previous list, empty or error content SHALL be temporarily hidden. Only one progress indicator SHALL be displayed. Normal filters and selected content SHALL return after safe settlement or presentation revocation, preserving retained data, selection and relevant scroll position where practical. Outside admitted manual refresh, existing rendering policies SHALL remain unchanged.
-
-Both entry points SHALL expose an accessible secondary action with the exact visible label `Annulla` while loading is visible, including during a nonterminating read. Its accessibility description SHALL clarify that dismissing the wait does not stop the admitted update. Activation SHALL revoke only the exact manual-refresh presentation and its feedback authority, restoring filters, retained content, interaction, keyboard focus eligibility, accessibility traversal and relevant scroll state without changing the selected filter. It SHALL NOT cancel, restart, complete or reclassify the admitted read or alter its safe-settlement acknowledgement, route authority or recovery Snackbar ownership.
-
-#### Scenario: Initial loading and empty result
-- **WHEN** a new dashboard begins its first request then returns an empty list
-- **THEN** loading is shown before deferred action entry and then the existing empty state is shown
-
-#### Scenario: Initial failure and retry
-- **WHEN** the first request fails and the user retries
-- **THEN** the existing error/retry UI appears and one new read is admitted after settlement
-
-#### Scenario: Refresh retains existing submissions
-- **WHEN** a refresh fails with previously displayed submissions
-- **THEN** those rows are retained and become visible again after any admitted manual-refresh loading presentation ends; the existing main-list error visibility policy is preserved
-
-#### Scenario: Refresh ignored sources with retained data
-- **WHEN** ignored-source refresh fails with existing sources
-- **THEN** retained sources and the existing ignored-source error/retry feedback become visible again after any admitted manual-refresh loading presentation ends; outside that presentation their existing visibility policy is preserved
-
-#### Scenario: Editor returns changed
-- **WHEN** the editor returns true to the same live dashboard owner
-- **THEN** submissions refresh is requested and ignored sources is requested afterward only if that filter is still selected; ordinary busy refusal is acceptable
-
-#### Scenario: Editor owner was replaced
-- **WHEN** an editor return callback belongs to a removed or replaced dashboard owner
-- **THEN** it starts no refresh or navigation on the replacement owner
-
-#### Scenario: REF-01 Toolbar refresh communicates admitted progress
-- **GIVEN** the selected list can admit a manual read
-- **WHEN** the toolbar refresh is activated in compact or wide layout
-- **THEN** only the selected list is requested and the shared centered manual-refresh presentation appears, with the AppBar visible and filters and previous content hidden
-- **AND** loading remains correctly centered in the available content region in compact and wide layouts, with enlarged text and after scrolling, until safe settlement or presentation revocation; no route replacement is introduced
-
-#### Scenario: REF-02 Pull refresh waits for its own safe settlement
-- **GIVEN** the selected list can admit a pull refresh
-- **WHEN** the native pull interaction begins
-- **THEN** it displays the same loading presentation as REF-01 without a simultaneous native pull spinner, and its callback awaits that exact admitted execution's safe settlement
-- **AND** the pull gesture, nested scrolling and notification-depth behavior remain functional; presentation revocation does not prematurely complete or strand the admitted callback
-
-#### Scenario: REF-03 Accepted success is quiet
-- **WHEN** an admitted manual refresh successfully settles
-- **THEN** the intended list updates, progress ends and no success Snackbar is shown
-
-#### Scenario: REF-04 Expected failure retains usable data
-- **GIVEN** a manual refresh owns current presentation authority
-- **WHEN** its admitted read settles with an expected application failure
-- **THEN** loading ends, the filters and retained selected content become available again, and one established custom error notification appears without resetting the local filter
-
-#### Scenario: REF-05 Handled unexpected failure preserves reporting
-- **WHEN** an admitted manual read settles through its existing handled unexpected-error channel under live presentation authority
-- **THEN** the same user-facing error feedback appears once while the original command retains sole runtime reporting ownership
-- **AND** presentation causes no additional capture, throw or fabricated domain result
-
-#### Scenario: REF-06 Unavailable admission is silent
-- **GIVEN** the relevant lane is busy or coordinated reactivation excludes external reads
-- **WHEN** another manual refresh is requested
-- **THEN** it starts no repository call, does not join or restart the accepted read, and causes no new success, error or loading feedback
-
-#### Scenario: REF-07 Retained data and retry
-- **WHEN** manual refresh fails after previously loading data and a later retry is admitted
-- **THEN** retained rows and local status selection are available again after loading ends, and retry requests only the affected read
-
-#### Scenario: REF-08 Independent read lanes remain independent
-- **WHEN** manual submissions and ignored-source reads overlap after selection changes
-- **THEN** each lane retains its own single-flight admission and settlement without cancelling the other
-- **AND** visible loading belongs only to the current selection authority; revoking an earlier presentation does not cancel either accepted execution
-
-#### Scenario: REF-09 Selection changes are not reverted
-- **WHEN** a user changes status or selected list before a manual read settles
-- **THEN** the old loading presentation is revoked and normal content for the current selection returns; accepted data can commit through existing ownership, but completion never restores the old selection
-
-#### Scenario: REF-10 Obsolete presentation cannot emit feedback
-- **GIVEN** a manual refresh captures dashboard visit, account/auth generation, owner and selection revision
-- **WHEN** a route departure or cover, logout, owner replacement, selection change or disposal revokes that authority before settlement
-- **THEN** stale loading is removed and no obsolete error notification is published, even if the same account or filter later returns; an old completion cannot clear a newer presentation or alter the current selection
-- **AND** accepted physical work and private settlement remain intact
-
-#### Scenario: REF-11 Reactivation retains mandatory refresh ordering
-- **WHEN** source reactivation commits while manual intents are refused
-- **THEN** its ignored-then-submissions reads still run under their existing reservation and publish mutation readiness only after their safe settlement
-- **AND** those internal reads do not generate manual-refresh feedback
-
-#### Scenario: Declarative editor return preserves the existing refresh contract
-- **WHEN** an editor opened by the Dashboard returns to that same authorized Dashboard through declarative navigation without completing its imperative push Future
-- **THEN** one best-effort editor-return refresh is requested regardless of boolean result, subject to the existing owner/account/visit checks
-- **AND** a covering route or return to another editor is not treated as Dashboard return, and later push completion cannot duplicate the refresh
-
-#### Scenario: REF-12 Existing entry and editor return remain compatible
-- **WHEN** initial loading, empty, initial failure/retry or editor return occurs
-- **THEN** existing state rendering and best-effort refresh policies remain, including refresh after editor return regardless of its boolean result
-- **AND** initial, retry, filter-triggered, editor-return and reactivation reads do not acquire the manual-refresh loading presentation
-
-
-#### Scenario: Hidden refresh content is unavailable to interaction and accessibility
-- **GIVEN** an admitted manual refresh owns the loading presentation
-- **WHEN** the filter bar and previous content are hidden
-- **THEN** they are not visible, cannot be interacted with or receive keyboard focus, and are excluded from accessibility traversal
-- **AND** restoration preserves appropriate data, selection and relevant scroll state without requiring every widget to remain mounted or retain element identity
-
-
-#### Scenario: Dismiss pending manual-refresh presentation without cancelling execution
-- **GIVEN** a toolbar or pull refresh has been admitted and remains pending, possibly indefinitely
-- **WHEN** the user activates its accessible `Annulla` action
-- **THEN** its loading presentation disappears immediately and retained filters and content become visible, interactive, keyboard-focusable and accessible again with appropriate selection and scroll state
-- **AND** the original read remains admitted and pending without another repository request, fabricated cancellation or completion; a pull callback still awaits that exact execution's safe settlement
-- **AND** the independent lane remains available through normal authorized admission while the original lane retains its single-flight restriction, and ordinary Back/navigation behavior remains available
-- **AND** eventual results follow existing ViewModel publication and safe-settlement rules, but dismissed or obsolete presentation callbacks cannot recreate loading, show stale feedback, dismiss a newer presentation or change current selection
-- **AND** route authority and unrelated recovery Snackbar state are unchanged
-
 ### Requirement: Accepted dashboard refresh Futures settle privately
 
 Each accepted dashboard refresh SHALL own an execution-correlated Future that completes normally once at safe command settlement, even after owner revocation. Revocation SHALL stop UI forwarding and new phases, not private settlement observation. Domain and handled runtime failures SHALL not be thrown or reported again through that Future. Physically nonterminating work SHALL remain pending; assertions SHALL remain fail-loud without fabricated business success.
@@ -1358,62 +1170,6 @@ Revoking an Admin owner SHALL stop public forwarding, state commits, callbacks a
 - **WHEN** an execution fails an assertion with upstream assertions enabled
 - **THEN** the original assertion remains fail-loud, is not normal domain feedback, and settled private cleanup still occurs
 
-### Requirement: Editor return requests best-effort dashboard refresh
-
-A changed editor returning to the same current dashboard SHALL request submissions refresh and then ignored sources if still selected and owned. Each read SHALL obey ordinary admission; a busy request may be ignored and creates no per-revision obligation or waiter. Stale rows SHALL be recoverable by existing manual refresh/retry. Editor persistence SHALL NOT be repeated.
-
-#### Scenario: Older submissions read cannot satisfy editor change
-- **WHEN** a submissions read already runs when a changed editor returns
-- **THEN** that read may finish as the visible result and the new request may be ignored; manual refresh recovers newer persisted rows
-
-#### Scenario: Editor demand survives exclusive reactivation
-- **WHEN** a changed editor returns while reactivation reserves dashboard reads
-- **THEN** editor refresh may be refused without retained demand; existing reactivation and manual refresh remain available
-
-#### Scenario: Pending editor changes coalesce before admission
-- **WHEN** multiple changed returns occur while a read is busy
-- **THEN** requests can be ignored without revision batches or independent completion waiters
-
-#### Scenario: Newer editor change requires another batch
-- **WHEN** another changed return arrives during a prior editor refresh
-- **THEN** no additional batch is mandatory; later explicit refresh reads current storage
-
-#### Scenario: Ignored editor refresh waits for its lane
-- **WHEN** ignored sources is selected but its read lane is busy after submissions refresh
-- **THEN** the ignored refresh request can be refused without a deferred obligation
-
-#### Scenario: Editor refresh uses current filter
-- **WHEN** submissions request completes with owner live
-- **THEN** ignored sources is requested only if its filter is selected at that time
-
-#### Scenario: Prior failed read releases editor demand
-- **WHEN** a read fails while another editor return requests refresh
-- **THEN** each request obeys admission and manual retry remains possible; no retained revision must be drained
-
-#### Scenario: Editor read failure processes without retry
-- **WHEN** the editor-triggered read fails
-- **THEN** its actual failure is presented according to existing list policy without automatic retry or mutation replay
-
-#### Scenario: Editor assertion abort is not normal continuation
-- **WHEN** a refresh encounters an assertion
-- **THEN** the original assertion remains fail-loud and cannot authorize a normal follow-up or fabricated success
-
-#### Scenario: Editor coordination revokes independently of physical work
-- **WHEN** the dashboard is disposed during editor-triggered reading
-- **THEN** no subsequent UI read or notification starts; already-started work settles under the existing lifecycle contract
-
-#### Scenario: Editor callback owns registration only
-- **WHEN** a changed return belongs to the current dashboard
-- **THEN** it requests the bounded sequential refresh without owning a revision obligation; stale callbacks request nothing
-
-#### Scenario: Reentrant editor registration preserves wakeups
-- **WHEN** an observer makes another editor refresh request while busy
-- **THEN** ordinary refusal is acceptable; it cannot replace a mutation or imply refresh success
-
-#### Scenario: Nonterminating editor work and revocation
-- **WHEN** an editor-triggered read does not terminate and owner is revoked
-- **THEN** no fabricated completion or subsequent phase occurs; no revision scheduler retains additional callers
-
 ### Requirement: Admin editor admission binds one execution synchronously
 
 The editor SHALL reserve each accepted request and its immutable inputs before notifications or deferred execution. Same-operation duplicates and busy conflicting requests SHALL be refused without queueing, joining, replacing an accepted request or publishing a terminal result for the refused attempt. Refusal SHALL change neither desired input nor execution snapshots. Admission success SHALL NOT mean persistence success.
@@ -1452,19 +1208,19 @@ Public detail loading SHALL be exclusive with other operations and SHALL refuse 
 
 ### Requirement: Admin editor Save success identifies the persisted draft
 
-Save SHALL persist its admission-time field snapshot using the route's existing create/update identity. A successful response SHALL clear dirty and authorize closure only for its terminal execution ID and matching clean draft revision. A new Save admission SHALL revoke the previous closure association. Later edits SHALL be retained. Create success SHALL NOT adopt a new identity or introduce an automatic follow-up save.
+Save SHALL capture the immutable field snapshot and exact account, session, target and replay identity at admission. A successful response SHALL confirm only that execution's captured work. It SHALL keep the Editor open and preserve later edits. Confirmed Create identity SHALL be adopted by its original session under the existing durable adoption contract, without automatic follow-up Save.
 
 #### Scenario: Newer draft while Save is pending
 
 - **WHEN** Save persists revision A while newer revision B exists locally
-- **THEN** B remains dirty and visible and the editor does not close as though B were saved
-- **AND** only an explicit later Save can persist B
+- **THEN** B remains unconfirmed and visible and the Editor stays open
+- **AND** no automatic later Save can persist B
 
 #### Scenario: Snapshot and original identity
 
 - **WHEN** accepted Save inputs or nested description data are changed before deferred entry
-- **THEN** the accepted immutable snapshot and original route ID determine the request
-- **AND** create remains create without adopting the returned ID
+- **THEN** the accepted immutable snapshot and its captured owner and replay identity determine the request
+- **AND** confirmed adoption makes a later explicit Save of that same session target the adopted remote record
 
 ### Requirement: Admin editor explicit reads publish only current context
 
@@ -1537,64 +1293,13 @@ Each accepted attempt SHALL have a distinct logical attempt identity even for eq
 - **THEN** they retain distinct logical attempt identities and separately observable running and terminal outcomes
 - **AND** old callbacks cannot publish a duplicate into the second attempt or reset its busy state
 
-### Requirement: Admin editor navigation consumes current completion once
-
-Editor effects SHALL consume owner/lane/execution IDs once without bind-time replay. Navigation SHALL require the current editor route and pop(true). Covered terminals SHALL have no feedback or replay. Only a current owned status dialog MAY retain a clean Save latch; coverage SHALL revoke its session permanently. Deferred closure SHALL require current route/owner/session and Save ID/revision authority; later Save admission SHALL revoke old authority. Obsolete callbacks SHALL have no effect.
-
-#### Scenario: Save during open status dialog
-
-- **WHEN** a matching clean Save succeeds while Publish or Reject confirmation is open
-- **THEN** completion is retained without popping underneath the dialog
-- **AND** dialog completion closes the editor once with true and starts no stale moderation
-
-#### Scenario: Newer draft invalidates Save latch
-
-- **WHEN** fields become dirty after the success captured by an open dialog
-- **THEN** the old Save latch cannot close the editor or authorize confirmation of the changed draft
-
-#### Scenario: Owner changes during dialog
-
-- **WHEN** the screen is unmounted or receives another owner before confirmation resolves
-- **THEN** its old callback neither navigates, reports feedback, admits work nor clears a newer dialog session
-
-#### Scenario: Repeated notifications after terminal
-
-- **WHEN** the same terminal outcome is observed again during data notifications or admission reopening
-- **THEN** it causes no second snackbar or route pop
-
-#### Scenario: Save success then error then successful retry
-
-- **WHEN** Save A succeeds and settles under an open status dialog, B is admitted and fails, then C is admitted and succeeds
-- **THEN** B admission revokes A's closure authority and B failure inherits no success
-- **AND** C has its own terminal revision association; dialog completion may close once only for C, without replaying A or B feedback
-
-#### Scenario: Superseded Save latch cannot confirm moderation
-
-- **WHEN** an open dialog observed Save A success, then Save B was admitted and failed without changing the clean draft
-- **THEN** closing that dialog neither uses A to navigate nor falls through to stale confirmed moderation
-- **AND** a later same-session matching Save success may provide only its own deferred closure authority
-
-#### Scenario: Binding to existing terminal and replacing owner
-
-- **WHEN** a screen binds to an owner already holding a terminal outcome or replaces that owner before its pending work completes
-- **THEN** the old outcome is not replayed and late old-owner work cannot cause effects on the replacement
-- **AND** genuinely new terminal execution IDs on the current owner can be consumed once
-
-#### Scenario: Covered editor consumes without visible effects
-
-- **WHEN** a pushed page retains a live editor underneath it and Save or moderation reaches a terminal
-- **THEN** the editor consumes that execution without popping the covering page or producing a snackbar
-- **AND** returning to the editor does not replay the consumed terminal, while raw failures retain global reporting
-
-#### Scenario: Covered owned dialog loses deferred authority
-
-- **WHEN** a distinct page covers the editor's active confirmation dialog before or after a Save latch was acquired
-- **THEN** that dialog session cannot navigate or confirm moderation after the covering page returns
-- **AND** a Save under an uninterrupted current owned dialog still closes the editor once after confirm or cancel when its execution and revision remain authorized
-
 ### Requirement: Admin editor revocation preserves private physical settlement
 
-Editor revocation SHALL stop admission, public forwarding and new phases immediately. Started work SHALL retain safe original runtime reporting and exactly one effective resource release after settlement, outside active dispatch. Converging owner, skipped-admission, late-completion and reentrant cleanup SHALL NOT repeat release or listener teardown. Application revocation SHALL remain distinct from physical completion and resource release. While owner authority remains live, accepted requests SHALL execute once and normal retries SHALL remain usable. Revocation before action entry SHALL skip I/O without public success. Physical command identity, observer counts and receipt topology SHALL NOT be application contracts.
+Editor revocation SHALL stop ordinary admission, UI forwarding and new ordinary phases immediately. The application owner may separately admit qualified local preservation during qualifying Auth-driven retirement under `admin-draft-persistence`.
+
+#### Scenario: Admin Editor admission and settlement across revocation
+- **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
+- **THEN** Started work SHALL retain safe original runtime reporting and exactly one effective resource release after settlement, outside active dispatch. Converging owner, skipped-admission, late-completion and reentrant cleanup SHALL NOT repeat release or listener teardown. Application revocation SHALL remain distinct from physical completion and resource release. While owner authority remains live, accepted requests SHALL execute once and normal retries SHALL remain usable. Revocation before action entry SHALL skip I/O without public success. Physical command identity, observer counts and receipt topology SHALL NOT be application contracts.
 
 #### Scenario: Failed execution then successful retry reuses its lane
 - **WHEN** a request returns expected error and an explicit retry is accepted after completion
@@ -1640,3 +1345,297 @@ Manual refresh SHALL distinguish unavailable admission from an accepted executio
 - **WHEN** accepted manual work fails loudly by assertion or never terminates
 - **THEN** assertion reporting remains fail-loud with only abnormal settlement classification and no fabricated domain success/failure
 - **AND** physically nonterminating work retains pending acknowledgement and resources without invented cancellation
+
+### Requirement: Privileged dispatch keeps its admitted principal
+
+Each Admin endpoint phase SHALL recheck live originating authority, its qualifying principal and usable credentials after any needed SDK refresh. Without usable credentials it SHALL fail safely before dispatch, even with current local authority. Request preparation SHALL never substitute successor credentials. Server admission and physical settlement remain independent.
+
+#### Scenario: SDK session changes during request preparation
+- **WHEN** the shared SDK session changes after a current Admin phase enters request preparation
+- **THEN** the request either fails safely or uses only the captured principal's credential
+- **AND** the retired authority cannot start another privileged phase or publish effects
+- **AND** errors and diagnostics expose no credential
+
+#### Scenario: Credential unavailable at final invocation
+- **WHEN** preparation succeeds or settles but the current originating credential is absent, malformed or expired at the final invocation check
+- **THEN** no unusable request enters the SDK
+- **AND** credential unavailability or expiry alone leaves an otherwise qualifying interval and editing work intact
+
+#### Scenario: Malformed response during credential preparation
+- **WHEN** the SDK cannot decode a credential refresh response
+- **THEN** the operation safely releases its admission, reports the original failure through its responsible boundary and issues no request
+- **AND** explicit retry remains available under current admission and unrelated programming errors retain unexpected-error handling
+
+### Requirement: Admin work belongs to continuous authority
+
+Established Admin authority SHALL have a distinct identity per continuous interval. The application Auth owner SHALL reconcile live session evidence on Auth notifications and stream errors, before private Workspace entry, on foreground return with an authorized Workspace retained, at private admission and final privileged invocation, and before private publication or effects. Observed contradiction SHALL withdraw the interval before private listeners act.
+
+#### Scenario: Authority changes without an intermediate frame
+- **WHEN** reconciliation observes session removal, invalidation, demotion or replacement, and the same or another account later gains authority before the next frame
+- **THEN** old controls and results lose effect authority immediately and the new interval has a fresh Dashboard and private Navigator
+
+#### Scenario: Historical snapshot and live session diverge
+- **WHEN** a queued Auth notification, including a delayed signed-out notification, arrives while the live session still qualifies for the established interval
+- **THEN** the notification alone cannot end the interval or grant authority
+- **AND** an unobserved historical change supplies no independent revocation rule
+
+#### Scenario: Continuity through refresh and resume
+- **WHEN** reconciliation on refresh, notification or resume sees qualifying current evidence for the same authentication session
+- **THEN** the Workspace retains its authorized presentation
+
+#### Scenario: Retryable failure during established authority
+- **WHEN** a retryable transport or service failure arrives without a live contradiction
+- **THEN** the exact interval, Workspace and active Editor stay current, including uncheckpointed fields and current local work
+- **AND** a subsequent qualifying same-session refresh keeps that interval. Dispatch still requires usable credentials
+
+#### Scenario: Unexpected stream error without contradiction
+- **WHEN** a current, obsolete or replayed SDK stream error arrives while the live session still qualifies
+- **THEN** authority and current work remain available
+- **AND** the error is handled at the applicable diagnostics boundary, cannot authorize entry and does not relax dispatch credential checks
+
+#### Scenario: Error arrives with contradictory or silently replaced live evidence
+- **WHEN** a stream error or another reconciliation boundary sees absent, foreign, replaced or non-qualifying live evidence
+- **THEN** the interval is withdrawn based on that evidence regardless of which notification or error triggered reconciliation
+- **AND** the app does not promise detection of silent SDK changes or remote demotion before an applicable boundary observes contradictory evidence
+
+### Requirement: A privileged phase enters at its guarded invocation
+
+A privileged phase SHALL enter at the guarded SDK invocation carrying the captured request-scoped credential, with no application await or reentrant callback between the final authority and credential checks, the capture and the invocation. After revocation no further privileged invocation SHALL enter. An already-entered invocation MAY transmit or settle later with only its original credential, subject to independent server authorization.
+
+#### Scenario: Revocation relative to guarded invocation
+- **WHEN** authority is revoked before the guarded SDK invocation, after the invocation but before physical transmission, or before a later privileged phase
+- **THEN** a revocation before invocation or before a later phase admits zero new privileged invocations from the retired interval
+- **AND** an already-entered invocation uses only its original captured credential or fails safely
+- **AND** local revocation implies no transport or server cancellation, prevention of every later physical transmission, remote rollback or invalidation of issued access tokens
+
+### Requirement: Current server denial revokes Admin authority
+
+A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL apply the denial and its retry requirement only to the originating current interval and live authentication session, including if that session has just become non-qualifying. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or durable draft ownership.
+
+#### Scenario: Current server denial of Admin authority
+- **WHEN** a current-interval request receives `403 ADMIN_REQUIRED`, including before the SDK emits a changed Auth event
+- **THEN** the owner revokes the interval and retires private presentation synchronously before private listeners act
+- **AND** the retired interval starts no further privileged invocation or private publication, and the denied session requires explicit retry and fresh authorization even if live role evidence also requires withdrawal
+- **AND** later same-session notifications, refresh or Workspace entry cannot bypass that retry requirement
+
+#### Scenario: Obsolete or unrelated failure
+- **WHEN** a denial arrives for a retired interval or replaced authentication session, or a request fails with another status or code, a credential failure or a retryable transport or service error
+- **THEN** the current interval is unaffected by that response
+
+### Requirement: Admin authority binds its authentication session
+
+Each interval SHALL bind its account and the authentication session named by the access token `session_id` claim. Session replacement SHALL end the interval even for the same Admin account. A same-session, same-account refresh with Admin metadata exactly `true` SHALL preserve it. Token equality, object identity or account equality alone SHALL NOT decide continuity. Session evidence correlates but never authorizes, and is not persisted in drafts.
+
+#### Scenario: Authentication session replaced for the same account
+- **WHEN** session S2 directly replaces S1 for the same Admin account, including before the SDK delivers the event
+- **THEN** S1's interval ends at the next applicable live reconciliation boundary, and obsolete S1 callbacks, decisions, reads and phases have no effect
+- **AND** S2 needs fresh authorization before a new interval begins
+
+#### Scenario: Credential refresh within one authentication session
+- **WHEN** an established S1/T1 is refreshed to qualifying S1/T2 for the same Admin account
+- **THEN** the exact interval, its Workspace and its work stay current
+
+#### Scenario: Missing or malformed session evidence
+- **WHEN** reconciliation sees missing or malformed required session or subject evidence, or the token subject differs from the live session account
+- **THEN** an established interval ends and no interval is established
+
+### Requirement: Dashboard validates authority before admission and publication
+
+Each Dashboard SHALL receive its authority before its initial read and keep that binding for its lifetime. Reservation, deferred entry, publication, private feedback and follow-up phases SHALL require the current originating owner and reconciled authority. Started work retains its existing settlement contract.
+
+#### Scenario: Old controls before reconciliation
+- **WHEN** a retired Dashboard's callback runs before teardown
+- **THEN** it admits no refresh, reactivation, selection, recovery or logout and emits no feedback
+
+#### Scenario: Delayed read or follow-up
+- **WHEN** a Dashboard read or mutation crosses retirement
+- **THEN** the old outcome, pending item and follow-up reads cannot reach or be dispatched by the replacement Dashboard
+- **AND** accepted work follows its original settlement contract
+
+### Requirement: Admin editor effects consume current completion once
+
+An Editor SHALL consume effects only from its current execution, reconciled authority and originating active presentation bound to the exact installed Editor context. Binding to a previous terminal SHALL not replay it. Save SHALL keep that Editor open. Current successful moderation may close its Editor once. Changed revisions, superseding executions or obsolete dialogs SHALL revoke earlier confirmations.
+
+#### Scenario: Stale confirmation or terminal
+- **WHEN** a Save or newer execution invalidates an open confirmation, or a terminal occurs after coverage or retirement
+- **THEN** no obsolete confirmation, pop or feedback takes effect
+- **AND** a later effect needs current originating authority and the original runtime reporting contract remains in force
+
+#### Scenario: Terminal repeats or is already present on binding
+- **WHEN** an old terminal is present at binding or a consumed terminal is observed again
+- **THEN** it does not replay feedback or navigation
+
+### Requirement: Current verified session owns Admin authorization
+
+Admin access SHALL require a current non-anonymous SDK session with valid account and session correlation, Admin metadata exactly true, and fresh online authorization for that evidence. The application Auth owner SHALL own one pending verification and qualify its result against the active attempt and live evidence. An `AuthRetryableFetchException` SHALL never establish, restore or transfer authority. Login and logout SHALL follow live authority.
+
+#### Scenario: Cold start with cached or unavailable evidence
+- **WHEN** Workspace finds only a cached session, including while offline or following failed validation
+- **THEN** it shows safe state and retry without exposing local drafts or admitting private requests
+- **AND** only fresh qualifying evidence permits entry. Cached metadata, a returned session or refresh result, account equality alone and obsolete evidence confer no authority. Stored work is preserved.
+
+#### Scenario: Cold-start credential refresh and retry
+- **WHEN** validation needs a fresh online user lookup for an unverified session, including while SDK session recovery is in flight
+- **THEN** validation obtains usable credentials through SDK `getSession()`, sharing any required refresh work, and rechecks live session evidence and attempt ownership before using those credentials for the lookup
+- **AND** retryable failure for the current unverified attempt leaves private entry unavailable with explicit retry. Delivery after revocation cannot revive authority.
+
+#### Scenario: Pending validation
+- **WHEN** a validation request remains unsettled
+- **THEN** the entry exposes no private content and ordinary Back remains available
+- **AND** entry retirement leaves the application-owned verification in flight. A still-valid completion may establish authority without an entry, and a later entry reconciles before using the grant
+- **AND** neither completion nor departure drives navigation or effects for a retired presentation. Unadmitted verification callbacks from a retired entry cannot start an attempt. A successor can share the pending verification without being cancelled by its predecessor
+- **AND** an indefinitely pending transport depends on SDK settlement or app restart
+
+#### Scenario: Online Admin with stale cached SDK metadata
+- **WHEN** a fresh online lookup confirms Admin while its correlated live SDK session still has non-qualifying role metadata
+- **THEN** the lookup alone grants no authority. The matching application-owned attempt may perform one correlated SDK session refresh for that evidence
+- **AND** a grant requires re-reading qualifying live evidence for the same authentication session and account and fresh online authorization for the resulting credential. Neither an obsolete result nor a replacement snapshot inherits a grant
+- **AND** refresh failure or continuing non-qualification leaves the safe unverified presentation with explicit Retry that can refresh the evidence, or reauthentication. The attempt does not automatically loop or bypass a current explicit-retry requirement
+
+#### Scenario: Malformed verification response
+- **WHEN** the SDK cannot decode the refresh or online lookup response used in verification
+- **THEN** the matching attempt settles without granting authority, current retry remains available and an obsolete failure cannot modify successor state
+- **AND** the original cause and stack are reported through the responsible diagnostics boundary without credential disclosure or duplicate remote capture from the two delivery paths
+
+#### Scenario: Same-account refresh during validation
+- **WHEN** a qualifying same-account refresh changes live evidence during validation
+- **THEN** validation continues with that evidence or is superseded by a current attempt under the same correlation rules
+- **AND** any SDK observation used in place of a fresh lookup independently satisfies the same freshness, exact-session, non-anonymous and strict Admin metadata requirements
+
+#### Scenario: Obsolete validation
+- **WHEN** auth evidence is replaced or invalidated, or logout, Auth-owner disposal, refresh or retry invalidates or supersedes a held verification, including across A → invalid → A
+- **THEN** old success cannot grant authority or clear a newer error and old failure cannot replace current evidence
+
+#### Scenario: Fresh login or observed loss
+- **WHEN** current evidence establishes or ends authority
+- **THEN** the ordinary entry shows one current authorized Dashboard or safe state in place, independent of command-completion timing
+
+#### Scenario: External auth event during password request
+- **WHEN** an external auth event occurs while password sign-in is pending
+- **THEN** the live owner observes the actual client session immediately and a later completion cannot install its captured response as authority
+
+#### Scenario: Wrong password
+- **WHEN** password sign-in returns an expected authentication exception
+- **THEN** it is logged and exposed as an expected Result failure, without unexpected-error reporting
+
+#### Scenario: Sign-out failure with real session remaining
+- **WHEN** sign-out fails and a non-anonymous session remains current
+- **THEN** the failure is logged, restoration respects the existing session, and logout exposes expected restore failure
+- **AND** if the original non-anonymous session remains installed, its Admin authority is not automatically re-established. Explicit retry requires fresh authorization
+
+#### Scenario: Sign-out failure after session clearance
+- **WHEN** sign-out logs an expected failure after clearing the session and anonymous restoration succeeds
+- **THEN** logout succeeds according to the final anonymous session
+
+#### Scenario: Anonymous restoration fails
+- **WHEN** anonymous restoration has an expected authentication failure
+- **THEN** it is logged, no anonymous session is fabricated, and logout returns expected failure if final session is not anonymous
+
+### Requirement: Dashboard entry and manual refresh retain their presentation
+
+Dashboard SHALL load submissions once on authorized entry. Manual refresh and retry SHALL use the selected list under ordinary admission. Toolbar and pull refresh SHALL share a centered `EmptyView.loading` with `Caricamento in corso` and one progress indicator. Both SHALL expose an accessible secondary action labelled `Annulla` while the wait is visible. Its accessibility description SHALL explain that dismissing the wait does not stop the admitted update.
+
+#### Scenario: Initial loading and empty result
+- **WHEN** a new Dashboard begins its first submissions request then returns an empty list
+- **THEN** loading is shown before deferred action entry and then the existing empty state is shown
+
+#### Scenario: Initial failure and retry
+- **WHEN** the first request fails and the user retries
+- **THEN** the existing error/retry UI appears and one new read is admitted after settlement
+
+#### Scenario: Refresh retains existing submissions
+- **WHEN** a refresh fails with previously displayed submissions
+- **THEN** those rows are retained and become visible again after any admitted manual-refresh loading presentation ends; the existing main-list error visibility policy is preserved
+
+#### Scenario: Refresh ignored sources with retained data
+- **WHEN** ignored-source refresh fails with existing sources
+- **THEN** retained sources and the existing ignored-source error/retry feedback become visible again after any admitted manual-refresh loading presentation ends; outside that presentation their existing visibility policy is preserved
+
+#### Scenario: REF-01 Toolbar refresh communicates admitted progress
+- **GIVEN** the selected list can admit a manual read
+- **WHEN** the toolbar refresh is activated in compact or wide layout
+- **THEN** only the selected list is requested and the shared centered manual-refresh presentation appears with a single indicator, the AppBar visible and the entire filter bar and previous list, empty or error content hidden
+- **AND** loading remains correctly centered in the available content region in compact and wide layouts, with enlarged text and after scrolling, until safe settlement or presentation revocation; no route replacement is introduced
+
+#### Scenario: REF-02 Pull refresh waits for its own safe settlement
+- **GIVEN** the selected list can admit a pull refresh
+- **WHEN** the native pull interaction begins
+- **THEN** it displays the same loading presentation as REF-01 without a simultaneous native pull spinner, and its callback awaits that exact admitted execution's safe settlement
+- **AND** the pull gesture, nested scrolling and notification-depth behavior remain functional; presentation revocation does not prematurely complete or strand the admitted callback
+
+#### Scenario: REF-03 Accepted success is quiet
+- **WHEN** an admitted manual refresh successfully settles
+- **THEN** the intended list updates, progress ends and no success Snackbar is shown
+
+#### Scenario: REF-04 Expected failure retains usable data
+- **GIVEN** a manual refresh owns current presentation authority
+- **WHEN** its admitted read settles with an expected application failure
+- **THEN** loading ends, the filters and retained selected content become available again, and one established custom error notification appears without resetting the local filter
+
+#### Scenario: REF-05 Handled unexpected failure preserves reporting
+- **WHEN** an admitted manual read settles through its existing handled unexpected-error channel under live presentation authority
+- **THEN** the same user-facing error feedback appears once while the original command retains sole runtime reporting ownership
+- **AND** presentation causes no additional capture, throw or fabricated domain result
+
+#### Scenario: REF-06 Unavailable admission is silent
+- **GIVEN** the relevant lane is busy or coordinated reactivation excludes external reads
+- **WHEN** another manual refresh is requested
+- **THEN** it starts no repository call, does not join or restart the accepted read, and causes no new success, error or loading feedback
+
+#### Scenario: REF-07 Retained data and retry
+- **WHEN** manual refresh fails after previously loading data and a later retry is admitted
+- **THEN** retained rows and local status selection are available again after loading ends, and retry requests only the affected read
+
+#### Scenario: REF-08 Independent read lanes remain independent
+- **WHEN** manual submissions and ignored-source reads overlap after selection changes
+- **THEN** each lane retains its own single-flight admission and settlement without cancelling the other
+- **AND** visible loading belongs only to the current selection authority; revoking an earlier presentation does not cancel either accepted execution
+
+#### Scenario: REF-09 Selection changes are not reverted
+- **WHEN** a user changes status or selected list before a manual read settles
+- **THEN** the old loading presentation is revoked and normal content for the current selection returns; accepted data can commit through existing ownership, but completion never restores the old selection
+
+#### Scenario: REF-10 Obsolete presentation cannot emit feedback
+- **GIVEN** a manual refresh belongs to the originating Dashboard, continuous authority and current list selection
+- **WHEN** Dashboard coverage by its Editor, owner retirement or selection change revokes that presentation before settlement
+- **THEN** stale loading is removed and no obsolete error notification is published, even if the same account or filter later returns; an old completion cannot clear a newer presentation or alter the current selection
+- **AND** matching settlement clears the wait even while Dashboard is covered. This bookkeeping requires the matching execution and originating owner and cannot authorize topmost feedback
+- **AND** accepted physical work and private settlement remain intact
+
+#### Scenario: REF-11 Reactivation retains mandatory refresh ordering
+- **WHEN** source reactivation commits while manual intents are refused
+- **THEN** its ignored-then-submissions reads still run under their existing reservation and publish mutation readiness only after their safe settlement
+- **AND** those internal reads do not generate manual-refresh feedback
+
+#### Scenario: Hidden refresh content is unavailable to interaction and accessibility
+- **GIVEN** an admitted manual refresh owns the loading presentation
+- **WHEN** the filter bar and previous content are hidden
+- **THEN** they are not visible, cannot be interacted with or receive keyboard focus, and are excluded from accessibility traversal
+- **AND** restoration preserves appropriate data, selection and relevant scroll state without requiring every widget to remain mounted or retain element identity
+
+#### Scenario: Dismiss pending manual-refresh presentation without cancelling execution
+- **GIVEN** a toolbar or pull refresh has been admitted and remains pending, possibly indefinitely
+- **WHEN** the user activates its accessible `Annulla` action
+- **THEN** its loading presentation disappears immediately and retained filters and content become visible, interactive, keyboard-focusable and accessible again with appropriate selection and scroll state
+- **AND** the original read remains admitted and pending without another repository request, fabricated cancellation or completion; a pull callback still awaits that exact execution's safe settlement
+- **AND** the independent lane remains available through normal authorized admission while the original lane retains its single-flight restriction, and ordinary Back/navigation behavior remains available
+- **AND** eventual results follow existing ViewModel publication and safe-settlement rules, but dismissed or obsolete presentation callbacks cannot recreate loading, show stale feedback, dismiss a newer presentation or change current selection
+- **AND** route authority and independently owned recovery card state are unchanged
+
+#### Scenario: REF-12 Other reads retain ordinary presentation
+- **WHEN** initial, retry, filter-triggered, Editor-return or reactivation reads start
+- **THEN** they do not acquire the manual-refresh waiting surface and retain existing list rendering and retry behavior
+
+### Requirement: Normal Editor return requests best-effort Dashboard refresh
+
+Ordinary Editor return SHALL request one best-effort submissions refresh on its originating authorized Dashboard regardless of result or edits, followed by ignored sources only if still selected. Ordinary admission applies and busy refusal SHALL create no retained demand or waiter. Manual refresh and retry SHALL remain available.
+
+#### Scenario: Editor returns normally
+- **WHEN** the Dashboard's local Editor completes a normal return
+- **THEN** one eligible refresh is requested, even for an untouched Editor
+- **AND** a busy lane may refuse it, accepted failure follows the existing list/reporting policy without automatic retry, and an assertion cannot authorize another phase
+
+#### Scenario: Progress closes or owner retires
+- **WHEN** Progress returns to its Editor or a retired presentation completes
+- **THEN** no Dashboard Editor-return refresh is requested
+- **AND** a previously accepted read still settles through its original owner without an obsolete follow-up

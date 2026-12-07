@@ -132,7 +132,7 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
   validation. Bulk strict validation reports the same 17 capabilities as the
   unchanged baseline. The affected `command-execution-concurrency` capability
   retains six of its nine existing length warnings. The other six affected
-  capabilities pass strict validation. The PR worktree retains the active change.
+  capabilities pass strict validation.
 - `flutter analyze --no-pub` and `flutter test --no-pub --reporter expanded`
   completed on `2b92ba9` with no analyzer issues and 4,393 passing Flutter
   tests with six skips. The isolated focused run on `854d860` passed 318 tests.
@@ -142,185 +142,52 @@ The verification host is macOS with Flutter 3.47.5, Dart 3.13.4, GoTrue
   All 246 autonomous tests and 34 steps passed.
 - `git diff --check` and the staged diff whitespace checks passed.
 
-### Environment acceptance at `152d702c11eba5c75a610db2c7b47602e7ab682d`
+### Intermediate emulator and backend acceptance (consolidated)
 
-- **6.3 PARTIALLY VERIFIED.** A debug build ran on the Pixel 10 Pro Android 17
-  emulator (API 37, Google APIs 16 KB ARM64, gesture navigation). Production
-  routing, Auth, Sync, privileged client and ObjectBox ran with controlled
-  Supabase responses. Verified the Settings-to-Progress round trip, Dashboard
-  refresh, exact retained Settings and standalone Home Back, rejection of
-  retired paths, startup Sync Retry and retirement of an installed Workspace
-  by Sync while its location picker was open. The public date picker retained
-  root Navigator ownership and dismissed back to its form. Save and Exit
-  preserved the exact draft; Discard kept its effective baseline. The other account received only its own reads and the original
-  account recovered its checkpoint. After ADB force-stop and retained install,
-  a distinct process required fresh authority and recovered the exact original
-  session, field and staged bytes via the recovery card. File acquisition used
-  a controlled image source. The second account received no recovery card or
-  inherited work, and recovery dispatched no Save, upload or association.
-  Private date/time, moderation, feedback retirement and public branch-state
-  checks remain open.
-- **6.4 PARTIALLY VERIFIED.** ADB system Back returned the clean Editor to
-  Dashboard in an observed run. ADB Home and return retained the same Editor
-  with continuous authority and retired it after live Auth changed while
-  backgrounded. The Android picker opened and Back returned to the app.
-  A repeated injected Back produced an Android input-dispatch ANR during the
-  test run. Predictive gestures, Activity recreation and the remaining native
-  picker and busy-Back scenarios remain open.
-- **6.5 NOT EXECUTED at this stage.** Physical Android acceptance still
-  required the device checks above, including actual restart and the
-  different-account control. The later combined acceptance record supersedes
-  this historical task status.
-- **6.6 PARTIALLY VERIFIED.** The actual Edge Function and Auth ran against a
-  disposable local stack with the candidate migrations. The original verified
-  Admin created a row. Its same credential received `403 ADMIN_REQUIRED` on
-  Update after demotion. A separate Admin read back the unchanged row. That
-  account's prior credential received `401` after local sign-out. In the
-  emulator, controlled denial retired the originating interval and no further
-  privileged request was observed. In-flight settlement and late responses
-  across real backend authority changes remain open.
+Earlier emulator and backend runs, recorded at intermediate revisions with
+partial statuses, are superseded by the 6.5 and PR #54 acceptance records below.
+Their material outcomes:
 
-### Automated follow-up on `cb05c5492dfe9c5e0b431584d19090ae4f623343`
-
-- **Android input-dispatch ANR.** The rebooted disposable Pixel 10 Pro AVD
-  retained two protected ANR traces. The old logcat buffer and DropBox payloads
-  had been lost. The traces identify Molise Is `MainActivity`: PID 16204 timed
-  out after 15,000 ms on an injected touch `DOWN`, and PID 22955 after 15,072 ms
-  on an injected `BACK DOWN`. The latter matches the timestamp and phase of
-  the archived picker-cancellation driver timeout. That trace records one timed
-  event. The number of preceding injections could not be recovered. Both app
-  main-thread samples are runnable, with Flutter engine or Dart JIT frames.
-  The first trace's matching engine symbols show Dart async stack-trace
-  collection in the sampled frame. The second includes a separate system Photo Picker thread dump, but
-  the timed-out input target was the app window. The host command timeout
-  alone could not identify that target.
-- **Bounded reproduction.** Android activity and input-window observations
-  synchronized ordinary clean Editor Back, Photo Picker Back and two more Back
-  keys after focus returned to the app. Ordinary Back reached Dashboard in
-  the same app window. Picker dismissal settled the native request. The app
-  PID, Activity and window were unchanged during the picker transitions. The
-  bounded burst and a picker wait without Flutter test frame pumping also
-  settled. No new ANR was recorded. Shell Back took 0.29 s for the clean
-  Editor, 4.69–7.81 s for two ordinary picker dismissals and 2.17 s for the
-  quiescent picker dismissal. The historical app-window ANRs are established.
-  The available samples and successful control do not determine their cause
-  or establish a production defect. No production workaround was applied.
-- **6.3 Android integrated presentation.** The focused emulator scenario used
-  production routes, Auth, repositories and native ObjectBox with controlled
-  HTTP. Material date and time pickers were owned by the private Navigator
-  and dismissed back to their Editor. The moderation confirmation was owned
-  locally and cancellation sent no request. A retained Confirm callback was
-  invoked after the SDK installed the successor account while the old dialog
-  and Editor were still mounted. It admitted no moderation request. The old
-  authority, dialog, Editor and Dashboard then retired. A positively observed
-  private failure snackbar disappeared on retirement. In a separate admitted
-  moderation execution, the HTTP failure was held until its originating
-  presentation retired and a live successor Dashboard was present. A typed
-  repository event confirmed the failure reached the client. The successor
-  Dashboard, messenger, route and later Editor remained current without stale
-  feedback. The Events branch and retained public form preserved their
-  element and route ownership across Admin entry, ordinary departure and
-  authority retirement. The final Admin read belonged to the successor.
-- **6.4 native system Back.** The retained Back-only driver injected one
-  Android Back against the focused app window for each case. The dirty Editor
-  opened its local exit decision. Android Back while the admitted Update
-  response was held kept Save Progress current. Releasing the response
-  completed Save and the Progress action returned to the same Editor. PID
-  5014, `MainActivity` and the input window were retained. Dirty fields were
-  prepared through the production Editor owner so an outstanding IME
-  transition could not consume the native Back. Earlier attempts that did
-  focus the IME showed Android delivering Back to it before the app.
-- **6.4 native media selection and retirement.** The system Photo Picker
-  required `Done` after the disposable media-library PNG was selected. A
-  bounded real Android touch and `Done` returned to the original app Activity.
-  The initial selection staged the exact fixture digest under the original
-  account and draft session in ObjectBox. In a separate synchronized native
-  Back control, Photo Picker dismissal settled and preserved the app Activity
-  and Editor. The retirement run then observed the original authority end
-  while another native request was still pending. Only after withdrawal was
-  observed did the driver confirm the late native selection. The original
-  Editor was gone on resume and its exact draft and staged descriptor stayed
-  with the original account. The fresh successor opened its own empty Editor,
-  selected the real image again and staged it under its distinct account and
-  session. The Android app PID 8012, Activity and focused app window were
-  retained through all three picker returns. The test runner needed bounded
-  accessibility polling for the system picker and an explicit test-frame
-  request after resume. These are harness controls. No genuine native
-  `already_active` or other picker error was observed for the conditional
-  retry check.
-- **6.4 Activity and Auth restoration.** A standalone debug harness loaded the
-  production app and provider composition against local Supabase with the SDK's
-  default session persistence. Android's repeated Activity launch finished the
-  old `MainActivity` and created a new one. `wm_on_destroy_called` and
-  `wm_on_create_called` show distinct Activity and window identities in the
-  same PID (6557). The recreated activity displayed public Home, and
-  `Supabase.initialize` restored the original signed-in account without an
-  explicit session recovery or a second sign-in. Real Auth `getUser` verified
-  that restored identity. This is a warm Activity replacement check. The
-  earlier force-stop recovery remains evidence for a distinct process, with
-  `persistSession: false` and explicit recovery of a controlled fixture session.
-- **6.4 predictive Back.** A focused native touchscreen diagnostic waited
-  for a clean current Editor and observed the Android Back animation callback.
-  Android reported `ACTION_CANCEL` with `triggerBack=false`, and the same
-  Editor remained mounted. A stepped edge gesture ended with `ACTION_UP` and
-  `triggerBack=true` and returned to the local Dashboard with `/admin` still
-  current. PID 20387, the Activity and the focused app window were the same
-  for both actions. A preceding commit attempt had raced the Flutter test
-  timeout. `ApplicationExitInfo` and logcat identify its `USER REQUESTED /
-  FORCE STOP` as ADB runner cleanup for PID 15920, separate from the historical
-  ANRs. The later SystemUI callback targeted the stopped process.
-- **6.6 real dispatch and settlement.** The opt-in Flutter host acceptance
-  ran against local GoTrue and the actual `admin-content-submissions` Edge
-  Function. The applied migration versions and mounted function sources matched
-  the candidate. The test used production routing, Auth,
-  repositories, Editor and a temporary real ObjectBox store. A UI-originated
-  Update entered with the original principal after server-side demotion.
-  The actual `403 ADMIN_REQUIRED` retired its still-current interval and
-  private presentation when released. A stale Save and a later repository
-  request were refused before another privileged invocation. A separately
-  authorized successor read the same remote name and modification token.
-- **6.6 credential preparation.** A real GoTrue refresh response was held at
-  the transport boundary while a different authenticated account replaced the
-  original SDK session. The obsolete Update returned `AdminUpdateNotDispatched`.
-  There was no additional Edge Function request at the HTTP boundary and no
-  successor credential sent to that endpoint by the obsolete operation.
-- **6.6 already-entered Update.** The transport forwarded the original
-  principal's real requests and held responses at the observed HTTP boundary.
-  A fresh successor independently read back the actual remote outcome before
-  release. The released `200` and a deliberately dropped real `200` both had
-  committed remotely. A released obsolete `403 ADMIN_REQUIRED` had left the
-  remote name and modification token unchanged. In each case the exact
-  original account, draft session and write intent remained durable in
-  ObjectBox. The action started no further privileged phase after retirement.
-  The fresh successor authority and Dashboard survived the late result, and
-  its Editor opened the remote row under its own draft owner after settlement.
-  No stale Progress or feedback appeared. The dropped response models an
-  ambiguous outcome at the client after the real backend committed.
-- **6.6 prior credentials.** The earlier sign-out probe used the separate
-  successor Admin that read the unchanged row after demotion, and reused
-  that account's own access credential after its `scope=local` logout. The
-  new local probe observed the original still-Admin credential receive Auth
-  `200` and Edge `200` after a successor password grant with no original
-  logout. After actual local logout of the original session, that same
-  access credential received Auth `403` and Edge `401 UNAUTHORIZED`. Its
-  refresh credential received `400`; the successor still received Edge `200`.
-  The opt-in credential test also used the installed SDK successor session
-  and observed Edge `200` with the original credential through a separate
-  deliberate probe. After explicit logout of that original session the same
-  probe received Edge `401`. These are observations against this stack and
-  endpoint. Run the five backend scenarios with
+- **Emulator integration (Android API 37, gesture navigation).** Production
+  routing, Auth, Sync, privileged client and native ObjectBox ran against
+  controlled Supabase responses. Verified: Settings-to-Progress round trip,
+  Dashboard refresh, exact retained Settings and standalone Home Back, rejected
+  retired paths, Sync retirement with a private picker open, public date picker
+  on the root Navigator, Save and Exit and Discard behavior, account isolation,
+  and distinct-process recovery of the exact session, fields and staged bytes
+  with no Save, upload or association dispatched during recovery.
+- **Private surfaces.** Material date/time pickers and the moderation
+  confirmation were owned by the private Navigator. A retained Confirm callback
+  invoked after account replacement admitted no request. Private failure
+  feedback retired with its authority, and a held failure settled without
+  feedback in the successor. The Events branch and public form kept their
+  element and route ownership.
+- **System Back, picker and restoration.** Dirty exit, busy Progress, Photo
+  Picker selection, dismissal and retirement while pending (staged under the
+  exact account and draft), warm Activity replacement restoring the persisted
+  SDK session, and predictive commit and cancel were observed.
+- **Historical input-dispatch ANRs.** Two `MainActivity` ANRs (about 15 s on an
+  injected touch and an injected Back) were recorded during emulator runs. A
+  bounded reproduction recorded no new ANR. Their cause remains undetermined,
+  no production defect was established and no workaround was applied.
+- **6.6 backend (local GoTrue and the actual `admin-content-submissions`
+  function with the candidate migrations).** After server-side demotion the
+  original Admin's Update received `403 ADMIN_REQUIRED`, retired its interval
+  and presentation, and later Saves and repository requests were refused before
+  another privileged invocation. A held credential refresh during account
+  replacement dispatched nothing (`AdminUpdateNotDispatched`). For already
+  entered Updates, a released `200` and a dropped `200` had both committed
+  remotely, an obsolete `403` left the row unchanged, the original owner, draft
+  session and intent stayed durable, and the successor was unaffected. Prior
+  credential probes on this stack: the original access credential stayed valid
+  at Auth and Edge after a successor password grant without logout, then
+  received Auth `403`, Edge `401` and refresh `400` after local logout. These
+  are observations of this stack only. Rerun the five backend scenarios with
   `ADMIN_ACCEPTANCE_SUPABASE_WORKDIR=<disposable-directory> python3 tool/run_admin_backend_acceptance.py`.
-
-The focused Android surfaces suite, the separate native Back and picker
-runs, the isolated predictive Back diagnostic, and all five opt-in backend
-cases passed. The focused host regressions passed 216 tests. Formatting, full
-Flutter analysis and strict validation of this active change passed. The
-retained Android driver can rerun `--back-only` and
-`--picker-only --skip-cancel` independently with `--serial emulator-5564`.
-The picker-only run skipped the intermediate cancellation because the native
-Back cancellation was verified separately.
-
-Deferred iOS acceptance and independent NAV-01 remain open.
+- **Results.** The focused Android suites, the native Back and picker runs,
+  the predictive Back diagnostic and all five opt-in backend cases passed, as
+  did 216 focused host regressions. Deferred iOS acceptance and NAV-01 remained
+  open.
 
 ### Final independent review dispositions
 
@@ -457,7 +324,7 @@ unverified and do not add a release gate under this scope.
   same Settings route passed. The driver waits for Flutter admission and
   origin retirement or successor installation before releasing the edge
   touch. Run it with
-  `python3 tool/pr54_android_lifecycle_driver.py --predictive-only --serial emulator-5564`.
+  `python3 tool/pr54_android_lifecycle_driver.py --predictive-only --serial <emulator-serial>`.
 - **Host boundaries.** The regressions exercise Progress as an originating
   route and the Workspace as a landing route. Each can retire before commit
   while a public dialog remains on Settings. Ordinary Back can still
@@ -516,10 +383,9 @@ obligations.
 The production candidate was `d4fba5bb98fc3d494a6450b5a4a059960d0d33fb`.
 The follow-up changes the integration tests and this record. The run used
 Flutter 3.47.5, Dart 3.13.4 and native ObjectBox 5.3.2 on an arm64 macOS host.
-The Pixel 10 Pro AVD was `emulator-5554`, Android 17 API 37 build
+The Pixel 10 Pro AVD ran Android 17 API 37 build
 `CP41.260828.004.A7`, ARM64 Google APIs with 16 KB pages and gesture
-navigation, on emulator 37.2.13.0. The iPhone 18 Pro simulator was
-`DFC43F16-EEEA-4D69-8310-2123600B8608`, iOS 27.2 build `24B8117`,
+navigation, on emulator 37.2.13.0. The iPhone 18 Pro simulator ran iOS 27.2 build `24B8117`,
 arm64, on Xcode 27.2 build `27B52` with Cupertino route transitions.
 The fixtures disabled telemetry and used synthetic accounts and media,
 controlled Supabase Auth and HTTP, and native local files. Fresh real
@@ -591,13 +457,13 @@ backend acceptance and physical-device acceptance were **NOT EXECUTED**.
 - **PASSED, Android engine replacement in the same process.** A separate
   disposable debug package reused the production bootstrap and ObjectBox
   initializer with telemetry disabled and controlled Auth and HTTP.
-  Three Activity and window replacements retained PID 21189 and started
+  Three Activity and window replacements retained one PID and started
   distinct Dart isolates through the app's normal FlutterActivity engine
   creation. Startup returned to public Home and read the committed Settings,
   Sync cursor and synthetic city. The obsolete Editor and its dirty-exit
   dialog stayed retired. Fresh verification and explicit recovery restored
   the exact checkpoint and native staged image with only an Admin list
-  request. A separate force-stop control changed PID from 21189 to 23463
+  request. A separate force-stop control changed PID
   and recovered the same data. The fixture kept the Sentry SDK disabled.
 - **PARTIALLY VERIFIED, iOS gestures and accessibility.** A temporary
   simulator test sent Flutter test gestures and observed clean swipe
@@ -621,8 +487,8 @@ backend acceptance and physical-device acceptance were **NOT EXECUTED**.
 
 ## Workflow follow-up
 
-- Keep this change active in PR #54. Integration requires the revised implementation and automated verification, resolution or evidence-based disposition of material findings, independent review and explicit owner authorization.
-- **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility. Review NAV-01, deferred iOS device acceptance and the separate Sentry consent obligation before release. Sync and archive require separate authorization.
+- PR #54 integrated this change into `main` as merge commit `8eb34ef` (head `387f80d`) after independent review. The change was then synchronized to the canonical specifications and archived in a separate documentation-only PR.
+- **NOT READY FOR PRODUCTION — RELEASE BLOCKED.** Keep platform-independent Flutter coverage, including widget-level iOS gesture eligibility. Review NAV-01, deferred iOS device acceptance and the separate Sentry consent obligation before release.
 - The [Sentry Major review thread](https://github.com/xmattjus/moliseis/pull/54#discussion_r4816802429) remains open under TASK-60.
 - The PR #54 simulator evidence is recorded above. On the applicable iOS release candidate, run the integrated Workspace flow with public navigation, Sync isolation, private surfaces and restart recovery. On physical iOS verify edge-swipe commit and cancel, dirty/busy departure restrictions and explicit dirty Back, modal and Progress ownership and dismissal, retirement during a gesture or modal, and background/resume. Exercise native picker selection, cancellation, repeated use, live resume and retirement while pending. Verify Back from Dashboard to retained Settings or eligible Home, private content and feedback retirement, no successor pops, focus and accessibility, and the secondary `Annulla` action and its non-cancellation description for toolbar and pull refresh. Verify real process restart, original-account checkpoint and staged-file recovery, different-account isolation and no automatic Save, upload or association. This acceptance remains an iOS production release gate.
 - PR #53 remains open and unchanged. Any later closure requires separate owner authorization.
