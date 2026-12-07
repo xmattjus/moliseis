@@ -6,6 +6,14 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/utils/result.dart';
 
+/// Proof that this Update never entered the privileged endpoint invocation.
+final class AdminUpdateNotDispatched implements Exception {
+  const AdminUpdateNotDispatched(this.cause);
+
+  /// The local cause of refusal, with reporting owned by its source.
+  final Exception cause;
+}
+
 /// Administration access to content submissions.
 ///
 /// Transport details remain in the data layer; account identity and write
@@ -30,6 +38,8 @@ abstract class AdminContentSubmissionRepository {
   ///
   /// [expectedModifiedAt] must be the exact backend token, including precision.
   /// Missing tokens fail closed; stale writes return a typed API conflict.
+  /// [AdminUpdateNotDispatched] describes this call only and proves nothing
+  /// about earlier attempts using the same persisted write intent.
   Future<Result<AdminSubmission>> update(
     int id,
     AdminSubmissionInput input, {

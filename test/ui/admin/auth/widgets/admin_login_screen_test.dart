@@ -1,10 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
 import 'package:moliseis/ui/core/ui/custom_circular_progress_indicator.dart';
@@ -291,71 +289,5 @@ void main() {
       await pumpCommandTurns(tester);
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => auth.dispose());
-
-    for (final replaceOwner in [false, true]) {
-      testOwnerUI(
-        'R3/R4 pushed login binds initial/update owner replace=$replaceOwner',
-        (tester) async {
-          auth = ControllableAdminAuth(
-            initialUser: replaceOwner ? null : makeAuthUser(isAdmin: true),
-          );
-          final replacement = ControllableAdminAuth();
-          final owners = ValueNotifier<AdminAuthViewModel>(auth.viewModel);
-          final router = GoRouter(
-            initialLocation: RoutePaths.settings,
-            routes: [
-              GoRoute(
-                path: RoutePaths.settings,
-                builder: (_, _) => const Scaffold(body: Text('Settings base')),
-              ),
-              GoRoute(
-                path: RoutePaths.adminLoginLocation,
-                builder: (_, _) => ValueListenableBuilder<AdminAuthViewModel>(
-                  valueListenable: owners,
-                  builder: (_, owner, _) => AdminLoginScreen(viewModel: owner),
-                ),
-              ),
-              GoRoute(
-                path: RoutePaths.admin,
-                builder: (_, _) =>
-                    const Scaffold(body: Text('Dashboard target')),
-              ),
-            ],
-          );
-          await tester.pumpWidget(MaterialApp.router(routerConfig: router));
-          await tester.pumpAndSettle();
-          unawaited(router.push(RoutePaths.adminLoginLocation));
-          await tester.pumpAndSettle();
-          if (replaceOwner) {
-            expect(find.byType(AdminLoginScreen), findsOneWidget);
-            owners.value = replacement.viewModel;
-            await tester.pump();
-            auth
-              ..setUser(makeAuthUser(isAdmin: true))
-              ..emit(AuthChangeEvent.signedIn);
-            await tester.pumpAndSettle();
-            expect(find.byType(AdminLoginScreen), findsOneWidget);
-            replacement
-              ..setUser(makeAuthUser(isAdmin: true))
-              ..emit(AuthChangeEvent.signedIn);
-            await tester.pumpAndSettle();
-          }
-          expect(find.text('Dashboard target'), findsOneWidget);
-          expect(find.byType(AdminLoginScreen), findsNothing);
-          replacement.emit(AuthChangeEvent.signedIn);
-          auth.emit(AuthChangeEvent.signedIn);
-          await tester.pumpAndSettle();
-          router.pop();
-          await tester.pumpAndSettle();
-          expect(find.text('Settings base'), findsOneWidget);
-          expect(router.canPop(), isFalse);
-          await tester.pumpWidget(const SizedBox.shrink());
-          replacement.dispose();
-          owners.dispose();
-          router.dispose();
-        },
-        disposeOwners: () => auth.dispose(),
-      );
-    }
   });
 }

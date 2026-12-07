@@ -37,6 +37,8 @@ class ContentSubmissionFields extends StatelessWidget {
     required this.onEndDateChanged,
     this.hydrationRevision,
     this.eventModeLocked = false,
+    this.pickerUseRootNavigator = true,
+    this.pickerOwnerValid,
     super.key,
   });
 
@@ -46,6 +48,12 @@ class ContentSubmissionFields extends StatelessWidget {
 
   /// Imported Event semantics cannot be removed through the editor.
   final bool eventModeLocked;
+
+  /// Passed to date and time pickers; private presentations pass false.
+  final bool pickerUseRootNavigator;
+
+  /// Checks the originating presentation when opening or completing a picker.
+  final bool Function()? pickerOwnerValid;
 
   final GlobalKey<FormState> formKey;
   final ContentCategory? category;
@@ -195,6 +203,8 @@ class ContentSubmissionFields extends StatelessWidget {
             runSpacing: 8,
             children: <Widget>[
               ContentSubmissionDateChip.date(
+                useRootNavigator: pickerUseRootNavigator,
+                ownerValid: pickerOwnerValid,
                 selectedDate: startCalendarDate,
                 label: Text(
                   startCalendarDate == null
@@ -205,6 +215,8 @@ class ContentSubmissionFields extends StatelessWidget {
               ),
               if (startCalendarDate != null && !allDay)
                 ContentSubmissionDateChip.time(
+                  useRootNavigator: pickerUseRootNavigator,
+                  ownerValid: pickerOwnerValid,
                   selectedTime: startClockTime,
                   label: Text(
                     startClockTime == null
@@ -214,6 +226,8 @@ class ContentSubmissionFields extends StatelessWidget {
                   onTimePicked: onStartTimeChanged,
                 ),
               ContentSubmissionDateChip.date(
+                useRootNavigator: pickerUseRootNavigator,
+                ownerValid: pickerOwnerValid,
                 firstDate: startCalendarDate,
                 selectedDate: endCalendarDate ?? startCalendarDate,
                 label: Text(

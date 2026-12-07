@@ -1525,10 +1525,7 @@ final class _MapHarness {
 }) {
   final auth = ControllableAdminAuth();
   addTearDown(auth.dispose);
-  final router = buildAppRouter(
-    syncViewModel: harness.viewModel,
-    adminAuthViewModel: auth.viewModel,
-  );
+  final router = buildAppRouter(syncViewModel: harness.viewModel);
 
   final app = MultiProvider(
     providers: _buildProviders(

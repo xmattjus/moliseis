@@ -10,6 +10,7 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
+import 'package:moliseis/domain/repositories/admin_dispatch_authority.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -20,13 +21,16 @@ final class AdminContentSubmissionRepositoryImpl
   AdminContentSubmissionRepositoryImpl({
     required Logger logger,
     required SupabaseClient supabaseClient,
+    required AdminDispatchAuthority dispatchAuthority,
   }) : _logger = logger,
-       _supabaseClient = supabaseClient;
+       _supabaseClient = supabaseClient,
+       _dispatchAuthority = dispatchAuthority;
 
   static const _functionName = 'admin-content-submissions';
 
   final Logger _logger;
   final SupabaseClient _supabaseClient;
+  final AdminDispatchAuthority _dispatchAuthority;
 
   @override
   Future<Result<List<AdminSubmission>>> list() {
@@ -85,7 +89,11 @@ final class AdminContentSubmissionRepositoryImpl
         ).hasMatch(expectedModifiedAt)) {
       return Future.value(
         const Result.error(
-          FormatException('expectedModifiedAt must be an exact backend token'),
+          AdminUpdateNotDispatched(
+            FormatException(
+              'expectedModifiedAt must be an exact backend token',
+            ),
+          ),
         ),
       );
     }
@@ -305,9 +313,24 @@ final class AdminContentSubmissionRepositoryImpl
     required Map<String, dynamic> body,
     required T Function(Object? data) parse,
   }) async {
+    Result<T> refused(Exception cause) => Result.error(
+      operation == 'update' ? AdminUpdateNotDispatched(cause) : cause,
+    );
+    final gate = _dispatchAuthority;
+    final authority = gate.currentDispatchAuthority;
+    if (authority == null) return refused(_unauthorized());
+    // Shares any SDK refresh. The Auth boundary owns preparation diagnostics.
+    final prepared = await gate.prepareDispatchCredential();
+    if (prepared case Error<void>(:final error)) return refused(error);
+    // Final checks, capture and invocation entry share one synchronous span.
+    // Functions Client merges request headers before its first async gap, and
+    // the SDK HTTP wrapper only fills an absent Authorization header.
+    final token = gate.admitDispatch(authority);
+    if (token == null) return refused(_unauthorized());
     try {
       final response = await _supabaseClient.functions.invoke(
         _functionName,
+        headers: {'Authorization': 'Bearer $token'},
         body: body,
       );
       return Result.success(parse(response.data));
@@ -317,6 +340,9 @@ final class AdminContentSubmissionRepositoryImpl
       return Result.error(transportError);
     } on FunctionException catch (error, stackTrace) {
       final normalized = _normalizeFunctionException(error);
+      if (normalized.statusCode == 403 && normalized.code == 'ADMIN_REQUIRED') {
+        gate.reportAdminDenied(authority, token);
+      }
       _logFailure(operation, normalized, stackTrace);
       return Result.error(normalized);
     } on Exception catch (error, stackTrace) {
@@ -355,6 +381,14 @@ final class AdminContentSubmissionRepositoryImpl
     );
   }
 }
+
+/// Local refusal before dispatch; carries no credential or session detail.
+AdminContentSubmissionApiException _unauthorized() =>
+    const AdminContentSubmissionApiException(
+      statusCode: 401,
+      code: 'ADMIN_SESSION_UNAVAILABLE',
+      message: 'Sessione amministratore non disponibile.',
+    );
 
 AdminContentSubmissionApiException _normalizeFunctionException(
   FunctionException exception,

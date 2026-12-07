@@ -23,7 +23,6 @@ class AdminSubmissionMediaSection extends StatelessWidget {
     required this.onAdd,
     required this.onRemoveStaged,
     required this.onRemoveAsset,
-    required this.onCancelPicker,
     super.key,
   });
 
@@ -38,9 +37,6 @@ class AdminSubmissionMediaSection extends StatelessWidget {
 
   /// Opens the Screen-owned confirmation for a remote asset association.
   final ValueChanged<int> onRemoveAsset;
-
-  /// Cancels only the picker nonce captured by the Screen.
-  final VoidCallback onCancelPicker;
 
   @override
   Widget build(BuildContext context) {
@@ -126,11 +122,6 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                     ContentSubmissionAddAssetButton(
                       key: const ValueKey<String>('admin_submission_add_asset'),
                       onPressed: !viewModel.canRequestAddAsset ? null : onAdd,
-                    ),
-                  if (viewModel.pickerWaiting)
-                    TextButton(
-                      onPressed: onCancelPicker,
-                      child: const Text('Interrompi selezione'),
                     ),
                   if (viewModel.operationRunning)
                     const Padding(

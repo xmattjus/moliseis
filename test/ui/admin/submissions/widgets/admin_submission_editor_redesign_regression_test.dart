@@ -5,6 +5,7 @@ import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_location_editor.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -137,7 +138,8 @@ void main() {
       expect(harness.owner.startCalendarDate, EventCalendarDate(2026, 3, 29));
       expect(harness.owner.startClockTime, isNull);
       expect(find.text('Collega a evento'), findsNothing);
-      expect(harness.router.state.uri.path, '/admin/submissions/1');
+      expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
+      expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('admin_validation_feedback')));
       await tester.pumpAndSettle();
       expect(
@@ -173,7 +175,7 @@ void main() {
       await tester.tap(save);
       await tester.pumpAndSettle();
 
-      expect(harness.router.state.uri.path, contains('save-progress'));
+      expect(find.byType(AdminSubmissionSaveProgressScreen), findsOneWidget);
       expect(harness.repository.updateInputs, hasLength(1));
     },
     disposeOwners: () => harness.dispose(),
@@ -634,7 +636,8 @@ void main() {
       findsOneWidget,
     );
     expect(name.hitTestable(), findsOneWidget);
-    expect(harness.router.state.uri.path, '/admin/submissions/1');
+    expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
+    expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(harness.repository.updateIds, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
@@ -681,7 +684,7 @@ void main() {
       reveal();
       await tester.pumpAndSettle();
       expect(body.pixels, 0);
-      harness.router.pop();
+      Navigator.of(tester.element(find.text('Cover editor'))).pop();
       await dialog;
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -699,7 +702,7 @@ void main() {
     harness = AdminSaveRouteHarness();
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    harness.router.go('/admin/submissions/1');
+    harness.pushEditor(tester, target: 1);
     await tester.pumpWidget(
       Center(child: SizedBox(width: 600, child: harness.app())),
     );

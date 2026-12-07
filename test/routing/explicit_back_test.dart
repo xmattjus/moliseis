@@ -19,7 +19,6 @@ import 'package:moliseis/ui/settings/view_models/theme_view_model.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
 import '../support/command_test_support.dart';
 import '../support/fake_repositories.dart';
@@ -31,7 +30,7 @@ void main() {
     tester,
   ) async {
     final fixture = buildSyncRouterApp(SyncHarness(gated: false));
-    final router = fixture.router..go('/admin/login');
+    final router = fixture.router..go('/admin');
     await tester.pumpWidget(fixture.app);
     await tester.pumpAndSettle();
     expect(find.byType(AdminLoginScreen), findsOneWidget);
@@ -122,9 +121,8 @@ void main() {
         router.routerDelegate.currentConfiguration.last as ImperativeRouteMatch;
     final back = find.byType(BackButton);
     final press = await tester.startGesture(tester.getCenter(back));
-    fixture.auth
-      ..setUser(null)
-      ..emit(AuthChangeEvent.signedOut);
+    // Auth no longer refreshes routing; reconcile through an ordinary refresh.
+    router.refresh();
     await tester.idle();
     final live =
         router.routerDelegate.currentConfiguration.last as ImperativeRouteMatch;
@@ -272,7 +270,7 @@ void main() {
         final predecessor = ModalRoute.of(tester.element(settings))!;
         final parentMatch =
             delegate.currentConfiguration.last as ImperativeRouteMatch;
-        unawaited(router.push<void>('/admin/login'));
+        unawaited(router.push<void>('/admin'));
         await tester.pumpAndSettle();
         final login = find.byType(AdminLoginScreen);
         final source = tester.element(login);
