@@ -170,15 +170,18 @@ Their material outcomes:
   injected touch and an injected Back) were recorded during emulator runs. A
   bounded reproduction recorded no new ANR. Their cause remains undetermined,
   no production defect was established and no workaround was applied.
-- **6.6 backend (local GoTrue and the actual `admin-content-submissions`
-  function with the candidate migrations).** After server-side demotion the
+- **6.6 backend (automated follow-up on `cb05c5492dfe9c5e0b431584d19090ae4f623343`;
+  local GoTrue and the actual `admin-content-submissions` function with the
+  candidate migrations).** After server-side demotion the
   original Admin's Update received `403 ADMIN_REQUIRED`, retired its interval
   and presentation, and later Saves and repository requests were refused before
   another privileged invocation. A held credential refresh during account
   replacement dispatched nothing (`AdminUpdateNotDispatched`). For already
   entered Updates, a released `200` and a dropped `200` had both committed
   remotely, an obsolete `403` left the row unchanged, the original owner, draft
-  session and intent stayed durable, and the successor was unaffected. Prior
+  session and intent stayed durable, and the successor was unaffected. The
+  already-entered action started no further privileged phase after retirement;
+  the requests already at the transport boundary settled as described. Prior
   credential probes on this stack: the original access credential stayed valid
   at Auth and Edge after a successor password grant without logout, then
   received Auth `403`, Edge `401` and refresh `400` after local logout. These
