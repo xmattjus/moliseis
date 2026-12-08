@@ -67,11 +67,11 @@ Local user dirtiness SHALL compare current fields with their effective compariso
 - **AND** it does not report B as persisted or the saved remote context as freshly verified
 
 ### Requirement: Checkpoint completion confirms only its captured snapshot
-Field mutations SHALL NOT autosave. Explicit checkpoint success SHALL advance the physical checkpoint and effective baseline only to the captured immutable snapshot; failure SHALL preserve both. An equal known physical checkpoint, including its recorded remote baseline, SHALL skip rewriting and establish its fields as the effective baseline. An untouched absent ordinary checkpoint SHALL be a no-op, while required durable ownership SHALL force its first write.
+Field mutations SHALL NOT autosave. A successful checkpoint SHALL confirm only the captured immutable snapshot. An equal known physical checkpoint, including its recorded remote baseline, SHALL skip rewriting. Failure SHALL preserve the previous checkpoint and effective baseline. An untouched absent ordinary checkpoint SHALL be a no-op, while required durable ownership SHALL force its first write.
 
 #### Scenario: Checkpoint A finishes while current fields are B
 - **WHEN** A is being persisted, fields change to B, and A succeeds
-- **THEN** physical/effective checkpoint becomes A while current B remains locally dirty
+- **THEN** the physical checkpoint becomes A and, for the original live matching activation, E becomes A while current B remains locally dirty
 
 #### Scenario: Failed checkpoint preserves all baselines
 - **WHEN** captured C fails to persist
@@ -88,7 +88,7 @@ Field mutations SHALL NOT autosave. Explicit checkpoint success SHALL advance th
 
 #### Scenario: Known equal physical checkpoint
 - **WHEN** current fields and recorded remote baseline equal the known physical checkpoint
-- **THEN** another explicit checkpoint succeeds without a redundant write
+- **THEN** the checkpoint succeeds without a redundant write and establishes its fields as the effective baseline only for its original live matching activation
 
 #### Scenario: Returning to physical fields after hydration
 - **WHEN** physical A records remote A, hydration accepts B, and the user returns the fields to A and checkpoints
@@ -98,6 +98,10 @@ Field mutations SHALL NOT autosave. Explicit checkpoint success SHALL advance th
 #### Scenario: Fresh ordinary versus required checkpoint
 - **WHEN** a fresh untouched absent context requests an ordinary checkpoint and later requires a durable owner
 - **THEN** the ordinary request makes no write and the ownership request performs the first real checkpoint before file acquisition
+
+#### Scenario: Checkpoint settles after activation retirement
+- **WHEN** an authorized checkpoint settles through physical equivalence or successful write after its activation retires
+- **THEN** it settles for its captured owner without accessing or mutating retired or successor runtime state
 
 ### Requirement: Hydration preserves unconfirmed local intent
 Remote hydration supplied by a caller SHALL be accepted only when it cannot overwrite uncheckpointed edits or a checkpoint containing incompatible unconfirmed remote edits. Rejected hydration SHALL preserve local content and durability. Local checkpoint success SHALL never imply remote Save success, fresh authorization or moderation readiness.
@@ -261,13 +265,19 @@ Successful remote Save, baseline replacement, association cleanup and last-asset
 - **THEN** committed work stays private to its original owner and failed cleanup cannot authorize owner deletion or media resurrection
 
 ### Requirement: Exact field-intent settlement preserves local work
-A proven first-dispatch rejection or an observed field-version fence SHALL retire only the matching intent under exact account/session/activation, attempt and kind. Settlement SHALL preserve newest C/E/P, historical remote evidence, staging receipts/files and navigation, and SHALL NOT confirm remote success or grant fresh mutation authority. Empty intent SHALL be an idempotent local no-op; another intent or obsolete activation SHALL fail closed.
+A proven first-attempt refusal, definitive rejection or observed field-version fence SHALL settle only the matching intent under exact account, session, activation, attempt and kind. Preserve newest C/E/P, historical remote evidence, staging receipts and files, and navigation. Settlement grants no remote success or mutation authority. An empty intent is an idempotent local no-op. A mismatched intent or obsolete activation SHALL fail closed.
 
 #### Scenario: Rejected A with newer checkpoint B
 - **GIVEN** the current live Save first captured A and a typed response proves its only dispatch did not write
 - **WHEN** A is durably settled after B checkpoints
 - **THEN** B and all retained local assets remain unchanged, and reopen does not restore A’s intent
 - **AND** an Update requires compatible fresh remote authority before another field mutation
+
+#### Scenario: First Update is refused before endpoint invocation
+- **GIVEN** this live Save is the first caller to capture the matching Update intent
+- **WHEN** the repository proves it refused the request before endpoint invocation and the exact settlement owner remains current
+- **THEN** local settlement may remove the intent with no remote success or version-conflict claim
+- **AND** a later explicit Save uses current field intent after fresh compatible remote evidence
 
 #### Scenario: Settlement persistence fails
 - **WHEN** removing the matching rejected intent fails locally
@@ -289,21 +299,13 @@ After a verified pre-dispatch rejection of a restored/ambiguous Create, an autho
 - **AND** an earlier committed A is discovered rather than duplicated, while B remains local and later phases stop on conflict
 - **AND** replacement requires exact account/session/activation authority and successful local persistence; failure SHALL NOT claim success or authorize an unsafe remote request
 
-### Requirement: Explicit remote routes and resume identities agree
-A session hint on an explicit remote-ID editor route SHALL resolve under the current account and match that ID before any activation. Rejection SHALL preserve previously active work. New-editor and Progress bindings without an explicit remote target SHALL retain adopted-session restoration.
-
-#### Scenario: Route 123 carries session 456
-- **WHEN** `/admin/submissions/123` supplies a same-account session belonging to remote submission 456
-- **THEN** the route is settled unavailable and submission 456 is not activated or published through route 123
-- **AND** neither existing draft is overwritten or discarded
-
 ### Requirement: Explicit reconciliation preserves baseline distinctions
-Existing protected hydration SHALL be extended with explicit current-observation reconciliation. Accepting remote SHALL set current/effective/remote to observed fields while leaving physical checkpoint unchanged. Preserving local SHALL leave current/effective/physical unchanged and set remote baseline to the observation. Neither transition SHALL persist, retire an owner or confirm a remote Save.
+Explicit choices SHALL use the qualified current observation. Accept SHALL establish its accepted fields and comparison evidence under Explicit Accept confirms a durable local checkpoint. Keep Local SHALL leave C, E and P unchanged and set R to the qualified observation without persistence. Neither choice SHALL retire an owner or confirm remote Save.
 
 #### Scenario: Accept remote while a different local checkpoint exists
 - **GIVEN** current C, effective E and physical checkpoint P preserve local work
-- **WHEN** an authorized explicit choice accepts remote B
-- **THEN** current and effective become B, remote baseline becomes B, physical P and its recorded metadata remain unchanged, and local field dirtiness is false
+- **WHEN** an authorized explicit choice durably accepts remote B
+- **THEN** P and E represent B and its qualified comparison baseline. A still-current context updates R and applies B to C only if no newer local field edits supersede it
 - **AND** staged identities, receipts, bytes, navigation metadata and owner remain unchanged
 
 #### Scenario: Keep checkpoint-clean but remotely unconfirmed local fields
@@ -319,107 +321,20 @@ Existing protected hydration SHALL be extended with explicit current-observation
 - **AND** no normalization, implicit checkpoint or synthetic remote field confirmation occurs
 
 ### Requirement: Reconciliation requires exact serialized local authority
-The local reconciliation boundary SHALL validate captured account/session/target/activation, latest observation and local field revision within existing local ordering. Pending field intent or settlement and conflicting work SHALL block reconciliation. Failed or obsolete choices SHALL change none of current/effective/physical/remote baselines, readiness, capacity, assets or persistence.
+The local reconciliation boundary SHALL validate captured account/session/target/activation, latest observation and local field revision within existing local ordering. Pending field intent or settlement and conflicting work SHALL block reconciliation. Failed choices and choices obsolete before entry SHALL leave existing state and persistence intact. Entered Accept writes SHALL settle under original durable ownership, with runtime publication limited to the original live matching activation.
 
 #### Scenario: An unresolved field intent exists
 - **WHEN** a field choice attempts to use another token while an original intent remains durable
 - **THEN** it is refused and the original intent plus all local snapshots and receipts remain unchanged
 
 #### Scenario: Local edit arrives before queued choice publication
-- **WHEN** a captured choice waits behind checkpoint work and C changes before that choice reaches its local publication boundary
+- **WHEN** a captured choice waits behind checkpoint work and C changes before that choice enters its local phase
 - **THEN** the choice is obsolete and cannot replace the newer fields or reset the successful physical checkpoint
 
 #### Scenario: Revocation during an already-started durable write
 - **WHEN** a checkpoint starts for A and authorization changes before it completes
 - **THEN** it can commit only to A's captured owner and cannot authorize or publish a recovery choice into B or A2
 - **AND** its physical settlement does not release another operation's reservation
-
-### Requirement: Reconciliation durability follows ordinary checkpoint semantics
-Runtime reconciliation SHALL not rewrite P. Explicit Accept whose chosen fields/R are not physically represented SHALL establish an activation-owned checkpoint obligation that refuses ordinary target replacement. Only matching successful checkpoint proof SHALL release it. Ordinary hydration SHALL establish no obligation. Explicit checkpoints SHALL retain existing capture/ownership guarantees; restart SHALL restore P and require fresh authority.
-
-#### Scenario: Restart before persisting accepted remote fields
-- **GIVEN** P stores local A with its original remote baseline and the user accepts remote B without checkpointing
-- **WHEN** the real store reopens
-- **THEN** A and its recorded baseline restore, not B, and no runtime acceptance or token authority is invented
-
-#### Scenario: Explicit checkpoint after local preservation
-- **GIVEN** current L is retained against observed remote B
-- **WHEN** an explicit checkpoint succeeds and the real store reopens
-- **THEN** exact L restores with recorded remote B and the same owner/receipts/files
-- **AND** B remains historical evidence requiring a fresh read before remote authority
-
-#### Scenario: Checkpoint fails after remote acceptance
-- **WHEN** explicit persistence of accepted B fails
-- **THEN** physical P and its metadata remain unchanged, B is not described as durable and explicit retry remains available
-- **AND** checkpoint failure never triggers remote Save or cleanup
-
-#### Scenario: Typing during explicit post-choice checkpoint
-- **WHEN** chosen current A is checkpointed while typing creates B
-- **THEN** successful physical/effective checkpoint is captured A with its captured remote baseline, current B remains uncheckpointed and no newer field intent or receipt is erased
-
-#### Scenario: F1 Accepted remote state blocks ordinary target replacement
-- **GIVEN** physical P=A and an authorized explicit Accept establishes C=E=B, R=B without persisting B
-- **WHEN** another target or session activation is requested after other operations settle
-- **THEN** replacement is refused and the exact active owner, C/E/P/R and acceptance obligation remain intact despite C=E
-- **AND** same-session rebinding retains the obligation without a write or changed dirty-state definition
-
-#### Scenario: F1 Successful explicit checkpoint makes accepted B resumable
-- **GIVEN** an outstanding acceptance obligation for C=E=B, R=B over P=A
-- **WHEN** an explicit checkpoint captures its revision and B/R, succeeds under the same activation, and no other admission barrier remains
-- **THEN** P/E become captured B with recorded R=B and the matching obligation clears
-- **AND** ordinary switch is permitted and real-store reopen restores B, not A
-- **AND** the checkpoint phase of explicitly requested Save may satisfy the same proof without another write or unnecessary field Update
-
-#### Scenario: F1 Failed checkpoint retains old durable data and refusal
-- **GIVEN** accepted B has an outstanding checkpoint obligation over durable A
-- **WHEN** its explicit checkpoint fails
-- **THEN** P remains A with its recorded metadata, C=E=B and R=B remain available, and the obligation still refuses target replacement
-- **AND** retry never reports B physically saved or starts automatic remote work
-
-#### Scenario: F1 Ordinary clean hydration has no acceptance obligation
-- **GIVEN** clean checkpoint A has no unconfirmed remote edits and no explicit-acceptance obligation
-- **WHEN** ordinary authorized hydration establishes C=E=B and R=B while P=A
-- **THEN** no new switch restriction exists solely because C differs from disk and ordinary replacement remains permitted after existing barriers settle
-
-#### Scenario: F1 Later reconciliation protects its own obligation revision
-- **GIVEN** a checkpoint captured acceptance revision one before a later authorized reconciliation
-- **WHEN** another Accept establishes revision two or Keep changes R while retaining and advancing the outstanding obligation
-- **THEN** completion or callback from revision one cannot clear revision two, even if field values happen to match
-- **AND** stale or failed reconciliation changes no obligation; Keep with no prior obligation creates none
-- **AND** a new current Accept already represented by actual P needs no obligation
-
-#### Scenario: F1 Reads and typing cannot erase an outstanding acceptance
-- **WHEN** hydration, a read error, typing or remote-intent metadata settlement occurs while explicit acceptance awaits checkpoint
-- **THEN** none clears the obligation, and hydration cannot silently replace its accepted C/E/R
-- **AND** a matching checkpoint that captures later current fields can satisfy its obligation, while typing after capture remains protected by existing C versus E dirtiness
-
-#### Scenario: F1 Revocation remains stronger than transition refusal
-- **GIVEN** A owns accepted but uncheckpointed B over physical A-data
-- **WHEN** account authority is revoked or the application owner is disposed
-- **THEN** runtime state, obligation and callbacks lose access immediately without delaying security redirects or checkpointing
-- **AND** original durable data remains private to A; an already-started checkpoint may finish only for its captured owner without releasing a replacement activation's obligation
-- **AND** process restart restores physical truth without reconstructing the runtime obligation or claiming B survived
-
-### Requirement: Field discard restores only the effective baseline
-Explicit local discard SHALL restore current editable fields C to the effective field baseline E under exact activation authority. It SHALL NOT load or overwrite physical checkpoint P, change accepted remote baseline R, delete an owner, or change staged descriptors, bytes, receipts, navigation metadata, unresolved write intent or recovery checkpoint obligations. It SHALL NOT perform persistence or remote work.
-
-#### Scenario: Hydration makes effective fields newer than disk
-- **GIVEN** physical P=A and accepted hydration establishes C=E=B without writing disk
-- **WHEN** the user edits C and explicitly discards those uncheckpointed edits
-- **THEN** current fields become B, E stays B, physical P stays A and R stays unchanged
-- **AND** no disk write occurs and A is not incorrectly restored as the effective baseline
-
-#### Scenario: Explicit acceptance obligation remains after discard
-- **GIVEN** explicit recovery Accept established E=B and an outstanding checkpoint obligation over P=A, followed by local edits C
-- **WHEN** an authorized field discard restores C to B
-- **THEN** the acceptance obligation remains and still refuses unsafe target/session switching
-- **AND** leaving the page does not retire the application-owned activation or claim B durable
-
-#### Scenario: Remotely unsaved checkpoint and staged receipts are retained
-- **GIVEN** E contains checkpointed remotely unconfirmed work, durable staged assets with upload receipts and an unresolved field-write intent
-- **WHEN** newer local fields are discarded
-- **THEN** only current fields return to E, with exact incomplete input preserved
-- **AND** P including its recorded metadata, R, intent identity/input/token, staged order, receipts, files and owner remain unchanged
 
 ### Requirement: Discard cannot overwrite superseding field intent
 Discard SHALL validate captured account/session/target/activation and the reviewed field/baseline revision within existing local arbitration. Stale authority, unsettled conflicting local work or a superseded revision SHALL return refusal without field effects. Expected failure SHALL preserve all local work; unexpected failures SHALL retain existing reporting behavior.
@@ -435,5 +350,140 @@ Discard SHALL validate captured account/session/target/activation and the review
 
 #### Scenario: Discard refusal leaves work available
 - **WHEN** discard cannot establish current authority or safely enter local arbitration
-- **THEN** it returns failure and leaves C/E/P/R, staged work, write intent and recovery obligation intact
+- **THEN** it returns failure and leaves C/E/P/R, staged work and write intent intact
 - **AND** the current editor remains usable for retry or cancellation
+
+### Requirement: Explicit local selections and resume identities agree
+
+A local selection SHALL bind only a current account-owned session compatible with the selected target. Explicit checkpoint reopening SHALL resolve the exact session. Navigation recovery SHALL additionally validate the selected exact request under `editor-picker-restoration`. Both SHALL respect the compatible adopted target. An obsolete or mismatched activation SHALL install no state, preserve durable recovery evidence and leave later authorized retry available.
+
+#### Scenario: Target and session disagree
+- **WHEN** an explicit remote target names an incompatible same-account session or lookup cannot establish the exact owner
+- **THEN** activation fails without installing a substitute or altering retained work
+
+#### Scenario: Adopted session is recovered
+- **WHEN** the authorized Dashboard selects recovery for an already adopted session
+- **THEN** the exact session, adopted target and committed staged data open without another Create
+
+#### Scenario: Pending activation loses its originating owner
+- **WHEN** a pending lookup or initialization completes after originating owner retirement, even with continuous authority
+- **THEN** it installs or publishes no provisional context as ready state, including when the successor selects nothing
+- **AND** same-target retry can reuse valid completed state but cannot inherit obsolete pending success. A still-current caller joined to an initialization that stops solely because its source retired may initialize under its own qualification in the serialized lane
+- **AND** safe physical settlement and existing durable recovery evidence remain with their original owners
+
+### Requirement: Auth retirement checkpoints only stable editing contexts
+
+On logout, observed loss of qualifying Admin authority or observed Auth session or account replacement, the application owner SHALL synchronously qualify and admit at most one best-effort local checkpoint before retiring the exact installed editing context. Only an initialized, coherently installed dirty context with known ownership and durability and no pending work is eligible. An open voluntary-exit decision alone SHALL NOT prevent admission.
+
+#### Scenario: Eligibility uses existing stability evidence
+- **WHEN** qualifying Auth withdrawal retires an editing context
+- **THEN** admission requires exact ownership with known durability or qualified known absence and C differing from E
+- **AND** admission requires no pending checkpoint request, queued or entered lane work, pending hydration, admitted, running or settling Editor operation, pending detail load or pending native picker request
+
+#### Scenario: Stable dirty context retires
+- **WHEN** qualifying Auth withdrawal retires a stable dirty context
+- **THEN** the owner captures the ordinary checkpoint inputs, including the exact owner and qualified comparison baseline R, and reserves the idle serialized Draft Session lane in the same synchronous turn before clearing the context
+- **AND** private access and obsolete effect authority end immediately, without awaiting consent or persistence. Repeated retirement observations cannot admit another checkpoint
+- **AND** the reserved work uses ordinary local checkpoint semantics without remote work, a preservation-specific row reread or reconciliation with other settlements
+
+#### Scenario: Editing context fails a stability condition
+- **WHEN** any admission condition fails, including a clean or provisional context or a reservation for detail read, preview, candidate lookup, mutation or Accept
+- **THEN** no emergency checkpoint is admitted, private access is withdrawn immediately and uncheckpointed fields may be lost
+- **AND** previously entered work retains its original settlement contract and ordinary unentered work remains subject to revocation
+
+#### Scenario: Disposal after admission or during an entered write
+- **WHEN** the application Editor ViewModel or Draft Session is disposed
+- **THEN** disposal invalidates runtime access without admitting preservation
+- **AND** a checkpoint already reserved on Auth withdrawal may enter while original ownership and required resources remain valid. Previously entered writes retain original-owner settlement
+
+#### Scenario: First physical checkpoint and exact ownership
+- **WHEN** a checkpoint uses the reserved lane under the exact original account, stable session and target
+- **THEN** ordinary durable-owner protection applies and qualified known absence may create the first checkpoint
+- **AND** the known durable state and lane ordering prevent intervening replacement or removal and the checkpoint cannot overwrite another session, duplicate an owner or resurrect a removed row
+
+#### Scenario: Ordinary edit returns to physical fields after hydration
+- **GIVEN** P records fields A and comparison baseline A, clean hydration establishes C = E = R = B, and the user deliberately edits C back to A
+- **WHEN** the stable context retires and the checkpoint succeeds
+- **THEN** it records A with qualified R = B because equivalent fields alone do not prove an equivalent checkpoint
+- **AND** reopening recognizes the intentional local work, and incompatible hydration cannot overwrite it
+
+#### Scenario: Reopening successfully preserved fields
+- **WHEN** preservation succeeds and the original account later opens that session
+- **THEN** the preserved fields restore as a local physical checkpoint and effective baseline for later Discard
+- **AND** no remote Save, upload, association or moderation starts, and another account cannot access the work or its staged data through the application
+
+#### Scenario: Preservation fails
+- **WHEN** the checkpoint fails, storage is unavailable or closed, or the app ends before commit
+- **THEN** the last committed checkpoint remains authoritative and unpersisted fields may be lost
+- **AND** detected failures follow bounded privacy-safe diagnostics, without delaying access withdrawal or publishing into a retired or successor presentation
+
+### Requirement: Authoritative session reopen follows local persistence ordering
+
+Admin draft-row writes and authoritative session resolution SHALL share the existing serialized Draft Session boundary. Authoritative reopening SHALL observe previously admitted local work in that order. Dashboard discovery is a read-only offer and does not resolve activation authority.
+
+#### Scenario: Exact recovery waits for earlier settlement
+- **WHEN** an exact-session activation or selected navigation recovery follows queued preservation, Accept or Create adoption
+- **THEN** activation validates and initializes from the ordered durable evidence for the original account, stable session and compatible target
+- **AND** a selected navigation recovery validates its exact nonce once at the authoritative boundary, without a second selection read or nested wait on that lane
+
+### Requirement: Explicit Accept confirms a durable local checkpoint
+
+Explicit Accept SHALL checkpoint the selected fields and their qualified remote comparison baseline in the existing serialized boundary. Success requires matching physical persistence or authoritative proof of equivalent durable representation. Keep Local and ordinary safe hydration SHALL leave the physical checkpoint unchanged.
+
+#### Scenario: Exact accepted snapshot becomes durable
+- **WHEN** an eligible Accept enters with its exact qualified owner and no unresolved intent or settlement barrier
+- **THEN** success represents its selected fields and comparison baseline together under that owner, creating its first checkpoint only on qualified absence and without rewriting an already equivalent checkpoint
+- **AND** staged files, applicable receipts and navigation metadata remain correct. No remote mutation or automatic replay occurs
+- **AND** the persisted fields establish P and E. Same-session reopen and restart restore the committed fields and comparison baseline, with fresh authority required for remote work
+- **AND** later ordinary replacement is subject to existing dirty-work and settlement barriers
+
+#### Scenario: Newer fields arrive after write entry
+- **WHEN** the captured acceptance writes B and newer typing occurs after write entry
+- **THEN** the committed checkpoint and effective baseline represent B and its qualified comparison baseline, while newer fields remain current, without being overwritten or reported as durably accepted
+- **AND** settlement does not replace superseding observation eligibility or release another operation's reservation
+
+#### Scenario: Obsolete or repeated choice
+- **WHEN** a queued choice loses qualification through a newer edit, superseding observation, conflicting operation or source or activation retirement
+- **THEN** it starts no write and changes no accepted fields or evidence
+- **AND** callbacks repeated for an in-flight or consumed choice cannot start a second write
+
+#### Scenario: Entered acceptance fails
+- **WHEN** an Accept write fails
+- **THEN** the previous checkpoint and legitimate current fields and evidence remain intact, and no selected fields or baseline are published as successfully accepted
+- **AND** the originating current Editor receives one terminal error and offers explicit retry under current choice qualification. Retired presentations receive no feedback
+
+#### Scenario: Retirement after Accept enters persistence
+- **WHEN** presentation or authority retires after Accept enters physical persistence
+- **THEN** the write may settle only for its originally captured durable owner, without rolling back a committed checkpoint or reviving presentation or operation authority
+- **AND** an original-account reopen observes the ordered physical truth and no successor inherits callback effects
+
+#### Scenario: Explicit checkpoint after Keep Local
+- **GIVEN** current L is retained against observed remote B without persistence
+- **WHEN** a separate explicit checkpoint succeeds and the real store reopens
+- **THEN** exact L restores with recorded remote B and the same owner, receipts and files
+- **AND** B remains comparison evidence requiring a fresh read before remote authority
+
+#### Scenario: Ordinary clean hydration advances the effective baseline
+- **GIVEN** clean checkpoint A has no unconfirmed remote edits
+- **WHEN** ordinary authorized hydration establishes C = E = B and R = B while P remains A
+- **THEN** ordinary replacement remains permitted after existing barriers settle
+
+### Requirement: Field discard restores the current effective baseline
+Explicit local discard SHALL restore current editable fields C to the effective field baseline E under exact activation authority. It SHALL NOT load or overwrite physical checkpoint P, change accepted remote baseline R, delete an owner, or change staged descriptors, bytes, receipts, navigation metadata, or unresolved write intent. It SHALL NOT perform persistence or remote work.
+
+#### Scenario: Hydration makes effective fields newer than disk
+- **GIVEN** physical P=A and accepted hydration establishes C=E=B without writing disk
+- **WHEN** the user edits C and explicitly discards those uncheckpointed edits
+- **THEN** current fields become B, E stays B, physical P stays A and R stays unchanged
+- **AND** no disk write occurs and A is not incorrectly restored as the effective baseline
+
+#### Scenario: Reopen restores the saved local copy as effective baseline
+- **GIVEN** durable Accept or emergency preservation saved B and the original session reopened
+- **WHEN** an authorized field discard follows newer local typing
+- **THEN** current fields return to B and the checkpoint and its recorded evidence stay intact
+
+#### Scenario: Remotely unsaved checkpoint and staged receipts are retained
+- **GIVEN** E contains checkpointed remotely unconfirmed work, durable staged assets with upload receipts and an unresolved field-write intent
+- **WHEN** newer local fields are discarded
+- **THEN** only current fields return to E, with exact incomplete input preserved
+- **AND** P including its recorded metadata, R, intent identity/input/token, staged order, receipts, files and owner remain unchanged
