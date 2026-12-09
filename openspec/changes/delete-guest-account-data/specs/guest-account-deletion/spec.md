@@ -192,7 +192,7 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout,
 
 ### Requirement: Anonymous and Admin sign-ins never overlap
 
-Guest sign-in and the Admin operations that can replace or end the session, namely login, logout and rejected-login cleanup, SHALL share one admission on the shared client, so only one runs at a time. A refused guest sign-in SHALL be reported as an expected, retryable failure.
+Guest sign-in, the local session end after deletion and the Admin operations that can replace or end the session SHALL share one admission on the shared client, so only one runs at a time. An Admin login SHALL hold its single reservation until its rejected-login cleanup completes. A refused guest sign-in SHALL be reported as an expected, retryable failure.
 
 #### Scenario: Overlapping sign-ins
 
@@ -201,7 +201,12 @@ Guest sign-in and the Admin operations that can replace or end the session, name
 
 ### Requirement: The device retires account-bound state
 
-After the deletion is confirmed, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary and end the local session. Catalog, favourites and general settings SHALL remain available. If local cleanup fails, it SHALL resume at the next start before contribution is available, and the old session SHALL never be reused.
+After the deletion is confirmed, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary and end the local session only if it is still the session that requested the deletion. Catalog, favourites and general settings SHALL remain available. If local cleanup fails, it SHALL resume at the next start before contribution is available, and the old session SHALL never be reused.
+
+#### Scenario: Successor session before the local end
+
+- **WHEN** another session was installed on the device after the deletion request was sent
+- **THEN** the local end leaves that session untouched and only the requesting session's local state is retired
 
 #### Scenario: Restart after deletion
 
