@@ -13,8 +13,10 @@ class AppSettings {
     this.contentSort = ContentSort.byName,
     this.lastSyncedAt,
     this.contentSyncCursorAt,
-    this.crashReporting = true,
-  }) : id = _settingsId;
+    bool? crashReporting,
+    bool diagnosticsConsent = false,
+  }) : diagnosticsConsent = crashReporting ?? diagnosticsConsent,
+       id = _settingsId;
 
   /// Stable singleton id for the only settings entity.
   static const int singletonId = _settingsId;
@@ -94,7 +96,10 @@ class AppSettings {
   @Property(type: PropertyType.dateNano)
   final DateTime? contentSyncCursorAt;
 
-  final bool crashReporting;
+  final bool diagnosticsConsent;
+
+  @Transient()
+  bool get crashReporting => diagnosticsConsent;
 
   AppSettings copyWith({
     ThemeType? type,

@@ -14,7 +14,6 @@ import 'package:moliseis/ui/geo_map/widgets/geo_map_location_picker.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map_marker.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map_marker_painter.dart';
 import 'package:provider/provider.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/recording_tile_http_client.dart';
 
@@ -106,13 +105,6 @@ void main() {
 
     expect(find.byType(GeoMap), findsNothing);
     expect(find.text('Seleziona sulla mappa'), findsOneWidget);
-    expect(
-      find.ancestor(
-        of: find.text('Seleziona sulla mappa'),
-        matching: find.byType(SentryMask),
-      ),
-      findsOneWidget,
-    );
     expect(find.text('Mappa'), findsOneWidget);
     expect(find.text('Coordinate'), findsOneWidget);
   });
@@ -133,13 +125,7 @@ void main() {
     expect(find.byType(GeoMap), findsNothing);
     expect(find.byType(TextFormField), findsNWidgets(2));
     for (final field in find.byType(TextFormField).evaluate()) {
-      expect(
-        find.ancestor(
-          of: find.byWidget(field.widget),
-          matching: find.byType(SentryMask),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byWidget(field.widget), findsOneWidget);
     }
 
     formKey.currentState!.validate();

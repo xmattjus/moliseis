@@ -24,6 +24,7 @@ import 'package:provider/single_child_widget.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../support/crash_reporting_support.dart';
+import '../../../support/fake_external_url_service.dart';
 import '../../../support/fake_repositories.dart';
 import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
@@ -35,12 +36,14 @@ void main() {
     late Widget app;
     late FakeSettingsRepository repository;
     late Future<void> Function() closeSentry;
+    late FakeExternalUrlService externalUrls;
 
     setUp(() {
       auth = ControllableAdminAuth();
       repository = FakeSettingsRepository();
       closeSentry = () async {};
       final logger = MockLogger();
+      externalUrls = FakeExternalUrlService(logger: logger);
       router = GoRouter(
         initialLocation: RoutePaths.settings,
         routes: <RouteBase>[
@@ -64,7 +67,10 @@ void main() {
           Provider<SettingsRepository>.value(value: repository),
           Provider<Logger>.value(value: logger),
           Provider<UrlLaunchService>(
-            create: (_) => UrlLaunchService(logger: logger),
+            create: (_) => UrlLaunchService(
+              logger: logger,
+              externalUrlService: externalUrls,
+            ),
           ),
           ChangeNotifierProvider<ThemeViewModel>(
             create: (_) => ThemeViewModel(settingsRepository: repository),
@@ -106,10 +112,17 @@ void main() {
         await tester.pumpAndSettle();
         final expected = enable
             ? 'La segnalazione degli errori sarà attivata '
-                  "al prossimo avvio dell'app."
+                  "a un successivo avvio dell'app."
             : 'La segnalazione di nuovi errori '
                   'è stata disattivata.';
-        expect(find.text(expected), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(expected),
+          ),
+          findsOneWidget,
+        );
+        if (enable) expect(find.text(expected), findsNWidgets(2));
         final context = tester.element(find.byType(SettingsScreen));
         final snack = tester.widget<SnackBar>(find.byType(SnackBar));
         expect(
@@ -229,8 +242,8 @@ void main() {
       expect(
         find.text(
           'Arresto non confermato. '
-          'La segnalazione sarà '
-          'attivata al prossimo avvio.',
+          'La segnalazione degli errori sarà attivata '
+          "a un successivo avvio dell'app.",
         ),
         findsOneWidget,
       );
@@ -474,9 +487,12 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(
-          find.text(
-            'La segnalazione degli errori sarà attivata '
-            "al prossimo avvio dell'app.",
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(
+              'La segnalazione degli errori sarà attivata '
+              "a un successivo avvio dell'app.",
+            ),
           ),
           outcome == 'success' ? findsOneWidget : findsNothing,
         );
@@ -561,9 +577,12 @@ void main() {
       pending.complete(const Result.success(null));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'La segnalazione degli errori sarà attivata '
-          "al prossimo avvio dell'app.",
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(
+            'La segnalazione degli errori sarà attivata '
+            "a un successivo avvio dell'app.",
+          ),
         ),
         findsNothing,
       );
@@ -572,6 +591,29 @@ void main() {
       previous.dispose();
       replacement.dispose();
       theme.dispose();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 50));
+    });
+
+    testWidgets('both legal labels open their published documents', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(app);
+      for (final label in [
+        'Termini e condizioni',
+        'Informativa sulla privacy',
+      ]) {
+        final link = find.widgetWithText(ListTile, label);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+      }
+      expect(externalUrls.launchedUrls, [
+        'https://sites.google.com/view/molise-is-terms-of-service/',
+        'https://sites.google.com/view/molise-is-privacy-policy/',
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 50));
     });

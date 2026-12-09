@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_merge_group_card.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/typography_harness.dart';
 
@@ -81,14 +80,6 @@ void main() {
         );
         final readable = find.text(scenario.expected);
         expect(readable, findsNWidgets(2));
-        expect(
-          find.ancestor(of: readable.first, matching: find.byType(SentryMask)),
-          findsOneWidget,
-        );
-        expect(
-          find.ancestor(of: readable.last, matching: find.byType(SentryMask)),
-          findsNothing,
-        );
         expect(kept, 0);
         await tester.tap(find.text('Dati originali completi'));
         await tester.pumpAndSettle();
@@ -96,23 +87,6 @@ void main() {
           const JsonEncoder.withIndent('  ').convert(scenario.values),
         );
         expect(exact, findsNWidgets(4));
-        expect(
-          find.ancestor(of: exact.first, matching: find.byType(SentryMask)),
-          findsOneWidget,
-        );
-        expect(
-          find.ancestor(of: exact.at(1), matching: find.byType(SentryMask)),
-          findsNothing,
-        );
-        for (final index in [2, 3]) {
-          expect(
-            find.ancestor(
-              of: exact.at(index),
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
-        }
         await tester.ensureVisible(find.text('Base e fonte complete'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Base e fonte complete'));
@@ -302,20 +276,6 @@ void main() {
             editors.first.controller.document.toDelta().toJson(),
             values['description_delta'],
           );
-          expect(
-            find.ancestor(
-              of: find.byType(QuillEditor).first,
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
-          expect(
-            find.ancestor(
-              of: find.byType(QuillEditor).last,
-              matching: find.byType(SentryMask),
-            ),
-            findsNothing,
-          );
         } else {
           expect(find.byType(QuillEditor), findsNothing);
           expect(find.text('Nuova proposta'), findsOneWidget);
@@ -378,10 +338,6 @@ void main() {
         const JsonEncoder.withIndent('  ').convert(values),
       );
       expect(exact, findsOneWidget);
-      expect(
-        find.ancestor(of: exact, matching: find.byType(SentryMask)),
-        findsOneWidget,
-      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -438,14 +394,6 @@ void main() {
     final publicPlain = find.text('Proiezione semplice pubblica differente');
     expect(privatePlain, findsOneWidget);
     expect(publicPlain, findsOneWidget);
-    expect(
-      find.ancestor(of: privatePlain, matching: find.byType(SentryMask)),
-      findsOneWidget,
-    );
-    expect(
-      find.ancestor(of: publicPlain, matching: find.byType(SentryMask)),
-      findsNothing,
-    );
     final editors = tester.widgetList<QuillEditor>(find.byType(QuillEditor));
     expect(
       editors.first.controller.document.toDelta().toJson(),

@@ -28,7 +28,6 @@ import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map_location_picker.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../support/admin_editor_interactions.dart';
@@ -39,7 +38,7 @@ import '../../../support/fake_repositories.dart';
 import '../../../support/predictive_back.dart';
 
 /// Integrated Workspace slice on the production router and composition
-/// (tasks 2.1–2.4 and 3.2). Widget ancestry is not native Replay evidence.
+/// (tasks 2.1–2.4 and 3.2).
 void main() {
   late AdminSaveRouteHarness harness;
 
@@ -382,13 +381,7 @@ void main() {
           tester.element(find.byType(GeoMapLocationPicker)),
         );
         expect(pickerNavigator, same(harness.workspaceNavigator(tester)));
-        expect(
-          find.ancestor(
-            of: find.byType(GeoMapLocationPicker),
-            matching: find.byType(SentryMask),
-          ),
-          findsOneWidget,
-        );
+        expect(find.byType(GeoMapLocationPicker), findsOneWidget);
 
         revoke(harness);
         await tester.pump(); // delivers the Auth event, if any
@@ -960,10 +953,6 @@ void main() {
           expect(
             Navigator.of(tester.element(picker)),
             same(harness.workspaceNavigator(tester)),
-          );
-          expect(
-            find.ancestor(of: picker, matching: find.byType(SentryMask)),
-            findsNothing,
           );
 
           harness.auth

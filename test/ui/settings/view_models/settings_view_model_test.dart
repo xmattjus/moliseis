@@ -76,7 +76,7 @@ void main() {
       (tester) async {
         final gate = Completer<Result<void>>();
         final source = FakeSettingsLocalDataSource(
-          loadResult: Result.success(AppSettings()),
+          loadResult: Result.success(AppSettings(crashReporting: true)),
         )..onSave = (_) => gate.future;
         final repository = SettingsRepositoryImpl(source);
         await repository.initialize();
@@ -119,7 +119,7 @@ void main() {
         final deliveries = <bool>[];
         final source =
             FakeSettingsLocalDataSource(
-                loadResult: Result.success(AppSettings()),
+                loadResult: Result.success(AppSettings(crashReporting: true)),
               )
               ..onSave = (settings) async {
                 final result = await (settings.crashReporting
@@ -183,7 +183,7 @@ void main() {
         addTearDown(installCommandTestReporting(logger));
         final gate = Completer<Result<void>>();
         final source = FakeSettingsLocalDataSource(
-          loadResult: Result.success(AppSettings()),
+          loadResult: Result.success(AppSettings(crashReporting: true)),
         )..onSave = (_) => gate.future;
         final repository = SettingsRepositoryImpl(source);
         await repository.initialize();

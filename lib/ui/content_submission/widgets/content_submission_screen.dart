@@ -18,7 +18,6 @@ import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// Main content submission form screen.
 ///
@@ -514,57 +513,53 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  SentryMask(
-                                    TextFormField(
-                                      autovalidateMode:
-                                          AutovalidateMode.onUserInteraction,
-                                      initialValue: viewModel.state.userEmail,
-                                      decoration: const InputDecoration(
-                                        labelText: 'E-mail',
-                                        hintText: 'mario.rossi@gmail.com',
-                                      ),
-                                      onChanged: (value) => edit(
-                                        () => viewModel.setUserEmail(value),
-                                      ),
-                                      validator: (value) {
-                                        if (value != null) {
-                                          if (!viewModel.validateEmail(value)) {
-                                            return 'Inserisci un '
-                                                'indirizzo e-mail valido';
-                                          } else if (value.length > 320) {
-                                            return "L'indirizzo e-mail "
-                                                'inserito è troppo lungo';
-                                          }
-                                        }
-                                        return null;
-                                      },
+                                  TextFormField(
+                                    autovalidateMode:
+                                        AutovalidateMode.onUserInteraction,
+                                    initialValue: viewModel.state.userEmail,
+                                    decoration: const InputDecoration(
+                                      labelText: 'E-mail',
+                                      hintText: 'mario.rossi@gmail.com',
                                     ),
+                                    onChanged: (value) => edit(
+                                      () => viewModel.setUserEmail(value),
+                                    ),
+                                    validator: (value) {
+                                      if (value != null) {
+                                        if (!viewModel.validateEmail(value)) {
+                                          return 'Inserisci un '
+                                              'indirizzo e-mail valido';
+                                        } else if (value.length > 320) {
+                                          return "L'indirizzo e-mail "
+                                              'inserito è troppo lungo';
+                                        }
+                                      }
+                                      return null;
+                                    },
                                   ),
                                   const SizedBox(height: 12),
-                                  SentryMask(
-                                    TextFormField(
-                                      initialValue: viewModel.state.userName,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Autore',
-                                        hintText: 'Mario Rossi',
-                                      ),
-                                      onChanged: (value) => edit(
-                                        () => viewModel.setUserName(value),
-                                      ),
-                                      validator: (value) {
-                                        if (value != null) {
-                                          if (value.isEmpty) {
-                                            return 'Inserisci il tuo nome';
-                                          } else if (value.length > 100) {
-                                            return 'Il nome inserito è troppo '
-                                                'lungo.';
-                                          }
-                                        }
-                                        return null;
-                                      },
-                                      autovalidateMode:
-                                          AutovalidateMode.onUserInteraction,
+                                  TextFormField(
+                                    initialValue: viewModel.state.userName,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Autore',
+                                      hintText: 'Mario Rossi',
                                     ),
+                                    onChanged: (value) => edit(
+                                      () => viewModel.setUserName(value),
+                                    ),
+                                    validator: (value) {
+                                      if (value != null) {
+                                        if (value.isEmpty) {
+                                          return 'Inserisci il tuo nome';
+                                        } else if (value.length > 100) {
+                                          return 'Il nome inserito è troppo '
+                                              'lungo.';
+                                        }
+                                      }
+                                      return null;
+                                    },
+                                    autovalidateMode:
+                                        AutovalidateMode.onUserInteraction,
                                   ),
                                   const SizedBox(height: 16),
                                   CheckboxFormField(
@@ -581,14 +576,11 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                                           style: textStyle,
                                           children: [
                                             const WidgetSpan(
-                                              child: Text(
-                                                'Inviando il suggerimento, '
-                                                'accetti i ',
-                                              ),
+                                              child: Text('Accetto i '),
                                             ),
                                             WidgetSpan(
                                               child: Semantics(
-                                                label: 'Termini di Servizio',
+                                                label: 'Termini e condizioni',
                                                 excludeSemantics: true,
                                                 child: InkWell(
                                                   onTap: () {
@@ -616,14 +608,16 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                                                     );
                                                   },
                                                   child: Text(
-                                                    'Termini di Servizio',
+                                                    'Termini e condizioni',
                                                     style: linkTextStyle,
                                                   ),
                                                 ),
                                               ),
                                             ),
                                             const WidgetSpan(
-                                              child: Text(" e l'"),
+                                              child: Text(
+                                                " e dichiaro di aver letto l'",
+                                              ),
                                             ),
                                             WidgetSpan(
                                               child: Semantics(
@@ -671,9 +665,9 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                                     ),
                                     validator: (value) {
                                       if (value != true) {
-                                        return 'Devi accettare i Termini di '
-                                            "Servizio e l'Informativa sulla "
-                                            'privacy.';
+                                        return 'Accetta i Termini e condizioni '
+                                            'e conferma di aver letto '
+                                            "l'Informativa sulla privacy.";
                                       }
                                       return null;
                                     },

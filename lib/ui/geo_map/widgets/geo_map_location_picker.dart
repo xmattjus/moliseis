@@ -7,7 +7,6 @@ import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map_marker.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// The initial map center is not a selection.
 const LatLng _fallbackCenter = LatLng(41.5575078, 14.6485406);
@@ -27,21 +26,19 @@ Future<LatLng?> showGeoMapLocationPicker(
     barrierDismissible: false,
     builder: (dialogContext) {
       final compact = dialogContext.windowSizeClass.isCompact;
-      return SentryMask(
-        Dialog(
-          constraints: BoxConstraints(
-            maxWidth: compact ? double.infinity : 840,
-            maxHeight: compact ? double.infinity : 720,
-          ),
-          insetPadding: compact ? EdgeInsets.zero : const EdgeInsets.all(24),
-          elevation: compact ? 0 : null,
-          shape: compact ? const RoundedRectangleBorder() : null,
-          backgroundColor: compact ? dialogContext.colorScheme.surface : null,
-          clipBehavior: Clip.antiAlias,
-          // Retain selection and camera across size-class changes.
-          child: SizedBox.expand(
-            child: GeoMapLocationPicker(initialLocation: initialLocation),
-          ),
+      return Dialog(
+        constraints: BoxConstraints(
+          maxWidth: compact ? double.infinity : 840,
+          maxHeight: compact ? double.infinity : 720,
+        ),
+        insetPadding: compact ? EdgeInsets.zero : const EdgeInsets.all(24),
+        elevation: compact ? 0 : null,
+        shape: compact ? const RoundedRectangleBorder() : null,
+        backgroundColor: compact ? dialogContext.colorScheme.surface : null,
+        clipBehavior: Clip.antiAlias,
+        // Retain selection and camera across size-class changes.
+        child: SizedBox.expand(
+          child: GeoMapLocationPicker(initialLocation: initialLocation),
         ),
       );
     },

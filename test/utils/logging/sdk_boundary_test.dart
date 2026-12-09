@@ -139,6 +139,32 @@ await SentryFlutter.init(
     },
   );
 
+  test(
+    'production Sentry initialization explicitly disables both Replay modes',
+    () {
+      final main = maskDartCode(File('lib/main.dart').readAsStringSync());
+      final init = RegExp(
+        r'SentryFlutter\.init\s*\([\s\S]*?,\s*appRunner\s*:',
+      ).allMatches(main).single[0]!;
+      for (final rate in ['sessionSampleRate', 'onErrorSampleRate']) {
+        final assignments = RegExp(
+          '\\.replay\\.$rate\\s*=\\s*([^\\n,]+)',
+        ).allMatches(init);
+        expect(assignments, hasLength(1));
+        expect(assignments.single[1]?.trim(), '0');
+      }
+      expect(init, contains('..sendDefaultPii = false'));
+    },
+  );
+
+  test('manual Replay start and flush bypass the SDK boundary', () {
+    final violations = findSdkBoundaryViolations({
+      'lib/main.dart':
+          'SentryFlutter.replay.start(); SentryFlutter.replay.flush();',
+    });
+    expect(violations, hasLength(1));
+  });
+
   test('production SDK use stays within approved boundaries', () {
     final violations = findSdkBoundaryViolations(
       readProductionDartSources(Directory('lib')),
@@ -306,25 +332,18 @@ void bypass() => TalkerFlutter.init().warning('message');
     const initializationViolation =
         'Talker initialization requires Debug composition';
     expect(violations, [
-      'lib/main.dart: $constructionViolation',
+      'lib/main.dart: direct Talker use requires an approved logging boundary',
       'lib/ui/core/ui/logging_screen.dart: $constructionViolation',
       'lib/config/dependencies.dart: $constructionViolation',
       'lib/routing/router.dart: $initializationViolation',
     ]);
   });
 
-  test('approved Debug composition and Replay types remain permitted', () {
+  test('approved Debug composition remains permitted', () {
     final violations = findSdkBoundaryViolations({
       'lib/config/dependencies.dart': r'''
 import 'package:talker_flutter/talker_flutter.dart';
 final Talker? $talker = kDebugMode ? TalkerFlutter.init() : null;
-''',
-      'lib/main.dart': '''
-import 'package:talker_flutter/talker_flutter.dart';
-void masks(options) {
-  options.privacy.mask<TalkerView>();
-  options.privacy.mask<TalkerDataCard>();
-}
 ''',
       'lib/routing/router.dart': r'''
 final observer = TalkerRouteObserver($talker!);

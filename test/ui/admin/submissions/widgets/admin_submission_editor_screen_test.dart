@@ -32,7 +32,6 @@ import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/admin_editor_interactions.dart';
 import '../../../../support/admin_moderation_error_cases.dart';
@@ -110,21 +109,8 @@ void main() {
           'Full local description',
           'Full remote description',
         ]) {
-          expect(
-            find.ancestor(
-              of: find.text(privateValue),
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
+          expect(find.text(privateValue), findsOneWidget);
         }
-        expect(
-          find.ancestor(
-            of: find.text('Stato remoto: Da revisionare'),
-            matching: find.byType(SentryMask),
-          ),
-          findsNothing,
-        );
         expect(
           find.text('Descrizione · formattazione differente'),
           findsOneWidget,
@@ -249,10 +235,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.ancestor(
-            of: find.textContaining('Altro contributo in attesa: Pending'),
-            matching: find.byType(SentryMask),
-          ),
+          find.textContaining('Altro contributo in attesa: Pending'),
           findsOneWidget,
         );
         await revealAdminEditorWidget(
@@ -990,13 +973,6 @@ void main() {
         find.text('Creato come Redattore · redattore@example.com'),
         findsOneWidget,
       );
-      expect(
-        find.ancestor(
-          of: find.text('Creato come Redattore · redattore@example.com'),
-          matching: find.byType(SentryMask),
-        ),
-        findsNothing,
-      );
       expect(find.widgetWithText(TextFormField, 'E-mail'), findsNothing);
       expect(find.widgetWithText(TextFormField, 'Autore'), findsNothing);
       expect(find.byType(CheckboxFormField), findsNothing);
@@ -1067,35 +1043,16 @@ void main() {
       expect(find.text('Anna Bianchi'), findsOneWidget);
       expect(find.text('anna@example.com'), findsOneWidget);
       for (final value in ['Anna Bianchi', 'anna@example.com']) {
-        expect(
-          find.ancestor(
-            of: find.text(value),
-            matching: find.byType(SentryMask),
-          ),
-          findsOneWidget,
-        );
+        expect(find.text(value), findsOneWidget);
       }
-      expect(
-        find.ancestor(
-          of: find.byType(AppNetworkImage),
-          matching: find.byType(SentryMask),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.ancestor(
-          of: find.text('Autore e dettagli tecnici'),
-          matching: find.byType(SentryMask),
-        ),
-        findsNothing,
-      );
+      expect(find.byType(AppNetworkImage), findsOneWidget);
     }, disposeOwners: () => viewModel.dispose());
 
     for (final status in [
       AdminSubmissionStatus.accepted,
       AdminSubmissionStatus.rejected,
     ]) {
-      testOwnerUI('finalized $status keeps contributor identities masked', (
+      testOwnerUI('finalized $status shows contributor details for review', (
         tester,
       ) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
@@ -1116,13 +1073,7 @@ void main() {
         await showAdminEditorActions(tester);
         await revealAdminEditorWidget(tester, find.text('mario@example.com'));
         for (final identity in ['Mario Rossi', 'mario@example.com']) {
-          expect(
-            find.ancestor(
-              of: find.text(identity),
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
+          expect(find.text(identity), findsOneWidget);
         }
         expect(find.text('Autore e dettagli tecnici'), findsOneWidget);
         expect(tester.takeException(), isNull);

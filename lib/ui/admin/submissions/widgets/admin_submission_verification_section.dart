@@ -5,7 +5,6 @@ import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_edito
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_merge_group_card.dart';
 import 'package:moliseis/ui/core/ui/text_section_divider.dart';
 import 'package:moliseis/utils/result_command.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// Presents current evidence and delegates every interaction to the Screen.
 class AdminSubmissionVerificationSection extends StatelessWidget {
@@ -110,21 +109,19 @@ class AdminSubmissionVerificationSection extends StatelessWidget {
                   const Text('Dettaglio della fonte non disponibile.'),
                 if (external.currentSnapshot case final source?)
                   for (final entry in source.entries)
-                    SentryMask(
-                      SelectableText(
-                        '${switch (entry.key) {
-                          'name' => 'Nome',
-                          'category' => 'Categoria',
-                          'description' => 'Descrizione',
-                          'city' => 'Città',
-                          'latitude' => 'Latitudine',
-                          'longitude' => 'Longitudine',
-                          'all_day' => 'Tutto il giorno',
-                          'start_date' => 'Inizio',
-                          'end_date' => 'Fine',
-                          _ => entry.key,
-                        }}: ${entry.value ?? "Non disponibile"}',
-                      ),
+                    SelectableText(
+                      '${switch (entry.key) {
+                        'name' => 'Nome',
+                        'category' => 'Categoria',
+                        'description' => 'Descrizione',
+                        'city' => 'Città',
+                        'latitude' => 'Latitudine',
+                        'longitude' => 'Longitudine',
+                        'all_day' => 'Tutto il giorno',
+                        'start_date' => 'Inizio',
+                        'end_date' => 'Fine',
+                        _ => entry.key,
+                      }}: ${entry.value ?? "Non disponibile"}',
                     ),
                 if (external.stale && status == AdminSubmissionStatus.pending)
                   CheckboxListTile(
@@ -146,17 +143,15 @@ class AdminSubmissionVerificationSection extends StatelessWidget {
               ],
               if (status == AdminSubmissionStatus.pending &&
                   viewModel.startDate != null) ...[
-                SentryMask(
-                  KeyedSubtree(
-                    key: ObjectKey(viewModel),
-                    child: TextFormField(
-                      key: const ValueKey('admin_event_search'),
-                      decoration: const InputDecoration(
-                        labelText: 'Cerca evento per nome',
-                      ),
-                      initialValue: viewModel.candidateSearch,
-                      onChanged: onSearchChanged,
+                KeyedSubtree(
+                  key: ObjectKey(viewModel),
+                  child: TextFormField(
+                    key: const ValueKey('admin_event_search'),
+                    decoration: const InputDecoration(
+                      labelText: 'Cerca evento per nome',
                     ),
+                    initialValue: viewModel.candidateSearch,
+                    onChanged: onSearchChanged,
                   ),
                 ),
                 TextButton(
@@ -167,12 +162,10 @@ class AdminSubmissionVerificationSection extends StatelessWidget {
                   const Text('Impossibile cercare gli eventi. Riprova.'),
                 if (viewModel.candidates case final matches?) ...[
                   for (final warning in matches.pendingWarnings)
-                    SentryMask(
-                      Text(
-                        'Altro contributo in attesa: '
-                        '${warning.name} (#${warning.id}). '
-                        'Questo avviso non blocca la moderazione.',
-                      ),
+                    Text(
+                      'Altro contributo in attesa: '
+                      '${warning.name} (#${warning.id}). '
+                      'Questo avviso non blocca la moderazione.',
                     ),
                   for (final candidate in matches.events)
                     ListTile(
@@ -206,7 +199,7 @@ class AdminSubmissionVerificationSection extends StatelessWidget {
                 if (viewModel.isExternalUpdate) ...[
                   if (viewModel.previewSnapshot.hasFailure ||
                       viewModel.keepCurrentSnapshot.hasFailure)
-                    SentryMask(Text(previewErrorMessage)),
+                    Text(previewErrorMessage),
                   for (final group in groups)
                     AdminSubmissionMergeGroupCard(
                       key:

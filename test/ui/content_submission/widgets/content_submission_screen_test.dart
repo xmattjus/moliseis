@@ -22,7 +22,6 @@ import 'package:moliseis/ui/content_submission/widgets/content_submission_screen
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../support/command_test_support.dart';
 import '../../../support/content_submission_command_harness.dart';
@@ -389,7 +388,7 @@ void main() {
           releaseTransition: released.add,
         ),
       );
-      await tapLegalLink(tester, 'Termini di Servizio');
+      await tapLegalLink(tester, 'Termini e condizioni');
       expect(drafts.saveDraftCallCount, 1);
       current.value = b;
       await tester.pump(Duration.zero);
@@ -452,7 +451,7 @@ void main() {
         releaseTransition: released.add,
       ),
     );
-    await tapLegalLink(tester, 'Termini di Servizio');
+    await tapLegalLink(tester, 'Termini e condizioni');
     expect(draftsA.saveDraftCallCount, 1);
     current.value = b;
     await tester.pumpAndSettle();
@@ -479,7 +478,7 @@ void main() {
 
   for (final action in [
     'submit',
-    'Termini di Servizio',
+    'Termini e condizioni',
     'Informativa sulla privacy',
   ]) {
     testOwnerUI('P8 raw checkpoint in $action reports once and stops', (
@@ -1077,11 +1076,11 @@ void main() {
           ),
         );
         await tester.scrollUntilVisible(
-          find.text('Termini di Servizio'),
+          find.text('Termini e condizioni'),
           200,
           scrollable: mainScrollable,
         );
-        final terms = find.text('Termini di Servizio');
+        final terms = find.text('Termini e condizioni');
         await tester.ensureVisible(terms);
         await tester.tap(terms);
         await tester.pump(Duration.zero);
@@ -1123,7 +1122,7 @@ void main() {
 
   group('ContentSubmissionScreen external boundaries', () {
     const legalLinks = <String>[
-      'Termini di Servizio',
+      'Termini e condizioni',
       'Informativa sulla privacy',
     ];
 
@@ -1168,6 +1167,9 @@ void main() {
 
           await tapLegalLink(tester, label);
 
+          expect(find.byType(CheckboxFormField), findsOneWidget);
+          expect(find.text('Accetto i '), findsOneWidget);
+          expect(find.text(" e dichiaro di aver letto l'"), findsOneWidget);
           expect(draftRepository.saveDraftCallCount, 1);
           expect(externalUrlService.launchedUrls, isEmpty);
           expect(owner, isNotNull);
@@ -1380,8 +1382,11 @@ void main() {
           ),
         );
 
-        await tapLegalLink(tester, 'Termini di Servizio');
-        await tester.tap(find.text('Termini di Servizio'), warnIfMissed: false);
+        await tapLegalLink(tester, 'Termini e condizioni');
+        await tester.tap(
+          find.text('Termini e condizioni'),
+          warnIfMissed: false,
+        );
         await tester.pump(Duration.zero);
 
         expect(acquireCount, 1);
@@ -1423,7 +1428,7 @@ void main() {
         );
         unawaited(router!.pushNamed<void>(RouteNames.contentSubmission));
         await tester.pumpAndSettle();
-        await tapLegalLink(tester, 'Termini di Servizio');
+        await tapLegalLink(tester, 'Termini e condizioni');
 
         final cityField = find.widgetWithText(TextFormField, 'Campobasso');
         await tester.scrollUntilVisible(
@@ -1535,7 +1540,7 @@ void main() {
             ),
           ),
         );
-        await tapLegalLink(tester, 'Termini di Servizio');
+        await tapLegalLink(tester, 'Termini e condizioni');
 
         await tester.pumpWidget(const SizedBox());
         checkpoint.complete(const Result.success(null));
@@ -1961,19 +1966,10 @@ void main() {
         );
 
         for (final label in ['E-mail', 'Autore']) {
-          expect(
-            find.ancestor(
-              of: find.widgetWithText(TextFormField, label),
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
+          expect(find.widgetWithText(TextFormField, label), findsOneWidget);
         }
         expect(
-          find.ancestor(
-            of: find.byType(ContentSubmissionDescriptionFormField),
-            matching: find.byType(SentryMask),
-          ),
+          find.byType(ContentSubmissionDescriptionFormField),
           findsOneWidget,
         );
 

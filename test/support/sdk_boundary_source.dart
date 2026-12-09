@@ -69,13 +69,13 @@ List<String> findSdkBoundaryViolations(Map<String, String> sources) {
   final talkerFlutterInitialization = RegExp(
     r'\bTalkerFlutter\s*\.\s*init\s*\(',
   );
+  final manualReplay = RegExp(r'\bSentryFlutter\s*\.\s*replay\b');
   const allowedSentryOperations = <String, Set<String>>{
     'lib/main.dart': {'close'},
     'lib/utils/logging/app_logger.dart': {'captureEvent', 'addBreadcrumb'},
     'lib/utils/logging/run_traced_result.dart': {'startSpan'},
   };
   const allowedTalkerFiles = <String>{
-    'lib/main.dart', // Typed Replay masking rules for diagnostic widgets.
     'lib/config/dependencies.dart',
     'lib/routing/router.dart',
     'lib/ui/core/ui/logging_screen.dart',
@@ -89,6 +89,11 @@ List<String> findSdkBoundaryViolations(Map<String, String> sources) {
     // Keep lines and offsets for import matching.
     // shortcut: interpolation code is masked, use an analyzer if needed.
     final code = maskDartCode(source);
+    if (manualReplay.hasMatch(code)) {
+      violations.add(
+        '$path: application code must not access the Replay controller',
+      );
+    }
     final importSource = source.replaceAllMapped(_stringOrComment, (match) {
       final token = match[0]!;
       return token.startsWith('//') || token.startsWith('/*')

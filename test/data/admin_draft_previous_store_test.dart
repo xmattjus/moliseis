@@ -16,7 +16,7 @@ import '../support/objectbox_test_store.dart';
 
 void main() {
   test(
-    'Admin schema adds exactly two entities and retains all earlier UIDs',
+    'Admin schema retains earlier UIDs except retired diagnostics consent',
     () {
       final before =
           jsonDecode(
@@ -30,18 +30,52 @@ void main() {
                 File('lib/generated/objectbox-model.json').readAsStringSync(),
               )
               as Map<String, dynamic>;
-      final oldEntities = before['entities'] as List;
-      final newEntities = after['entities'] as List;
-      expect(newEntities.take(oldEntities.length), oldEntities);
+      final oldEntities = (before['entities'] as List)
+          .cast<Map<String, dynamic>>();
+      final newEntities = (after['entities'] as List)
+          .cast<Map<String, dynamic>>();
+      for (final (index, oldEntity) in oldEntities.indexed) {
+        final newEntity = newEntities[index];
+        if (oldEntity['name'] != 'AppSettings') {
+          expect(newEntity, oldEntity);
+          continue;
+        }
+        final oldProperties = (oldEntity['properties'] as List)
+            .cast<Map<String, dynamic>>();
+        final newProperties = (newEntity['properties'] as List)
+            .cast<Map<String, dynamic>>();
+        final oldConsent = oldProperties.singleWhere(
+          (property) => property['name'] == 'crashReporting',
+        );
+        final newConsent = newProperties.singleWhere(
+          (property) => property['name'] == 'diagnosticsConsent',
+        );
+        expect(newConsent['id'], newEntity['lastPropertyId']);
+        expect(newConsent['id'], isNot(oldConsent['id']));
+        expect(newEntity, {
+          ...oldEntity,
+          'lastPropertyId': newConsent['id'],
+          'properties': [
+            ...oldProperties.where((property) => property != oldConsent),
+            newConsent,
+          ],
+        });
+        expect(
+          (after['retiredPropertyUids'] as List).map((uid) => uid.toString()),
+          [
+            ...(before['retiredPropertyUids'] as List).map(
+              (uid) => uid.toString(),
+            ),
+            (oldConsent['id'] as String).split(':').last,
+          ],
+        );
+      }
       expect(
-        newEntities
-            .skip(oldEntities.length)
-            .map((dynamic entity) => (entity as Map<String, dynamic>)['name']),
+        newEntities.skip(oldEntities.length).map((entity) => entity['name']),
         ['AdminSubmissionDraftEntity', 'AdminSubmissionStagedAssetEntity'],
       );
       for (final key in [
         'retiredEntityUids',
-        'retiredPropertyUids',
         'retiredIndexUids',
         'retiredRelationUids',
         'lastRelationId',

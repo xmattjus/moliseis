@@ -9,7 +9,6 @@ import 'package:moliseis/ui/core/ui/description_delta_styles.dart';
 import 'package:moliseis/ui/core/utils/quill_document_codec.dart';
 import 'package:moliseis/utils/extensions/content_category_extensions.dart';
 import 'package:moliseis/utils/extensions/date_time_extensions.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// Presents one server-owned merge group without deciding which values to use.
 class AdminSubmissionMergeGroupCard extends StatelessWidget {
@@ -47,13 +46,11 @@ class AdminSubmissionMergeGroupCard extends StatelessWidget {
             label: 'Proposta',
             groupName: group.name,
             values: group.moderated,
-            private: true,
           ),
           _GroupValue(
             label: 'Evento attuale',
             groupName: group.name,
             values: group.current,
-            private: false,
           ),
           ExpansionTile(
             title: const Text('Base e fonte complete'),
@@ -62,14 +59,12 @@ class AdminSubmissionMergeGroupCard extends StatelessWidget {
                 label: 'Base',
                 groupName: group.name,
                 values: group.base,
-                private: true,
               ),
               const SizedBox(height: 12),
               _GroupValue(
                 label: 'Fonte',
                 groupName: group.name,
                 values: group.source,
-                private: true,
               ),
             ],
           ),
@@ -77,14 +72,10 @@ class AdminSubmissionMergeGroupCard extends StatelessWidget {
             title: const Text('Dati originali completi'),
             children: [
               for (final side in [
-                (label: 'Proposta', values: group.moderated, private: true),
-                (
-                  label: 'Evento attuale',
-                  values: group.current,
-                  private: false,
-                ),
-                (label: 'Base', values: group.base, private: true),
-                (label: 'Fonte', values: group.source, private: true),
+                (label: 'Proposta', values: group.moderated),
+                (label: 'Evento attuale', values: group.current),
+                (label: 'Base', values: group.base),
+                (label: 'Fonte', values: group.source),
               ])
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -95,20 +86,9 @@ class AdminSubmissionMergeGroupCard extends StatelessWidget {
                         side.label,
                         style: Theme.of(context).textTheme.labelLarge,
                       ),
-                      if (side.private)
-                        SentryMask(
-                          SelectableText(
-                            const JsonEncoder.withIndent(
-                              '  ',
-                            ).convert(side.values),
-                          ),
-                        )
-                      else
-                        SelectableText(
-                          const JsonEncoder.withIndent(
-                            '  ',
-                          ).convert(side.values),
-                        ),
+                      SelectableText(
+                        const JsonEncoder.withIndent('  ').convert(side.values),
+                      ),
                     ],
                   ),
                 ),
@@ -127,19 +107,17 @@ class AdminSubmissionMergeGroupCard extends StatelessWidget {
   );
 }
 
-/// Labels remain public while private value subtrees retain Replay protection.
+/// Presents the labeled value for one side of the merge group.
 class _GroupValue extends StatelessWidget {
   const _GroupValue({
     required this.label,
     required this.groupName,
     required this.values,
-    required this.private,
   });
 
   final String label;
   final String groupName;
   final Map<String, dynamic> values;
-  final bool private;
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +132,7 @@ class _GroupValue extends StatelessWidget {
       spacing: 4,
       children: [
         Text(label, style: Theme.of(context).textTheme.labelLarge),
-        if (private) SentryMask(content) else content,
+        content,
       ],
     );
   }
