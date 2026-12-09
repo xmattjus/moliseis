@@ -41,7 +41,7 @@ The application SHALL resolve trusted persisted consent before SDK initializatio
 
 ### Requirement: Committed opt-out initiates one current-session shutdown
 
-Consent persistence SHALL precede terminal revocation and SDK shutdown. An Android opt-out in an eligible process SHALL hold new forwarding admissions before the preference write. Committed opt-out SHALL deny new application forwarding in every live or later engine of that process and initiate one application-owned shutdown for the active SDK work. If an already-initializing replacement requires shutdown, its initialized SDK work SHALL be covered by an applicable close observation. Repeat reconciliation SHALL share the applicable close without overlapping native shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
+For an explicit opt-out, consent persistence SHALL precede terminal revocation and SDK shutdown. An Android opt-out in an eligible process SHALL confirm a hold on new forwarding and SDK initialization admissions before the preference write. Committed opt-out SHALL deny new application forwarding in every live or later engine of that process and initiate one application-owned shutdown for the active SDK work. Disable success SHALL require applicable observations covering all admitted SDK work that can still initialize or requires shutdown, within a bounded observation period. Repeat reconciliation SHALL share the applicable close without overlapping native shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
 
 #### Scenario: Active SDK receives opt-out
 - **WHEN** opt-out persists and remains the currently committed preference at reconciliation
@@ -54,6 +54,12 @@ Consent persistence SHALL precede terminal revocation and SDK shutdown. An Andro
 - **WHEN** the other engine commits opt-out while the first is still setting up or running
 - **THEN** no new application breadcrumb or report is admitted in either engine, even while local revocation notification is pending
 - **AND** finishing application setup or saving ON cannot restore forwarding in that process
+
+#### Scenario: Hold confirmation is unavailable before the OFF write
+
+- **WHEN** an eligible Android opt-out cannot confirm its hold within the bounded request deadline
+- **THEN** the operation makes no preference write, preserves the committed preference and returns a retryable failure
+- **AND** the requester fails closed for forwarding while its authorization is uncertain, and any installed hold continues to deny admissions process-wide until safely reconciled
 
 #### Scenario: Already inactive process
 - **WHEN** opt-out persists while telemetry was never initialized or has already shut down successfully
@@ -95,6 +101,19 @@ Runtime opt-in SHALL persist the preference without granting new telemetry autho
 ### Requirement: Shutdown uncertainty does not undo persisted consent
 
 Shutdown observation SHALL be bounded. A detected failure, timeout or unconfirmed shutdown SHALL retain saved opt-out and disabled custom forwarding, without claiming disable success or reverting persistence. Repeated callers SHALL share the original SDK close Future rather than interpret a later no-op close as proof of completion. Late settlement SHALL NOT replay UI feedback. Android replacement SHALL NOT convert an outstanding or lost observation into confirmed shutdown.
+
+#### Scenario: Earlier close settles while replacement work remains unresolved
+
+- **WHEN** the retiring engine’s close settles after committed OFF and admitted replacement SDK work is still pending or outside that close
+- **THEN** the originating Settings operation cannot report disable success from the earlier close
+- **AND** unresolved or lost shutdown observations at the deadline yield shutdown unconfirmed
+
+#### Scenario: Retirement acknowledgement is unavailable after OFF commits
+
+- **WHEN** Android opt-out commits OFF under a confirmed hold but terminal revocation is not acknowledged within the bounded observation
+- **THEN** OFF remains saved, the hold keeps forwarding and new initialization denied, and applicable public shutdown proceeds without waiting for that acknowledgement
+- **AND** the operation returns shutdown unconfirmed when retirement or applicable shutdown cannot be confirmed by the deadline
+- **AND** late replies and subsequent ON cannot reopen process eligibility
 
 #### Scenario: Shutdown rejects or times out
 - **WHEN** opt-out saved successfully but shutdown rejects with an `Exception` or exceeds its observation deadline
