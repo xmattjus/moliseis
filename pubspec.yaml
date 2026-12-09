@@ -68,9 +68,9 @@ dependencies:
   # Q
   # R
   # S
-  sentry: ^10.0.0-rc.2
-  sentry_flutter: ^10.0.0-rc.2
-  sentry_supabase: ^10.0.0-rc.2
+  sentry: ^10.7.0
+  sentry_flutter: ^10.7.0
+  sentry_supabase: ^10.7.0
   share_plus: ^13.3.1
   skeletonizer: ^3.0.0
   smooth_page_indicator: ^3.0.0

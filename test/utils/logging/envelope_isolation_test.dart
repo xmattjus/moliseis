@@ -350,4 +350,37 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'captures in a streaming span keep trace ids but drop its name',
+    () async {
+      // Since 10.7.0 the SDK copies the segment span name into
+      // event.transaction; the beforeSend projection must keep it out.
+      options.tracesSampleRate = 1.0;
+      late SentryId traceId;
+      await Sentry.startSpan(canary, (span) async {
+        traceId = span.traceId;
+        logger.log(
+          const ContentSubmissionDraftLoadFailed(),
+          error: StateError('app'),
+        );
+        await transport.settleCaptures();
+        await Sentry.captureException(StateError('sdk'));
+      });
+      await transport.settleCaptures();
+      final events = [
+        for (final envelope in transport.envelopes)
+          if (envelope.items.any((item) => item.header.type == 'event'))
+            await transport.serializedEvent(
+              transport.envelopes.indexOf(envelope),
+            ),
+      ];
+      expect(events, hasLength(2));
+      for (final event in events) {
+        expect(event, isNot(contains('transaction')));
+        expect(jsonEncode(event), isNot(contains(canary)));
+        expect(event['contexts']['trace']['trace_id'], traceId.toString());
+      }
+    },
+  );
 }

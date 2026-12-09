@@ -882,10 +882,10 @@ packages:
     dependency: transitive
     description:
       name: jni
-      sha256: f038e58b4dc2c9037f50e233175086337e0b305e356d28211bf55f21c504cbd3
+      sha256: "19764f78f6b9e0d40f6395b04649d1046eb57f5ccf05afce50cc63e5a82777b0"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.3"
+    version: "1.2.1"
   jni_flutter:
     dependency: transitive
     description:
@@ -1386,26 +1386,26 @@ packages:
     dependency: "direct main"
     description:
       name: sentry
-      sha256: "9af537233fc1bb2219bb6d105194a436be52a1acec088ddf1208cffab8b8699c"
+      sha256: e992b628e44525d906bb7407e13742997de1e4e38cd6f587bd36ae011f9aa5ed
       url: "https://pub.dev"
     source: hosted
-    version: "10.0.0-rc.2"
+    version: "10.7.0"
   sentry_flutter:
     dependency: "direct main"
     description:
       name: sentry_flutter
-      sha256: b76e71b908736998defa2c253de97f4e0a9bd3989da8496b5c0f41f980ebc29a
+      sha256: d1ee60a20f38f12c8138ee2565c47e927c07f448b2105391f64c92debb53dd0c
       url: "https://pub.dev"
     source: hosted
-    version: "10.0.0-rc.2"
+    version: "10.7.0"
   sentry_supabase:
     dependency: "direct main"
     description:
       name: sentry_supabase
-      sha256: "6ea3beb4375698d8355a4b972e9a368557f485dea65d8c5fc1f1dcb2e325fe0f"
+      sha256: b6e93c783ce067b803441759fe072ac2e934149a0bc8a07271fec0a89baeb401
       url: "https://pub.dev"
     source: hosted
-    version: "10.0.0-rc.2"
+    version: "10.7.0"
   share_plus:
     dependency: "direct main"
     description:
