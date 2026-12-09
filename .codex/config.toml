@@ -1,7 +1,7 @@
 # Molise Is — Codex project configuration
 # Balanced for code quality, token efficiency, and single-developer maintainability.
 
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 plan_mode_reasoning_effort = "high"
 
