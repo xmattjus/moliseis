@@ -130,7 +130,12 @@ Bootstrap and Admin logout stop creating anonymous sessions. The shared upload a
 
 In-app deletion applies to the anonymous account. With a permanent session the entry explains this and links to web assistance instead of deleting.
 
-After `account_deleted`, the Settings command discards the public draft and staged files through the existing explicit discard boundary. Under the same Auth admission, it ends the local session only if it is still the session that made the request; a successor session is left untouched. Nothing creates a new identity until the next contribution. A persisted marker only records unfinished local cleanup, which resumes at startup before contribution is available. Favourites and settings are untouched.
+After `account_deleted`, the Settings command persists a retirement marker naming the deleted identity and the `clientSubmissionId` of the draft bound to it. Retirement then runs these steps:
+1. Clear the persisted draft only while its `clientSubmissionId` still matches the marker.
+2. Remove that ID's staged files, checking the `Result` of the staged-asset boundary.
+3. Under the Auth admission, end the local session only if it is still the requesting session.
+
+The marker is closed only after all three steps are confirmed. The existing explicit discard path is not reused here, because it ignores the staged-removal `Result` and rotates the ID anyway; its own behaviour is unchanged. A successor session and its draft are never touched. Unfinished retirement resumes at startup before contribution is available. Nothing creates a new identity until the next contribution. Favourites and settings are untouched.
 
 ## Risks / Trade-offs
 

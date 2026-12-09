@@ -201,7 +201,12 @@ Guest sign-in, the local session end after deletion and the Admin operations tha
 
 ### Requirement: The device retires account-bound state
 
-After the deletion is confirmed, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary and end the local session only if it is still the session that requested the deletion. Catalog, favourites and general settings SHALL remain available. If local cleanup fails, it SHALL resume at the next start before contribution is available, and the old session SHALL never be reused.
+After the deletion is confirmed, the app SHALL durably record which draft identity to retire. It SHALL remove that draft and its staged files and end the requesting session only if it is still current. It SHALL consider retirement complete only after each step is confirmed, resuming at the next start otherwise. A successor session and its draft SHALL be preserved. Catalog, favourites and general settings SHALL remain available.
+
+#### Scenario: Staged file removal fails after the draft was cleared
+
+- **WHEN** the persisted draft was cleared but removing its staged files failed, and the app restarts with a successor session that has its own draft
+- **THEN** the retry removes the original staged files, and the successor session and its draft remain intact
 
 #### Scenario: Successor session before the local end
 

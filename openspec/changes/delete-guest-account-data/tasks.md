@@ -83,8 +83,8 @@
   - the explicit discard creating a new client submission ID only on choice.
 
   Also verify that catalog sync runs as `anon` without a session.
-- [ ] 3.3 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session under the Auth admission, only if it is still the requesting session, persisting a marker only for unfinished local cleanup that resumes at startup. Verify with tests for:
-  - interrupted cleanup;
+- [ ] 3.3 After `account_deleted`, persist a retirement marker with the deleted identity and the `clientSubmissionId` to retire. Clear the persisted draft only if its ID still matches, remove that ID's staged files checking the staged-asset `Result`, and end the local session under the Auth admission only if it is still the requesting session. Close the marker only when all steps are confirmed, resume at startup, and leave the existing explicit discard path unchanged. Verify with tests for:
+  - ObjectBox cleared, staged removal failing and a restart with a successor session that has its own draft: the retry removes the original files and keeps the successor session and draft;
   - a successor session installed before the local end, left untouched;
   - restart without a new account;
   - a fresh identity at the next contribution;
