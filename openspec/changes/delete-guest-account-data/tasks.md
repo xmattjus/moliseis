@@ -23,7 +23,11 @@
 
   Also verify that a newer upload is accepted and that exact Admin replay is unaffected.
 
-  Record the Cloudinary `asset_id` with each tombstone. Before release, confirm against Cloudinary that the URL version equals the upload timestamp and that a re-upload after deletion gets a new `asset_id`.
+  Record the Cloudinary `asset_id` with each tombstone. Before release, confirm against Cloudinary:
+  - the URL version equals the upload timestamp;
+  - a re-upload after deletion gets a new `asset_id`;
+  - Upload API destroy by `asset_id` with `invalidate` is available on the account;
+  - after an ambiguous destroy and a re-upload, the retry acts on the original ID while the old URL and a transformed variant stop being served after CDN propagation.
 - [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the idempotent operation, then calls the Auth Admin hard delete and removes the pending record. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
   - success with and without pending work;
   - refusal for permanent accounts and missing sessions;
@@ -33,7 +37,7 @@
 
 ## 2. Cloudinary and operations
 
-- [ ] 2.1 Add a shared Cloudinary Admin API helper that deletes by `asset_id` with invalidation, leaving the existing `public_id` destroy helper to the external-event importer, and test its request shape. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it, using the Admin API with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
+- [ ] 2.1 Extend the existing Upload API destroy helper to target an `asset_id` with `invalidate`, keeping the `public_id` call used by the external-event importer, and check the signed request in its tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
   - a referenced candidate skipped;
   - a destroy that succeeded with a lost response, a new upload of the same bytes and a retry that leaves the new asset available;
   - a pending Auth deletion completed without the app;
@@ -72,14 +76,16 @@
   - a same-guest refresh followed by a successful retry;
   - an account change after a lost response sending nothing;
   - an Admin login held pending while a public attempt starts, with no request under the successor identity;
+  - a rejected login whose cleanup runs under the login's own reservation and leaves no rejected session installed;
   - at the HTTP boundary, the bearer actually sent for upload preparation and submit, and the outcome when a successor session is current or its refresh fails;
   - a staff session submitting publicly;
   - an Admin upload after authority loss creating no guest;
   - the explicit discard creating a new client submission ID only on choice.
 
   Also verify that catalog sync runs as `anon` without a session.
-- [ ] 3.3 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session, persisting a marker only for unfinished local cleanup that resumes at startup. Verify with tests for:
+- [ ] 3.3 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session under the Auth admission, only if it is still the requesting session, persisting a marker only for unfinished local cleanup that resumes at startup. Verify with tests for:
   - interrupted cleanup;
+  - a successor session installed before the local end, left untouched;
   - restart without a new account;
   - a fresh identity at the next contribution;
   - preserved favourites and settings.
