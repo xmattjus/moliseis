@@ -44,29 +44,37 @@ A `security definer` operation, executable only by the service role, takes the a
 4. Insert the account's asset `public_id`s into the image queue.
 5. Delete the submissions, whose asset rows cascade, and the quota row.
 
-Every queued row carries `requested_at`. A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
+The same transaction records the account as pending Auth deletion with `requested_at`. From that commit on, submission persistence refuses the identity, so no new suggestion can block the Auth deletion. Every queued row carries `requested_at`. A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
 
 *Alternative considered:* `ON DELETE CASCADE`. It is atomic, but it loses review work raced by promotion and extends to staff and importer accounts.
 
 ### Edge operation and outcomes
 
-An authenticated Edge Function, reusing the `submit-content` authentication, accepts no account identifier. It runs the transaction and then calls the Auth Admin hard delete. If a submit committed between the two steps, the restrictive foreign key fails the Auth delete, and the function reruns the transaction a bounded number of times.
+An authenticated Edge Function, reusing the `submit-content` authentication, accepts no account identifier. It runs the transaction, which is idempotent, then calls the Auth Admin hard delete and removes the pending record. Because submissions are refused once the record exists, the restrictive foreign keys cannot block the Auth deletion.
+
+If the process stops after the commit, the record stays. Retrying the function, or the operator tool described below, completes the Auth deletion without the app. The tool reports pending Auth deletions older than one day.
 
 The response states two facts: `account_deleted`, and the presence and deadline of cleanup work. The app shows "Account eliminato" together with "pulizia in corso entro il <data>" when work is pending. It never shows a single "completed" for both.
 
 **Lost response.** The app persists a "deletion requested" marker and keeps the original access token. Retrying with that token returns `account_deleted` when Auth reports that the validly signed token's user no longer exists. Pending work stays tracked server-side whatever happens to the token. An expired token yields "unconfirmed" with the web assistance link.
 
-### One destructive image path with tombstones
+### One destructive image path with per-image serialization
 
-Only one operator tool destroys `content_submissions/` images. For each candidate it runs four steps:
-1. Insert a tombstone with the `public_id` and its marking instant, and commit.
-2. Recheck references in `media` and `submissions_assets` by `public_id`.
-3. If the image is referenced, delete the tombstone and drop the candidate.
-4. Otherwise destroy the image with signed CDN invalidation and keep the tombstone.
+Only one operator tool destroys `content_submissions/` images. Every writer that inserts an image reference and the tool share one transaction-scoped advisory lock per `public_id`. The writers are the public submit RPC and the Admin association RPC; writers take their locks in `public_id` order.
 
-The public submit RPC and the Admin association RPC refuse, inside their insert transaction, an asset whose URL version is not newer than an existing tombstone for its `public_id`.
-- A reference committed before marking is seen by the recheck.
-- A later reference to the old upload is refused.
+**Tool, for each candidate.** In one transaction:
+1. Take the lock.
+2. Check references in `media` and `submissions_assets` by `public_id`.
+3. Drop the candidate if it is referenced. Otherwise insert a tombstone with the marking instant.
+4. Commit.
+
+Only after that commit does the tool destroy the image with signed CDN invalidation and record the outcome.
+
+**Writer.** Under the same lock, it refuses an asset whose URL version is not newer than an existing tombstone.
+
+Either order is therefore safe:
+- A writer that commits first is seen by the check.
+- A tombstone that commits first makes the writer refuse.
 - A fresh upload of the same bytes gets a newer version and is accepted.
 
 Refused public submits map to an existing failure, which the client already retries. Retrying after the destroy re-uploads through the existing duplicate lookup.
@@ -77,7 +85,7 @@ Refused public submits map to an existing failure, which the client already retr
 
 Replaced photos from editorial review use the same tool. The tool reports overdue entries and closes a queue row only after the destroy is confirmed. The assumption that the URL version is the upload timestamp is verified before release.
 
-*Alternative considered:* a Cloudinary lookup in each writer. It leaves a check-then-destroy window open.
+*Alternative considered:* a Cloudinary lookup in each writer, or a tombstone written before an unlocked recheck. Both leave a window in which an uncommitted reference is invisible to the destroyer.
 
 ### Admin association retry
 
@@ -102,11 +110,17 @@ The static website route explains how to write to `privacy@moliseis.it` and the 
 - The tool never deletes on email match alone.
 - The reply explains the outcome without revealing other data.
 
-### Lazy guest identity
+### Lazy guest identity bound to the public attempt
 
-Bootstrap and Admin logout stop creating anonymous sessions. The public submission repository ensures an anonymous session immediately before its first remote call, upload preparation or submit, using the existing helper. Retries reuse the persisted session, so idempotency by user and client submission ID is unchanged. A sign-in failure becomes an expected, retryable submit failure that keeps the draft. Existing installations keep their stored session. Admin logout and rejected-login cleanup end with no session.
+Bootstrap and Admin logout stop creating anonymous sessions. The shared upload and submit transport never creates a session, so the Admin editor's uploads keep using the Admin session and never fall back to a guest.
 
-*Alternative considered:* keeping startup creation and suppressing it after deletion with a marker. It keeps an account for every installation that never contributes and adds a deletion-specific bootstrap branch.
+**Starting a public attempt.** A domain-facing guest-session operation runs at the entry of each public submit attempt, before the first upload or before a submit without photos:
+- with no session, it signs in anonymously and reports a failure to the caller as an expected, retryable error that keeps the draft;
+- with an existing session, it reuses it, keeping today's behaviour for any existing session.
+
+**Binding the attempt.** The attempt records the identity it started with next to the draft's client submission ID. Every retry, including after a restart or an ambiguous response, must find the same identity, and a normal token refresh keeps it. If the identity changed, the attempt stops with an expected error before any upload or submit and keeps the draft. This preserves idempotency by user and client submission ID across retries.
+
+*Alternative considered:* keeping startup creation and suppressing it after deletion with a marker. It keeps an account for every installation that never contributes and adds a deletion-specific bootstrap branch. *Also rejected:* creating the session inside the shared repository, which changes the Admin upload path.
 
 ### Device state after deletion
 
@@ -114,8 +128,8 @@ After `account_deleted`, the Settings command discards the public draft and stag
 
 ## Risks / Trade-offs
 
-- **Retirement transaction committed but Auth delete fails repeatedly.** → The identity remains without data and the app shows the deletion as unconfirmed. The retry is idempotent.
-- **A public submit fails while a tombstone is being processed.** → The existing retry succeeds once the destroy completes.
+- **Auth deletion interrupted or failing after the data commit.** → The pending record keeps the identity unable to submit. A retry or the operator tool completes the deletion, and the tool reports records older than one day.
+- **A public submit refused by a tombstone.** → The existing retry succeeds once the destroy completes. Per-image locks add a short wait only when the same image is being processed.
 - **Residual provider data.** `auth.audit_log_entries`, function logs, Brevo and Sentry keep data until provider expiry. → This is declared in the Privacy Policy.
 - **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Assistance can anonymize contacts by verified email. Deleting such an account needs proof of authorship.
 - **Operator lag.** → Queues carry deadlines, the tool reports overdue work, and automation is reassessed if deadlines are missed.
