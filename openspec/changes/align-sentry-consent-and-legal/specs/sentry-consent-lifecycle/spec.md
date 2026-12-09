@@ -2,7 +2,7 @@
 
 ### Requirement: Startup resolves consent before telemetry initialization
 
-The application SHALL complete any required consent reset and resolve persisted consent before SDK initialization or acquisition. Fresh installations and missing settings SHALL default to OFF. The first upgraded startup SHALL atomically reset legacy consent to OFF and record completion in the existing settings record, preserving other settings and cached content. Later explicit opt-ins SHALL survive startup. Unreadable consent or failed migration SHALL fail closed for telemetry independently of ordinary settings fallback. A failed reset SHALL remain eligible for retry. The application SHALL use a single persistent consent store.
+The application SHALL resolve trusted persisted consent before SDK initialization or acquisition. Fresh installations and missing settings SHALL default to OFF. Forward upgrade SHALL retire the legacy ObjectBox consent property UID and read consent from one distinct new Boolean property defaulting to OFF, so legacy ON or OFF rows begin OFF without rewriting the settings row. The AppSettings entity identity, unrelated settings and cached content SHALL be preserved. Explicit opt-ins written to the new property SHALL survive later startups. Unreadable consent SHALL fail closed for telemetry independently of ordinary settings fallback. No consent revision, reset transaction or additional persistent consent store SHALL be introduced.
 
 #### Scenario: Stored opt-out
 
@@ -14,17 +14,18 @@ The application SHALL complete any required consent reset and resolve persisted 
 - **WHEN** a fresh process successfully resolves stored consent or starts with missing settings
 - **THEN** trusted ON can initialize reporting before normal application work, and missing settings start OFF without SDK initialization
 
-#### Scenario: Legacy consent is reset once
+#### Scenario: Legacy consent property is retired on forward upgrade
 
-- **WHEN** upgraded startup reads a legacy settings row with ON or OFF
-- **THEN** OFF and migration completion commit together before any SDK startup and unrelated settings and cached content are preserved
-- **AND** after a later explicit opt-in, a fresh process reads the saved ON without repeating the reset
+- **WHEN** an upgraded build opens a genuine legacy settings row containing the old ON or OFF consent value
+- **THEN** the old ObjectBox property UID is retired and the new distinct consent property defaults to OFF before any telemetry initialization, without an upgrade write
+- **AND** unrelated settings, sync cursors, cached content and their relationships remain usable
+- **AND** later explicit ON through the existing settings repository persists on the new property and survives a fresh-process reopen
 
 #### Scenario: Settings cannot be read
 
-- **WHEN** settings cannot be read or the reset transaction fails
+- **WHEN** persisted settings cannot be read
 - **THEN** available application fallback continues with telemetry and custom forwarding inactive
-- **AND** the app does not acknowledge migration completion or claim that historical ON was successfully reset
+- **AND** no failed read is treated as trusted ON
 - **AND** a later explicit opt-in saved successfully establishes a current durable preference for a future fresh process
 
 #### Scenario: Local store cannot initialize
