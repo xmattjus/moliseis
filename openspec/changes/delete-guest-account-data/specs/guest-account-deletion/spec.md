@@ -41,12 +41,17 @@ In one transaction serialized with submission and promotion of the same account,
 
 ### Requirement: The Auth identity is deleted after its data
 
-After the data transaction, the backend SHALL hard-delete the Auth identity, revoking its sessions and refresh tokens. Suggestions SHALL keep blocking the deletion of an Auth user that still owns them, so permanent accounts keep their suggestions when deleted outside this operation.
+The data transaction SHALL durably record the pending Auth deletion, after which no new suggestion SHALL be accepted for that identity. The backend SHALL then hard-delete the Auth identity, revoking its sessions and refresh tokens. An interrupted deletion SHALL be completed by a retry or by an operator without the app. Suggestions SHALL keep blocking the deletion of an Auth user that still owns them.
 
-#### Scenario: Submission races the Auth deletion
+#### Scenario: Submission after the data transaction
 
-- **WHEN** a submission from the account commits between the data transaction and the Auth deletion
-- **THEN** the Auth deletion does not leave that suggestion behind: the operation removes it and retries, or reports the outcome as unconfirmed
+- **WHEN** the account submits after the data transaction committed but before the Auth deletion
+- **THEN** the submission is refused and the Auth deletion is not blocked
+
+#### Scenario: Process stops after the data commit
+
+- **WHEN** the deletion function stops right after the data transaction commits and the app is never reopened
+- **THEN** the operator completes the Auth deletion from the pending record and the identity can no longer submit in the meantime
 
 #### Scenario: Direct deletion of a staff or importer account
 
@@ -81,10 +86,15 @@ The app SHALL report that the account is deleted only after the backend confirms
 
 App-uploaded images SHALL be destroyed only through one path. That path SHALL retire the image before rechecking references, keep any image that is still referenced, destroy the others with CDN invalidation and record the outcome. No new suggestion or association SHALL reference an upload made before its retirement.
 
-#### Scenario: Concurrent association during cleanup
+#### Scenario: Writer starts before cleanup marks the image
 
-- **WHEN** a public submission or an Admin association references an image while cleanup is processing it
-- **THEN** either the reference is seen and the image kept, or the reference is refused, and no stored row points to a destroyed upload
+- **WHEN** a public submission or Admin association has read no tombstone and has not committed when cleanup checks the image's references
+- **THEN** cleanup waits for it and keeps the image once the reference commits
+
+#### Scenario: Cleanup marks the image before the writer
+
+- **WHEN** cleanup has committed the tombstone before a writer checks it
+- **THEN** the writer refuses the reference and no stored row points to a destroyed upload
 
 #### Scenario: Re-upload after destruction
 
@@ -143,7 +153,7 @@ A review correction SHALL reach existing app installations through sync and the 
 
 ### Requirement: Anonymous identities exist only for contributions
 
-The app SHALL NOT create an anonymous account at startup, after an Admin logout or after deletion. The public contribution flow SHALL create one immediately before its first remote operation when no session exists, and reuse it for retries. A creation failure SHALL be an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
+The app SHALL NOT create an anonymous account at startup, after an Admin logout, after deletion or from the shared upload and submit transport. A public submit attempt SHALL create one at its entry when no session exists. A creation failure SHALL reach the attempt as an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
 
 #### Scenario: Browsing without contributing
 
@@ -157,8 +167,13 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout 
 
 #### Scenario: Creation fails
 
-- **WHEN** anonymous sign-in fails during a contribution
-- **THEN** the submission reports a retryable failure and the draft is kept
+- **WHEN** anonymous sign-in fails at the start of a public attempt
+- **THEN** no upload or submit starts, a retryable failure is reported and the draft is kept
+
+#### Scenario: Admin upload without a session
+
+- **WHEN** Admin authority or its session is lost while an Admin upload is in progress
+- **THEN** the upload does not create an anonymous session
 
 ### Requirement: The device retires account-bound state
 

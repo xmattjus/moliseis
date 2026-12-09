@@ -3,37 +3,38 @@
 ## 1. Database and deletion function
 
 - [ ] 1.1 Add a migration with:
-  - the service-role-only deletion operation, which refuses non-anonymous users, takes the quota lock and then the submission locks, queues review and image work from the final rows with `requested_at`, and deletes the suggestions and quota;
+  - the service-role-only deletion operation, which refuses non-anonymous users, takes the quota lock and then the submission locks, queues review and image work from the final rows with `requested_at`, deletes the suggestions and quota, and records the pending Auth deletion, after which the submit RPC refuses that identity;
   - private review and image queues with RLS enabled and no `anon` or `authenticated` access;
   - snapshot deletion when an entry is resolved or after 30 days.
 
   Keep the user foreign keys `RESTRICT`. Add a `supabase/tests` DB test and runner that verify:
   - promotion committing before the lock gets queued;
   - promotion waiting on the lock publishes nothing;
-  - submit racing the operation;
+  - a submit committed before the operation is removed, and one arriving after it is refused without quota consumption;
   - refusal for permanent accounts;
   - direct Auth deletion of an account with suggestions failing with its rows intact;
   - another account's data untouched.
 
   Then run the existing submission idempotency, promotion and asset-invariant DB suites.
-- [ ] 1.2 Add an image tombstone table. The public submit RPC and the Admin association RPC refuse a new asset whose URL version is not newer than a tombstone for its `public_id`; exact Admin replay still returns the existing row. The public refusal uses an established failure outcome. Verify with DB tests:
-  - a reference committed before marking is kept;
-  - an old URL after marking is refused without quota consumption;
-  - a newer upload is accepted;
-  - exact Admin replay is unaffected.
+- [ ] 1.2 Add an image tombstone table and a per-`public_id` transaction advisory lock. The public submit RPC and the Admin association RPC take the lock in `public_id` order and refuse a new asset whose URL version is not newer than a tombstone; exact Admin replay still returns the existing row. A service-role marking operation takes the same lock, checks references and inserts the tombstone in one transaction. Verify with two-connection DB tests covering both orders:
+  - a writer holding an uncommitted reference makes marking wait and then keep the image;
+  - a committed tombstone makes the writer refuse without quota consumption.
+
+  Also verify that a newer upload is accepted and that exact Admin replay is unaffected.
 
   Before release, confirm against Cloudinary that the URL version equals the upload timestamp.
-- [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the operation, then calls the Auth Admin hard delete, rerunning a bounded number of times when a racing submit blocks it. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
+- [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the idempotent operation, then calls the Auth Admin hard delete and removes the pending record. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
   - success with and without pending work;
   - refusal for permanent accounts and missing sessions;
   - a lost-response retry;
-  - a racing submit;
-  - a persistent Auth failure reported as unconfirmed.
+  - a stop after the data commit followed by a retry that completes the Auth deletion;
+  - a persistent Auth failure reported as unconfirmed with the pending record kept.
 
 ## 2. Cloudinary and operations
 
-- [ ] 2.1 Add signed CDN invalidation to the shared destroy helper and check its signed fields in the existing tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it marks the tombstone and commits, rechecks references by `public_id`, then either releases the tombstone or destroys with invalidation. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
-  - a reference appearing before marking;
+- [ ] 2.1 Add signed CDN invalidation to the shared destroy helper and check its signed fields in the existing tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
+  - a referenced candidate skipped;
+  - a pending Auth deletion completed without the app;
   - a destroy timeout leaving the row open;
   - the 23-day threshold;
   - overdue reporting.
@@ -59,12 +60,13 @@
   - a lost response with retry;
   - an expired token reported as unconfirmed;
   - a backend error.
-- [ ] 3.2 Remove anonymous sign-in from bootstrap and from Admin logout and rejected-login cleanup. Call the existing `ensureAnonymousSupabaseSession` in the public submission repository before upload preparation and submit, mapping failure to an expected retryable error. Update the existing bootstrap and Admin auth tests, which currently expect restoration, and add repository tests for:
-  - no session at first submit;
-  - retry reusing the session;
-  - sign-in failure keeping the draft.
+- [ ] 3.2 Remove anonymous sign-in from bootstrap and from Admin logout and rejected-login cleanup. Leave the shared upload and submit transport unchanged. Add a domain-facing guest-session operation that reuses the existing sign-in and returns a `Result` carrying the identity, and call it at the entry of each public submit attempt. Persist the starting identity with the draft's client submission ID and stop a retry when the identity differs. Update the existing bootstrap and Admin auth tests, which currently expect restoration, and add tests for:
+  - sign-in failure with no upload or submit;
+  - a same-guest token refresh followed by a successful retry;
+  - an account change after a lost response sending nothing;
+  - an Admin upload after authority loss creating no guest.
 
-  Verify with a test that catalog sync runs as `anon` without a session.
+  Verify that catalog sync runs as `anon` without a session.
 - [ ] 3.3 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session, persisting a marker only for unfinished local cleanup that resumes at startup. Verify with tests for:
   - interrupted cleanup;
   - restart without a new account;
@@ -91,4 +93,4 @@
   - the exclusive image is destroyed by its deadline;
   - both entries are queued with snapshots;
   - after review, title, slug and social metadata are corrected in app sync and in a website build, while the third-party credit remains.
-- [ ] 5.2 Pause the image tool after marking and attempt both a public submission and an Admin association of the same image; neither may leave a row pointing to a destroyed upload. On Android and iOS, verify a dropped response, a restart during local cleanup, a fresh installation that browses without creating an account, and an Admin logout that leaves no session. Exercise the web path once with the address used by another account. Record the evidence before enabling the Settings entry in production.
+- [ ] 5.2 Attempt a public submission and an Admin association of the same image both while the marking transaction is held and while a writer's transaction is held before marking; no row may point to a destroyed upload. Stop the deletion function right after the data commit and complete the deletion with the operator tool without reopening the app. On Android and iOS, verify a dropped response, a restart during local cleanup, a fresh installation that browses without creating an account, and an Admin logout that leaves no session. Exercise the web path once with the address used by another account. Record the evidence before enabling the Settings entry in production.

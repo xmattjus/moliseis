@@ -10,3 +10,10 @@ Atomic submission persistence for a new idempotency key SHALL refuse the whole s
 #### Scenario: Retry after destruction
 - **WHEN** the client retries after the retired image was destroyed
 - **THEN** the existing upload preparation uploads the bytes again and the submission can commit with the new upload
+
+### Requirement: Submission persistence refuses identities pending deletion
+Atomic submission persistence SHALL refuse a new submission, without quota consumption, from an identity whose deletion has been recorded as pending. The refusal SHALL use an established failure outcome.
+
+#### Scenario: Submit after deletion started
+- **WHEN** an identity submits after its deletion data transaction committed
+- **THEN** no submission, asset row or quota consumption is committed
