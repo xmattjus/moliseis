@@ -30,6 +30,7 @@ The application SHALL resolve trusted persisted consent before SDK initializatio
 - **WHEN** persisted settings cannot be read
 - **THEN** available application fallback continues with telemetry and custom forwarding inactive
 - **AND** no failed read is treated as trusted ON
+- **AND** on Android the engine still calls `decide(false)`, so a delivered denial makes the process latch denied and a later same-process engine stays inactive even after ON is saved
 - **AND** a later explicit opt-in saved successfully establishes a current durable preference for a future fresh process
 
 #### Scenario: Local store cannot initialize
@@ -62,10 +63,11 @@ For an explicit opt-out, the existing local settings write SHALL persist OFF wit
 - **AND** the retirement failure or timeout is handled without an unhandled asynchronous error and recorded only in local diagnostics
 - **AND** the operation outcome depends only on persistence and the observed public close, never on the retirement acknowledgement
 
-#### Scenario: Previously authorized overlapping engine
-- **GIVEN** an Android engine read trusted ON and received process authorization before another engine committed OFF
-- **WHEN** that earlier-authorized engine continues initializing or running
-- **THEN** it may keep its cached ON and initial eligibility and may continue acquiring or forwarding telemetry after OFF was committed until its own SDK is shut down or the engine terminates
+#### Scenario: Overlapping engine acting on stale ON
+- **GIVEN** an Android engine read trusted ON before another engine committed OFF
+- **WHEN** its authorization was granted before the commit, or its `decide(true)` reaches the latch after the commit but before the best-effort `retire()` takes effect
+- **THEN** it may keep its cached ON and initial eligibility, initialize or remain active, and continue automatic SDK acquisition or application forwarding after OFF was persisted until its own SDK is shut down or the engine terminates
+- **AND** the latch does not observe settings commits, so revocation is not atomic across overlapping engines
 - **AND** this is an accepted limitation of the minimal process latch, reassessed only if a reachable production occurrence is demonstrated
 
 #### Scenario: Already inactive process
@@ -117,7 +119,7 @@ Runtime opt-in SHALL persist ON without initializing telemetry in the running Fl
 - **AND** the latest saved preference governs a new OS process
 
 #### Scenario: Failed initial denial followed by opt-in
-- **WHEN** the first Android `decide(false)` never reached the native latch and ON is later saved in the same process
+- **WHEN** the first Android `decide(false)`, from stored OFF or an unreadable settings read, never reached the native latch and ON is later saved in the same process
 - **THEN** a later same-process engine reading ON may receive authorization and initialize; this bounded exception to fresh-process activation is accepted under bridge failure
 
 ### Requirement: Shutdown uncertainty does not undo persisted consent
