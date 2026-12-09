@@ -16,7 +16,7 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 - Cloudinary images are destroyed only by one operator tool. It marks an image with a tombstone before rechecking references and destroying it with CDN invalidation. Public submission and Admin association refuse URLs from before a tombstone.
 - The tool processes account images from the queue by the request deadline. It also processes unreferenced `content_submissions/` images older than 23 days, so that a weekly run keeps them under 30 days.
 - The Admin editor treats a refused association as an invalidated upload receipt and lets its normal Save upload the same staged bytes again.
-- After deletion, the device discards the public draft and staged files and ends the local session. It creates a new guest only at the next contribution. Favourites and settings are kept.
+- The app no longer creates an anonymous account at startup or after an Admin logout. The public contribution flow creates one just before its first remote call. After deletion, the device discards the public draft and staged files and ends the local session. Favourites and settings are kept.
 - The website gets an assistance page. A verified email address locates suggestions and anonymizes their contact details. Deleting contributions or an account through assistance needs further proof that the operator evaluates.
 - The Terms are updated so the licence on contributed photos survives deletion. The Privacy Policy and store declarations are aligned with the released behaviour.
 
@@ -31,10 +31,11 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 - `admin-submission-save-idempotency`: adds a requirement that a new staged association refuses an image retired by cleanup.
 - `admin-local-asset-staging`: an upload receipt refused as retired is invalidated and the normal Save uploads the staged bytes again.
 - `content-submission-server-idempotency`: adds a requirement that atomic submission persistence refuses images retired by cleanup.
+- `command-execution-concurrency`: Admin logout and rejected-login cleanup end with no session instead of restoring an anonymous one.
 
 ## Impact
 
 - Supabase: a migration adding the deletion operation, the private review and image queues, and the image tombstones. The submit and Admin association RPCs gain the tombstone check. One new Edge Function is added, the shared Cloudinary destroy helper gains invalidation, and `supabase/tools` gains the image cleanup and assistance tools.
-- Flutter: Settings, a deletion repository and use case, public draft retirement, lazy guest creation after deletion, and the Admin staged-asset retry path.
+- Flutter: Settings, a deletion repository and use case, public draft retirement, lazy guest creation in the public submission repository with bootstrap and Admin logout no longer signing in anonymously, and the Admin staged-asset retry path.
 - Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): the assistance route, the Terms and Privacy Policy updates, and the corrective redeploy procedure.
 - External: Google Play Data safety and App Store Connect declarations. The website publication is shared with [TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c), whose §11 diagnostics text must ship in the same deploy. TASK-61 owns the deletion wording.

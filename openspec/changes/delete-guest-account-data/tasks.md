@@ -59,18 +59,25 @@
   - a lost response with retry;
   - an expired token reported as unconfirmed;
   - a backend error.
-- [ ] 3.2 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session. Make bootstrap skip anonymous sign-in while the marker exists, and make the contribution flow create the guest and clear the marker. Resume interrupted cleanup at startup. Verify with tests for:
-  - restart without a new account and with catalog sync as `anon`;
-  - a fresh identity at the next contribution;
+- [ ] 3.2 Remove anonymous sign-in from bootstrap and from Admin logout and rejected-login cleanup. Call the existing `ensureAnonymousSupabaseSession` in the public submission repository before upload preparation and submit, mapping failure to an expected retryable error. Update the existing bootstrap and Admin auth tests, which currently expect restoration, and add repository tests for:
+  - no session at first submit;
+  - retry reusing the session;
+  - sign-in failure keeping the draft.
+
+  Verify with a test that catalog sync runs as `anon` without a session.
+- [ ] 3.3 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session, persisting a marker only for unfinished local cleanup that resumes at startup. Verify with tests for:
   - interrupted cleanup;
+  - restart without a new account;
+  - a fresh identity at the next contribution;
   - preserved favourites and settings.
-- [ ] 3.3 Map the Admin association "retired" outcome to invalidating only the upload receipt, so the normal Save uploads the same bytes again. Verify by extending the existing Admin staged-save tests with a retired receipt, and confirm that ambiguous outcomes still keep the receipt.
-- [ ] 3.4 Confirm the public submit's existing retry recovers from a tombstone refusal with a focused repository test, and add a widget test that catalog rendering tolerates an absent `media.author`.
+- [ ] 3.4 Map the Admin association "retired" outcome to invalidating only the upload receipt, so the normal Save uploads the same bytes again. Verify by extending the existing Admin staged-save tests with a retired receipt, and confirm that ambiguous outcomes still keep the receipt.
+- [ ] 3.5 Confirm the public submit's existing retry recovers from a tombstone refusal with a focused repository test, and add a widget test that catalog rendering tolerates an absent `media.author`.
 
 ## 4. Website, legal and store
 
 - [ ] 4.1 On `xmattjus/molise-is-webpage`, add the static assistance route with the legal layout, linked from the Privacy Policy and Terms. Update:
   - Terms §8 so the licence survives deletion;
+  - Privacy Policy §3 so the anonymous account is created at the first contribution, not at first use;
   - Privacy Policy §§19–22 with immediate account deletion, cleanup within 30 days, the email-assistance scope and residual provider retention.
 
   Deploy with the TASK-60 §11 text. Verify the signed-out route and links on the built site, and that `ContentDetail` renders media without an author.
@@ -84,4 +91,4 @@
   - the exclusive image is destroyed by its deadline;
   - both entries are queued with snapshots;
   - after review, title, slug and social metadata are corrected in app sync and in a website build, while the third-party credit remains.
-- [ ] 5.2 Pause the image tool after marking and attempt both a public submission and an Admin association of the same image; neither may leave a row pointing to a destroyed upload. On Android and iOS, verify a dropped response, a restart during local cleanup and a restart without guest creation. Exercise the web path once with the address used by another account. Record the evidence before enabling the Settings entry in production.
+- [ ] 5.2 Pause the image tool after marking and attempt both a public submission and an Admin association of the same image; neither may leave a row pointing to a destroyed upload. On Android and iOS, verify a dropped response, a restart during local cleanup, a fresh installation that browses without creating an account, and an Admin logout that leaves no session. Exercise the web path once with the address used by another account. Record the evidence before enabling the Settings entry in production.

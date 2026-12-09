@@ -14,7 +14,7 @@
   - Public submit checks only the URL structure. The delivery URL carries the upload version.
   - The upload preset is signed and carries no relevant configuration. Account backups are disabled.
 - **Upload timing.** The public app uploads during submit. The Admin editor persists an upload receipt before association, and Admin drafts never expire.
-- **Anonymous access.** Catalog tables and `get_content_sync_cursor` are readable by `anon`.
+- **Anonymous access.** Catalog tables and `get_content_sync_cursor` are readable by `anon`, and no RPC is granted only to `authenticated`. Only `prepare-cloudinary-upload` and `submit-content` need a user. Today, bootstrap and Admin logout create an anonymous session that serves only those two calls; a startup failure is logged and leaves the submit to fail with 401.
 - **Static website.** The website is a static build. Slugs derive from `name`, and titles feed social metadata.
 
 ## Goals / Non-Goals
@@ -102,14 +102,15 @@ The static website route explains how to write to `privacy@moliseis.it` and the 
 - The tool never deletes on email match alone.
 - The reply explains the outcome without revealing other data.
 
-### Device state and lazy guest
+### Lazy guest identity
 
-After `account_deleted`, the Settings command runs three steps:
-1. Discard the public draft and staged files through the existing explicit discard boundary.
-2. End the local session.
-3. Keep the marker as "no guest wanted".
+Bootstrap and Admin logout stop creating anonymous sessions. The public submission repository ensures an anonymous session immediately before its first remote call, upload preparation or submit, using the existing helper. Retries reuse the persisted session, so idempotency by user and client submission ID is unchanged. A sign-in failure becomes an expected, retryable submit failure that keeps the draft. Existing installations keep their stored session. Admin logout and rejected-login cleanup end with no session.
 
-Bootstrap skips anonymous sign-in while the marker exists. The contribution flow creates a guest and clears the marker on its next use. Unfinished local cleanup resumes at startup before contribution is available. Favourites and settings are untouched.
+*Alternative considered:* keeping startup creation and suppressing it after deletion with a marker. It keeps an account for every installation that never contributes and adds a deletion-specific bootstrap branch.
+
+### Device state after deletion
+
+After `account_deleted`, the Settings command discards the public draft and staged files through the existing explicit discard boundary and ends the local session. Nothing creates a new identity until the next contribution. A persisted marker only records unfinished local cleanup, which resumes at startup before contribution is available. Favourites and settings are untouched.
 
 ## Risks / Trade-offs
 
@@ -123,7 +124,7 @@ Bootstrap skips anonymous sign-in while the marker exists. The contribution flow
 
 1. Deploy the migration (operation, queues, tombstones, RPC checks), the invalidating destroy helper and the Edge Function. Legacy apps are unaffected.
 2. Run the image tool in report-only mode on production, review its candidates, then enable destruction.
-3. Release the app with the Settings action, lazy guest creation and the Admin retry.
+3. Release the app with the Settings action, lazy guest creation, the Admin logout change and the Admin retry.
 4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, then update the store declarations.
 
 To roll back, hide the action. Completed deletions and redactions are irreversible.

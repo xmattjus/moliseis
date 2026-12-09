@@ -141,19 +141,33 @@ A review correction SHALL reach existing app installations through sync and the 
 - **WHEN** a reviewed entry has been corrected
 - **THEN** an installation that cached it shows the corrected entry after its next successful sync, and the website serves the corrected entry and no longer serves an identifying old URL after the deploy
 
+### Requirement: Anonymous identities exist only for contributions
+
+The app SHALL NOT create an anonymous account at startup, after an Admin logout or after deletion. The public contribution flow SHALL create one immediately before its first remote operation when no session exists, and reuse it for retries. A creation failure SHALL be an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
+
+#### Scenario: Browsing without contributing
+
+- **WHEN** a fresh installation starts, syncs and browses the catalog without contributing
+- **THEN** no anonymous account is created
+
+#### Scenario: First contribution
+
+- **WHEN** the user submits a first contribution without a session
+- **THEN** an anonymous account is created before upload preparation and the submission proceeds with it
+
+#### Scenario: Creation fails
+
+- **WHEN** anonymous sign-in fails during a contribution
+- **THEN** the submission reports a retryable failure and the draft is kept
+
 ### Requirement: The device retires account-bound state
 
-After the deletion is confirmed, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary and end the local session. It SHALL NOT create a new anonymous identity until the next contribution. Catalog, favourites and general settings SHALL remain available. If local cleanup fails, it SHALL resume at the next start before contribution is available.
+After the deletion is confirmed, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary and end the local session. Catalog, favourites and general settings SHALL remain available. If local cleanup fails, it SHALL resume at the next start before contribution is available, and the old session SHALL never be reused.
 
 #### Scenario: Restart after deletion
 
 - **WHEN** the app restarts after a confirmed deletion and before any new contribution
-- **THEN** no anonymous account is created and the catalog still syncs
-
-#### Scenario: Next contribution
-
-- **WHEN** the user opens a new contribution after deletion
-- **THEN** a fresh anonymous identity is created for it and the old one is never reused
+- **THEN** no anonymous account is created, unfinished local cleanup completes and the catalog still syncs
 
 ### Requirement: Web assistance works without the app
 
