@@ -6,7 +6,7 @@ TASK-60 resets remote diagnostics to OFF and gives users accurate legal links an
 
 ## What Changes
 
-- Reset legacy diagnostics consent before telemetry startup in a one-time ObjectBox transaction. Fresh and missing settings start OFF. Later explicit opt-ins remain durable.
+- Retire the legacy ObjectBox consent property UID and use a distinct new Boolean property defaulting to OFF, without a startup reset transaction or revision marker. Existing ON/OFF rows and fresh installs start OFF; later explicit opt-ins remain durable.
 - Enforce deferred activation across Android engine replacements and preserve reporting for a process already authorized at startup. Preserve the existing opt-out, shutdown feedback, and application networking guarantees.
 - End new ordinary and error-triggered Session Replay collection on Android and iOS. Remove app masking that serves only Replay and preserve protections for remaining diagnostics and contributor data.
 - Use the published production Privacy Policy and Terms from Settings and public contribution. Distinguish Terms acceptance from acknowledgment of reading the policy. Coordinate the owner-approved legal text and store declarations with release behavior.
@@ -20,11 +20,11 @@ TASK-60 resets remote diagnostics to OFF and gives users accurate legal links an
 
 ### Modified Capabilities
 
-- `sentry-consent-lifecycle` establishes defaults, the upgrade reset and Android process authorization.
+- `sentry-consent-lifecycle` establishes defaults, the forward-only consent property replacement and Android process authorization.
 - `session-replay-privacy` replaces recording and masking requirements with a prohibition on new recording.
 - `application-observability` updates SDK boundaries and remaining diagnostic contracts affected by Replay removal.
 - `admin-submission-editor` and `canonical-app-routing` retire Replay-only masking obligations while retaining private-data and authorized presentation boundaries.
 
 ## Impact
 
-App surfaces are ObjectBox settings initialization, shared bootstrap, the Android host, consent reconciliation and feedback, Sentry configuration and Replay-only UI, and shared legal URL consumers. External work requires approved final text on two production routes that currently serve placeholders and owner verification of provider settings and store disclosures. Historical traces establish the replacement paths and active SDK status after reinitialization. Native transport and shutdown after replacement still require the bounded acceptance in the design.
+App surfaces are ObjectBox settings initialization, shared bootstrap, the Android host, consent reconciliation and feedback, Sentry configuration and Replay-only UI, and shared legal URL consumers. External work requires approved final text on two production routes that currently serve placeholders and owner verification of provider settings and store disclosures. Historical and follow-up Android probes establish real engine replacement and eligible Dart/native delivery after the old engine detaches. Ordinary opt-out close completed before detach; interrupted native shutdown remains unverified and is a specific implementation acceptance gate.
