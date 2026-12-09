@@ -8,7 +8,6 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_location_
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/admin_editor_interactions.dart';
 import '../../../../support/admin_save_route_harness.dart';
@@ -26,13 +25,6 @@ void main() {
     await harness.openEditor(tester, target: 1);
 
     expect(find.text('Target 1'), findsWidgets);
-    expect(
-      find.ancestor(
-        of: find.text('Target 1').first,
-        matching: find.byType(SentryMask),
-      ),
-      findsOneWidget,
-    );
 
     final contentForm = find.descendant(
       of: find.byType(ContentSubmissionFields),
@@ -358,20 +350,6 @@ void main() {
         final current = find.text('current $longValue', skipOffstage: false);
         expect(proposed, findsOneWidget);
         expect(current, findsOneWidget);
-        expect(
-          find.ancestor(
-            of: proposed,
-            matching: find.byType(SentryMask, skipOffstage: false),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.ancestor(
-            of: current,
-            matching: find.byType(SentryMask, skipOffstage: false),
-          ),
-          findsNothing,
-        );
         await tester.ensureVisible(current);
         await tester.pumpAndSettle();
         final contentBounds = tester.getRect(
@@ -518,20 +496,7 @@ void main() {
         expect(harness.owner.acknowledgeCurrentSource, isFalse);
         expect(harness.repository.applyCalls, isEmpty);
         expect(harness.repository.updateInputs, isEmpty);
-        expect(
-          find.ancestor(
-            of: find.text('Nome: Private source h2'),
-            matching: find.byType(SentryMask),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.ancestor(
-            of: find.text('Esamina fonte aggiornata'),
-            matching: find.byType(SentryMask),
-          ),
-          findsNothing,
-        );
+        expect(find.text('Nome: Private source h2'), findsOneWidget);
         final current = AdminExternalEvent(
           recordId: 12,
           snapshotHash: 'h1',

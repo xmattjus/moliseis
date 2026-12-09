@@ -53,7 +53,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(6, 8898619296747710534),
     name: 'AppSettings',
-    lastPropertyId: const obx_int.IdUid(11, 6213775870090488596),
+    lastPropertyId: const obx_int.IdUid(12, 9207275862105237651),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -75,12 +75,6 @@ final _entities = <obx_int.ModelEntity>[
         flags: 0,
       ),
       obx_int.ModelProperty(
-        id: const obx_int.IdUid(7, 7600004363329355930),
-        name: 'crashReporting',
-        type: 1,
-        flags: 0,
-      ),
-      obx_int.ModelProperty(
         id: const obx_int.IdUid(9, 6564128004023016665),
         name: 'dbContentSort',
         type: 6,
@@ -96,6 +90,12 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(11, 6213775870090488596),
         name: 'contentSyncCursorAt',
         type: 12,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(12, 9207275862105237651),
+        name: 'diagnosticsConsent',
+        type: 1,
         flags: 0,
       ),
     ],
@@ -941,6 +941,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
       6397925763748579508,
       4299766296453028595,
       7286222595985040632,
+      7600004363329355930,
     ],
     retiredRelationUids: const [2557435973112971372, 6027552760664793313],
     modelVersion: 5,
@@ -986,11 +987,10 @@ obx_int.ModelDefinition getObjectBoxModel() {
         object.id = id;
       },
       objectToFB: (AppSettings object, fb.Builder fbb) {
-        fbb.startTable(12);
+        fbb.startTable(13);
         fbb.addInt64(0, object.id);
         fbb.addInt64(3, object.dbMode);
         fbb.addInt64(4, object.dbBrightness);
-        fbb.addBool(6, object.crashReporting);
         fbb.addInt64(8, object.dbContentSort);
         fbb.addInt64(
           9,
@@ -1004,6 +1004,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
               ? null
               : object.contentSyncCursorAt!.microsecondsSinceEpoch * 1000,
         );
+        fbb.addBool(11, object.diagnosticsConsent);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -1027,17 +1028,17 @@ obx_int.ModelDefinition getObjectBoxModel() {
             : DateTime.fromMicrosecondsSinceEpoch(
                 (contentSyncCursorAtValue / 1000).round(),
               );
-        final crashReportingParam = const fb.BoolReader().vTableGet(
+        final diagnosticsConsentParam = const fb.BoolReader().vTableGet(
           buffer,
           rootOffset,
-          16,
+          26,
           false,
         );
         final object =
             AppSettings(
                 lastSyncedAt: lastSyncedAtParam,
                 contentSyncCursorAt: contentSyncCursorAtParam,
-                crashReporting: crashReportingParam,
+                diagnosticsConsent: diagnosticsConsentParam,
               )
               ..id = const fb.Int64Reader().vTableGet(buffer, rootOffset, 4, 0)
               ..dbMode = const fb.Int64Reader().vTableGetNullable(
@@ -1987,23 +1988,23 @@ class AppSettings_ {
     _entities[1].properties[2],
   );
 
-  /// See [AppSettings.crashReporting].
-  static final crashReporting = obx.QueryBooleanProperty<AppSettings>(
-    _entities[1].properties[3],
-  );
-
   /// See [AppSettings.dbContentSort].
   static final dbContentSort = obx.QueryIntegerProperty<AppSettings>(
-    _entities[1].properties[4],
+    _entities[1].properties[3],
   );
 
   /// See [AppSettings.lastSyncedAt].
   static final lastSyncedAt = obx.QueryDateNanoProperty<AppSettings>(
-    _entities[1].properties[5],
+    _entities[1].properties[4],
   );
 
   /// See [AppSettings.contentSyncCursorAt].
   static final contentSyncCursorAt = obx.QueryDateNanoProperty<AppSettings>(
+    _entities[1].properties[5],
+  );
+
+  /// See [AppSettings.diagnosticsConsent].
+  static final diagnosticsConsent = obx.QueryBooleanProperty<AppSettings>(
     _entities[1].properties[6],
   );
 }

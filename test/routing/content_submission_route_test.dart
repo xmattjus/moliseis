@@ -1374,7 +1374,7 @@ void main() {
     );
 
     for (final legalLink in <String>[
-      'Termini di Servizio',
+      'Termini e condizioni',
       'Informativa sulla privacy',
     ]) {
       testOwnerUI(
@@ -1434,7 +1434,7 @@ void main() {
       await harness.pumpForm(tester, withGallerySentinel: true);
       harness.viewModel.setCity('Campobasso');
       await tester.pump(Duration.zero);
-      await scrollToAndTap(tester, find.text('Termini di Servizio'));
+      await scrollToAndTap(tester, find.text('Termini e condizioni'));
 
       checkpoint.complete(Result.error(Exception('checkpoint failed')));
       await tester.pumpAndSettle();
@@ -1469,7 +1469,7 @@ void main() {
 
         final terms = tester.widget<InkWell>(
           find.ancestor(
-            of: find.text('Termini di Servizio'),
+            of: find.text('Termini e condizioni'),
             matching: find.byType(InkWell),
           ),
         );
@@ -1545,7 +1545,7 @@ void main() {
       expect(await exitAttempt, isTrue);
       await tester.pumpAndSettle();
 
-      await scrollToAndTap(tester, find.text('Termini di Servizio'));
+      await scrollToAndTap(tester, find.text('Termini e condizioni'));
       await tester.pumpAndSettle();
       expect(harness.externalUrlService.launchedUrls, hasLength(1));
       harness.viewModel.setCity('Isernia');

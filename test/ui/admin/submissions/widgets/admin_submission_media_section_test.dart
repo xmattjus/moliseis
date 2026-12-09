@@ -9,7 +9,6 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_sec
 import 'package:moliseis/ui/core/ui/media/bounded_cover_image.dart';
 import 'package:moliseis/ui/core/utils/content_submission_asset_size.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/admin_editor_interactions.dart';
 import '../../../../support/admin_media_app.dart';
@@ -47,10 +46,6 @@ void main() {
       matching: find.byType(Image),
     );
     expect(image, findsOneWidget);
-    expect(
-      find.ancestor(of: image, matching: find.byType(SentryMask)),
-      findsOneWidget,
-    );
     for (var edit = 0; edit < 3; edit++) {
       final activation = harness.owner.activation;
       harness.owner.setName('Title $edit', activation: activation);

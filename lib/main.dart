@@ -8,6 +8,7 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/config/android_diagnostics_consent.dart';
 import 'package:moliseis/config/bootstrap.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/config/env/env.dart';
@@ -31,7 +32,6 @@ import 'package:provider/provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:sentry_supabase/sentry_supabase.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:talker_flutter/talker_flutter.dart';
 
 final _sentryLoggingFlag = SentryLoggingFlag(initialValue: false);
 
@@ -82,17 +82,12 @@ Future<void> _main() async {
           ..environment = kDebugMode ? 'debug' : 'production'
           ..traceLifecycle = SentryTraceLifecycle.stream
           ..tracesSampleRate = kDebugMode ? 0 : 0.4
-          ..replay.sessionSampleRate = kDebugMode ? 0 : 0.4
-          ..replay.onErrorSampleRate = kDebugMode ? 0 : 1.0
+          ..replay.sessionSampleRate = 0
+          ..replay.onErrorSampleRate = 0
           ..sendDefaultPii = false
           ..enablePrintBreadcrumbs = false
           ..beforeSend = AppLogger.beforeSend
-          ..httpClient = httpClientFactory()
-          ..privacy.maskAllText = false
-          ..privacy.maskAllImages = false
-          // Monitor detail routes are outside LoggingScreen’s widget subtree.
-          ..privacy.mask<TalkerView>()
-          ..privacy.mask<TalkerDataCard>(),
+          ..httpClient = httpClientFactory(),
         appRunner: runner,
       );
     },
@@ -102,6 +97,8 @@ Future<void> _main() async {
         sentryLoggingFlag: _sentryLoggingFlag,
         initiallyEnabled: reportingEnabled,
         closeSentry: Sentry.close,
+        retireDiagnosticsConsent: retireAndroidDiagnosticsConsent,
+        logger: _logger,
       );
       final supabase = await Supabase.initialize(
         url: Env.supabaseProdUrl,

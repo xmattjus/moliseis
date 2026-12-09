@@ -20,11 +20,14 @@ void main() {
   group('SettingsRepositoryImpl overlapping independent settings', () {
     test('a delayed theme save cannot overwrite a confirmed opt-out', () async {
       final themeWrite = Completer<void>();
-      final source = FakeSettingsLocalDataSource()
-        ..onSave = (settings) async {
-          if (settings.type == ThemeType.app) await themeWrite.future;
-          return const Result.success(null);
-        };
+      final source =
+          FakeSettingsLocalDataSource(
+              loadResult: Result.success(AppSettings(crashReporting: true)),
+            )
+            ..onSave = (settings) async {
+              if (settings.type == ThemeType.app) await themeWrite.future;
+              return const Result.success(null);
+            };
       final repository = SettingsRepositoryImpl(source);
       await repository.initialize();
 
@@ -47,10 +50,13 @@ void main() {
 
     test('failed unrelated write preserves confirmed opt-out', () async {
       final themeWrite = Completer<Result<void>>();
-      final source = FakeSettingsLocalDataSource()
-        ..onSave = (settings) => settings.type == ThemeType.app
-            ? themeWrite.future
-            : Future.value(const Result.success(null));
+      final source =
+          FakeSettingsLocalDataSource(
+              loadResult: Result.success(AppSettings(crashReporting: true)),
+            )
+            ..onSave = (settings) => settings.type == ThemeType.app
+                ? themeWrite.future
+                : Future.value(const Result.success(null));
       final repository = SettingsRepositoryImpl(source);
       await repository.initialize();
       final theme = repository.setThemeType(ThemeType.app);
@@ -71,9 +77,16 @@ void main() {
       final source = SettingsLocalDataSource(environment.store);
       final repository = SettingsRepositoryImpl(source);
       await repository.initialize();
+      expect(
+        await repository.setCrashReporting(enable: true),
+        isA<Success<void>>(),
+      );
+      final themeRepository = SettingsRepositoryImpl(source);
+      await themeRepository.initialize();
+      expect(themeRepository.crashReporting, isTrue);
 
       final consent = repository.setCrashReporting(enable: false);
-      final theme = repository.setThemeType(ThemeType.app);
+      final theme = themeRepository.setThemeType(ThemeType.app);
       expect(await consent, isA<Success<void>>());
       expect(await theme, isA<Success<void>>());
       final reloaded = SettingsRepositoryImpl(source);
@@ -95,7 +108,7 @@ void main() {
             type: ThemeType.app,
             brightness: ThemeBrightness.dark,
             contentSort: ContentSort.byDate,
-            crashReporting: false,
+            crashReporting: true,
           ),
         ),
       );
@@ -115,7 +128,7 @@ void main() {
       expect(saved.type, ThemeType.app);
       expect(saved.brightness, ThemeBrightness.dark);
       expect(saved.contentSort, ContentSort.byDate);
-      expect(saved.crashReporting, isFalse);
+      expect(saved.crashReporting, isTrue);
       expect(repository.lastSyncedAt, completion);
       expect(repository.contentSyncCursorAt, cursor);
       await repository.setThemeType(ThemeType.system);
@@ -158,6 +171,7 @@ void main() {
         final initial = AppSettings(
           lastSyncedAt: previous,
           contentSyncCursorAt: previous,
+          crashReporting: true,
         );
         await source.save(initial);
         final failures = FailNextSettingsSave(source)..failNextSave = true;
@@ -319,7 +333,7 @@ void main() {
 
         expect(initializeResult, isA<Error<void>>());
         expect(repository.themeType, ThemeType.system);
-        expect(repository.crashReporting, isTrue);
+        expect(repository.crashReporting, isFalse);
       },
     );
 

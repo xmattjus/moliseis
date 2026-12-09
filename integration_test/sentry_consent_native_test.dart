@@ -8,6 +8,7 @@ import 'package:cached_network_image_ce/src/cache/default_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/config/android_diagnostics_consent.dart';
 import 'package:moliseis/config/bootstrap.dart';
 import 'package:moliseis/data/data-sources/app_settings.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
@@ -52,7 +53,7 @@ void main() {
       expect(
         directory.existsSync(),
         isTrue,
-        reason: 'run all phases with --no-uninstall',
+        reason: 'keep the same installation and force-stop between phases',
       );
       final previous = File('${directory.path}/previous-process');
       expect(await previous.readAsString(), isNot('$pid'));
@@ -64,10 +65,6 @@ void main() {
     });
     if (phase == 'prepare') {
       store.box<AppSettings>().put(AppSettings(crashReporting: false));
-    }
-    final recordings = Directory('${directory.path}/recordings');
-    if (phase == 'active' && recordings.existsSync()) {
-      await recordings.delete(recursive: true);
     }
     final repository = SettingsRepositoryImpl(SettingsLocalDataSource(store));
     // Keep the DSN stable so native cached crashes survive process restarts.
@@ -90,13 +87,6 @@ void main() {
           bytes = gzip.decode(bytes);
         }
         envelopes.add(utf8.decode(bytes, allowMalformed: true));
-        if (phase == 'active') {
-          final artifacts = Directory('${directory.path}/recordings')
-            ..createSync(recursive: true);
-          await File(
-            '${artifacts.path}/envelope-${envelopes.length}.bin',
-          ).writeAsBytes(bytes);
-        }
         request.response.write('{}');
       } else if (request.uri.path.endsWith('.png')) {
         request.response
@@ -156,10 +146,8 @@ void main() {
               ..dsn = 'http://synthetic@127.0.0.1:${server.port}/1'
               ..environment = 'isolated-native-acceptance'
               ..httpClient = httpClientFactory()
-              ..replay.sessionSampleRate = 1
-              ..replay.onErrorSampleRate = 1
-              ..privacy.maskAllText = false
-              ..privacy.maskAllImages = false
+              ..replay.sessionSampleRate = 0
+              ..replay.onErrorSampleRate = 0
               ..sendDefaultPii = false;
           }, appRunner: runner);
         },
@@ -169,6 +157,7 @@ void main() {
             settingsRepository: settings,
             sentryLoggingFlag: SentryLoggingFlag(initialValue: false),
             initiallyEnabled: reportingEnabled,
+            retireDiagnosticsConsent: retireAndroidDiagnosticsConsent,
             closeSentry: () async {
               // Inspect disk, not only the committed repository cache.
               expect(store.box<AppSettings>().get(1)!.crashReporting, isFalse);
@@ -206,12 +195,10 @@ void main() {
         expect(Sentry.isEnabled, isFalse);
         expect(consent.state, CrashReportingState.inactive);
       } else if (phase == 'active') {
-        await SentryFlutter.replay.start();
         for (var frame = 0; frame < 60; frame++) {
           await tester.pump();
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
-        await SentryFlutter.replay.flush();
         FlutterError.onError!(
           FlutterErrorDetails(
             exception: StateError('synthetic-pre-revocation'),
@@ -326,9 +313,14 @@ void main() {
         }
         // Leave false for the final, independently launched disabled phase.
         expect((await consent(enable: false)).isSuccess, isTrue);
-        debugPrint(
-          'NATIVE_ACCEPTANCE replay envelopes: '
-          '${envelopes.where((e) => e.contains('replay_video')).length}',
+        expect(
+          envelopes.where(
+            (envelope) => RegExp(
+              r'"type"\s*:\s*"replay_(?:event|recording|video)"',
+            ).hasMatch(envelope),
+          ),
+          isEmpty,
+          reason: 'release sampling must produce no new Replay items',
         );
       } else {
         expect(repository.crashReporting, isFalse);

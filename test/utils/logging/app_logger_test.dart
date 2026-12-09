@@ -545,6 +545,21 @@ void main() {
       );
     }
 
+    test(
+      'Android retirement failures remain local with reporting enabled',
+      () async {
+        sentryFlag.enabled = true;
+        final logger = AppLogger(mockTalker, sentryFlag: sentryFlag);
+        logger.log(
+          const AndroidDiagnosticsRetirementFailed(),
+          error: StateError('bridge'),
+        );
+        await fakeTransport.settleCaptures();
+        expect(fakeTransport.envelopes, isEmpty);
+        expect(Sentry.currentHub.scope.breadcrumbs, isEmpty);
+      },
+    );
+
     for (final event in <LogEvent>[
       const CloudinaryUploadCompleted(),
       const CloudinaryDuplicateDetected(

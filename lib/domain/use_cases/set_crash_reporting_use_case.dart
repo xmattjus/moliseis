@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:moliseis/domain/repositories/settings_repository.dart';
+import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 
@@ -21,7 +22,7 @@ enum CrashReportingState {
 
 /// Timing of a successfully persisted consent change.
 enum CrashReportingOutcome {
-  /// Reporting will activate only in a fresh process.
+  /// Reporting is eligible at a later app start.
   enabledForNextStart,
 
   /// No SDK is active, or the supported close operation completed.
@@ -55,9 +56,13 @@ class SetCrashReportingUseCase {
     required SentryLoggingFlag sentryLoggingFlag,
     required bool initiallyEnabled,
     required Future<void> Function() closeSentry,
+    Future<void> Function()? retireDiagnosticsConsent,
+    Logger? logger,
   }) : _repository = settingsRepository,
        _flag = sentryLoggingFlag,
        _closeSentry = closeSentry,
+       _retireDiagnosticsConsent = retireDiagnosticsConsent,
+       _logger = logger,
        _state = initiallyEnabled
            ? CrashReportingState.active
            : CrashReportingState.inactive {
@@ -67,6 +72,8 @@ class SetCrashReportingUseCase {
   final SettingsRepository _repository;
   final SentryLoggingFlag _flag;
   final Future<void> Function() _closeSentry;
+  final Future<void> Function()? _retireDiagnosticsConsent;
+  final Logger? _logger;
   late CrashReportingState _state;
   late Future<bool> _shutdownObservation;
   int _revision = 0;
@@ -90,11 +97,17 @@ class SetCrashReportingUseCase {
     final revision = ++_revision;
     final committed = preference;
     _flag.enabled = committed && _state == CrashReportingState.active;
-    if (!committed && _state == CrashReportingState.active) {
+    if (result case Error<void>(:final error)) return Result.error(error);
+    final needsClose = !committed && _state == CrashReportingState.active;
+    final retire = _retireDiagnosticsConsent;
+    // A superseded successful ON can reconcile an OFF that already committed.
+    if (!committed && (!enable || needsClose) && retire != null) {
+      unawaited(_requestRetirement(retire));
+    }
+    if (needsClose) {
       _state = CrashReportingState.closing;
       _shutdownObservation = _observeShutdown();
     }
-    if (result case Error<void>(:final error)) return Result.error(error);
     if (committed != enable) {
       return Result.success(
         CrashReportingUpdate._(
@@ -125,6 +138,22 @@ class SetCrashReportingUseCase {
               enable,
             ),
     );
+  }
+
+  Future<void> _requestRetirement(Future<void> Function() retire) async {
+    try {
+      await retire().timeout(const Duration(seconds: 1));
+    } on Object catch (error, stack) {
+      try {
+        _logger?.log(
+          const AndroidDiagnosticsRetirementFailed(),
+          error: error,
+          stackTrace: stack,
+        );
+      } on Object {
+        // Detached diagnostics cannot affect consent or shutdown.
+      }
+    }
   }
 
   Future<bool> _observeShutdown() async {

@@ -10,7 +10,6 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_prog
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../../../support/admin_editor_interactions.dart';
 import '../../../../support/admin_save_route_harness.dart';
@@ -332,20 +331,7 @@ void main() {
       activation: harness.owner.activation,
     );
     await tester.pumpAndSettle();
-    expect(
-      find.ancestor(
-        of: find.text('Private identity'),
-        matching: find.byType(SentryMask),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.ancestor(
-        of: find.text('Crea contributo'),
-        matching: find.byType(SentryMask),
-      ),
-      findsNothing,
-    );
+    expect(find.text('Private identity'), findsOneWidget);
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(harness.repository.createInputs, isEmpty);
   }, disposeOwners: () => harness.dispose());

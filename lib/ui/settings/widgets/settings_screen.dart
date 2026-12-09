@@ -22,6 +22,10 @@ import 'package:provider/provider.dart';
 
 typedef _ThemeBrightnessEntry = DropdownMenuEntry<ThemeBrightness>;
 
+const _deferredActivation =
+    'La segnalazione degli errori sarà attivata '
+    "a un successivo avvio dell'app.";
+
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -145,8 +149,7 @@ class SettingsScreen extends StatelessWidget {
                         if (!viewModel.isCurrent(value)) return;
                         final text = switch (value.outcome) {
                           CrashReportingOutcome.enabledForNextStart =>
-                            'La segnalazione degli errori sarà attivata '
-                                "al prossimo avvio dell'app.",
+                            _deferredActivation,
                           CrashReportingOutcome.disabled =>
                             'La segnalazione di nuovi errori '
                                 'è stata disattivata.',
@@ -196,14 +199,12 @@ class SettingsScreen extends StatelessWidget {
                           : switch (viewModel.reportingState) {
                               CrashReportingState.closing =>
                                 sentryLoggingEnabled
-                                    ? 'Arresto in corso. '
-                                          'Attivazione al prossimo avvio.'
+                                    ? 'Arresto in corso. $_deferredActivation'
                                     : 'Arresto della segnalazione in corso…',
                               CrashReportingState.unconfirmed =>
                                 sentryLoggingEnabled
                                     ? 'Arresto non confermato. '
-                                          'La segnalazione sarà '
-                                          'attivata al prossimo avvio.'
+                                          '$_deferredActivation'
                                     : 'Preferenza salvata. '
                                           'Arresto non confermato; '
                                           'la segnalazione sarà disattivata '
@@ -213,8 +214,7 @@ class SettingsScreen extends StatelessWidget {
                                     'automaticamente agli sviluppatori',
                               CrashReportingState.inactive =>
                                 sentryLoggingEnabled
-                                    ? 'La segnalazione sarà attivata '
-                                          'al prossimo avvio.'
+                                    ? _deferredActivation
                                     : 'La segnalazione di nuovi errori '
                                           'è disattivata.',
                             },
@@ -267,7 +267,7 @@ class SettingsScreen extends StatelessWidget {
               },
             ),
             ListTile(
-              title: const Text('Termini di Servizio'),
+              title: const Text('Termini e condizioni'),
               onTap: () async {
                 final launched = await context
                     .read<UrlLaunchService>()

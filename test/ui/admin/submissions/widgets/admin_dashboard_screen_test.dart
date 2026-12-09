@@ -22,7 +22,6 @@ import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/utils/extensions/date_time_extensions.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../support/admin_draft_repositories.dart';
@@ -39,7 +38,7 @@ const _delegates = <LocalizationsDelegate<dynamic>>[
 const _locales = [Locale('en'), Locale('it')];
 
 void main() {
-  testWidgets('private row masks wrap at narrow large text size', (
+  testWidgets('long contributor names wrap at narrow large text size', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
@@ -62,26 +61,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(
-      find.ancestor(
-        of: find.text(submission.userName),
-        matching: find.byType(SentryMask),
-      ),
-      findsOneWidget,
-    );
+    expect(find.text(submission.userName), findsOneWidget);
     final locale = Localizations.localeOf(
       tester.element(find.byType(AdminSubmissionListItem)),
     );
     final date = find.text(' · ${submission.createdAt.formatDate(locale)}');
     expect(date, findsOneWidget);
-    expect(
-      find.ancestor(of: date, matching: find.byType(SentryMask)),
-      findsNothing,
-    );
   });
 
   for (final status in AdminSubmissionStatus.values) {
-    testWidgets('original row title and city remain private for $status', (
+    testWidgets('editorial row shows its original title and city for $status', (
       tester,
     ) async {
       final submission = sampleAdminSubmission(
@@ -107,21 +96,7 @@ void main() {
         submission.userName,
       ]) {
         expect(find.text(value), findsOneWidget);
-        expect(
-          find.ancestor(
-            of: find.text(value),
-            matching: find.byType(SentryMask),
-          ),
-          findsOneWidget,
-        );
       }
-      expect(
-        find.ancestor(
-          of: find.text('Luogo · ${status.label}'),
-          matching: find.byType(SentryMask),
-        ),
-        findsNothing,
-      );
       await tester.tap(find.text(submission.name));
       expect(taps, 1);
     });
@@ -424,38 +399,13 @@ void main() {
         expect(find.text(submission.city), findsOneWidget);
         expect(find.text('Luogo · Da revisionare'), findsOneWidget);
         expect(find.text(submission.userName), findsOneWidget);
-        expect(
-          find.ancestor(
-            of: find.text(submission.userName),
-            matching: find.byType(SentryMask),
-          ),
-          findsOneWidget,
-        );
         final locale = Localizations.localeOf(
           tester.element(find.byType(AdminSubmissionListItem)),
         );
-        for (final privateText in [submission.name, submission.city]) {
-          expect(
-            find.ancestor(
-              of: find.text(privateText),
-              matching: find.byType(SentryMask),
-            ),
-            findsOneWidget,
-          );
-        }
-        for (final publicText in [
-          'Luogo · Da revisionare',
-          ' · ${submission.createdAt.formatDate(locale)}',
-        ]) {
-          expect(find.text(publicText), findsOneWidget);
-          expect(
-            find.ancestor(
-              of: find.text(publicText),
-              matching: find.byType(SentryMask),
-            ),
-            findsNothing,
-          );
-        }
+        expect(
+          find.text(' · ${submission.createdAt.formatDate(locale)}'),
+          findsOneWidget,
+        );
       },
       disposeOwners: () {
         viewModel.dispose();

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// Leads the editor with its private content identity and public review status.
 class AdminSubmissionIdentitySection extends StatelessWidget {
@@ -38,15 +37,11 @@ class AdminSubmissionIdentitySection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        SentryMask(
-          Text(
-            name?.trim().isNotEmpty == true ? name! : 'Titolo da inserire',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
+        Text(
+          name?.trim().isNotEmpty == true ? name! : 'Titolo da inserire',
+          style: Theme.of(context).textTheme.headlineSmall,
         ),
-        SentryMask(
-          Text(city?.trim().isNotEmpty == true ? city! : 'Comune da indicare'),
-        ),
+        Text(city?.trim().isNotEmpty == true ? city! : 'Comune da indicare'),
         Text(
           '${isEvent ? 'Evento' : 'Luogo'} · '
           '${status?.label ?? 'Nuovo contributo'}',
@@ -102,23 +97,21 @@ class AdminSubmissionMetadataSection extends StatelessWidget {
     child: ExpansionTile(
       title: const Text('Autore e dettagli tecnici'),
       children: [
-        if (contributorName case final name?) SentryMask(Text(name)),
-        if (contributorEmail case final email?) SentryMask(Text(email)),
-        if (submissionId case final id?) SentryMask(Text('Contributo #$id')),
+        if (contributorName case final name?) Text(name),
+        if (contributorEmail case final email?) Text(email),
+        if (submissionId case final id?) Text('Contributo #$id'),
         if (createdAt case final created?)
-          SentryMask(Text('Creato il ${_formatRomeTimestamp(created)}')),
+          Text('Creato il ${_formatRomeTimestamp(created)}'),
         if (modifiedAt case final modified?)
-          SentryMask(Text('Modificato il ${_formatRomeTimestamp(modified)}')),
+          Text('Modificato il ${_formatRomeTimestamp(modified)}'),
         if (externalEvent case final source?)
-          SentryMask(
-            SelectableText(
-              'Record fonte #${source.recordId} · '
-              'versione ${source.snapshotVersion}\n'
-              'Hash proposta: ${source.snapshotHash}\n'
-              'Hash corrente: ${source.currentHash ?? 'Assente'}\n'
-              'Proposta originale: ${source.snapshot}\n'
-              'Fonte corrente: ${source.currentSnapshot ?? 'Assente'}',
-            ),
+          SelectableText(
+            'Record fonte #${source.recordId} · '
+            'versione ${source.snapshotVersion}\n'
+            'Hash proposta: ${source.snapshotHash}\n'
+            'Hash corrente: ${source.currentHash ?? 'Assente'}\n'
+            'Proposta originale: ${source.snapshot}\n'
+            'Fonte corrente: ${source.currentSnapshot ?? 'Assente'}',
           ),
       ],
     ),

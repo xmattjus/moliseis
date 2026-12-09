@@ -1,3 +1,4 @@
+import 'package:moliseis/config/android_diagnostics_consent.dart';
 import 'package:moliseis/domain/repositories/settings_repository.dart';
 import 'package:moliseis/utils/result.dart';
 
@@ -26,7 +27,8 @@ Future<void> bootstrapApplication({
   }
   final result = await settings.initialize();
   onSettingsInitialized(result);
-  final enabled = result is Success<void> && settings.crashReporting;
+  final trustedOn = result is Success<void> && settings.crashReporting;
+  final enabled = await resolveDiagnosticsConsent(trustedOn: trustedOn);
   Future<void> run() => runApplication(settings, reportingEnabled: enabled);
   if (enabled) {
     await initializeTelemetry(run);

@@ -125,8 +125,8 @@ cannot make post-dispose throws safe. Re-audit this when upgrading `command_it`.
 - Diagnostics must not change results, persistence, retries or exception
   propagation. Avoid fallible pre-rendering of logging arguments.
 - Business code must not call Sentry capture, breadcrumbs, structured logging,
-  scope mutation or manual tracing directly. Bootstrap/network, consent,
-  Replay masks and the local Talker viewer/observer retain their approved roles.
+  scope mutation or manual tracing directly. Bootstrap/network, consent and
+  the local Talker viewer/observer retain their approved roles.
 - Use `runTracedResult` for existing manual Result traces; it never reports
   exceptions. Review automatic SDK integration ownership before enabling capture.
 - These project rules take precedence over generic bundled Sentry skill examples.

@@ -47,7 +47,8 @@ void main() {
       expect(settings.type, ThemeType.system);
       expect(settings.brightness, ThemeBrightness.system);
       expect(settings.contentSort, ContentSort.byName);
-      expect(settings.crashReporting, isTrue);
+      expect(settings.crashReporting, isFalse);
+      expect(objectBoxEnvironment.store.box<AppSettings>().get(1), isNull);
       expect(settings.contentSyncCursorAt, isNull);
     });
 

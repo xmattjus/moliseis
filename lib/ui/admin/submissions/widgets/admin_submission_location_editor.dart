@@ -2,7 +2,6 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map_location_picker.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// The display representation selected inside the location editor.
 enum _LocationMode { mappa, coordinate }
@@ -242,101 +241,99 @@ class _AdminSubmissionLocationEditorState
     );
 
     // Both the map marker and coordinate drafts expose the selected location.
-    return SentryMask(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: _mode == _LocationMode.mappa ? 8 : 16,
-        children: <Widget>[
-          SegmentedButton<_LocationMode>(
-            segments: const <ButtonSegment<_LocationMode>>[
-              ButtonSegment<_LocationMode>(
-                value: _LocationMode.mappa,
-                label: Text('Mappa'),
-                icon: Icon(Symbols.map),
-              ),
-              ButtonSegment<_LocationMode>(
-                value: _LocationMode.coordinate,
-                label: Text('Coordinate'),
-                icon: Icon(Symbols.pin_drop),
-              ),
-            ],
-            selected: <_LocationMode>{_mode},
-            onSelectionChanged: (selection) =>
-                _handleModeChanged(selection.first),
-          ),
-          // Compact visible hint so a blocked Save is never silent while Map
-          // mode hides the invalid fields.
-          if (_mode == _LocationMode.mappa && !_hasValidDraft)
-            Text(
-              'Coordinate non valide',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.error,
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: _mode == _LocationMode.mappa ? 8 : 16,
+      children: <Widget>[
+        SegmentedButton<_LocationMode>(
+          segments: const <ButtonSegment<_LocationMode>>[
+            ButtonSegment<_LocationMode>(
+              value: _LocationMode.mappa,
+              label: Text('Mappa'),
+              icon: Icon(Symbols.map),
             ),
-          // The Form stays mounted in every display mode so the screen-owned
-          // formKey can validate from Map mode too; only its visibility hides.
-          Form(
-            key: widget.formKey,
-            child: Offstage(
-              offstage: _mode == _LocationMode.mappa,
+            ButtonSegment<_LocationMode>(
+              value: _LocationMode.coordinate,
+              label: Text('Coordinate'),
+              icon: Icon(Symbols.pin_drop),
+            ),
+          ],
+          selected: <_LocationMode>{_mode},
+          onSelectionChanged: (selection) =>
+              _handleModeChanged(selection.first),
+        ),
+        // Compact visible hint so a blocked Save is never silent while Map
+        // mode hides the invalid fields.
+        if (_mode == _LocationMode.mappa && !_hasValidDraft)
+          Text(
+            'Coordinate non valide',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
+        // The Form stays mounted in every display mode so the screen-owned
+        // formKey can validate from Map mode too; only its visibility hides.
+        Form(
+          key: widget.formKey,
+          child: Offstage(
+            offstage: _mode == _LocationMode.mappa,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: <Widget>[
+                TextFormField(
+                  key: _latitudeFieldKey,
+                  controller: _latitudeController,
+                  decoration: const InputDecoration(labelText: 'Latitudine'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                    decimal: true,
+                  ),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: _validateLatitude,
+                  onChanged: _handleLatitudeChanged,
+                ),
+                TextFormField(
+                  key: _longitudeFieldKey,
+                  controller: _longitudeController,
+                  decoration: const InputDecoration(labelText: 'Longitudine'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                    decimal: true,
+                  ),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: _validateLongitude,
+                  onChanged: _handleLongitudeChanged,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_mode == _LocationMode.mappa) ...<Widget>[
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 12,
-                children: <Widget>[
-                  TextFormField(
-                    key: _latitudeFieldKey,
-                    controller: _latitudeController,
-                    decoration: const InputDecoration(labelText: 'Latitudine'),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      signed: true,
-                      decimal: true,
-                    ),
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
-                    validator: _validateLatitude,
-                    onChanged: _handleLatitudeChanged,
+                children: [
+                  Text(
+                    selectionPair == null
+                        ? 'Nessuna posizione selezionata.'
+                        : 'Lat. ${selectionPair.$1.toStringAsFixed(6)} · '
+                              'Lon. ${selectionPair.$2.toStringAsFixed(6)}',
                   ),
-                  TextFormField(
-                    key: _longitudeFieldKey,
-                    controller: _longitudeController,
-                    decoration: const InputDecoration(labelText: 'Longitudine'),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      signed: true,
-                      decimal: true,
-                    ),
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
-                    validator: _validateLongitude,
-                    onChanged: _handleLongitudeChanged,
+                  FilledButton.tonal(
+                    onPressed: _openMap,
+                    child: const Text('Seleziona sulla mappa'),
                   ),
                 ],
               ),
             ),
           ),
-          if (_mode == _LocationMode.mappa) ...<Widget>[
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 12,
-                  children: [
-                    Text(
-                      selectionPair == null
-                          ? 'Nessuna posizione selezionata.'
-                          : 'Lat. ${selectionPair.$1.toStringAsFixed(6)} · '
-                                'Lon. ${selectionPair.$2.toStringAsFixed(6)}',
-                    ),
-                    FilledButton.tonal(
-                      onPressed: _openMap,
-                      child: const Text('Seleziona sulla mappa'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
 }

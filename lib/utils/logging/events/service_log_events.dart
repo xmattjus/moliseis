@@ -257,6 +257,20 @@ class ReverseGeocodingFetchStarted extends LogEvent {
   String get name => 'reverse_geocoding_fetch_started';
 }
 
+/// Local observation of a failed or timed-out Android process retirement.
+class AndroidDiagnosticsRetirementFailed extends LogEvent {
+  const AndroidDiagnosticsRetirementFailed();
+
+  @override
+  Map<String, Object?> get data => const {};
+
+  @override
+  AppLogLevel get level => AppLogLevel.warning;
+
+  @override
+  String get name => 'android_diagnostics_retirement_failed';
+}
+
 /// Fired when Sentry logging is confirmed as disabled.
 class SentryLoggingDisabled extends LogEvent {
   const SentryLoggingDisabled();

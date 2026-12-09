@@ -5,7 +5,6 @@ import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_date_chip.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_description_form_field.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 void main() {
   Widget buildFields({
@@ -102,7 +101,7 @@ void main() {
       );
     });
 
-    testWidgets('masks editable proposals and preserves public controls', (
+    testWidgets('renders editable proposals and available controls', (
       tester,
     ) async {
       await tester.pumpWidget(buildFields(isEvent: true));
@@ -111,10 +110,7 @@ void main() {
         find.widgetWithText(TextFormField, 'Luogo o evento'),
         find.byType(ContentSubmissionDescriptionFormField),
       ]) {
-        expect(
-          find.ancestor(of: privateField, matching: find.byType(SentryMask)),
-          findsOneWidget,
-        );
+        expect(privateField, findsOneWidget);
       }
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Luogo o evento'),
@@ -126,10 +122,7 @@ void main() {
         find.text('È un evento?'),
         find.text('Seleziona data di inizio'),
       ]) {
-        expect(
-          find.ancestor(of: publicControl, matching: find.byType(SentryMask)),
-          findsNothing,
-        );
+        expect(publicControl, findsOneWidget);
       }
     });
 
