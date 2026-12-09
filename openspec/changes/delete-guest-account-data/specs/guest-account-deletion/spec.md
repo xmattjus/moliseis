@@ -2,96 +2,166 @@
 
 ## Purpose
 
-Let people delete their technical guest identity and associated personal data while preserving access to anonymized published places and events.
+Let people delete the anonymous account Molise Is creates for them and its associated personal data, from the app or without it, while published places and events stay readable without identifying material.
 
 ## ADDED Requirements
 
-### Requirement: Users can start deletion for their own guest account
+### Requirement: Users can delete their anonymous account from the app
 
-Android and iOS Settings SHALL provide «Elimina i miei dati» with confirmation, a description of its effects and a link to web assistance. The backend SHALL derive the target from a verified live guest session. A cancelled confirmation SHALL produce no deletion effects.
+The privacy section of Settings on Android and iOS SHALL offer «Elimina i miei dati». It SHALL explain:
+- what is deleted and what remains published;
+- that the account is deleted immediately;
+- that published content is reviewed within 30 days;
+- that residual image copies are removed within 30 days.
 
-#### Scenario: Confirm with a valid guest session
+It SHALL link to web assistance and SHALL require explicit confirmation. The backend SHALL derive the target only from the verified session and SHALL accept only anonymous accounts.
 
-- **WHEN** a signed-in guest confirms deletion
-- **THEN** the backend accepts a request for that session's account only
+#### Scenario: Cancelled confirmation
 
-#### Scenario: Invalid target or authority is rejected
+- **WHEN** the user dismisses the confirmation
+- **THEN** no request is sent and no local or remote data changes
 
-- **WHEN** a caller supplies a different account identifier, an expired or retired session, or a permanent account
-- **THEN** the attempt starts no guest-account deletion and discloses no other account's state
+#### Scenario: Confirmed deletion
 
-### Requirement: Accepted requests survive interruptions
+- **WHEN** a guest with a valid session confirms
+- **THEN** that account is deleted and the app reports completion
 
-Acceptance SHALL be durable and retriable for the same account. The initiating device SHALL be able to recover request status after a lost response or session retirement. Receipt authority SHALL be limited to the status of the original request. The app SHALL distinguish unconfirmed, pending, and completed states.
+#### Scenario: Invalid target or authority
 
-#### Scenario: Acceptance response is lost
+- **WHEN** a request carries another account identifier, comes from a permanent account or carries no valid session
+- **THEN** no account is deleted and no other account's state is disclosed
 
-- **WHEN** the server accepts the request and the app loses the response and restarts
-- **THEN** the app recovers the existing request and its state without starting deletion for a different account
+### Requirement: Deletion removes the identity and its data atomically
 
-#### Scenario: Cleanup is interrupted
+Deleting the account SHALL, in one database transaction, remove the Auth user and these records it owns:
+- its suggestions in every status, including contact details and message delivery fields;
+- their asset rows;
+- its quota record.
 
-- **WHEN** a required cleanup step times out or the app closes after acceptance
-- **THEN** backend work remains resumable without the app or the old session
-- **AND** completion is reported only after all required steps are verified or documented retention applies
+Its sessions and refresh tokens SHALL be revoked. Its previously issued access tokens SHALL no longer authorize submissions, upload preparation or deletion.
 
-### Requirement: Account retirement isolates concurrent writes
+#### Scenario: Submission competes with deletion
 
-Once deletion is accepted, the backend SHALL prevent new account-owned suggestions, upload authorizations and publication or moderation writes for affected submissions. It SHALL settle work that committed before acceptance. Retirement SHALL remove the guest identity, its sessions and refresh tokens and application quota records.
+- **WHEN** a submission from the same account runs concurrently with deletion
+- **THEN** it either commits first and is deleted with the account, or fails without a partial write
 
-#### Scenario: Submission or publication competes with acceptance
+#### Scenario: Promotion competes with deletion
 
-- **WHEN** an in-flight write competes with deletion
-- **THEN** it either commits before acceptance and is included in cleanup or is refused without partial writes
-- **AND** subsequent requests using the retiring account cannot restore its data
+- **WHEN** a staff promotion of one of the account's suggestions runs concurrently with deletion
+- **THEN** the promotion either completes and its published entry is queued for review, or deletion completes first and the promotion finds no suggestion
 
-### Requirement: Staging and remote asset cleanup are scoped
+#### Scenario: Old token after deletion
 
-The backend SHALL erase account-linked staging and contact details after required review, subject to documented retention. It SHALL retain enough information to retry remote cleanup and SHALL protect assets still legitimately used by another contribution or the catalog.
+- **WHEN** a request presents an access token issued to the deleted account
+- **THEN** it cannot create suggestions or upload authorizations
 
-#### Scenario: A photo has another legitimate reference
+### Requirement: Outcomes are truthful and retriable
 
-- **WHEN** a candidate Cloudinary asset has a legitimate surviving reference, including one created concurrently
-- **THEN** cleanup preserves that reference and its usable asset
-- **AND** the deleted account's obsolete association is removed
+The app SHALL report completion only after the backend confirms deletion. When the response is lost, retrying with the original request's credentials SHALL report completion if the account no longer exists. When the outcome cannot be established, the app SHALL report it as unconfirmed and point to web assistance.
 
-#### Scenario: An upload was authorized before deletion
+#### Scenario: Response lost after deletion
 
-- **WHEN** a known guest upload may finish after acceptance without a submission
-- **THEN** cleanup accounts for that upload through the provider's finalization window before verifying the corresponding asset cleanup
+- **WHEN** the backend deleted the account but the app did not receive the response
+- **THEN** a retry reports completion without affecting any other account
 
-### Requirement: Published entries remain accessible after anonymization
+#### Scenario: Outcome cannot be established
 
-The system SHALL keep the published place or event readable and preserve factual content. It SHALL remove identifying attribution and redact or replace identifying text, images and metadata associated with the guest. Legitimate third-party and license credits SHALL be assessed separately.
+- **WHEN** the original credentials have expired and no confirmation was received
+- **THEN** the app shows the outcome as unconfirmed with the web assistance link and does not claim completion
 
-#### Scenario: Publication contains identifying material
+### Requirement: Remote images are cleaned up without harming shared uses
 
-- **WHEN** a deletion request is linked to a published place or event containing identifying material
-- **THEN** authorized review produces a readable version of the same entry with the identifying material redacted, anonymized or replaced
-- **AND** the public entry remains accessible without the guest account
+After deletion, images that belonged to the account's suggestions and that no remaining suggestion or catalog entry references SHALL be destroyed with CDN invalidation. Images still referenced SHALL be preserved. App-uploaded images that remain unreferenced for 30 days SHALL be destroyed periodically, whatever their origin. This includes failed destroys and uploads that were never submitted.
 
-#### Scenario: Distributed copies converge on the corrected entry
+#### Scenario: Image referenced elsewhere
 
-- **WHEN** a catalog entry is corrected for account deletion
-- **THEN** an existing app installation shows the corrected entry after successful sync and the website shows it after the corrective deploy
-- **AND** controlled stale media or page copies are invalidated where applicable, with any provider propagation or retention treated explicitly in the request outcome
+- **WHEN** an image of the deleted account is also referenced by another suggestion or by the catalog
+- **THEN** the image remains available to that reference
 
-### Requirement: The initiating device retires account-bound state
+#### Scenario: Exclusive image
 
-After acceptance, the app SHALL prevent reuse of the retiring guest session and clear the public suggestion draft, its staged files and restorable state owned by that session. The catalog SHALL remain usable. A new guest identity SHALL be provisioned when next needed for a new contribution. Device-local favourites and general settings SHALL be preserved.
+- **WHEN** an image was referenced only by the deleted account's suggestions
+- **THEN** it is destroyed and its CDN copies are invalidated
 
-#### Scenario: Local cleanup fails or the app restarts
+#### Scenario: Destroy fails
 
-- **WHEN** the app cannot finish local cleanup after backend acceptance
-- **THEN** it retains only the recovery state needed to resume cleanup and obtain request status
-- **AND** it prevents the old draft or session from being reused for a new guest
+- **WHEN** destroying an exclusive image fails after the account was deleted
+- **THEN** account deletion is still reported as complete and the periodic cleanup removes the image within the declared window
+
+### Requirement: Published entries are kept and reviewed
+
+Deletion SHALL NOT remove published places or events. Each published entry derived from the account SHALL be queued for review without personal data and resolved within 30 days. Resolution SHALL redact identifying text, descriptions, author credits and metadata and replace or remove identifying photos. It SHALL keep factual content, the entry's identity and non-identifying contributed photos.
+
+#### Scenario: Published entry with identifying material
+
+- **WHEN** a reviewed entry contains the contributor's name in its description and a photo showing the person
+- **THEN** the entry stays readable with the name redacted and that photo replaced or removed
+
+#### Scenario: Review queue content
+
+- **WHEN** an account with published entries is deleted
+- **THEN** the queue holds only the entries' catalog identities and timestamps, with no contact details or account identifier
+
+### Requirement: Reading does not depend on the deleted account
+
+App and website SHALL render catalog entries and media without an author value and without any account record.
+
+#### Scenario: Missing author
+
+- **WHEN** a catalog entry or media item has no author value or originated from a deleted account
+- **THEN** app and website render it without failure or placeholder errors
+
+### Requirement: Corrections reach distributed copies
+
+A correction made during review SHALL reach existing app installations through sync and the website through a corrective deploy. A replaced photo SHALL be served under a new identity, and the old one SHALL be destroyed with CDN invalidation.
+
+#### Scenario: Distributed copies converge
+
+- **WHEN** a reviewed entry has been corrected
+- **THEN** an installation that cached the old entry shows the corrected one after its next successful sync, and the website shows it after the corrective deploy
+
+### Requirement: The device retires account-bound state
+
+After confirmed deletion, the app SHALL discard the public suggestion draft and its staged files through the existing explicit discard boundary. It SHALL end the local session and obtain a fresh anonymous identity. Favourites, general settings and the catalog SHALL remain available. If local cleanup fails, it SHALL resume at the next start before the contribution form can reuse the old draft or session.
+
+#### Scenario: Local cleanup interrupted
+
+- **WHEN** the app closes after confirmed deletion but before local cleanup finishes
+- **THEN** the next start completes the cleanup before contribution is available and does not reuse the old session
+
+#### Scenario: Preferences preserved
+
+- **WHEN** deletion completes
+- **THEN** favourites and general settings are unchanged and the catalog remains browsable
 
 ### Requirement: Web assistance works without the app
 
-The public website SHALL provide a discoverable way to request deletion without reinstalling the app or sharing credentials. Assistance SHALL verify authority appropriate to the data requested and communicate when available evidence is insufficient to identify or authorize deletion of the technical account.
+The public website SHALL provide a route, reachable signed out and linked from the legal pages and store listings, that explains how to request deletion without the app or credentials and states the 30-day handling time.
 
-#### Scenario: Requester has contact email but lacks the guest session
+#### Scenario: Signed-out visitor
 
-- **WHEN** assistance receives a request through a verified communication channel and can locate a contribution but cannot establish authority over its guest identity
-- **THEN** assistance handles data within the verified scope and leaves account-wide deletion pending sufficient evidence
-- **AND** it explains the outcome without disclosing unrelated accounts or personal data
+- **WHEN** a person without the app opens the route from the Privacy Policy or a store listing
+- **THEN** they can read how to send a request and the handling time without signing in
+
+### Requirement: Assisted deletion requires verified email and matching ownership
+
+Assistance SHALL act only after a challenge proves control of the requester's email address. It SHALL delete suggestions whose contact email matches the verified address. It SHALL delete an anonymous account only when every suggestion it owns matches that address, and SHALL report the outcome without disclosing unrelated data.
+
+#### Scenario: Verified email with a matching account
+
+- **WHEN** the requester proves control of an address and an anonymous account owns only suggestions with that address
+- **THEN** that account and its data are deleted as in the app
+
+#### Scenario: Unverified or mixed ownership
+
+- **WHEN** the requester does not complete the challenge, or an account also owns suggestions with other addresses
+- **THEN** nothing is deleted without verification, mixed accounts keep their identity, and the reply explains the outcome without revealing other data
+
+### Requirement: Disclosures match the released behaviour
+
+Before release, the Privacy Policy, Terms and store declarations SHALL describe the released paths. They SHALL state the declared durations and the residual provider retention. The Terms SHALL state that the licence on submitted content survives deletion of the technical identity.
+
+#### Scenario: Release check
+
+- **WHEN** the app version with «Elimina i miei dati» is submitted to the stores
+- **THEN** the signed-out public legal pages, the assistance route and the store declarations describe the same paths, durations and retention

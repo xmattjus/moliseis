@@ -2,27 +2,34 @@
 
 ## Why
 
-Molise Is creates a technical Supabase account that can own suggestions, contact details and images. TASK-61 gives people a way to delete that account and its associated personal data while keeping already published places and events available in anonymized form.
+Molise Is automatically creates an anonymous Supabase account that can own suggestions, contact details and images. App Store guideline 5.1.1(v) explicitly requires in-app deletion of automatically generated ("guest") accounts and their data, the GDPR grants erasure, and the pending legal copy on the website release branch already promises «Elimina i miei dati» and a web assistance page. [TASK-61](https://app.notion.com/p/42c1b5e75aa781b8bcf2eb93320c93fe) asks for both paths while keeping published places and events readable.
 
 ## What Changes
 
-- Add «Elimina i miei dati» to Android and iOS Settings, with confirmation, status and recovery after an interrupted request.
-- Process deletion against the authenticated guest account through the backend. Retire its credentials and remove obsolete suggestions, contact details, quota records and eligible remote assets.
-- Review already published contributions for identifying material. Preserve the published entries and their factual content, redact identifying text and metadata, and anonymize or replace identifying photos. Propagate changes through app sync and the static website.
-- Provide a public assistance page that accepts requests without the app. Require evidence appropriate to the data being erased when the original session is unavailable.
-- Clear the public suggestion draft and staged files from the initiating device. Keep device-local favourites and general settings.
+- Add «Elimina i miei dati» to the privacy section of Settings on Android and iOS. It explains the effects and the declared durations, asks for confirmation and links to web assistance.
+- Delete the calling anonymous account through one authenticated Edge operation. Supabase Auth hard-deletes the user. Its suggestions in any status, asset rows and quota record follow in the same database transaction through `ON DELETE CASCADE` on the two existing user foreign keys. Sessions and refresh tokens are revoked by Auth.
+- Before deletion, record only the IDs of published places and events derived from the account's suggestions in a review queue without personal data. After deletion, destroy the account's Cloudinary images that no remaining row references, with CDN invalidation.
+- Add a periodic cleanup that destroys `content_submissions/` Cloudinary images that are older than 30 days and unreferenced. It covers failed destroys, uploads never submitted and historical orphans.
+- Make Admin staged association refuse a new association whose Cloudinary image no longer exists. The Admin editor then uploads the image again from its staged local bytes.
+- Review queued published entries within 30 days. Redact identifying text, metadata and photos, keep factual content and non-identifying contributed photos, then redeploy the website.
+- Publish a web assistance page that works without the app. An operator verifies control of an email address with a challenge and runs the same deletion for matching data.
+- After a confirmed deletion, discard the device's public suggestion draft and staged files through the existing explicit discard boundary, end the local session and obtain a fresh guest identity. Favourites and general settings are kept.
+- Align the Terms (licence on contributed photos surviving deletion), the Privacy Policy (durations and residual retention) and the store declarations with the released behaviour.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `guest-account-deletion` — request and track guest-account deletion, account-data cleanup and anonymization of published contributions.
+- `guest-account-deletion`: in-app and assisted deletion of the anonymous account and its data, remote image cleanup, treatment of published entries and device state.
 
 ### Modified Capabilities
 
+- `admin-submission-save-idempotency`: adds a requirement that a new staged association needs an existing remote image.
+- `admin-local-asset-staging`: an upload receipt rejected as missing remotely is retired, and the staged bytes are uploaded again.
+
 ## Impact
 
-- Flutter Settings, guest-session bootstrap, public submission admission and local draft storage.
-- Supabase Auth, submission and moderation boundaries, media references and Cloudinary. Brevo notification delivery and provider retention need release verification.
-- The [website release branch](https://github.com/xmattjus/molise-is-webpage/tree/claude/clever-babbage-o3gu21), legal copy and store disclosures are coordinated release deliverables.
-- [TASK-61](https://app.notion.com/p/42c1b5e75aa781b8bcf2eb93320c93fe) defines the product scope. [TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c) owns the pending legal-publication and diagnostics alignment.
+- Supabase: a migration on `content_submissions` and `submission_rate_limits` foreign keys plus a private review queue. There is one new Edge Function, and `admin-content-submissions` association and the shared Cloudinary destroy helper change. New tools in `supabase/tools` cover cleanup and assisted deletion.
+- Flutter: Settings, a deletion repository and use case, public draft retirement, and the Admin staged-asset retry path.
+- Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): the assistance route, the Terms and Privacy Policy updates, and the corrective redeploy procedure.
+- External: Google Play Data safety and App Store Connect declarations. The website publication is shared with [TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c), whose §11 diagnostics text must ship in the same deploy. TASK-61 owns the deletion wording.

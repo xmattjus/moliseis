@@ -1,30 +1,58 @@
 # Tasks
 
-## 1. Request contract and concurrent writes
+## 1. Database and deletion function
 
-- [ ] 1.1 Add private request storage and the transactional acceptance and status contract, with guest/session verification, hashed receipt, bounded status and retention. Add DB and Deno tests for role isolation, permanent or retired sessions, account override rejection, duplicate acceptance, lost acknowledgement and status after Auth retirement.
-- [ ] 1.2 Coordinate acceptance with submit, upload preparation and Admin mutation boundaries. Capture authoritative submission and publication references under the established locks. Run the existing promotion and submission-idempotency DB suites and test both commit orders for new submission, upload preparation, promotion and asset edits competing with acceptance.
-- [ ] 1.3 Add the protected resume and settlement operation. Persist checkpoints before deleting staging, contact details, quota state and the guest through Auth Admin. Verify both recoverable and ambiguous Auth outcomes, session and refresh-token removal, and old-token rejection for protected writes. Verify restart recovery, repeat requests, concurrent processing, stable results and continued processing when new acceptance is paused.
+- [ ] 1.1 Add a migration that recreates the `content_submissions.user_id` and `submission_rate_limits.user_id` foreign keys with `ON DELETE CASCADE`. In the same migration, add a private review queue with only place or event ID, creation and resolution timestamps, RLS enabled and no `anon` or `authenticated` access. Add a `supabase/tests` DB test and runner. The test verifies that deleting an Auth user removes its suggestions in every status, their asset rows and its quota record while leaving another account's data intact. Cover both commit orders for submit-versus-deletion and promotion-versus-deletion. Then run the existing submission idempotency, promotion and asset-invariant DB suites.
+- [ ] 1.2 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses non-anonymous and identifier-bearing requests. In order, it collects promoted IDs and candidate `public_id`s, queues the review, hard-deletes the Auth user, then rechecks references and destroys images. It answers `deleted` when the validly signed token's user no longer exists. Verify with Deno handler tests:
+  - anonymous success;
+  - permanent-account and missing-session rejection;
+  - lost-response retry;
+  - Auth failure leaving the account intact;
+  - a destroy failure still reporting `deleted`;
+  - an image referenced by another suggestion or by `media` being kept.
+- [ ] 1.3 Add signed CDN invalidation to the shared Cloudinary destroy helper and check the signed fields in its existing tests. Make `admin-content-submissions` look up the remote image before inserting a new staged association, returning a distinct missing-image outcome. Exact replay keeps returning the existing association first. Verify with Deno tests for a missing image, an existing image and an exact replay of a destroyed image.
 
-## 2. Media and notification cleanup
+## 2. Cloudinary cleanup and operations
 
-- [ ] 2.1 Record upload preparations and their expiry, including returned duplicates, and coordinate cleanup claims with all verified asset-reference writers. Test uploads completed after acceptance, an unused signed authorization, a competing reference from another account, and a duplicate lookup followed by association during cleanup. Record legacy inventory coverage and the handling of unassignable assets.
-- [ ] 2.2 Resolve staging and catalog references by trusted Cloudinary identity, preserve legitimate surviving uses, and persist the outcome of destruction and applicable invalidation. Test a shared image, an exclusive staging image, a provider timeout after remote deletion and the eventual reuse of a cleared asset identity.
-- [ ] 2.3 Fence new notification work and reconcile already claimed deliveries. Verify Brevo delivery and the effective backup, logs and retention behavior in Supabase, Cloudinary, Brevo and Sentry. Document the concrete treatment and expiration of any retained data, and verify completion remains pending while a required outcome is unconfirmed.
+- [ ] 2.1 Add a `supabase/tools` cleanup tool. It lists images under `content_submissions/`, compares their `public_id`s with `media` and `submissions_assets` URLs ignoring version and extension, and destroys with invalidation those older than 30 days and unreferenced. It defaults to a report-only mode. Verify with a Deno test using fake Cloudinary and database clients for the age threshold, the reference matching, report-only mode and partial destroy failures. Document the cadence and owner in the tools README.
+- [ ] 2.2 Add a `supabase/tools` assisted-deletion tool that takes a verified email address. It deletes suggestions with that contact email and deletes anonymous accounts whose suggestions all match through the same function logic. It refuses staff and importer accounts and prints an outcome with no unrelated data. Verify with a Deno test for full match, mixed ownership and staff or importer refusal.
+- [ ] 2.3 Write the operator runbook in `supabase/tools`. It covers:
+  - the email challenge;
+  - processing the review queue within 30 days, including redacting plain and rich text, `media.description` and `media.author`;
+  - replacing identifying photos with a new `public_id` and destroying the old one;
+  - advancing `modified_at`;
+  - the website redeploy, closing queue rows only after the deploy;
+  - the rule against manually deleting staff or importer accounts.
 
-## 3. Published content and device state
+  Verify by running the procedure once on a disposable entry in a local Supabase stack.
 
-- [ ] 3.1 Document and exercise the authorized review and catalog-write procedure for plain and rich text, identifying photos, captions, embedded metadata and credits. Verify that staged identifiers are available through review and later removed, factual fields and entity identity survive, and app sync replaces old data on an installation that already cached the entry.
-- [ ] 3.2 Add the Settings action, confirmation and truthful status feedback on Android and iOS. Use a protected recovery receipt and verify cancel, acceptance, network ambiguity, still-pending work, resumed status and completed state in focused tests.
-- [ ] 3.3 Integrate local retirement with the existing public draft and submission owner. Verify restart after a failed cleanup, in-flight persistence, removal of restoration state and staged files, preservation of favourites and settings, public catalog sync without a guest session and creation of a fresh guest on the next new contribution.
+## 3. App
 
-## 4. Web and operational delivery
+- [ ] 3.1 Add a domain-facing deletion repository and use case, plus a `createResultCommandNoParam` in the Settings ViewModel. Add the «Elimina i miei dati» entry in the Settings privacy section with confirmation text stating effects, durations and the web assistance link. Persist the "deletion requested" marker and reuse the original access token on retry. Verify with ViewModel and widget tests for:
+  - cancel with no effect;
+  - `deleted`;
+  - a lost response followed by a retry reporting completion;
+  - an expired token reported as unconfirmed;
+  - a backend error with nothing claimed.
+- [ ] 3.2 After `deleted`, discard the public draft and staged files through the existing explicit discard boundary, end the local session and run `ensureAnonymousSupabaseSession`. Resume pending cleanup at startup before the contribution form is available. Verify with tests for interrupted cleanup resumed at restart, preservation of favourites and settings, catalog sync with the fresh identity and no reuse of the old session.
+- [ ] 3.3 In the Admin editor, map the missing-image association outcome to retiring the upload receipt and uploading the staged bytes again. Verify with the existing Admin staged-save tests extended by a draft whose receipt points to a destroyed image. Also confirm that ambiguous association outcomes still keep the receipt.
+- [ ] 3.4 Check that app catalog rendering tolerates absent `media.author` and other author fields with a focused widget test.
 
-- [ ] 4.1 On the designated website release branch, coordinate delivery of a static assistance route with the existing legal layout and a verified mailbox. Verify the public page can be discovered and used signed out and without the app. Document operator identity verification, minimum information, the handoff to backend processing and the outcome for insufficient evidence. Test that an email match alone never authorizes whole-account deletion.
-- [ ] 4.2 Document and exercise the website corrective rebuild, deploy and cache procedure. Verify an older deployed detail page, listing and social metadata are replaced with corrected content. Include a safe route for any identifying slug and check that attributable historical copies under project control are addressed.
-- [ ] 4.3 Coordinate public legal copy and the Google Play and App Store disclosures with TASK-60. Verify the actual signed-out links, user-facing retention and completion wording and launch cadence. Assign an operator and verify the runbook can resume pending work after a rollback or interruption.
+## 4. Website, legal and store
+
+- [ ] 4.1 On `xmattjus/molise-is-webpage`, add the static assistance route using the legal layout, linked from the Privacy Policy and Terms. Update:
+  - Terms §8 so the licence survives deletion of the technical identity;
+  - Privacy Policy §§19–20 with the immediate deletion, the 30-day review and image cleanup, and residual provider retention.
+
+  Deploy together with the TASK-60 §11 text. Verify the signed-out route and the links on the built site, and that `ContentDetail` renders media without an author.
+- [ ] 4.2 Update Google Play Data safety (account deletion URL) and App Store Connect App Privacy with owner approval. Verify that the published listings, legal pages and released app describe the same paths and durations.
 
 ## 5. End-to-end acceptance
 
-- [ ] 5.1 Use two disposable guest accounts to verify isolation through request, publication review, Auth retirement and Cloudinary cleanup. Include a shared asset, an exclusively staged asset and a published entry with identifying material. Verify the old session cannot write, the other account and its legitimate asset remain usable, and the same catalog entry is readable in app and web after propagation.
-- [ ] 5.2 Verify the Android and iOS flow with a dropped response, an app restart and a later backend retry independent of the app. Exercise the signed-out web path with an identifiable contribution and with insufficient proof of the guest identity. Collect evidence for completed and pending requests before enabling production intake.
+- [ ] 5.1 On a local or disposable Supabase and Cloudinary setup, use two guest accounts with a shared image, an exclusive image and a published entry with identifying text and a photo. Delete one account from the app. Verify that:
+  - the old token cannot submit;
+  - the other account and the shared image remain;
+  - the exclusive image is destroyed;
+  - the entry is queued;
+  - after review it is corrected in app sync and on a website build.
+- [ ] 5.2 Verify on Android and iOS a dropped response followed by a successful retry and a restart during local cleanup. Exercise the web path once with a verified address owning one account and once with mixed ownership. Record evidence before enabling the Settings entry in a production release.
