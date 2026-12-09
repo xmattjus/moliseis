@@ -359,6 +359,56 @@ void main() {
     },
   );
 
+  testWidgets('a superseded opt-in retires committed OFF before closing', (
+    tester,
+  ) async {
+    final enableDelivery = Completer<void>();
+    final disableDelivery = Completer<void>();
+    final deferred =
+        DeferredSettingsRepository(
+            FakeSettingsLocalDataSource(
+              loadResult: Result.success(AppSettings(crashReporting: true)),
+            ),
+          )
+          ..beforeDelivery = ({required enable}) =>
+              enable ? enableDelivery.future : disableDelivery.future;
+    await deferred.initialize();
+    final actions = <String>[];
+    final coordinated = SetCrashReportingUseCase(
+      settingsRepository: deferred,
+      sentryLoggingFlag: flag,
+      initiallyEnabled: true,
+      retireDiagnosticsConsent: () async {
+        expectSync(deferred.crashReporting, isFalse);
+        expectSync(flag.enabled, isFalse);
+        actions.add('retire');
+      },
+      closeSentry: () async => actions.add('close'),
+    );
+
+    final enable = coordinated(enable: true);
+    await tester.pump();
+    final disable = coordinated(enable: false);
+    await tester.pump();
+    expect(deferred.crashReporting, isFalse);
+    expect(actions, isEmpty);
+
+    enableDelivery.complete();
+    await tester.pump();
+    expect(actions, ['retire', 'close']);
+    expect(
+      (await enable).getOrNull()?.outcome,
+      CrashReportingOutcome.superseded,
+    );
+    disableDelivery.complete();
+    await tester.pump();
+    expect(
+      (await disable).getOrNull()?.outcome,
+      CrashReportingOutcome.disabled,
+    );
+    expect(actions.where((action) => action == 'close'), hasLength(1));
+  });
+
   for (final disableCommitsFirst in [true, false]) {
     testWidgets('reversed result delivery retains commit order: '
         'disableFirst=$disableCommitsFirst', (tester) async {

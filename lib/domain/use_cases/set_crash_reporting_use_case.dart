@@ -98,11 +98,13 @@ class SetCrashReportingUseCase {
     final committed = preference;
     _flag.enabled = committed && _state == CrashReportingState.active;
     if (result case Error<void>(:final error)) return Result.error(error);
+    final needsClose = !committed && _state == CrashReportingState.active;
     final retire = _retireDiagnosticsConsent;
-    if (!enable && !committed && retire != null) {
+    // A superseded successful ON can reconcile an OFF that already committed.
+    if (!committed && (!enable || needsClose) && retire != null) {
       unawaited(_requestRetirement(retire));
     }
-    if (!committed && _state == CrashReportingState.active) {
+    if (needsClose) {
       _state = CrashReportingState.closing;
       _shutdownObservation = _observeShutdown();
     }
