@@ -36,7 +36,7 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 
 ## Impact
 
-- Supabase: a migration adding the deletion operation, the private review and image queues, and the image tombstones. The submit and Admin association RPCs gain the tombstone check. One new Edge Function is added, the shared Cloudinary destroy helper gains invalidation, and `supabase/tools` gains the image cleanup and assistance tools.
+- Supabase: a migration adding the deletion operation, the private review and image queues, and the image tombstones. The shared `add_submission_assets` insertion gains the per-image lock and tombstone check, and the existing Auth admission moves to an application-scoped boundary that also covers guest sign-in. One new Edge Function is added, a Cloudinary helper deletes by `asset_id` with invalidation, and `supabase/tools` gains the image cleanup and assistance tools.
 - Flutter: Settings, a deletion repository and use case, public draft retirement, lazy guest creation at the public submit attempt with bootstrap and Admin logout no longer signing in anonymously, and the Admin staged-asset retry path.
 - Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): the assistance route, the Terms and Privacy Policy updates, and the corrective redeploy procedure.
 - External: Google Play Data safety and App Store Connect declarations. The website publication is shared with [TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c), whose §11 diagnostics text must ship in the same deploy. TASK-61 owns the deletion wording.

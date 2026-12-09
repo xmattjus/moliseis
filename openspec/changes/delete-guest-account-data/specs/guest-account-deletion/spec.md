@@ -101,6 +101,11 @@ App-uploaded images SHALL be destroyed only through one path. That path SHALL re
 - **WHEN** cleanup has committed the tombstone before a writer checks it
 - **THEN** the writer refuses the reference and no stored row points to a destroyed upload
 
+#### Scenario: Destroy retried after a lost response
+
+- **WHEN** a destroy succeeded but its response was lost, identical bytes were then uploaded again, and the destroy is retried
+- **THEN** the retry targets only the originally selected asset and the new upload stays available
+
 #### Scenario: Re-upload after destruction
 
 - **WHEN** identical bytes are uploaded again after the image was destroyed
@@ -187,7 +192,7 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout,
 
 ### Requirement: Anonymous and Admin sign-ins never overlap
 
-Anonymous sign-in for a public attempt and Admin password sign-in SHALL never run concurrently on the shared client. A refused sign-in SHALL be reported as an expected, retryable failure.
+Guest sign-in and the Admin operations that can replace or end the session, namely login, logout and rejected-login cleanup, SHALL share one admission on the shared client, so only one runs at a time. A refused guest sign-in SHALL be reported as an expected, retryable failure.
 
 #### Scenario: Overlapping sign-ins
 
