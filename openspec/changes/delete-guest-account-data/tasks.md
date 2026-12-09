@@ -2,57 +2,86 @@
 
 ## 1. Database and deletion function
 
-- [ ] 1.1 Add a migration that recreates the `content_submissions.user_id` and `submission_rate_limits.user_id` foreign keys with `ON DELETE CASCADE`. In the same migration, add a private review queue with only place or event ID, creation and resolution timestamps, RLS enabled and no `anon` or `authenticated` access. Add a `supabase/tests` DB test and runner. The test verifies that deleting an Auth user removes its suggestions in every status, their asset rows and its quota record while leaving another account's data intact. Cover both commit orders for submit-versus-deletion and promotion-versus-deletion. Then run the existing submission idempotency, promotion and asset-invariant DB suites.
-- [ ] 1.2 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses non-anonymous and identifier-bearing requests. In order, it collects promoted IDs and candidate `public_id`s, queues the review, hard-deletes the Auth user, then rechecks references and destroys images. It answers `deleted` when the validly signed token's user no longer exists. Verify with Deno handler tests:
-  - anonymous success;
-  - permanent-account and missing-session rejection;
-  - lost-response retry;
-  - Auth failure leaving the account intact;
-  - a destroy failure still reporting `deleted`;
-  - an image referenced by another suggestion or by `media` being kept.
-- [ ] 1.3 Add signed CDN invalidation to the shared Cloudinary destroy helper and check the signed fields in its existing tests. Make `admin-content-submissions` look up the remote image before inserting a new staged association, returning a distinct missing-image outcome. Exact replay keeps returning the existing association first. Verify with Deno tests for a missing image, an existing image and an exact replay of a destroyed image.
+- [ ] 1.1 Add a migration with:
+  - the service-role-only deletion operation, which refuses non-anonymous users, takes the quota lock and then the submission locks, queues review and image work from the final rows with `requested_at`, and deletes the suggestions and quota;
+  - private review and image queues with RLS enabled and no `anon` or `authenticated` access;
+  - snapshot deletion when an entry is resolved or after 30 days.
 
-## 2. Cloudinary cleanup and operations
+  Keep the user foreign keys `RESTRICT`. Add a `supabase/tests` DB test and runner that verify:
+  - promotion committing before the lock gets queued;
+  - promotion waiting on the lock publishes nothing;
+  - submit racing the operation;
+  - refusal for permanent accounts;
+  - direct Auth deletion of an account with suggestions failing with its rows intact;
+  - another account's data untouched.
 
-- [ ] 2.1 Add a `supabase/tools` cleanup tool. It lists images under `content_submissions/`, compares their `public_id`s with `media` and `submissions_assets` URLs ignoring version and extension, and destroys with invalidation those older than 30 days and unreferenced. It defaults to a report-only mode. Verify with a Deno test using fake Cloudinary and database clients for the age threshold, the reference matching, report-only mode and partial destroy failures. Document the cadence and owner in the tools README.
-- [ ] 2.2 Add a `supabase/tools` assisted-deletion tool that takes a verified email address. It deletes suggestions with that contact email and deletes anonymous accounts whose suggestions all match through the same function logic. It refuses staff and importer accounts and prints an outcome with no unrelated data. Verify with a Deno test for full match, mixed ownership and staff or importer refusal.
-- [ ] 2.3 Write the operator runbook in `supabase/tools`. It covers:
-  - the email challenge;
-  - processing the review queue within 30 days, including redacting plain and rich text, `media.description` and `media.author`;
-  - replacing identifying photos with a new `public_id` and destroying the old one;
+  Then run the existing submission idempotency, promotion and asset-invariant DB suites.
+- [ ] 1.2 Add an image tombstone table. The public submit RPC and the Admin association RPC refuse a new asset whose URL version is not newer than a tombstone for its `public_id`; exact Admin replay still returns the existing row. The public refusal uses an established failure outcome. Verify with DB tests:
+  - a reference committed before marking is kept;
+  - an old URL after marking is refused without quota consumption;
+  - a newer upload is accepted;
+  - exact Admin replay is unaffected.
+
+  Before release, confirm against Cloudinary that the URL version equals the upload timestamp.
+- [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the operation, then calls the Auth Admin hard delete, rerunning a bounded number of times when a racing submit blocks it. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
+  - success with and without pending work;
+  - refusal for permanent accounts and missing sessions;
+  - a lost-response retry;
+  - a racing submit;
+  - a persistent Auth failure reported as unconfirmed.
+
+## 2. Cloudinary and operations
+
+- [ ] 2.1 Add signed CDN invalidation to the shared destroy helper and check its signed fields in the existing tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it marks the tombstone and commits, rechecks references by `public_id`, then either releases the tombstone or destroys with invalidation. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
+  - a reference appearing before marking;
+  - a destroy timeout leaving the row open;
+  - the 23-day threshold;
+  - overdue reporting.
+
+  Document the weekly cadence and its owner.
+- [ ] 2.2 Add the `supabase/tools` assistance tool. Given an address verified by challenge, it anonymizes the contact name and email of matching suggestions and stops their notifications. It never deletes on email alone. Verify with a Deno test where account A used B's address: A's contact fields are anonymized while A and its contributions remain.
+- [ ] 2.3 Write the operator runbook. It covers:
+  - the email challenge and the proof required before deleting contributions or accounts;
+  - processing the review queue by its deadline using the snapshot;
+  - redacting title, plain and rich descriptions, `media.description` and `media.author`;
+  - replacing photos through the image tool;
   - advancing `modified_at`;
-  - the website redeploy, closing queue rows only after the deploy;
-  - the rule against manually deleting staff or importer accounts.
+  - redeploying the website, then checking detail and list pages, slug, social metadata and that an identifying old URL is no longer served.
 
-  Verify by running the procedure once on a disposable entry in a local Supabase stack.
+  Verify by running the procedure on a disposable entry in a local Supabase stack.
 
 ## 3. App
 
-- [ ] 3.1 Add a domain-facing deletion repository and use case, plus a `createResultCommandNoParam` in the Settings ViewModel. Add the «Elimina i miei dati» entry in the Settings privacy section with confirmation text stating effects, durations and the web assistance link. Persist the "deletion requested" marker and reuse the original access token on retry. Verify with ViewModel and widget tests for:
-  - cancel with no effect;
-  - `deleted`;
-  - a lost response followed by a retry reporting completion;
+- [ ] 3.1 Add a domain-facing deletion repository and use case, plus a `createResultCommandNoParam` in the Settings ViewModel. Add the «Elimina i miei dati» entry in the privacy section with confirmation text stating the effects, the 30-day deadline and the web assistance link. Persist the marker and reuse the original access token on retry. Show "account deleted" and "cleanup pending until <date>" as separate outcomes. Verify with ViewModel and widget tests for:
+  - cancel;
+  - deletion without pending work;
+  - deletion with pending work;
+  - a lost response with retry;
   - an expired token reported as unconfirmed;
-  - a backend error with nothing claimed.
-- [ ] 3.2 After `deleted`, discard the public draft and staged files through the existing explicit discard boundary, end the local session and run `ensureAnonymousSupabaseSession`. Resume pending cleanup at startup before the contribution form is available. Verify with tests for interrupted cleanup resumed at restart, preservation of favourites and settings, catalog sync with the fresh identity and no reuse of the old session.
-- [ ] 3.3 In the Admin editor, map the missing-image association outcome to retiring the upload receipt and uploading the staged bytes again. Verify with the existing Admin staged-save tests extended by a draft whose receipt points to a destroyed image. Also confirm that ambiguous association outcomes still keep the receipt.
-- [ ] 3.4 Check that app catalog rendering tolerates absent `media.author` and other author fields with a focused widget test.
+  - a backend error.
+- [ ] 3.2 After `account_deleted`, discard the public draft and staged files through the existing explicit discard boundary and end the local session. Make bootstrap skip anonymous sign-in while the marker exists, and make the contribution flow create the guest and clear the marker. Resume interrupted cleanup at startup. Verify with tests for:
+  - restart without a new account and with catalog sync as `anon`;
+  - a fresh identity at the next contribution;
+  - interrupted cleanup;
+  - preserved favourites and settings.
+- [ ] 3.3 Map the Admin association "retired" outcome to invalidating only the upload receipt, so the normal Save uploads the same bytes again. Verify by extending the existing Admin staged-save tests with a retired receipt, and confirm that ambiguous outcomes still keep the receipt.
+- [ ] 3.4 Confirm the public submit's existing retry recovers from a tombstone refusal with a focused repository test, and add a widget test that catalog rendering tolerates an absent `media.author`.
 
 ## 4. Website, legal and store
 
-- [ ] 4.1 On `xmattjus/molise-is-webpage`, add the static assistance route using the legal layout, linked from the Privacy Policy and Terms. Update:
-  - Terms §8 so the licence survives deletion of the technical identity;
-  - Privacy Policy §§19–20 with the immediate deletion, the 30-day review and image cleanup, and residual provider retention.
+- [ ] 4.1 On `xmattjus/molise-is-webpage`, add the static assistance route with the legal layout, linked from the Privacy Policy and Terms. Update:
+  - Terms §8 so the licence survives deletion;
+  - Privacy Policy §§19–22 with immediate account deletion, cleanup within 30 days, the email-assistance scope and residual provider retention.
 
-  Deploy together with the TASK-60 §11 text. Verify the signed-out route and the links on the built site, and that `ContentDetail` renders media without an author.
-- [ ] 4.2 Update Google Play Data safety (account deletion URL) and App Store Connect App Privacy with owner approval. Verify that the published listings, legal pages and released app describe the same paths and durations.
+  Deploy with the TASK-60 §11 text. Verify the signed-out route and links on the built site, and that `ContentDetail` renders media without an author.
+- [ ] 4.2 Update Google Play Data safety (deletion URL) and App Store Connect App Privacy with owner approval. Verify that the listings, legal pages and released app describe the same paths, deadlines and limits.
 
 ## 5. End-to-end acceptance
 
-- [ ] 5.1 On a local or disposable Supabase and Cloudinary setup, use two guest accounts with a shared image, an exclusive image and a published entry with identifying text and a photo. Delete one account from the app. Verify that:
-  - the old token cannot submit;
-  - the other account and the shared image remain;
-  - the exclusive image is destroyed;
-  - the entry is queued;
-  - after review it is corrected in app sync and on a website build.
-- [ ] 5.2 Verify on Android and iOS a dropped response followed by a successful retry and a restart during local cleanup. Exercise the web path once with a verified address owning one account and once with mixed ownership. Record evidence before enabling the Settings entry in a production release.
+- [ ] 5.1 On a local or disposable Supabase and Cloudinary setup, prepare two guests with a shared image, an exclusive image uploaded the day before, and a published entry whose title names the contributor plus a third-party photo credit. Delete one guest while a promotion is held at its lock. Verify that:
+  - the old token cannot write;
+  - the other guest and the shared image remain;
+  - the exclusive image is destroyed by its deadline;
+  - both entries are queued with snapshots;
+  - after review, title, slug and social metadata are corrected in app sync and in a website build, while the third-party credit remains.
+- [ ] 5.2 Pause the image tool after marking and attempt both a public submission and an Admin association of the same image; neither may leave a row pointing to a destroyed upload. On Android and iOS, verify a dropped response, a restart during local cleanup and a restart without guest creation. Exercise the web path once with the address used by another account. Record the evidence before enabling the Settings entry in production.

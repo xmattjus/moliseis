@@ -2,131 +2,128 @@
 
 ## Context
 
-- **Where the personal data lives.** The account's personal data sit in `content_submissions` (`user_email`, `user_name`, free text, Brevo delivery fields), `submissions_assets`, `submission_rate_limits` and `auth.users`.
-  - `content_submissions.user_id` and `submission_rate_limits.user_id` reference `auth.users` with no delete action, so they block deletion today.
-  - `submissions_assets` already cascades from its submission.
-  - Promotion copies only catalog fields and asset URLs into `places`, `events` and `media`. It records `promoted_place_id` and `promoted_event_id` on the submission and never writes `media.author`.
+- **Where the account's personal data live.** The data sit in `content_submissions` (`user_email`, `user_name`, free text, Brevo delivery fields), `submissions_assets`, `submission_rate_limits` and `auth.users`.
+  - `content_submissions.user_id` and `submission_rate_limits.user_id` reference `auth.users` with no delete action.
+  - `submissions_assets` cascades from its submission.
+  - `user_email` is free contact text. Ownership comes only from `user_id`.
+- **What promotion copies.** Catalog fields and asset URLs go into `places`, `events` and `media`. Promotion records `promoted_place_id` and `promoted_event_id` on the submission and never writes `media.author`.
 - **Existing locks.** The submit RPC locks the account's quota row `for update`. Promotion locks the source submission row.
-- **Token checks.** `submit-content` and `prepare-cloudinary-upload` verify the caller with Auth `getUser()`, so a deleted user's token stops authorizing writes immediately.
-- **Cloudinary naming.** The server fixes every app upload's `public_id` as `content_submissions/<sha256>` inside the signed fields, with `overwrite=false`.
-  - The public submit accepts only URLs under that prefix.
-  - Promoted catalog media and Admin uploads share the prefix.
-  - External imports use random IDs outside it.
-  - Tags and context are client supplied and unused.
+- **Auth checks.** `submit-content` and `prepare-cloudinary-upload` verify callers with Auth `getUser()`.
+- **Cloudinary naming.** The server signs every app upload as `content_submissions/<sha256>` with `overwrite=false`.
+  - Promoted media and Admin uploads share that prefix. Imports use random IDs outside it.
+  - Public submit checks only the URL structure. The delivery URL carries the upload version.
   - The upload preset is signed and carries no relevant configuration. Account backups are disabled.
-- **Upload timing.** The public app uploads only during submit. The Admin editor persists an upload receipt before association. Admin drafts never expire, and association does not check that the image exists.
-- **Copies outside the database.** The website is a static build from the catalog, so a catalog correction needs a redeploy. Legal copy describing deletion already exists on the website release branch.
+- **Upload timing.** The public app uploads during submit. The Admin editor persists an upload receipt before association, and Admin drafts never expire.
+- **Anonymous access.** Catalog tables and `get_content_sync_cursor` are readable by `anon`.
+- **Static website.** The website is a static build. Slugs derive from `name`, and titles feed social metadata.
 
 ## Goals / Non-Goals
 
 **Goals.**
-- Immediate, truthful in-app deletion that the app can retry.
-- One deletion routine shared by the app and assisted requests.
-- No new coordination layer where Postgres and Auth already serialize the work.
-- Declared, bounded residual retention.
+- Truthful in-app deletion that the app can retry.
+- No lost review work under concurrent promotion.
+- No destroyed image left behind a live reference.
+- Residual work tracked against a deadline set from the request.
+- Shared logic between app and assistance, limited to what the proof covers.
 
 **Non-Goals.**
-- A durable deletion-request workflow, receipts or status endpoint.
-- Fencing of Admin or promotion writes.
-- An upload-preparation ledger or per-asset claims.
+- A general workflow engine.
+- Fencing of Admin edits or promotion beyond the existing locks.
 - Automated catalog redaction or an Admin catalog editor.
 - Author attribution.
-- Deletion of guest identities the requester cannot be linked to.
+- Deletion of contributions or accounts on email evidence alone.
 
 ## Decisions
 
-### Cascade from Auth deletion is the atomic unit
+### One transaction records work and removes source rows
 
-Add `ON DELETE CASCADE` to the two user foreign keys. Deleting the Auth user then removes the account, its suggestions in every status, their asset rows and its quota record in one transaction.
+A `security definer` operation, executable only by the service role, takes the account ID and runs these steps in one transaction:
+1. Refuse non-anonymous users.
+2. Lock the quota row as submit does, then the account's submissions `for update` as promotion does.
+3. From those final rows, insert into the private review queue every promoted place or event with a minimal snapshot: the suggestion's name, description, rich description and asset `public_id`s.
+4. Insert the account's asset `public_id`s into the image queue.
+5. Delete the submissions, whose asset rows cascade, and the quota row.
 
-- A concurrent promotion holds the submission lock, so deletion waits and removes the promoted suggestion afterwards. The catalog rows stay.
-- A concurrent submit either commits first and is deleted with the account, or fails on the foreign key without partial writes.
-- Later requests with the old token fail at `getUser()`.
+Every queued row carries `requested_at`. A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
 
-*Alternative considered:* a private request record with fencing at submit, upload preparation and Admin mutation boundaries. It adds lock ordering across every writer to reproduce what the database transaction already guarantees.
+*Alternative considered:* `ON DELETE CASCADE`. It is atomic, but it loses review work raced by promotion and extends to staff and importer accounts.
 
-### Synchronous, idempotent deletion Edge Function
+### Edge operation and outcomes
 
-A new authenticated function accepts no account identifier and serves only callers whose verified user is anonymous. It runs four steps:
-1. Read the account's promoted place and event IDs and the `public_id`s of its asset URLs that `media` does not reference.
-2. Insert the promoted IDs into the review queue.
-3. Call the Auth Admin hard delete.
-4. Recheck each collected `public_id` against `media` and `submissions_assets`, then destroy the still-unreferenced images with CDN invalidation.
+An authenticated Edge Function, reusing the `submit-content` authentication, accepts no account identifier. It runs the transaction and then calls the Auth Admin hard delete. If a submit committed between the two steps, the restrictive foreign key fails the Auth delete, and the function reruns the transaction a bounded number of times.
 
-The function reports `deleted` once Auth deletion has succeeded. Image destroy failures are logged and left to the periodic cleanup; they do not turn a completed account deletion into an error.
+The response states two facts: `account_deleted`, and the presence and deadline of cleanup work. The app shows "Account eliminato" together with "pulizia in corso entro il <data>" when work is pending. It never shows a single "completed" for both.
 
-**Lost response.** The app persists a local "deletion requested" marker and keeps the access token of the original request. A retry with that token gets `deleted` when Auth reports that the validly signed token's user no longer exists.
-- If the token has also expired, the app reports the outcome as unconfirmed and points to web assistance.
-- The app never reports success without a `deleted` response.
+**Lost response.** The app persists a "deletion requested" marker and keeps the original access token. Retrying with that token returns `account_deleted` when Auth reports that the validly signed token's user no longer exists. Pending work stays tracked server-side whatever happens to the token. An expired token yields "unconfirmed" with the web assistance link.
 
-*Alternative considered:* a receipt-based status path. It needs protected device storage, a new package and an unauthenticated endpoint, all to cover a window that the retry above already covers.
+### One destructive image path with tombstones
 
-**Ordering.** The review queue holds only catalog IDs and timestamps. It is written before the Auth deletion so a failure there leaves the account intact and retryable.
-- A failure after the deletion leaves nothing personal behind.
-- If the function dies between queueing and deletion, the retry deletes the account. The duplicate queue rows are harmless.
+Only one operator tool destroys `content_submissions/` images. For each candidate it runs four steps:
+1. Insert a tombstone with the `public_id` and its marking instant, and commit.
+2. Recheck references in `media` and `submissions_assets` by `public_id`.
+3. If the image is referenced, delete the tombstone and drop the candidate.
+4. Otherwise destroy the image with signed CDN invalidation and keep the tombstone.
 
-### Admins, importer and manual deletion
+The public submit RPC and the Admin association RPC refuse, inside their insert transaction, an asset whose URL version is not newer than an existing tombstone for its `public_id`.
+- A reference committed before marking is seen by the recheck.
+- A later reference to the old upload is refused.
+- A fresh upload of the same bytes gets a newer version and is accepted.
 
-The function refuses non-anonymous callers, so staff accounts and the external-event importer never enter this path. The cascade also applies to a manual deletion in the Supabase dashboard. The operational runbook forbids deleting the importer or staff accounts that own suggestions.
+Refused public submits map to an existing failure, which the client already retries. Retrying after the destroy re-uploads through the existing duplicate lookup.
 
-### Cloudinary cleanup
+**Candidates.**
+- Image-queue entries, due by their request deadline.
+- Unreferenced `content_submissions/` images older than 23 days, so a weekly run keeps any orphan under 30 days.
 
-The `content_submissions/` prefix identifies app uploads. Ownership comes only from `submissions_assets` rows, and references are compared by `public_id`, ignoring version and extension. The destroy helper gains signed CDN invalidation.
+Replaced photos from editorial review use the same tool. The tool reports overdue entries and closes a queue row only after the destroy is confirmed. The assumption that the URL version is the upload timestamp is verified before release.
 
-A periodic cleanup tool, run by the operator at least weekly and later schedulable, lists images under the prefix. It destroys those older than 30 days that neither `media` nor `submissions_assets` reference. It replaces any per-account tracking of uploads that were never submitted, and it also removes historical orphans.
+*Alternative considered:* a Cloudinary lookup in each writer. It leaves a check-then-destroy window open.
 
-*Alternative considered:* a server-side tag per guest. Ownership of a content-addressed image is shared by design, so a tag would add bookkeeping without removing the reference check.
+### Admin association retry
 
-### Admin association verifies the remote image
+Exact replay of an existing association still returns it first. A refused new association invalidates only the remote upload receipt, and the editor's normal Save uploads the same staged bytes again. No new orchestration step is added.
 
-Exact replay still returns an existing association first. Only a new association looks the image up with the existing Cloudinary lookup and refuses a missing one with a distinct error. The Admin editor treats that error as retiring the upload receipt, not the staged bytes, and uploads the image again. This makes the 30-day cleanup safe for Admin drafts of any age.
+### Published entries: manual review with minimal context
 
-### Published entries: queued manual review
+The queue snapshot lets the operator tell the contributor's material apart from organizers or third-party credits. It is readable only by the service role and is deleted when the row is resolved, or after 30 days.
 
-An operator reviews each queued place or event within 30 days and resolves it.
-- **Redact:** identifying text in plain and rich descriptions, `media.description` and `media.author`.
-- **Replace or remove:** photos that identify the person.
-- **Keep:** factual fields, entity identity and non-identifying contributed photos. The Terms state that the licence on submitted content survives deletion of the technical identity.
+The operator corrects identifying title, descriptions, `media.description`, `media.author` and photos through the existing service-role path. The operator advances `modified_at` and replaces photos under a new `public_id` through the image tool. Then the operator redeploys the website and checks:
+- detail and list pages;
+- slug;
+- social metadata;
+- that a renamed entry's old URL is no longer served.
 
-Corrections use the service-role path the operator already has. They also advance `modified_at` explicitly, because no trigger maintains it, so app sync replaces cached copies. A corrected photo uses a new `public_id`, and the old one is destroyed with invalidation. The website is then redeployed. A queue row is closed only after the website deploy.
+Factual content, entity identity, legitimate third-party credits and non-identifying contributed photos remain. The Terms state that the licence on submitted content survives deletion.
 
-*Alternative considered:* an in-app Admin catalog editor. It is out of scope for TASK-61.
+### Web assistance locates data, it does not prove ownership
 
-### Web assistance
+The static website route explains how to write to `privacy@moliseis.it` and the 30-day handling time. After a challenge proves control of an address, the assistance tool anonymizes the contact name and email of suggestions carrying that address and stops their notifications.
+- Deleting those contributions or an account requires further proof of authorship that covers that scope, evaluated by the operator.
+- The tool never deletes on email match alone.
+- The reply explains the outcome without revealing other data.
 
-The website publishes a static route linked from the legal pages and the store listings. The route explains that requests are sent to `privacy@moliseis.it` and need no credentials, and it states the 30-day handling time.
+### Device state and lazy guest
 
-The operator sends a challenge to the stated address and acts only after a reply proves control of it. The operator then runs an assisted-deletion tool that applies the shared routine:
-- delete suggestions whose `user_email` matches the verified address;
-- delete an anonymous account whose suggestions all match that address.
+After `account_deleted`, the Settings command runs three steps:
+1. Discard the public draft and staged files through the existing explicit discard boundary.
+2. End the local session.
+3. Keep the marker as "no guest wanted".
 
-Accounts with mixed or no matching suggestions are not deleted, and the outcome explains this without revealing other data.
-
-### Device state
-
-The Settings ViewModel triggers a deletion command.
-
-**After `deleted`,** the app runs these steps in order:
-1. Discard the public draft and its staged files through the existing explicit discard boundary.
-2. End the local session without a remote call.
-3. Run the existing anonymous-session bootstrap.
-
-If local cleanup fails, the marker stays and cleanup resumes at the next start before the contribution form opens. The old session is never reused. Favourites and settings are untouched.
+Bootstrap skips anonymous sign-in while the marker exists. The contribution flow creates a guest and clears the marker on its next use. Unfinished local cleanup resumes at startup before contribution is available. Favourites and settings are untouched.
 
 ## Risks / Trade-offs
 
-- **Destroy fails after the Auth deletion.** → The image stays for at most the 30-day cleanup threshold plus the cleanup cadence. The Privacy Policy declares this window.
-- **Shared image destroyed under another submission.** Another user could reuse an identical image (same digest) between the recheck and the destroy. → The image shows as broken in moderation. Accepted because identical bytes within seconds are improbable.
-- **Manual deletion cascades.** Deleting a staff or importer account in the dashboard removes its suggestions. → The runbook rule above, plus a check in the assisted tool.
-- **Residual provider data.** `auth.audit_log_entries`, Edge Function logs, Brevo logs and Sentry events persist until provider expiry. → Declared in the Privacy Policy with their retention; nothing personal is copied into new logs.
-- **Lost identities.** Identities lost through reinstall, cleared app data or an Admin sign-in are unreachable in-app. → The web path covers them through email-matched suggestions.
-- **Manual review lag.** → The queue is visible to the operator, and the 30-day commitment is declared. Automation is reassessed if the commitment is missed.
+- **Retirement transaction committed but Auth delete fails repeatedly.** → The identity remains without data and the app shows the deletion as unconfirmed. The retry is idempotent.
+- **A public submit fails while a tombstone is being processed.** → The existing retry succeeds once the destroy completes.
+- **Residual provider data.** `auth.audit_log_entries`, function logs, Brevo and Sentry keep data until provider expiry. → This is declared in the Privacy Policy.
+- **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Assistance can anonymize contacts by verified email. Deleting such an account needs proof of authorship.
+- **Operator lag.** → Queues carry deadlines, the tool reports overdue work, and automation is reassessed if deadlines are missed.
 
 ## Migration Plan
 
-1. Deploy the foreign-key migration, the review queue, the Admin association check, invalidating destroys and the deletion function. Legacy app versions are unaffected because nothing new is exposed to them.
-2. Run the cleanup tool in report-only mode against production, review its candidates, then enable destruction.
-3. Release the app with the Settings action and the Admin re-upload path.
-4. Deploy the website assistance route, Terms and Privacy Policy together with the TASK-60 §11 text, then update the store declarations.
+1. Deploy the migration (operation, queues, tombstones, RPC checks), the invalidating destroy helper and the Edge Function. Legacy apps are unaffected.
+2. Run the image tool in report-only mode on production, review its candidates, then enable destruction.
+3. Release the app with the Settings action, lazy guest creation and the Admin retry.
+4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, then update the store declarations.
 
-To roll back the function or the app, stop exposing the action. The cascade can be reverted by a migration. Completed deletions and redactions are irreversible.
+To roll back, hide the action. Completed deletions and redactions are irreversible.

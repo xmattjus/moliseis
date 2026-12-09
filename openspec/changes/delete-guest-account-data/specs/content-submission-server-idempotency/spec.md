@@ -1,0 +1,12 @@
+## ADDED Requirements
+
+### Requirement: Submission persistence refuses retired uploads
+Atomic submission persistence for a new idempotency key SHALL refuse the whole submission, without quota consumption, when any asset URL refers to an upload made before cleanup retired that image. The refusal SHALL use an established failure outcome that the client already retries. Replay of an already committed submission SHALL be unaffected.
+
+#### Scenario: Asset retired during submission
+- **WHEN** a new submission references an upload that cleanup retired before the submission committed
+- **THEN** no submission, asset row or quota consumption is committed and the client may retry
+
+#### Scenario: Retry after destruction
+- **WHEN** the client retries after the retired image was destroyed
+- **THEN** the existing upload preparation uploads the bytes again and the submission can commit with the new upload

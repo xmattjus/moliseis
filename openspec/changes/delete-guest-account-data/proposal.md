@@ -6,15 +6,19 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 
 ## What Changes
 
-- Add «Elimina i miei dati» to the privacy section of Settings on Android and iOS. It explains the effects and the declared durations, asks for confirmation and links to web assistance.
-- Delete the calling anonymous account through one authenticated Edge operation. Supabase Auth hard-deletes the user. Its suggestions in any status, asset rows and quota record follow in the same database transaction through `ON DELETE CASCADE` on the two existing user foreign keys. Sessions and refresh tokens are revoked by Auth.
-- Before deletion, record only the IDs of published places and events derived from the account's suggestions in a review queue without personal data. After deletion, destroy the account's Cloudinary images that no remaining row references, with CDN invalidation.
-- Add a periodic cleanup that destroys `content_submissions/` Cloudinary images that are older than 30 days and unreferenced. It covers failed destroys, uploads never submitted and historical orphans.
-- Make Admin staged association refuse a new association whose Cloudinary image no longer exists. The Admin editor then uploads the image again from its staged local bytes.
-- Review queued published entries within 30 days. Redact identifying text, metadata and photos, keep factual content and non-identifying contributed photos, then redeploy the website.
-- Publish a web assistance page that works without the app. An operator verifies control of an email address with a challenge and runs the same deletion for matching data.
-- After a confirmed deletion, discard the device's public suggestion draft and staged files through the existing explicit discard boundary, end the local session and obtain a fresh guest identity. Favourites and general settings are kept.
-- Align the Terms (licence on contributed photos surviving deletion), the Privacy Policy (durations and residual retention) and the store declarations with the released behaviour.
+- Add «Elimina i miei dati» to the privacy section of Settings on Android and iOS. It explains the effects and declared durations, asks for confirmation and links to web assistance.
+- One service-role database operation runs in a single transaction under the locks that submit and promotion already use. It runs only for anonymous accounts and does three things:
+  - records review and image work from the final submission rows;
+  - deletes the account's suggestions and quota;
+  - leaves the user foreign keys restrictive.
+- An authenticated Edge operation runs that transaction and then hard-deletes the Auth user. It reports "account deleted" and, separately, the cleanup still pending with its deadline.
+- Published entries derived from the account enter a restricted review queue with a minimal content snapshot. An operator resolves each entry within 30 days of the request, covering title, slug, descriptions, credits, photos and social metadata, then redeploys the website.
+- Cloudinary images are destroyed only by one operator tool. It marks an image with a tombstone before rechecking references and destroying it with CDN invalidation. Public submission and Admin association refuse URLs from before a tombstone.
+- The tool processes account images from the queue by the request deadline. It also processes unreferenced `content_submissions/` images older than 23 days, so that a weekly run keeps them under 30 days.
+- The Admin editor treats a refused association as an invalidated upload receipt and lets its normal Save upload the same staged bytes again.
+- After deletion, the device discards the public draft and staged files and ends the local session. It creates a new guest only at the next contribution. Favourites and settings are kept.
+- The website gets an assistance page. A verified email address locates suggestions and anonymizes their contact details. Deleting contributions or an account through assistance needs further proof that the operator evaluates.
+- The Terms are updated so the licence on contributed photos survives deletion. The Privacy Policy and store declarations are aligned with the released behaviour.
 
 ## Capabilities
 
@@ -24,12 +28,13 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 
 ### Modified Capabilities
 
-- `admin-submission-save-idempotency`: adds a requirement that a new staged association needs an existing remote image.
-- `admin-local-asset-staging`: an upload receipt rejected as missing remotely is retired, and the staged bytes are uploaded again.
+- `admin-submission-save-idempotency`: adds a requirement that a new staged association refuses an image retired by cleanup.
+- `admin-local-asset-staging`: an upload receipt refused as retired is invalidated and the normal Save uploads the staged bytes again.
+- `content-submission-server-idempotency`: adds a requirement that atomic submission persistence refuses images retired by cleanup.
 
 ## Impact
 
-- Supabase: a migration on `content_submissions` and `submission_rate_limits` foreign keys plus a private review queue. There is one new Edge Function, and `admin-content-submissions` association and the shared Cloudinary destroy helper change. New tools in `supabase/tools` cover cleanup and assisted deletion.
-- Flutter: Settings, a deletion repository and use case, public draft retirement, and the Admin staged-asset retry path.
+- Supabase: a migration adding the deletion operation, the private review and image queues, and the image tombstones. The submit and Admin association RPCs gain the tombstone check. One new Edge Function is added, the shared Cloudinary destroy helper gains invalidation, and `supabase/tools` gains the image cleanup and assistance tools.
+- Flutter: Settings, a deletion repository and use case, public draft retirement, lazy guest creation after deletion, and the Admin staged-asset retry path.
 - Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): the assistance route, the Terms and Privacy Policy updates, and the corrective redeploy procedure.
 - External: Google Play Data safety and App Store Connect declarations. The website publication is shared with [TASK-60](https://app.notion.com/p/42c1b5e75aa781cf8a98ebae4f35821c), whose §11 diagnostics text must ship in the same deploy. TASK-61 owns the deletion wording.

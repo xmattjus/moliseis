@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Confirmed asset progress is durable and exact-owner
-Confirmed upload receipts and association IDs SHALL persist separately from local descriptor identity, bound to the exact account/session/digest/remote target. Legacy descriptors SHALL restore as local-only. Malformed progress SHALL not erase valid private bytes or authorize remote retry. An explicit server outcome that a receipt's remote image is missing SHALL retire only that upload receipt, keep the private bytes and allow a fresh upload before association.
+Confirmed upload receipts and association IDs SHALL persist separately from local descriptor identity, bound to the exact account/session/digest/remote target. Legacy descriptors SHALL restore as local-only. Malformed progress SHALL not erase valid private bytes or authorize remote retry. A server outcome that an upload is retired SHALL invalidate only that upload receipt, keeping the private bytes for the normal Save retry.
 
 #### Scenario: Restart after upload confirmation
 - **GIVEN** a confirmed receipt was durably recorded before association
@@ -16,7 +16,7 @@ Confirmed upload receipts and association IDs SHALL persist separately from loca
 - **WHEN** upload success was received but its receipt did not commit locally
 - **THEN** restart does not invent confirmation and can use existing deterministic upload lookup/retry without claiming cross-service atomicity
 
-#### Scenario: Receipt refers to a destroyed remote image
-- **GIVEN** an old Admin draft holds a confirmed upload receipt whose image was removed by periodic cleanup
-- **WHEN** Save attempts the association and the server reports the image as missing
-- **THEN** the receipt is retired, the private bytes are uploaded again and the new receipt is associated, without reporting the earlier association as confirmed
+#### Scenario: Receipt refers to a retired upload
+- **GIVEN** an Admin draft holds a confirmed upload receipt that cleanup has since retired
+- **WHEN** Save's association is refused as retired
+- **THEN** only the receipt is invalidated and the next normal Save uploads the same private bytes and associates the new receipt
