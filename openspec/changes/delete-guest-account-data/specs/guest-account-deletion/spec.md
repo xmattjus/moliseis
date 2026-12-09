@@ -20,6 +20,11 @@ It SHALL also link to web assistance and require explicit confirmation. The back
 - **WHEN** the user dismisses the confirmation
 - **THEN** no request is sent and no local or remote data changes
 
+#### Scenario: Permanent session on the device
+
+- **WHEN** a staff member with a permanent session opens «Elimina i miei dati»
+- **THEN** the app explains that in-app deletion covers the guest account, links to web assistance and sends no deletion request
+
 #### Scenario: Invalid target or authority
 
 - **WHEN** a request carries another account identifier, comes from a permanent account or has no valid session
@@ -153,7 +158,7 @@ A review correction SHALL reach existing app installations through sync and the 
 
 ### Requirement: Anonymous identities exist only for contributions
 
-The app SHALL NOT create an anonymous account at startup, after an Admin logout, after deletion or from the shared upload and submit transport. A public submit attempt SHALL create one at its entry when no session exists. A creation failure SHALL reach the attempt as an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
+The app SHALL NOT create an anonymous account at startup, after an Admin logout, after deletion or from the shared upload and submit transport. A public submit attempt SHALL create one at its entry when no session exists and SHALL otherwise reuse the existing session, including a permanent one. A creation failure SHALL reach the attempt as an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
 
 #### Scenario: Browsing without contributing
 
@@ -170,10 +175,24 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout,
 - **WHEN** anonymous sign-in fails at the start of a public attempt
 - **THEN** no upload or submit starts, a retryable failure is reported and the draft is kept
 
+#### Scenario: Staff session submits publicly
+
+- **WHEN** a staff member who left the Workspace without logging out submits a public suggestion
+- **THEN** the submission proceeds under that permanent session, as before
+
 #### Scenario: Admin upload without a session
 
 - **WHEN** Admin authority or its session is lost while an Admin upload is in progress
 - **THEN** the upload does not create an anonymous session
+
+### Requirement: Anonymous and Admin sign-ins never overlap
+
+Anonymous sign-in for a public attempt and Admin password sign-in SHALL never run concurrently on the shared client. A refused sign-in SHALL be reported as an expected, retryable failure.
+
+#### Scenario: Overlapping sign-ins
+
+- **WHEN** an Admin password sign-in is pending and the user starts a public submit from Explore, or the reverse
+- **THEN** only one sign-in runs at a time, and no request of the public attempt is sent with an identity other than the one it started with
 
 ### Requirement: The device retires account-bound state
 

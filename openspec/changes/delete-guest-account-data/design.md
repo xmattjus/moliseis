@@ -60,7 +60,7 @@ The response states two facts: `account_deleted`, and the presence and deadline 
 
 ### One destructive image path with per-image serialization
 
-Only one operator tool destroys `content_submissions/` images. Every writer that inserts an image reference and the tool share one transaction-scoped advisory lock per `public_id`. The writers are the public submit RPC and the Admin association RPC; writers take their locks in `public_id` order.
+Only one operator tool destroys `content_submissions/` images. Every submission-asset insertion already goes through `add_submission_assets`: the public submit RPC, the Admin staged association and the Admin «Aggiungi foto» path through `addAsset`. That function takes one transaction-scoped advisory lock per `public_id`, in `public_id` order, and checks tombstones. The tool takes the same lock. Exact Admin replay returns its existing row before reaching the function.
 
 **Tool, for each candidate.** In one transaction:
 1. Take the lock.
@@ -70,7 +70,7 @@ Only one operator tool destroys `content_submissions/` images. Every writer that
 
 Only after that commit does the tool destroy the image with signed CDN invalidation and record the outcome.
 
-**Writer.** Under the same lock, it refuses an asset whose URL version is not newer than an existing tombstone.
+**Insertion.** Under the same lock, `add_submission_assets` refuses an asset whose URL version is not newer than an existing tombstone.
 
 Either order is therefore safe:
 - A writer that commits first is seen by the check.
@@ -112,17 +112,23 @@ The static website route explains how to write to `privacy@moliseis.it` and the 
 
 ### Lazy guest identity bound to the public attempt
 
-Bootstrap and Admin logout stop creating anonymous sessions. The shared upload and submit transport never creates a session, so the Admin editor's uploads keep using the Admin session and never fall back to a guest.
+Bootstrap and Admin logout stop creating anonymous sessions. The shared upload and submit transport never creates a session, so Admin uploads keep using the Admin session and never fall back to a guest.
 
 **Starting a public attempt.** A domain-facing guest-session operation runs at the entry of each public submit attempt, before the first upload or before a submit without photos:
-- with no session, it signs in anonymously and reports a failure to the caller as an expected, retryable error that keeps the draft;
-- with an existing session, it reuses it, keeping today's behaviour for any existing session.
+- with no session, it signs in anonymously and reports a failure as an expected, retryable error that keeps the draft;
+- with an existing session, including a permanent staff session, it reuses it as today. Public contribution stays available to staff who left the Workspace without logging out.
 
-**Binding the attempt.** The attempt records the identity it started with next to the draft's client submission ID. Every retry, including after a restart or an ambiguous response, must find the same identity, and a normal token refresh keeps it. If the identity changed, the attempt stops with an expected error before any upload or submit and keeps the draft. This preserves idempotency by user and client submission ID across retries.
+**One sign-in at a time.** The anonymous sign-in and the Admin password sign-in share one application-level sign-in gate on the shared Supabase client. Neither starts while the other is pending; the refused one reports an expected, retryable failure.
 
-*Alternative considered:* keeping startup creation and suppressing it after deletion with a marker. It keeps an account for every installation that never contributes and adds a deletion-specific bootstrap branch. *Also rejected:* creating the session inside the shared repository, which changes the Admin upload path.
+**Binding the attempt.** The attempt captures the identity and session it started with and records the identity next to the draft's client submission ID, across restarts. Each remote request of the attempt, upload preparation and submit, carries that session's access token explicitly instead of the client's current session. A token refresh is accepted only for the same identity. If the current identity differs, or the bound session can no longer be refreshed, the attempt stops with an expected error before sending anything, and the draft is kept. Idempotency by user and client submission ID is therefore preserved.
+
+**Leaving a draft bound to an unavailable identity.** Only in that case, the form offers an explicit "discard and start a new suggestion" action through the existing explicit discard boundary (`requestClear`, currently unwired). The action explains that the earlier submission may already have arrived. Only that choice creates a new client submission ID. The ordinary "Scarta ed esci" restoring the checkpoint is unchanged.
+
+*Alternatives considered:* keeping startup creation with a deletion marker, which keeps an account for every installation that never contributes; and creating the session inside the shared repository, which changes the Admin upload path.
 
 ### Device state after deletion
+
+In-app deletion applies to the anonymous account. With a permanent session the entry explains this and links to web assistance instead of deleting.
 
 After `account_deleted`, the Settings command discards the public draft and staged files through the existing explicit discard boundary and ends the local session. Nothing creates a new identity until the next contribution. A persisted marker only records unfinished local cleanup, which resumes at startup before contribution is available. Favourites and settings are untouched.
 
