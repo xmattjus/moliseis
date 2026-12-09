@@ -68,7 +68,7 @@ Only one operator tool destroys `content_submissions/` images. Every submission-
 3. Drop the candidate if it is referenced. Otherwise insert a tombstone with the marking instant.
 4. Commit.
 
-Only after that commit does the tool destroy the image with signed CDN invalidation and record the outcome.
+The tombstone records the immutable Cloudinary `asset_id` selected for cleanup. Only after that commit does the tool destroy the image by that `asset_id` with CDN invalidation and record the outcome. A retry after a lost response therefore cannot remove a later upload that reused the same `public_id`.
 
 **Insertion.** Under the same lock, `add_submission_assets` refuses an asset whose URL version is not newer than an existing tombstone.
 
@@ -118,9 +118,9 @@ Bootstrap and Admin logout stop creating anonymous sessions. The shared upload a
 - with no session, it signs in anonymously and reports a failure as an expected, retryable error that keeps the draft;
 - with an existing session, including a permanent staff session, it reuses it as today. Public contribution stays available to staff who left the Workspace without logging out.
 
-**One sign-in at a time.** The anonymous sign-in and the Admin password sign-in share one application-level sign-in gate on the shared Supabase client. Neither starts while the other is pending; the refused one reports an expected, retryable failure.
+**One session-changing operation at a time.** The existing Auth admission (today the `AdminAuthViewModel` reservation behind `canLogin`, `requestLogin` and `requestLogout`) is extended to guest sign-in. Its reservation moves into an application-scoped boundary on the shared Supabase client, reserved by Admin login, logout, rejected-login cleanup and guest sign-in. The Admin ViewModel keeps its commands, feedback and editorial authority. While any of these operations is admitted, the others are refused; a refused guest sign-in reports an expected, retryable failure.
 
-**Binding the attempt.** The attempt captures the identity and session it started with and records the identity next to the draft's client submission ID, across restarts. Each remote request of the attempt, upload preparation and submit, carries that session's access token explicitly instead of the client's current session. A token refresh is accepted only for the same identity. If the current identity differs, or the bound session can no longer be refreshed, the attempt stops with an expected error before sending anything, and the draft is kept. Idempotency by user and client submission ID is therefore preserved.
+**Binding the attempt.** The attempt captures the identity and session it started with and records the identity next to the draft's client submission ID, across restarts. Each remote request of the attempt, upload preparation and submit, carries that session's access token explicitly. In the installed `supabase` 2.16.2 the HTTP client still reads the current session before sending and keeps an explicit `Authorization` header, so a failed refresh of a successor session can abort the request before sending. HTTP-boundary tests pin both the bearer actually sent and that abort. A token refresh is accepted only for the same identity. If the current identity differs, or the bound session can no longer be refreshed, the attempt stops with an expected error before sending anything, and the draft is kept. Idempotency by user and client submission ID is therefore preserved.
 
 **Leaving a draft bound to an unavailable identity.** Only in that case, the form offers an explicit "discard and start a new suggestion" action through the existing explicit discard boundary (`requestClear`, currently unwired). The action explains that the earlier submission may already have arrived. Only that choice creates a new client submission ID. The ordinary "Scarta ed esci" restoring the checkpoint is unchanged.
 
@@ -142,7 +142,7 @@ After `account_deleted`, the Settings command discards the public draft and stag
 
 ## Migration Plan
 
-1. Deploy the migration (operation, queues, tombstones, RPC checks), the invalidating destroy helper and the Edge Function. Legacy apps are unaffected.
+1. Deploy the migration (operation, queues, tombstones, RPC checks), the `asset_id` deletion helper and the Edge Function. Legacy apps are unaffected.
 2. Run the image tool in report-only mode on production, review its candidates, then enable destruction.
 3. Release the app with the Settings action, lazy guest creation, the Admin logout change and the Admin retry.
 4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, then update the store declarations.

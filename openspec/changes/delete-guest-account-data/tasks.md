@@ -23,7 +23,7 @@
 
   Also verify that a newer upload is accepted and that exact Admin replay is unaffected.
 
-  Before release, confirm against Cloudinary that the URL version equals the upload timestamp.
+  Record the Cloudinary `asset_id` with each tombstone. Before release, confirm against Cloudinary that the URL version equals the upload timestamp and that a re-upload after deletion gets a new `asset_id`.
 - [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the idempotent operation, then calls the Auth Admin hard delete and removes the pending record. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
   - success with and without pending work;
   - refusal for permanent accounts and missing sessions;
@@ -33,8 +33,9 @@
 
 ## 2. Cloudinary and operations
 
-- [ ] 2.1 Add signed CDN invalidation to the shared destroy helper and check its signed fields in the existing tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
+- [ ] 2.1 Add a shared Cloudinary Admin API helper that deletes by `asset_id` with invalidation, leaving the existing `public_id` destroy helper to the external-event importer, and test its request shape. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it, using the Admin API with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
   - a referenced candidate skipped;
+  - a destroy that succeeded with a lost response, a new upload of the same bytes and a retry that leaves the new asset available;
   - a pending Auth deletion completed without the app;
   - a destroy timeout leaving the row open;
   - the 23-day threshold;
@@ -62,7 +63,7 @@
   - an expired token reported as unconfirmed;
   - a backend error.
 - [ ] 3.2 Remove anonymous sign-in from bootstrap, Admin logout and rejected-login cleanup, and update the tests that expect a second sign-in, keeping the stale-logout guards. Leave the shared transport unchanged.
-  - **Guest-session operation:** add a domain-facing operation that reuses the existing sign-in, returns a `Result` with the identity and session, reuses any existing session including a permanent one, and shares an application-level sign-in gate with Admin password sign-in.
+  - **Guest-session operation:** add a domain-facing operation that reuses the existing sign-in, returns a `Result` with the identity and session, reuses any existing session including a permanent one, and reserves the existing Auth admission, moved from `AdminAuthViewModel` into an application-scoped boundary that the ViewModel's login, logout and cleanup also reserve, while the ViewModel keeps commands, feedback and authority.
   - **Public attempt:** call it at the attempt entry, persist the bound identity with the draft's client submission ID, send upload preparation and submit with the bound session's token, and stop on a different or unrecoverable identity.
   - **Draft escape:** wire `requestClear` to an explicit "discard and start a new suggestion" action shown only for an unavailable bound identity.
 
@@ -71,6 +72,7 @@
   - a same-guest refresh followed by a successful retry;
   - an account change after a lost response sending nothing;
   - an Admin login held pending while a public attempt starts, with no request under the successor identity;
+  - at the HTTP boundary, the bearer actually sent for upload preparation and submit, and the outcome when a successor session is current or its refresh fails;
   - a staff session submitting publicly;
   - an Admin upload after authority loss creating no guest;
   - the explicit discard creating a new client submission ID only on choice.
