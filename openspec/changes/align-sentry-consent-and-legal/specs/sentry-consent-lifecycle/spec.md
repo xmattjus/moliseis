@@ -61,6 +61,15 @@ For an explicit opt-out, consent persistence SHALL precede terminal revocation a
 - **THEN** the operation makes no preference write, preserves the committed preference and returns a retryable failure
 - **AND** the requester fails closed for forwarding while its authorization is uncertain, and any installed hold continues to deny admissions process-wide until safely reconciled
 
+#### Scenario: Replacement encounters an unmatched hold
+
+- **GIVEN** a hold was installed, the opt-out timed out before writing OFF, and its engine detached
+- **WHEN** a replacement engine in the same OS process cannot safely match the hold to a confirmed non-write or rollback
+- **THEN** the hold continues to deny forwarding and new initialization without changing the saved preference or disrupting app networking or local Debug diagnostics
+- **AND** a later OFF attempt can write only after independently confirming protection within its deadline and cannot release the older unmatched hold on failure
+- **AND** a late reply cannot start the abandoned write, clear another hold or grant authorization
+- **AND** a fresh OS process has no inherited hold and evaluates trusted stored consent normally
+
 #### Scenario: Already inactive process
 - **WHEN** opt-out persists while telemetry was never initialized or has already shut down successfully
 - **THEN** reporting remains inactive without redundant SDK initialization or shutdown
