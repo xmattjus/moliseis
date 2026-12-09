@@ -1,12 +1,12 @@
 ## ADDED Requirements
 
-### Requirement: New staged associations require an existing remote image
-When no exact replay match exists, a new staged association SHALL be inserted only if the referenced remote image still exists. A missing image SHALL be refused with a distinct outcome and no insertion. Exact replay of an existing association SHALL keep returning it without depending on the remote lookup.
+### Requirement: New staged associations refuse retired uploads
+When no exact replay match exists, a new staged association SHALL be refused, with a distinct outcome and no insertion, if its URL refers to an upload made before the image was retired by cleanup. Exact replay of an existing association SHALL keep returning it.
 
-#### Scenario: Remote image no longer exists
-- **WHEN** a new association references an uploaded image that periodic cleanup has already destroyed
-- **THEN** no association is inserted and the response identifies the image as missing
+#### Scenario: Old receipt after cleanup retired the image
+- **WHEN** a new association references an upload that cleanup has retired
+- **THEN** no association is inserted and the response identifies the upload as retired
 
 #### Scenario: Exact replay of an existing association
-- **WHEN** an exact receipt that is already associated replays after its remote image was destroyed
+- **WHEN** an exact receipt that is already associated replays after cleanup retired another copy of its image
 - **THEN** the existing association is returned as before
