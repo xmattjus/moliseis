@@ -40,12 +40,19 @@ The application SHALL complete any required consent reset and resolve persisted 
 
 ### Requirement: Committed opt-out initiates one current-session shutdown
 
-Consent persistence SHALL precede its effective change. Committed opt-out SHALL stop custom forwarding and initiate one application-owned shutdown for the active SDK work. If an already-initializing replacement requires shutdown, its initialized SDK work SHALL be covered by an applicable close observation. Repeat reconciliation SHALL share the applicable close without overlapping native shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
+Consent persistence SHALL precede terminal revocation and SDK shutdown. An Android opt-out in an eligible process SHALL hold new forwarding admissions before the preference write. Committed opt-out SHALL deny new application forwarding in every live or later engine of that process and initiate one application-owned shutdown for the active SDK work. If an already-initializing replacement requires shutdown, its initialized SDK work SHALL be covered by an applicable close observation. Repeat reconciliation SHALL share the applicable close without overlapping native shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
 
 #### Scenario: Active SDK receives opt-out
 - **WHEN** opt-out persists and remains the currently committed preference at reconciliation
 - **THEN** custom forwarding stops, SDK shutdown starts, and disable success waits for shutdown settlement
 - **AND** the switch's optimistic value alone does not establish observed SDK shutdown
+
+#### Scenario: Opt-out commits after a live engine passes its startup check
+
+- **GIVEN** two Android engines overlap and one has passed its last startup authorization check
+- **WHEN** the other engine commits opt-out while the first is still setting up or running
+- **THEN** no new application breadcrumb or report is admitted in either engine, even while local revocation notification is pending
+- **AND** finishing application setup or saving ON cannot restore forwarding in that process
 
 #### Scenario: Already inactive process
 - **WHEN** opt-out persists while telemetry was never initialized or has already shut down successfully
@@ -119,7 +126,8 @@ Enable feedback and persistent Settings status SHALL describe activation at the 
 
 #### Scenario: Persistence fails
 - **WHEN** either preference write returns an expected persistence failure
-- **THEN** committed consent and effective reporting remain unchanged, optimistic presentation is restored and an eligible current caller receives error feedback without a success Snackbar
+- **THEN** committed consent is retained, no shutdown starts and reporting continues under the prior eligibility once any hold for the confirmed failed write is released
+- **AND** optimistic presentation is restored and an eligible current caller receives error feedback without a success Snackbar
 
 #### Scenario: Preference saved but shutdown unconfirmed
 - **WHEN** opt-out persists but shutdown cannot be confirmed within the bounded observation
