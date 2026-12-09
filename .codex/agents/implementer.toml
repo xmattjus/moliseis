@@ -1,7 +1,7 @@
 name = "implementer"
 description = "Implementation agent for bounded production changes whose scope and expected behavior are already defined."
 
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 
 developer_instructions = """
