@@ -125,3 +125,26 @@ Admin access SHALL require a current non-anonymous SDK session with valid accoun
 #### Scenario: Anonymous restoration fails
 - **WHEN** logout or rejected-login cleanup ends the current session
 - **THEN** no anonymous sign-in is attempted, so no restoration failure can occur, and the outcome depends only on sign-out
+
+### Requirement: Logout availability matches shared Auth admission
+
+Logout SHALL use the shared Auth gate and require a live originating control and any Admin interval that authorizes it at admission. Admission withdraws private Admin authority without invalidating its own reservation. SDK sign-out SHALL require the still-valid admitted reservation, live application Auth owner and current authentication-session evidence matching the captured session. Obsolete intents SHALL cause no sign-out or feedback.
+
+#### Scenario: Logout unavailable during local login
+- **WHEN** another Auth operation owns admission, including a login whose fresh authority already opened Dashboard
+- **THEN** compact and wide Logout controls are disabled and a stale callback admits nothing
+
+#### Scenario: Stale enabled logout callback
+- **WHEN** a previously enabled Logout callback runs after another Auth operation reserves admission
+- **THEN** definitive admission rejects it without sign-out or feedback
+
+#### Scenario: Admitted logout withdraws private authority before invocation
+- **WHEN** a current Logout is admitted and its captured authentication session remains live
+- **THEN** private authority is withdrawn immediately and the application's still-valid reservation invokes SDK sign-out exactly once
+- **AND** the deliberate withdrawal and resulting presentation retirement do not invalidate that reservation
+
+#### Scenario: Reentrant admitted logout navigation
+- **WHEN** a reentrant notification or navigation occurs before deferred sign-out
+- **THEN** only the still-valid reservation under the live application Auth owner and matching captured session can invoke sign-out
+- **AND** replacement, invalidation of the captured session, supersession of the intent or Auth-owner disposal prevents an obsolete invocation
+- **AND** no obsolete result publishes effects or signs out a successor session
