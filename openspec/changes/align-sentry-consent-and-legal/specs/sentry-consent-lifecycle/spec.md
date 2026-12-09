@@ -141,13 +141,13 @@ Enable feedback and persistent Settings status SHALL describe activation at the 
 
 ### Requirement: Consent acceptance follows supported SDK lifecycle boundaries
 
-Acceptance SHALL verify the upgrade reset and deferred opt-in alongside bounded public SDK shutdown observation and independent application networking. Acceptance SHALL distinguish saved preference, application forwarding, observable close settlement and unverified native internal state. Android acceptance SHALL use observed process and engine identity for real replacement transitions.
+Acceptance SHALL verify the forward-only consent property replacement and deferred opt-in alongside bounded public SDK shutdown observation and independent application networking. Acceptance SHALL distinguish saved preference, application forwarding, observable close settlement and unverified native internal state. Android acceptance SHALL use observed process and engine identity for real replacement transitions.
 
 #### Scenario: Startup consent controls initialization
 
 - **WHEN** a fresh process reads stored opt-out or unreadable consent
 - **THEN** telemetry is not initialized and application networking remains usable
-- **AND** fresh and migrated settings default to OFF and later opt-in uses the existing consent store
+- **AND** fresh and upgraded settings default to OFF and later opt-in uses the existing consent store
 - **AND** Debug-only Talker diagnostics and explicit developer export remain consent-independent; Profile and Release provide no Talker capabilities
 
 #### Scenario: Runtime opt-out is observed
