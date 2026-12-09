@@ -23,6 +23,7 @@ TASK-60 resets remote diagnostics to OFF and gives users accurate legal links an
 - `sentry-consent-lifecycle` establishes defaults, the upgrade reset and Android process authorization.
 - `session-replay-privacy` replaces recording and masking requirements with a prohibition on new recording.
 - `application-observability` updates SDK boundaries and remaining diagnostic contracts affected by Replay removal.
+- `admin-submission-editor` and `canonical-app-routing` retire Replay-only masking obligations while retaining private-data and authorized presentation boundaries.
 
 ## Impact
 

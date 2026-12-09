@@ -38,9 +38,26 @@ The application SHALL complete any required consent reset and resolve persisted 
 - **THEN** startup obtains a usable handle to the same local database and resolves committed settings before telemetry initialization
 - **AND** releasing the previous engine's handle leaves the replacement engine's handle and committed data usable
 
+### Requirement: Committed opt-out initiates one current-session shutdown
+
+Consent persistence SHALL precede its effective change. Committed opt-out SHALL stop custom forwarding and initiate one application-owned shutdown for the active SDK work. If an already-initializing replacement requires shutdown, its initialized SDK work SHALL be covered by an applicable close observation. Repeat reconciliation SHALL share the applicable close without overlapping native shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
+
+#### Scenario: Active SDK receives opt-out
+- **WHEN** opt-out persists and remains the currently committed preference at reconciliation
+- **THEN** custom forwarding stops, SDK shutdown starts, and disable success waits for shutdown settlement
+- **AND** the switch's optimistic value alone does not establish observed SDK shutdown
+
+#### Scenario: Already inactive process
+- **WHEN** opt-out persists while telemetry was never initialized or has already shut down successfully
+- **THEN** reporting remains inactive without redundant SDK initialization or shutdown
+
+#### Scenario: Pre-revocation buffer
+- **WHEN** shutdown drains telemetry acquired before effective revocation
+- **THEN** that delivery is distinguished from new acquisition after effective revocation and does not by itself fail acceptance
+
 ### Requirement: Opt-in is deferred until a fresh process
 
-Runtime opt-in SHALL persist the preference without granting new telemetry authorization to the current process. Android engine replacement SHALL honor the original process authorization, current trusted persisted consent and any revocation. A process denied at startup or retired after shutdown begins SHALL stay ineligible. Navigation, resume and hot reload SHALL NOT count as a fresh process start. Opt-in alone SHALL NOT shut down an already active process.
+Runtime opt-in SHALL persist the preference without granting new telemetry authorization to the current process. Android engine replacement SHALL honor the original process authorization, current trusted persisted consent and any revocation before publishing active reporting or enabling forwarding. A process denied at startup or retired after shutdown begins SHALL stay ineligible. Navigation, resume and hot reload SHALL NOT count as a fresh process start. Opt-in alone SHALL NOT shut down an already active process.
 
 #### Scenario: Enable from an opted-out process
 
@@ -53,6 +70,13 @@ Runtime opt-in SHALL persist the preference without granting new telemetry autho
 - **WHEN** a process authorized at startup replaces its Flutter engine while consent remains trustworthy and ON and shutdown has not begun
 - **THEN** the replacement restores effective Dart and native reporting through supported SDK integration, including after the previous engine detaches
 - **AND** authorized reporting and subsequent opt-out remain usable
+
+#### Scenario: Opt-out commits during authorized replacement initialization
+
+- **GIVEN** a previously authorized Android process has a replacement engine initializing from trusted ON while the previous engine is retiring
+- **WHEN** opt-out commits before the replacement finishes initialization
+- **THEN** completion keeps application forwarding disabled and does not publish an active reporting state
+- **AND** initialized SDK work is reconciled through the supported shutdown path, with success requiring an applicable close observation under the existing bounded shutdown contract
 
 #### Scenario: Enable races shutdown
 
