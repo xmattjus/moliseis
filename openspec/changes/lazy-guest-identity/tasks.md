@@ -36,4 +36,11 @@
 
 ## 3. End-to-end acceptance
 
-- [ ] 3.1 On Android and iOS, verify a fresh installation that browses and syncs without creating an account, a first contribution that creates one, and an Admin logout that leaves no session. Hold an Admin login response, navigate with the real controls to the public form, start a submission and release the login before the final submit; no request of the attempt may use the successor identity. Record the evidence before release.
+- [x] 3.1 On Android and iOS, verify a fresh installation that browses and syncs without creating an account, a first contribution that creates one, and an Admin logout that leaves no session. Hold an Admin login response, navigate with the real controls to the public form, start a submission and release the login before the final submit; no request of the attempt may use the successor identity. Record the evidence before release.
+
+### Task 3.1 verification results
+
+Verified on application commit `9ab7cd14544cffab53be6d2bc7f497de6808563f`.
+
+- Production smoke passed on a Pixel 10 Pro emulator (Android 17) and an iPhone 18 Pro simulator (iOS 27.2). Each fresh installation synced and browsed without a session. The first suggestion with one image created exactly one anonymous account and a cold restart reused it. Admin logout and the following cold restart left the app signed out and created no guest account.
+- The controlled native integration suite passed both scenarios on both platforms. A sessionless attempt sent no upload or submit request while Admin sign-in was pending. An attempt bound to the existing guest prepared its upload as that guest and stopped before final submit after the Admin session arrived.
