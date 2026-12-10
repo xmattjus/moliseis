@@ -21,6 +21,7 @@
   - the binding surviving a restart between persistence and the first remote request;
   - a draft bound to a lost identity, reopened with no session, causing no anonymous sign-in;
   - a draft bound to A never sent under B;
+  - a valid draft saved before this change recovered without a binding and bound to the usable identity by its first attempt;
   - a transient refresh failure keeping the draft and its binding and allowing a retry;
   - a same-guest refresh followed by a successful retry;
   - an account change after a lost response sending nothing;

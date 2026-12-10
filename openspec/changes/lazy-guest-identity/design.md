@@ -65,10 +65,15 @@ A bound identity is unavailable when another identity is current or no session f
 
 *Alternatives considered:* keeping startup creation, which keeps an account for every installation that never contributes and recreates one after a deletion; and creating the session inside the shared repository, which changes the Admin upload path.
 
+### Drafts from before this change
+
+A valid draft saved before this change is recovered without a binding. Its first later attempt binds it to the identity usable at that moment, and the guarantees above apply from then on. A legacy draft cannot tell whether an earlier, ambiguous attempt ran under that identity, so duplicate protection for attempts made before the upgrade is not promised. This limit predates the change; no migration, backend lookup across accounts or forced abandonment is added.
+
 ## Risks / Trade-offs
 
 - **First contribution needs Auth.** A sign-in failure now surfaces at submit instead of startup. → It is an expected, retryable failure that keeps the draft.
 - **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Unchanged from today; the explicit abandonment avoids a stuck draft.
+- **Legacy drafts.** An ambiguous attempt made before the upgrade under another identity can still produce a duplicate. → Accepted; it is the existing idempotency limit.
 - **Staff contributing publicly.** A staff session submits under its permanent identity, as today.
 
 ## Migration Plan
