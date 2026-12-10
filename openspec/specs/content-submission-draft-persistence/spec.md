@@ -158,3 +158,44 @@ Mode and final-civil-date changes SHALL participate in immutable draft equality,
 #### Scenario: Restored timed transition requires a new time
 - **WHEN** the restored draft is false with unresolved start and a retained final civil date
 - **THEN** timed submission remains invalid until a new start time is selected, after which the final bound is reconstructed and captured
+
+### Requirement: A submit attempt stays bound to its starting identity
+A public submit attempt SHALL record the authenticated identity it started with alongside the draft's client submission identity, and SHALL keep it across restarts. Every remote request SHALL carry the bound session's credentials, and retries SHALL proceed only under that identity, including after a normal token refresh. A different or unrecoverable identity SHALL stop the attempt with an expected failure before any upload or submit, preserving the draft.
+
+#### Scenario: Refresh of the same guest
+- **WHEN** the guest's access token is refreshed between an ambiguous submit and its retry
+- **THEN** the retry proceeds and the server resolves the original submission
+
+#### Scenario: Identity changed after a lost response
+- **WHEN** a submit response was lost and the current session now belongs to another account
+- **THEN** no upload or submit is sent, a second submission cannot be created, and the draft is kept
+
+### Requirement: The binding is durable before any remote request
+A submit attempt SHALL read the draft's bound identity, obtain or recover a compatible session and, for an unbound draft, persist the binding through the existing draft checkpoint before sending upload preparation or submit. A failed persistence SHALL stop the attempt with nothing sent. A bound draft SHALL be recovered only under its own identity and SHALL never cause a new anonymous identity. A transient refresh or network failure SHALL be a retryable failure, not a loss of the identity.
+
+#### Scenario: Binding persistence fails
+- **WHEN** persisting the binding of an unbound draft fails
+- **THEN** no upload preparation or submit is sent and the attempt reports an expected failure
+
+#### Scenario: Stop after binding, before sending
+- **WHEN** the app stops after the binding was persisted but before the first remote request
+- **THEN** the binding is restored with the draft after restart and the next attempt uses that identity
+
+#### Scenario: Transient refresh failure
+- **WHEN** the bound session cannot be refreshed because of a transient failure
+- **THEN** nothing is sent, the draft and its binding are kept and a retry is possible
+
+#### Scenario: Lost identity without a session
+- **WHEN** a draft bound to a definitively lost guest is submitted with no session
+- **THEN** no anonymous sign-in occurs, nothing is sent and the explicit discard action is offered
+
+### Requirement: A draft bound to an unavailable identity can be explicitly abandoned
+When a draft's bound identity is no longer available, because another identity is current or no session for it remains after SDK recovery settled, the form SHALL offer an explicit action to discard it and start a new suggestion, warning that the earlier submission may already have arrived. Only that action SHALL create a new client submission identity, through the existing explicit discard boundary. Ordinary discard-and-exit behaviour SHALL remain unchanged.
+
+#### Scenario: Reopen under another session
+- **WHEN** a draft bound to a lost guest is reopened while another session is current
+- **THEN** submission is blocked, the explicit discard action is offered, and a new client submission ID exists only after the user chooses it
+
+#### Scenario: New suggestion after abandonment
+- **WHEN** the user chooses the explicit discard action and then submits a new suggestion with no session
+- **THEN** the new draft has a new client submission ID, is unbound, and the attempt may create an anonymous identity for it
