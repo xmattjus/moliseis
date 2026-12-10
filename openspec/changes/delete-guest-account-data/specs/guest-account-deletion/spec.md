@@ -55,7 +55,7 @@ The data transaction SHALL serialize with a submission of the same identity even
 
 ### Requirement: The Auth identity is deleted after its data
 
-The data transaction SHALL durably record the pending Auth deletion, after which no new suggestion SHALL be accepted for that identity. The backend SHALL then hard-delete the Auth identity, revoking its sessions and refresh tokens. An interrupted deletion SHALL be completed by a retry or by an operator without the app. Suggestions SHALL keep blocking the deletion of an Auth user that still owns them.
+The data transaction SHALL durably record the deletion, after which no new suggestion or upload authorization SHALL be accepted for that identity. The backend SHALL then hard-delete the Auth identity, revoking its sessions and refresh tokens. An interrupted deletion SHALL be completed by a retry or by an operator without the app. Suggestions SHALL keep blocking the deletion of an Auth user that still owns them.
 
 #### Scenario: Submission after the data transaction
 
@@ -65,7 +65,7 @@ The data transaction SHALL durably record the pending Auth deletion, after which
 #### Scenario: Process stops after the data commit
 
 - **WHEN** the deletion function stops right after the data transaction commits and the app is never reopened
-- **THEN** the operator completes the Auth deletion from the pending record and the identity can no longer submit in the meantime
+- **THEN** the operator completes the Auth deletion from the record and the identity can no longer submit in the meantime
 
 #### Scenario: Direct deletion of a staff or importer account
 
@@ -77,37 +77,60 @@ The data transaction SHALL durably record the pending Auth deletion, after which
 - **WHEN** a request presents an access token issued to the deleted account
 - **THEN** it cannot create suggestions or upload authorizations
 
-### Requirement: A deletion record outlives pending work
+### Requirement: Upload authorizations end with the deletion
 
-A service-role-only deletion record without the plain account ID SHALL remain until all pending work of the request closes, so a retry can report the deadline, and SHALL then be removed.
+Upload preparation SHALL refuse an identity whose deletion is recorded. An authorization signed before the record became visible SHALL leave at most an unreferenced upload, removed by the orphan cleanup within its deadline.
 
-#### Scenario: Pending work closes
+#### Scenario: Preparation races the data commit
 
-- **WHEN** the last queued image or review entry of a deleted account closes
-- **THEN** its deletion record is removed and a retry with the old credentials reports the account as deleted without pending work
+- **WHEN** a preparation passes the identity check just before the deletion commits and its upload completes up to one hour later
+- **THEN** no suggestion can reference that upload and it is destroyed within 29 days of its upload
+
+### Requirement: The deletion record survives until the request completes
+
+A service-role-only deletion record without the plain account ID SHALL exist from the data commit. It SHALL be completed only when the Auth deletion is confirmed and every queued entry is closed. A completed record SHALL keep only what confirms the outcome and SHALL be removed 30 days after completion. No record SHALL be removed before completion.
+
+#### Scenario: Cleanup closes before the Auth deletion
+
+- **WHEN** every queued entry is closed while the Auth deletion is still unconfirmed
+- **THEN** the record stays, the identity remains refused and the operator can still complete the Auth deletion
+
+#### Scenario: Receipt after completion
+
+- **WHEN** a request completed less than 30 days ago
+- **THEN** its recovery token still reports the deletion as completed
+
+### Requirement: The outcome is recoverable without the access token
+
+The app SHALL generate a random recovery token, persist it before sending the request and send it only in the request body. The backend SHALL store only its digest. A status request with the token SHALL return the deletion state and cleanup deadline and nothing that identifies the account. The token SHALL authorize no other operation. A missing record SHALL never be reported as a completed deletion.
+
+#### Scenario: Response lost after deletion
+
+- **WHEN** the account was deleted, the response was lost and the access token has expired
+- **THEN** a status request with the recovery token reports the account as deleted with the pending-work deadline
+
+#### Scenario: Request never arrived
+
+- **WHEN** the status request finds no record and the requesting session is still usable
+- **THEN** the app repeats the authenticated request with the same token
+
+#### Scenario: Outcome cannot be established
+
+- **WHEN** the status request finds no record and the requesting session is no longer usable
+- **THEN** the app shows the outcome as unconfirmed with the web assistance link and keeps the local session and draft
 
 ### Requirement: Outcomes distinguish account deletion from pending cleanup
 
-The app SHALL report that the account is deleted only after the backend confirms the Auth deletion. When image or review work remains, it SHALL report that cleanup is pending together with its deadline. It SHALL never present the whole request as completed while work is pending. Pending work SHALL stay traceable server-side by its request time, independently of the app or its credentials.
+The app SHALL report that the account is deleted only after the backend confirms the Auth deletion. When image or review work remains, it SHALL report that cleanup is pending together with its deadline. It SHALL never present the whole request as completed while work is pending.
 
 #### Scenario: Image destroy times out
 
 - **WHEN** the account was deleted and image cleanup is still pending
 - **THEN** the app shows the account as deleted and the cleanup as pending with its deadline
 
-#### Scenario: Response lost after deletion
-
-- **WHEN** the account was deleted but the response was lost
-- **THEN** a retry with the original credentials reports the account as deleted with the pending-work deadline, and the work stays queued
-
-#### Scenario: Outcome cannot be established
-
-- **WHEN** the original credentials have expired and no confirmation was received
-- **THEN** the app shows the outcome as unconfirmed with the web assistance link
-
 ### Requirement: Image destruction never breaks a live reference
 
-App-uploaded images SHALL be destroyed only through one path. That path SHALL retire the image before rechecking references, keep any image that is still referenced, destroy the others with CDN invalidation and record the outcome. No new suggestion or association SHALL reference an upload made before its retirement.
+App-uploaded images SHALL be destroyed only through one path, which acts only on app-upload IDs of the project's cloud. That path SHALL retire the image before rechecking references, keep any image that is still referenced, destroy the others with CDN invalidation and record the outcome. No new suggestion or association SHALL reference an upload made before its retirement, and upload preparation SHALL NOT return an image being retired.
 
 #### Scenario: Writer starts before cleanup marks the image
 
@@ -124,6 +147,11 @@ App-uploaded images SHALL be destroyed only through one path. That path SHALL re
 - **WHEN** a writer presents a URL of the retired image with a version later than the tombstone while its destruction is unconfirmed
 - **THEN** the writer refuses the reference
 
+#### Scenario: Preparation during an unconfirmed destruction
+
+- **WHEN** upload preparation finds an existing image whose destruction is unconfirmed
+- **THEN** it returns a distinct retryable error and no URL of that image
+
 #### Scenario: Destroy retried after a lost response
 
 - **WHEN** a destroy succeeded but its response was lost, identical bytes were then uploaded again, and the destroy is retried
@@ -136,7 +164,7 @@ App-uploaded images SHALL be destroyed only through one path. That path SHALL re
 
 ### Requirement: Image cleanup meets the declared deadlines
 
-Images recorded by an account deletion and no longer referenced SHALL be destroyed within 30 days of the request. A recorded image still referenced by another suggestion or by published media SHALL be kept and leave the deletion scope, since the deleted account's association is already removed. App-uploaded images that no row references SHALL be destroyed no later than 30 days after upload. Overdue work SHALL be reported to the operator.
+Images recorded by an account deletion and no longer referenced SHALL be destroyed within 30 days of the request; those still referenced elsewhere SHALL be kept and leave the deletion scope. Other unreferenced app uploads SHALL be destroyed within 30 days of upload or, if later, 7 days after their last reference is removed. Overdue work SHALL be reported to the operator.
 
 #### Scenario: Recently uploaded image of a deleted account
 
@@ -153,23 +181,28 @@ Images recorded by an account deletion and no longer referenced SHALL be destroy
 - **WHEN** an image was uploaded but never referenced
 - **THEN** it is destroyed no later than 30 days after upload
 
+#### Scenario: Reference removed after a long time
+
+- **WHEN** staff removes the only reference to an image uploaded 40 days earlier
+- **THEN** the image is destroyed within 7 days of the removal
+
 ### Requirement: Published entries are kept and reviewed
 
-Deletion SHALL NOT remove published places or events. Each queued entry SHALL be resolved within 30 days of the request. Resolution SHALL redact identifying title, descriptions, credits and metadata and replace or remove identifying photos. It SHALL keep factual content, the entry's identity, legitimate third-party credits and non-identifying contributed photos.
+Deletion SHALL NOT remove published places or events. Each queued entry SHALL be resolved within 30 days of the request. Resolution SHALL remove the contributor's personal data still carried by the entry, in title, descriptions, credits, metadata and photos. It SHALL keep objective information, the entry's identity, legitimate third-party credits and contributed photos without personal data.
 
 #### Scenario: Contributor named in title with a third-party photo credit
 
 - **WHEN** a reviewed entry has the contributor's name in its title and a legitimate third-party photo credit
 - **THEN** the name is removed from title, slug and social metadata while the third-party credit remains
 
-### Requirement: Review context is minimal and temporary
+### Requirement: Review entries hold no content copy
 
-Each queued entry SHALL keep a snapshot of the contributed material sufficient to identify what to review, accessible only to authorized operators. The snapshot SHALL be deleted when the entry is resolved or 30 days after the request, whichever comes first.
+A review entry SHALL hold only the published entry's reference, the request time, its status and the outcome with a short reason, readable only by authorized operators. The operator SHALL review the current published entry.
 
-#### Scenario: Snapshot lifecycle
+#### Scenario: Entry resolved
 
-- **WHEN** a queued entry is resolved
-- **THEN** its snapshot is deleted and no public or authenticated client role can ever read it
+- **WHEN** an operator resolves a review entry
+- **THEN** the entry records the outcome and reason, and no copy of the contributed content exists in the queue
 
 ### Requirement: Reading does not depend on the deleted account
 
@@ -189,47 +222,9 @@ A review correction SHALL reach existing app installations through sync and the 
 - **WHEN** a reviewed entry has been corrected
 - **THEN** an installation that cached it shows the corrected entry after its next successful sync, and the website serves the corrected entry and no longer serves an identifying old URL after the deploy
 
-### Requirement: Anonymous identities exist only for contributions
-
-The app SHALL NOT create an anonymous account at startup, after an Admin logout, after deletion or from the shared upload and submit transport. A public submit attempt SHALL create one at its entry when no session exists and SHALL otherwise reuse the existing session, including a permanent one. A creation failure SHALL reach the attempt as an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
-
-#### Scenario: Browsing without contributing
-
-- **WHEN** a fresh installation starts, syncs and browses the catalog without contributing
-- **THEN** no anonymous account is created
-
-#### Scenario: First contribution
-
-- **WHEN** the user submits a first contribution without a session
-- **THEN** an anonymous account is created before upload preparation and the submission proceeds with it
-
-#### Scenario: Creation fails
-
-- **WHEN** anonymous sign-in fails at the start of a public attempt
-- **THEN** no upload or submit starts, a retryable failure is reported and the draft is kept
-
-#### Scenario: Staff session submits publicly
-
-- **WHEN** a staff member who left the Workspace without logging out submits a public suggestion
-- **THEN** the submission proceeds under that permanent session, as before
-
-#### Scenario: Admin upload without a session
-
-- **WHEN** Admin authority or its session is lost while an Admin upload is in progress
-- **THEN** the upload does not create an anonymous session
-
-### Requirement: Anonymous and Admin sign-ins never overlap
-
-Guest sign-in, the local session end after deletion and the Admin operations that can replace or end the session SHALL share one admission on the shared client, so only one runs at a time. An Admin login SHALL hold its single reservation until its rejected-login cleanup completes. A refused guest sign-in SHALL be reported as an expected, retryable failure.
-
-#### Scenario: Overlapping sign-ins
-
-- **WHEN** an Admin password sign-in is pending and the user starts a public submit from Explore, or the reverse
-- **THEN** only one sign-in runs at a time, and no request of the public attempt is sent with an identity other than the one it started with
-
 ### Requirement: The device retires account-bound state
 
-After the deletion is confirmed, the app SHALL durably record which draft identity to retire. It SHALL remove that draft and its staged files and end the requesting session only if it is still current. It SHALL consider retirement complete only after each step is confirmed, resuming at the next start otherwise. A successor session and its draft SHALL be preserved. Catalog, favourites and general settings SHALL remain available.
+After the deletion is confirmed, the app SHALL durably record which draft identity to retire, remove that draft and its staged files, and end the requesting session under the shared Auth admission only if it is still current. It SHALL consider retirement complete only after each step is confirmed, resuming at the next start otherwise. A successor session and its draft SHALL be preserved. Favourites and settings SHALL remain available.
 
 #### Scenario: Staged file removal fails after the draft was cleared
 
