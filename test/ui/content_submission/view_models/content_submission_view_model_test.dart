@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:command_it/command_it.dart' as commands;
@@ -21,6 +22,7 @@ import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
+import 'package:moliseis/generated/objectbox.g.dart' show openStore;
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/app_log_level.dart';
@@ -34,6 +36,8 @@ import '../../../support/content_submission_command_harness.dart';
 import '../../../support/fake_cloudinary_upload_client.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
+import '../../../support/fixtures.dart';
+import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
 import '../../../support/mock_objectbox.dart';
 import '../../../support/objectbox_test_store.dart';
@@ -52,6 +56,7 @@ void main() {
     FakeContentSubmissionDraftRepository? draftRepository,
     FakeContentSubmissionStagedAssetRepository? stagedAssetRepository,
     MockLogger? logger,
+    FakeGuestIdentityRepository? guestIdentityRepository,
   }) {
     final log = logger ?? MockLogger();
     return ContentSubmissionViewModel(
@@ -60,6 +65,8 @@ void main() {
           contentSubmissionRepository ?? FakeContentSubmissionRepository(),
       draftRepository:
           draftRepository ?? FakeContentSubmissionDraftRepository(),
+      guestIdentityRepository:
+          guestIdentityRepository ?? FakeGuestIdentityRepository(),
       stagedAssetRepository:
           stagedAssetRepository ?? FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),
@@ -1679,7 +1686,8 @@ void main() {
 
             expect(staged.acquired, hasLength(3));
             expect(yPublishedBeforeUpload, isTrue);
-            expect(drafts.saveDraftCallCount, durableSaves);
+            // Plus only the first attempt's identity binding.
+            expect(drafts.saveDraftCallCount, durableSaves + 1);
             expect(
               repository.submittedContentSubmissions.single.name,
               'Draft A',
@@ -1890,6 +1898,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(),
         );
@@ -1953,6 +1962,7 @@ void main() {
         logger: logger,
         contentSubmissionRepository: FakeContentSubmissionRepository(),
         draftRepository: drafts,
+        guestIdentityRepository: FakeGuestIdentityRepository(),
         stagedAssetRepository: staged,
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async {
@@ -2058,6 +2068,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(),
         );
@@ -2135,6 +2146,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(),
         );
@@ -2219,6 +2231,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           draftRepository: FakeContentSubmissionDraftRepository(),
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(),
         );
@@ -2352,6 +2365,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: submissionRepository,
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async {
@@ -2432,6 +2446,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: submissionRepository,
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(
             reconcileResult: const Result.error(
               FileSystemException('reconciliation failed'),
@@ -2506,6 +2521,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: submissionRepository,
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(
             reconcileResult: Result.success([
               ContentSubmissionStagedAsset(
@@ -3513,6 +3529,7 @@ void main() {
             logger: logger,
             contentSubmissionRepository: FakeContentSubmissionRepository(),
             draftRepository: drafts,
+            guestIdentityRepository: FakeGuestIdentityRepository(),
             stagedAssetRepository: staged,
             imagePicker: FakeImagePicker(),
           );
@@ -4172,6 +4189,7 @@ void main() {
           draftRepository: FakeContentSubmissionDraftRepository(
             loadDraftResult: Result.error(TestException('draft load failed')),
           ),
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(
             onRetrieveLostData: () async {
@@ -5179,9 +5197,13 @@ void main() {
               'https://test-project.supabase.co',
               'test-key',
               httpClient: httpClient,
-              accessToken: () async => 'test-access-token',
+              authOptions: const AuthClientOptions(autoRefreshToken: false),
             );
             addTearDown(client.dispose);
+            final guest = makeAuthSession(
+              makeAuthUser(id: 'test-guest', isAnonymous: true),
+            );
+            await client.auth.setInitialSession(jsonEncode(guest.toJson()));
             final log = MockLogger();
             final repository = ContentSubmissionRepositoryImpl(
               logger: log,
@@ -5228,6 +5250,11 @@ void main() {
               final body = request.body! as Map;
               expect(body['client_submission_id'], identity);
               expect(body['assets'], isEmpty);
+              // The retry stays under the identity the attempt was bound to.
+              expect(
+                request.headers['authorization'],
+                'Bearer ${guest.accessToken}',
+              );
             }
             expect(
               log.eventsOfType<ContentSubmissionUploadFailed>(),
@@ -5595,7 +5622,9 @@ void main() {
           await submit;
 
           expect(drafts.lastSavedState?.city, 'Rome');
-          expect(drafts.saveDraftCallCount, 1);
+          // The captured checkpoint, then its binding; live edits stay unsaved.
+          expect(drafts.saveDraftCallCount, 2);
+          expect(drafts.lastSavedState?.boundIdentity, 'test-guest');
           expect(submissions.submittedClientSubmissionIds, [identity]);
           expect(submissions.submittedContentSubmissions.single.city, 'Rome');
           expect(
@@ -5719,7 +5748,9 @@ void main() {
           await vm.checkpointDraft();
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
-          expect(drafts.saveDraftCallCount, 1);
+          // Only the identity binding is written before remote work.
+          expect(drafts.saveDraftCallCount, 2);
+          expect(drafts.lastSavedState, vm.state);
           expect(submissions.submitCallCount, 1);
         },
       );
@@ -5799,19 +5830,21 @@ void main() {
                 ..setUserName('Jane');
           await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
           final identity = vm.state.clientSubmissionId;
-          final state = vm.state;
+          // The attempt persists the guest identity binding.
+          final state = vm.state.copyWith(boundIdentity: 'test-guest');
 
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
           expect(vm.submitSnapshot.hasFailure, isTrue);
           expect(vm.submissionFinalizationPending, isTrue);
           expect(vm.canRetrySubmissionImmediately, isTrue);
-          expect(vm.state, state);
+          expect(vm.state, state.copyWith(boundIdentity: 'test-guest'));
           expect(vm.state.clientSubmissionId, identity);
           expect(vm.assets, hasLength(1));
           expect(repository.submitCallCount, 1);
           expect(repository.uploadedImages, hasLength(1));
-          expect(drafts.saveDraftCallCount, 1);
+          // Content checkpoint plus the identity binding.
+          expect(drafts.saveDraftCallCount, 2);
           expect(drafts.clearDraftCallCount, 1);
           expect(staged.clearedSessions, isEmpty);
 
@@ -5841,7 +5874,7 @@ void main() {
           expect(vm.canRetrySubmissionImmediately, isTrue);
           expect(repository.submitCallCount, 1);
           expect(repository.uploadedImages, hasLength(1));
-          expect(drafts.saveDraftCallCount, 1);
+          expect(drafts.saveDraftCallCount, 2);
           expect(drafts.clearDraftCallCount, 2);
           expect(vm.state, state);
           expect(vm.state.clientSubmissionId, identity);
@@ -5856,7 +5889,7 @@ void main() {
           expect(vm.canRetrySubmissionImmediately, isFalse);
           expect(repository.submitCallCount, 1);
           expect(repository.uploadedImages, hasLength(1));
-          expect(drafts.saveDraftCallCount, 1);
+          expect(drafts.saveDraftCallCount, 2);
           expect(drafts.clearDraftCallCount, 3);
           expect(staged.clearedSessions, [identity]);
           expect(vm.assets, isEmpty);
@@ -6067,7 +6100,7 @@ void main() {
         expect(vm.submitSnapshot.hasFailure, isTrue);
         expect(vm.submissionFinalizationPending, isFalse);
         expect(repository.submitCallCount, 1);
-        expect(vm.state, state);
+        expect(vm.state, state.copyWith(boundIdentity: 'test-guest'));
         expect(vm.state.clientSubmissionId, identity);
         expect(vm.assets, isEmpty);
         expect(drafts.clearDraftCallCount, 0);
@@ -6399,6 +6432,531 @@ void main() {
       );
     });
 
+    group('guest identity binding', () {
+      test('model and mapper keep the binding', () {
+        final bound = makeSubmittableDraft(boundIdentity: 'guest-a');
+        expect(bound, isNot(makeSubmittableDraft()));
+        expect(bound.copyWith(), bound);
+        expect(
+          makeSubmittableDraft().copyWith(boundIdentity: 'guest-a'),
+          bound,
+        );
+        expect(bound.toString(), isNot(contains('guest-a')));
+      });
+
+      test('binding persistence failure sends nothing', () async {
+        final drafts = FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(makeSubmittableDraft()),
+        );
+        final repository = FakeContentSubmissionRepository();
+        final vm = buildViewModel(
+          draftRepository: drafts,
+          contentSubmissionRepository: repository,
+          imagePicker: FakeImagePicker(
+            onPickMultipleMedia: () async => [
+              XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'a.jpg'),
+            ],
+          ),
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        // A staged asset makes any upload started before the binding visible.
+        await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
+        expect(vm.assets, hasLength(1));
+        final saves = drafts.saveDraftCallCount;
+        drafts.saveDraftResult = Result.error(Exception('disk full'));
+
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+        expect(vm.submitSnapshot.hasFailure, isTrue);
+        expect(drafts.saveDraftCallCount, saves + 1);
+        expect(drafts.lastSavedState?.boundIdentity, 'test-guest');
+        expect(repository.submitCallCount, 0);
+        expect(repository.uploadedImages, isEmpty);
+        expect(repository.uploadIdentities, isEmpty);
+        expect(vm.state.boundIdentity, isNull);
+      });
+
+      test(
+        'bound draft with a lost identity never signs in or sends',
+        () async {
+          final guest = FakeGuestIdentityRepository();
+          final drafts = FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
+            ),
+          );
+          final repository = FakeContentSubmissionRepository();
+          final vm = buildViewModel(
+            draftRepository: drafts,
+            contentSubmissionRepository: repository,
+            guestIdentityRepository: guest,
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+          expect(vm.boundIdentityUnavailable, isTrue);
+
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(guest.signInCalls, 0);
+          expect(guest.requestedBindings, ['guest-a']);
+          expect(repository.submitCallCount, 0);
+          expect(drafts.saveDraftCallCount, 0);
+        },
+      );
+
+      test(
+        'sign-in failure sends nothing and leaves the draft unbound',
+        () async {
+          final guest = FakeGuestIdentityRepository(
+            signInResult: Result.error(Exception('refused')),
+          );
+          final drafts = FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(makeSubmittableDraft()),
+          );
+          final repository = FakeContentSubmissionRepository();
+          final vm = buildViewModel(
+            draftRepository: drafts,
+            contentSubmissionRepository: repository,
+            guestIdentityRepository: guest,
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(guest.signInCalls, 1);
+          expect(repository.submitCallCount, 0);
+          expect(repository.uploadIdentities, isEmpty);
+          expect(drafts.lastSavedState?.boundIdentity, isNull);
+          expect(vm.state.boundIdentity, isNull);
+          expect(vm.boundIdentityUnavailable, isFalse);
+        },
+      );
+
+      test('an account change after a lost response sends nothing', () async {
+        final guest = FakeGuestIdentityRepository();
+        final repository = FakeContentSubmissionRepository(
+          submitResult: Result.error(Exception('response lost')),
+        );
+        final vm = buildViewModel(
+          draftRepository: FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(makeSubmittableDraft()),
+          ),
+          contentSubmissionRepository: repository,
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+        expect(repository.submittedIdentities, ['test-guest']);
+
+        guest.currentIdentity = 'guest-b';
+        expect(vm.boundIdentityUnavailable, isTrue);
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+        expect(repository.submittedIdentities, ['test-guest']);
+        expect(guest.signInCalls, 1);
+        expect(vm.state.boundIdentity, 'test-guest');
+      });
+
+      for (final startingGuest in [false, true]) {
+        test('an Admin login completing after admission is never adopted '
+            '(starting guest: $startingGuest)', () async {
+          final auth = startControllableAdminAuth(
+            initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
+          );
+          if (!startingGuest) auth.setUser(null);
+          final admittedIdentity = auth.client.currentUser?.id;
+          final password = Completer<AuthResponse>();
+          auth.onPassword = () => password.future;
+          expect(
+            auth.viewModel.requestLogin((
+              email: 'editor@example.com',
+              password: 'secret',
+            )),
+            isTrue,
+          );
+          await pumpEventQueue();
+
+          final drafts = FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(makeSubmittableDraft()),
+          );
+          final repository = FakeContentSubmissionRepository();
+          final vm = ContentSubmissionViewModel(
+            logger: MockLogger(),
+            contentSubmissionRepository: repository,
+            draftRepository: drafts,
+            guestIdentityRepository: auth.guestIdentityRepository,
+            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
+            imagePicker: FakeImagePicker(),
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+          // An edit makes the attempt checkpoint before identity.
+          vm.setName('Edited');
+          final checkpoint = Completer<Result<void>>();
+          drafts.pendingSaveDraft = checkpoint;
+
+          expect(vm.requestSubmit(), isTrue);
+          await pumpEventQueue();
+          expect(drafts.saveDraftCallCount, 1);
+
+          final admin = makeAuthUser(isAdmin: true);
+          auth.setUser(admin);
+          password.complete(
+            AuthResponse(user: admin, session: auth.client.currentSession),
+          );
+          await pumpEventQueue();
+          expect(auth.client.currentUser?.id, isNot(admittedIdentity));
+
+          checkpoint.complete(const Result.success(null));
+          while (vm.isSubmitting) {
+            await pumpEventQueue();
+          }
+
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(repository.submitCallCount, 0);
+          expect(repository.uploadIdentities, isEmpty);
+          expect(auth.anonymousCalls, 0);
+          expect(drafts.lastSavedState?.boundIdentity, isNull);
+          expect(vm.state.boundIdentity, isNull);
+        });
+      }
+
+      test('notifies only when binding availability changes', () async {
+        final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
+        final vm = buildViewModel(
+          draftRepository: FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
+            ),
+          ),
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        await pumpEventQueue();
+        var notifications = 0;
+        vm.addListener(() => notifications++);
+
+        guest.currentIdentity = null;
+        await pumpEventQueue();
+        expect(vm.boundIdentityUnavailable, isTrue);
+        expect(notifications, 1);
+
+        guest.currentIdentity = 'guest-b';
+        await pumpEventQueue();
+        expect(notifications, 1);
+
+        guest.currentIdentity = 'guest-a';
+        await pumpEventQueue();
+        expect(vm.boundIdentityUnavailable, isFalse);
+        expect(notifications, 2);
+      });
+
+      test('a draft bound to A is never sent under B', () async {
+        final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-b');
+        final repository = FakeContentSubmissionRepository();
+        final vm = buildViewModel(
+          draftRepository: FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
+            ),
+          ),
+          contentSubmissionRepository: repository,
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        expect(vm.boundIdentityUnavailable, isTrue);
+
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+        expect(repository.submitCallCount, 0);
+        expect(guest.signInCalls, 0);
+        expect(vm.state.boundIdentity, 'guest-a');
+      });
+
+      test(
+        'transient failure keeps the binding and retries under it',
+        () async {
+          final guest = FakeGuestIdentityRepository();
+          final drafts = FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(makeSubmittableDraft()),
+          );
+          final repository = FakeContentSubmissionRepository(
+            submitResult: Result.error(Exception('offline')),
+          );
+          final vm = buildViewModel(
+            draftRepository: drafts,
+            contentSubmissionRepository: repository,
+            guestIdentityRepository: guest,
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(vm.state.boundIdentity, 'test-guest');
+          expect(vm.boundIdentityUnavailable, isFalse);
+
+          // A later checkpoint keeps the binding.
+          vm.setName('Edited');
+          expect(await vm.checkpointDraft(), isA<Success<void>>());
+          expect(drafts.lastSavedState?.boundIdentity, 'test-guest');
+          expect(drafts.lastSavedState?.name, 'Edited');
+
+          repository.submitResult = const Result.success(null);
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+          expect(vm.submitSnapshot.completed, isTrue);
+          expect(guest.signInCalls, 1);
+          expect(guest.requestedBindings, [null, 'test-guest']);
+          expect(repository.submittedIdentities, ['test-guest', 'test-guest']);
+        },
+      );
+
+      test('staff session submits publicly without a guest sign-in', () async {
+        final guest = FakeGuestIdentityRepository(currentIdentity: 'staff');
+        final repository = FakeContentSubmissionRepository();
+        final vm = buildViewModel(
+          draftRepository: FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(makeSubmittableDraft()),
+          ),
+          contentSubmissionRepository: repository,
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+        expect(vm.submitSnapshot.completed, isTrue);
+        expect(guest.signInCalls, 0);
+        expect(repository.submittedIdentities, ['staff']);
+      });
+
+      test('every upload and the submit carry the bound identity', () async {
+        final f = await ContentSubmissionCommandFixture.ready(
+          remoteResult: const Result.success(null),
+        );
+        addTearDown(f.vm.dispose);
+
+        await requestAndWait(f.vm.requestSubmit, () => f.vm.isSubmitting);
+
+        const bound = ContentSubmissionCommandFixture.guest;
+        expect(f.repository.uploadIdentities, [bound, bound]);
+        expect(f.repository.submittedIdentities, [bound]);
+      });
+
+      test('an account change after the first upload never moves later '
+          'uploads to the successor', () async {
+        final f = await ContentSubmissionCommandFixture.ready(
+          remoteResult: const Result.success(null),
+        );
+        addTearDown(f.vm.dispose);
+        final first = FakeImageUploadTask.pending();
+        f.repository.uploadImageTaskResults.add(first);
+
+        final submit = requestAndWait(
+          f.vm.requestSubmit,
+          () => f.vm.isSubmitting,
+        );
+        while (f.repository.uploadIdentities.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        f.guestIdentity.currentIdentity = 'successor';
+        first.complete(
+          const Result.success(
+            SubmissionAsset(secureUrl: '', width: 2048, height: 2048),
+          ),
+        );
+        await submit;
+
+        const bound = ContentSubmissionCommandFixture.guest;
+        expect(f.repository.uploadIdentities, [bound, bound]);
+        expect(f.repository.submittedIdentities, [bound]);
+      });
+
+      test(
+        'discarding an unavailable draft starts a new unbound one',
+        () async {
+          final guest = FakeGuestIdentityRepository();
+          final repository = FakeContentSubmissionRepository();
+          final vm = buildViewModel(
+            draftRepository: FakeContentSubmissionDraftRepository(
+              loadDraftResult: Result.success(
+                makeSubmittableDraft(boundIdentity: 'guest-a'),
+              ),
+            ),
+            contentSubmissionRepository: repository,
+            guestIdentityRepository: guest,
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+          final oldId = vm.state.clientSubmissionId;
+          expect(vm.boundIdentityUnavailable, isTrue);
+
+          await requestAndWait(vm.requestClear, () => vm.isClearing);
+
+          expect(vm.boundIdentityUnavailable, isFalse);
+          expect(vm.state.boundIdentity, isNull);
+          expect(vm.state.clientSubmissionId, isNot(oldId));
+
+          vm
+            ..setCity('Rome')
+            ..setName('Colosseum')
+            ..setUserEmail('jane@example.com')
+            ..setUserName('Jane');
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+          expect(vm.submitSnapshot.completed, isTrue);
+          expect(guest.signInCalls, 1);
+          expect(repository.submittedClientSubmissionIds, [isNot(oldId)]);
+          expect(repository.submittedIdentities, ['test-guest']);
+        },
+      );
+
+      group('real ObjectBox', () {
+        late TestObjectBoxEnvironment env;
+        tearDown(() => env.dispose());
+
+        ContentSubmissionDraftRepositoryImpl draftsOn() =>
+            ContentSubmissionDraftRepositoryImpl(
+              logger: MockLogger(),
+              objectBoxI: TestObjectBox(env.store),
+            );
+
+        test('binding survives a restart and is refused once lost', () async {
+          env = await TestObjectBoxEnvironment.create();
+          final drafts = draftsOn();
+          expect(
+            await drafts.saveDraft(makeSubmittableDraft()),
+            isA<Success<void>>(),
+          );
+          final repository = FakeContentSubmissionRepository(
+            submitResult: Result.error(Exception('offline')),
+          );
+          final firstOwner = ContentSubmissionViewModel(
+            logger: MockLogger(),
+            contentSubmissionRepository: repository,
+            draftRepository: drafts,
+            guestIdentityRepository: FakeGuestIdentityRepository(),
+            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
+            imagePicker: FakeImagePicker(),
+          );
+          addTearDown(firstOwner.dispose);
+          await firstOwner.initialize();
+          await requestAndWait(
+            firstOwner.requestSubmit,
+            () => firstOwner.isSubmitting,
+          );
+          expect(repository.submittedIdentities, ['test-guest']);
+          firstOwner.dispose();
+
+          // Restart: the database is closed and reopened from its directory.
+          env.close();
+          final reopened = await openStore(directory: env.directory.path);
+          addTearDown(reopened.close);
+          final reopenedDrafts = ContentSubmissionDraftRepositoryImpl(
+            logger: MockLogger(),
+            objectBoxI: TestObjectBox(reopened),
+          );
+          final reloaded = await reopenedDrafts.loadDraft();
+          expect(
+            (reloaded as Success<ContentSubmissionDraft?>).value?.boundIdentity,
+            'test-guest',
+          );
+
+          // After restart the guest session is gone: no sign-in, no request.
+          final guest = FakeGuestIdentityRepository();
+          final second = ContentSubmissionViewModel(
+            logger: MockLogger(),
+            contentSubmissionRepository: repository,
+            draftRepository: reopenedDrafts,
+            guestIdentityRepository: guest,
+            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
+            imagePicker: FakeImagePicker(),
+          );
+          addTearDown(second.dispose);
+          await second.initialize();
+          expect(second.boundIdentityUnavailable, isTrue);
+          await requestAndWait(second.requestSubmit, () => second.isSubmitting);
+          expect(guest.signInCalls, 0);
+          expect(repository.submitCallCount, 1);
+        });
+
+        test('legacy pre-change draft loads unbound and binds on first '
+            'attempt', () async {
+          env = await TestObjectBoxEnvironment.create(
+            previousStoreGzipPath:
+                'test/fixtures/objectbox/pre_admin_draft/data.mdb.gz',
+          );
+          final box = env.store.box<ContentSubmissionDraftEntity>();
+          final row = box.get(1)!;
+          // The pre-change row reads with no binding and is not rewritten.
+          expect(row.name, 'Fixture public draft');
+          expect(row.boundIdentity, isNull);
+          // The fixture row's all-day flag lacks event dates, which the
+          // mapper rejects; keep every other legacy column unchanged.
+          box.put(
+            ContentSubmissionDraftEntity(
+              clientSubmissionId: row.clientSubmissionId,
+              categoryIndex: row.categoryIndex,
+              city: row.city,
+              name: row.name,
+              description: row.description,
+              descriptionDelta: row.descriptionDelta,
+              authorEmail: row.authorEmail,
+              authorName: row.authorName,
+              acceptedTerms: row.acceptedTerms,
+            ),
+          );
+          final legacy = await draftsOn().loadDraft();
+          final draft = (legacy as Success<ContentSubmissionDraft?>).value!;
+          expect(draft.clientSubmissionId, row.clientSubmissionId);
+          expect(draft.boundIdentity, isNull);
+
+          final guest = FakeGuestIdentityRepository();
+          // A failed remote attempt keeps the draft, so the binding is visible.
+          final repository = FakeContentSubmissionRepository(
+            submitResult: Result.error(Exception('offline')),
+          );
+          final vm = ContentSubmissionViewModel(
+            logger: MockLogger(),
+            contentSubmissionRepository: repository,
+            draftRepository: draftsOn(),
+            guestIdentityRepository: guest,
+            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
+            imagePicker: FakeImagePicker(),
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+          expect(vm.state.clientSubmissionId, draft.clientSubmissionId);
+          expect(vm.boundIdentityUnavailable, isFalse);
+          vm
+            ..setCity('Rome')
+            ..setUserEmail('jane@example.com')
+            ..setUserName('Jane');
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+
+          expect(guest.signInCalls, 1);
+          expect(repository.submittedClientSubmissionIds, [
+            draft.clientSubmissionId,
+          ]);
+          expect(repository.submittedIdentities, ['test-guest']);
+          final rebound = await draftsOn().loadDraft();
+          expect(
+            (rebound as Success<ContentSubmissionDraft?>).value?.boundIdentity,
+            'test-guest',
+          );
+        });
+      });
+    });
+
     group('setAcceptedTerms', () {
       test('stores the value on the state and emits it to listeners', () {
         final draftRepo = FakeContentSubmissionDraftRepository();
@@ -6594,6 +7152,7 @@ void main() {
           logger: logger,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           draftRepository: drafts,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );

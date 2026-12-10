@@ -21,6 +21,7 @@ class ContentSubmissionDraft {
     this.userEmail,
     this.userName,
     this.acceptedTerms,
+    this.boundIdentity,
   }) : clientSubmissionId = clientSubmissionId == null
            ? _generateClientSubmissionId()
            : _requireValidClientSubmissionId(clientSubmissionId),
@@ -72,6 +73,10 @@ class ContentSubmissionDraft {
 
   final bool? acceptedTerms;
 
+  /// Account the first submit attempt of [clientSubmissionId] was bound to;
+  /// null until then, including for drafts saved before binding existed.
+  final String? boundIdentity;
+
   @override
   bool operator ==(Object other) {
     return other is ContentSubmissionDraft &&
@@ -87,7 +92,8 @@ class ContentSubmissionDraft {
         other.eventDates == eventDates &&
         other.userEmail == userEmail &&
         other.userName == userName &&
-        other.acceptedTerms == acceptedTerms;
+        other.acceptedTerms == acceptedTerms &&
+        other.boundIdentity == boundIdentity;
   }
 
   @override
@@ -102,6 +108,7 @@ class ContentSubmissionDraft {
     userEmail,
     userName,
     acceptedTerms,
+    boundIdentity,
   );
 
   @override
@@ -111,7 +118,8 @@ class ContentSubmissionDraft {
       'descriptionDelta (operation count): ${descriptionDelta?.length}, '
       'eventDates: $eventDates, '
       'userEmail (length): ${userEmail?.length}, '
-      'userName (length): ${userName?.length}, acceptedTerms: $acceptedTerms,';
+      'userName (length): ${userName?.length}, acceptedTerms: $acceptedTerms, '
+      'bound: ${boundIdentity != null},';
 
   static const _unset = Object();
 
@@ -125,6 +133,7 @@ class ContentSubmissionDraft {
     Object? userEmail = _unset,
     Object? userName = _unset,
     Object? acceptedTerms = _unset,
+    Object? boundIdentity = _unset,
   }) => ContentSubmissionDraft(
     clientSubmissionId: clientSubmissionId,
     category: identical(category, _unset)
@@ -148,5 +157,8 @@ class ContentSubmissionDraft {
     acceptedTerms: identical(acceptedTerms, _unset)
         ? this.acceptedTerms
         : acceptedTerms as bool?,
+    boundIdentity: identical(boundIdentity, _unset)
+        ? this.boundIdentity
+        : boundIdentity as String?,
   );
 }

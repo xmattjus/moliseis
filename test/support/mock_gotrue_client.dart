@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -54,8 +57,12 @@ User makeAuthUser({
 /// update that variable instead of layering mocktail getter stubs.
 final class ControllableAdminAuth {
   /// Creates the harness, defaulting to a concrete anonymous user.
-  ControllableAdminAuth({User? initialUser, MockLogger? logger})
-    : logger = logger ?? MockLogger() {
+  ControllableAdminAuth({
+    User? initialUser,
+    MockLogger? logger,
+    SupabaseAuthAdmission? admission,
+  }) : logger = logger ?? MockLogger(),
+       admission = admission ?? SupabaseAuthAdmission() {
     _registerFallbackValues();
     client = MockGoTrueClient();
     events = StreamController<AuthState>.broadcast();
@@ -114,7 +121,11 @@ final class ControllableAdminAuth {
       if (error != null) _throwConfiguredError(error);
     });
 
-    viewModel = AdminAuthViewModel(authClient: client, logger: this.logger);
+    viewModel = AdminAuthViewModel(
+      authClient: client,
+      admission: this.admission,
+      logger: this.logger,
+    );
     // Admin fixtures start fresh online verification like the Workspace entry.
     if (initialUser?.appMetadata['admin'] == true) {
       viewModel.requestVerification();
@@ -156,8 +167,19 @@ final class ControllableAdminAuth {
   /// The logging double passed to [viewModel].
   final MockLogger logger;
 
+  /// The shared reservation the harness ViewModel uses.
+  final SupabaseAuthAdmission admission;
+
   /// The real view model controlled by this harness.
   late final AdminAuthViewModel viewModel;
+
+  /// The real guest repository on this harness's client, admission and logger.
+  late final GuestIdentityRepositoryImpl guestIdentityRepository =
+      GuestIdentityRepositoryImpl(
+        authClient: client,
+        admission: admission,
+        logger: logger,
+      );
 
   /// Error thrown by anonymous sign-in instead of installing an anonymous user.
   Object? signInAnonymouslyError;
@@ -205,6 +227,13 @@ final class ControllableAdminAuth {
   }
 }
 
+/// Creates a [ControllableAdminAuth] disposed when the current test ends.
+ControllableAdminAuth startControllableAdminAuth({User? initialUser}) {
+  final auth = ControllableAdminAuth(initialUser: initialUser);
+  addTearDown(auth.dispose);
+  return auth;
+}
+
 void _registerFallbackValues() {
   registerFallbackValue('');
   registerFallbackValue(AuthResponse());
@@ -245,11 +274,21 @@ String? authSessionIdOf(String token) =>
     decodeJwt(token).payload.claims['session_id'] as String?;
 
 /// Creates a concrete session with a fresh authentication session by default.
-Session makeAuthSession(User user, {String? sessionId}) => Session(
+///
+/// [expiresAt] (seconds since epoch) and [refreshToken] let tests drive the
+/// SDK's refresh of a real [GoTrueClient].
+Session makeAuthSession(
+  User user, {
+  String? sessionId,
+  int expiresAt = 4102444800,
+  String? refreshToken,
+}) => Session(
   accessToken: makeAccessToken(
     subject: user.id,
     sessionId: sessionId ?? 'auth-session-${_nextAuthSessionId++}',
+    expiresAt: expiresAt,
   ),
+  refreshToken: refreshToken,
   tokenType: 'bearer',
   user: user,
 );

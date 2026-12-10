@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -218,7 +219,11 @@ void main() {
         addTearDown(client.dispose);
         await client.setInitialSession(jsonEncode(pending.toJson()));
         final logger = MockLogger();
-        final vm = AdminAuthViewModel(authClient: client, logger: logger);
+        final vm = AdminAuthViewModel(
+          authClient: client,
+          admission: SupabaseAuthAdmission(),
+          logger: logger,
+        );
         addTearDown(vm.dispose);
         expect(vm.requestVerification(), isTrue);
         await Future<void>(() {});
@@ -273,7 +278,11 @@ void main() {
             jsonEncode((refresh ? expired(session) : session).toJson()),
           );
           final logger = MockLogger();
-          final vm = AdminAuthViewModel(authClient: client, logger: logger);
+          final vm = AdminAuthViewModel(
+            authClient: client,
+            admission: SupabaseAuthAdmission(),
+            logger: logger,
+          );
           addTearDown(vm.dispose);
           final authorized = Completer<void>();
           vm.addListener(() {
@@ -327,7 +336,11 @@ void main() {
           jsonEncode(expired(makeAuthSession(user)).toJson()),
         );
         final logger = MockLogger();
-        final vm = AdminAuthViewModel(authClient: client, logger: logger);
+        final vm = AdminAuthViewModel(
+          authClient: client,
+          admission: SupabaseAuthAdmission(),
+          logger: logger,
+        );
         addTearDown(vm.dispose);
         expect(vm.requestVerification(), isTrue);
         await entered.future;
@@ -384,7 +397,11 @@ void main() {
           addTearDown(client.dispose);
           await client.setInitialSession(jsonEncode(original.toJson()));
           final logger = MockLogger();
-          final vm = AdminAuthViewModel(authClient: client, logger: logger);
+          final vm = AdminAuthViewModel(
+            authClient: client,
+            admission: SupabaseAuthAdmission(),
+            logger: logger,
+          );
           addTearDown(vm.dispose);
           expect(vm.requestVerification(), isTrue);
           await Future<void>(() {});
@@ -430,7 +447,11 @@ void main() {
         await client.setInitialSession(
           jsonEncode(makeAuthSession(user).toJson()),
         );
-        final vm = AdminAuthViewModel(authClient: client, logger: MockLogger());
+        final vm = AdminAuthViewModel(
+          authClient: client,
+          admission: SupabaseAuthAdmission(),
+          logger: MockLogger(),
+        );
         addTearDown(vm.dispose);
         expect(vm.requestVerification(), isTrue);
         await Future<void>(() {});
@@ -481,7 +502,11 @@ void main() {
         );
         addTearDown(client.dispose);
         await client.setInitialSession(jsonEncode(stale.toJson()));
-        final vm = AdminAuthViewModel(authClient: client, logger: MockLogger());
+        final vm = AdminAuthViewModel(
+          authClient: client,
+          admission: SupabaseAuthAdmission(),
+          logger: MockLogger(),
+        );
         addTearDown(vm.dispose);
         expect(vm.requestVerification(), isTrue);
         await entered.future;
@@ -525,7 +550,11 @@ void main() {
       );
       addTearDown(client.dispose);
       await client.setInitialSession(jsonEncode(stale.toJson()));
-      final vm = AdminAuthViewModel(authClient: client, logger: MockLogger());
+      final vm = AdminAuthViewModel(
+        authClient: client,
+        admission: SupabaseAuthAdmission(),
+        logger: MockLogger(),
+      );
       addTearDown(vm.dispose);
       expect(vm.requestVerification(), isTrue);
       await Future<void>(() {});

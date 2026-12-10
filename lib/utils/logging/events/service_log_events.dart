@@ -87,6 +87,10 @@ enum CloudinaryFailureCategory {
   fileRead,
   validation,
   preparation,
+
+  /// The request was refused locally because its bound identity is not
+  /// current; nothing was sent.
+  identity,
   unexpected,
 }
 

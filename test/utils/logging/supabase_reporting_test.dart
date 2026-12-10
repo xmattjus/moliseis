@@ -12,9 +12,9 @@ import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moliseis/data/core/supabase_sync_cursor_source.dart';
 import 'package:moliseis/data/repositories/city_repository_impl.dart';
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
+import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/utils/command_configuration.dart';
-import 'package:moliseis/utils/logging/app_logger.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
@@ -142,10 +142,7 @@ void main() {
     () async {
       requestException = const SocketException(canary);
 
-      await ensureAnonymousSupabaseSession(
-        authClient: client.auth,
-        logger: logger,
-      );
+      await _signInGuest(client, logger);
       await transport.settleCaptures();
 
       expect(transport.events, isEmpty);
@@ -156,10 +153,7 @@ void main() {
   test('anonymous auth HTTP 503 gets one safe status-bearing report', () async {
     responseStatus = 503;
 
-    await ensureAnonymousSupabaseSession(
-      authClient: client.auth,
-      logger: logger,
-    );
+    await _signInGuest(client, logger);
     await transport.settleCaptures();
 
     expect(transport.envelopes, hasLength(1));
@@ -412,3 +406,11 @@ void main() {
     },
   );
 }
+
+/// Runs the app's only anonymous sign-in path on a sessionless client.
+Future<void> _signInGuest(SupabaseClient client, Logger logger) =>
+    GuestIdentityRepositoryImpl(
+      authClient: client.auth,
+      admission: SupabaseAuthAdmission(),
+      logger: logger,
+    ).obtainIdentity(expectedIdentity: null);

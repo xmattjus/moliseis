@@ -135,6 +135,7 @@ final class _RestorationFixture {
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
       draftRepository: draftRepository,
+      guestIdentityRepository: FakeGuestIdentityRepository(),
       stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
       imagePicker: FakeImagePicker(),
     );

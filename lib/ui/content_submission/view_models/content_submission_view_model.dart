@@ -25,6 +25,7 @@ import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_staged_asset_repository.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -88,18 +89,27 @@ class _RemoveRequest {
   final Exception? error;
 }
 
+/// An accepted submit intent; opaque outside this ViewModel.
+final class SubmitIntent {
+  SubmitIntent._(this._identity);
+
+  final String? _identity;
+}
+
 class _SubmitRequest {
   _SubmitRequest(
     this.session,
     this.membership,
     this.finalizationIdentity, {
     required this.finalizationOnly,
+    required this.admittedIdentity,
   });
 
   final _SessionRequest session;
   final Future<_MembershipOutcome>? membership;
   final String? finalizationIdentity;
   final bool finalizationOnly;
+  final String? admittedIdentity;
 }
 
 /// Outcome of an `addAsset` selection session.
@@ -161,8 +171,10 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     required ContentSubmissionRepository contentSubmissionRepository,
     required ContentSubmissionDraftRepository draftRepository,
     required ContentSubmissionStagedAssetRepository stagedAssetRepository,
+    required GuestIdentityRepository guestIdentityRepository,
     ImagePicker? imagePicker,
   }) : _logger = logger,
+       _guestIdentityRepository = guestIdentityRepository,
        _contentSubmissionRepository = contentSubmissionRepository,
        _draftRepository = draftRepository,
        _stagedAssetRepository = stagedAssetRepository,
@@ -229,6 +241,12 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       _runningForwarders[command] = forwardRunning;
       command.isRunningSync.addListener(forwardRunning);
     }
+    _identitySubscription = guestIdentityRepository.identityChanges.listen(
+      (_) => _publishIdentityAvailability(),
+      // Auth stream failures are reported by the Auth owner; availability is
+      // re-read on the next event.
+      onError: (Object _) {},
+    );
   }
 
   /// Maximum number of assets that a content submission can include.
@@ -240,6 +258,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    unawaited(_identitySubscription.cancel());
     for (final command in _commands) {
       command.results.removeListener(_forwardCommandState);
       command.isRunningSync.removeListener(_runningForwarders.remove(command)!);
@@ -252,6 +271,9 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   final ContentSubmissionRepository _contentSubmissionRepository;
   final ContentSubmissionDraftRepository _draftRepository;
   final ContentSubmissionStagedAssetRepository _stagedAssetRepository;
+  final GuestIdentityRepository _guestIdentityRepository;
+  late final StreamSubscription<void> _identitySubscription;
+  bool _publishedIdentityUnavailable = false;
   final ImagePicker _imagePicker;
   ContentSubmissionDraft _state = ContentSubmissionDraft();
   late ContentSubmissionDraft _checkpointedDraft;
@@ -274,6 +296,18 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   ContentSubmissionDraft get state => _state;
 
   bool get hasUnsavedChanges => _state != _checkpointedDraft;
+
+  /// Whether the draft is bound to an account whose session is no longer on
+  /// this device. A session awaiting or failing a refresh is still available.
+  bool get boundIdentityUnavailable {
+    final bound = _state.boundIdentity;
+    return bound != null && _guestIdentityRepository.currentIdentity != bound;
+  }
+
+  void _publishIdentityAvailability() {
+    if (_disposed) return;
+    if (boundIdentityUnavailable != _publishedIdentityUnavailable) _emit();
+  }
 
   /// Whether remote submission succeeded but local session retirement failed.
   bool get submissionFinalizationPending => _submissionFinalizationPending;
@@ -428,8 +462,16 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     return true;
   }
 
+  /// Records the account current when the user's submit intent is accepted,
+  /// before any checkpoint that precedes [requestSubmit].
+  SubmitIntent captureSubmitIntent() =>
+      SubmitIntent._(_guestIdentityRepository.currentIdentity);
+
   /// Registers the membership position in the existing arbiter before run.
-  bool requestSubmit() {
+  ///
+  /// The attempt runs under the account recorded by [intent], or the current
+  /// one when no earlier intent was captured.
+  bool requestSubmit({SubmitIntent? intent}) {
     if (_disposed || isSubmitting) return false;
     final session = _captureSession();
     final finalizationOnly = _submissionFinalizationPending;
@@ -464,6 +506,10 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       membership,
       finalizationIdentity,
       finalizationOnly: finalizationOnly,
+      // The attempt never adopts an account installed after its admission.
+      admittedIdentity: intent == null
+          ? _guestIdentityRepository.currentIdentity
+          : intent._identity,
     );
     _submitCommand.run();
     return true;
@@ -933,6 +979,13 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     }
   }
 
+  @override
+  void notifyListeners() {
+    // Every publication records the availability it shows.
+    _publishedIdentityUnavailable = boundIdentityUnavailable;
+    super.notifyListeners();
+  }
+
   Future<Result<void>> checkpointDraft() async {
     if (_disposed) return const Result.success(null);
     await initialize();
@@ -1184,6 +1237,21 @@ class ContentSubmissionViewModel extends ChangeNotifier {
 
     Future<Result<void>> performAttempt() async {
       if (_disposed) return const Result.success(null);
+      // Only an unbound draft admitted without a session creates an identity.
+      final obtained = await _guestIdentityRepository.obtainIdentity(
+        expectedIdentity: draft.boundIdentity ?? request.admittedIdentity,
+      );
+      if (obtained case Error<String>(:final error)) {
+        if (error is GuestIdentityUnavailableException) _emit();
+        return Result.error(error);
+      }
+      final identity = (obtained as Success<String>).value;
+      if (_disposed) return const Result.success(null);
+      if (draft.boundIdentity == null) {
+        final bound = await _bindIdentity(draft.clientSubmissionId, identity);
+        if (bound is Error<void>) return bound;
+        if (_disposed) return const Result.success(null);
+      }
       final city = draft.city!;
       final name = draft.name!;
       final userEmail = draft.userEmail!;
@@ -1192,7 +1260,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       for (final entry in attempt.assets) {
         if (_disposed) return const Result.success(null);
         final result = await _contentSubmissionRepository
-            .uploadImageTask(File(entry.file.path))
+            .uploadImageTask(File(entry.file.path), identity: identity)
             .result;
         switch (result) {
           case Success<SubmissionAsset>():
@@ -1219,6 +1287,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
         clientSubmissionId: draft.clientSubmissionId,
         contentSubmission: contentSubmission,
         submissionAssets: List<SubmissionAsset>.unmodifiable(submissionAssets),
+        identity: identity,
       );
       if (result is Error<void>) return result;
       // A valid late acknowledgement is private settlement only. It grants
@@ -1324,6 +1393,45 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       final attempt = (draft: draft, assets: assets);
       _activeSubmissionClientSubmissionId = draft.clientSubmissionId;
       return Result.success(attempt);
+    });
+  }
+
+  /// Durably binds [clientSubmissionId] to [identity] before any request.
+  ///
+  /// The latest checkpoint gains the binding, so no content regresses; the
+  /// live draft gains it only once persisted, so later checkpoints keep it.
+  Future<Result<void>> _bindIdentity(
+    String clientSubmissionId,
+    String identity,
+  ) {
+    return _serialize<void>(() async {
+      if (_disposed ||
+          _state.clientSubmissionId != clientSubmissionId ||
+          _checkpointedDraft.clientSubmissionId != clientSubmissionId) {
+        return Result.error(
+          Exception('Submission session is no longer current.'),
+        );
+      }
+      final existing = _checkpointedDraft.boundIdentity;
+      if (existing != null) {
+        return existing == identity
+            ? const Result.success(null)
+            : const Result.error(GuestIdentityUnavailableException());
+      }
+      final saved = await _checkpointDraftSnapshotInsideBoundary(
+        _checkpointedDraft.copyWith(boundIdentity: identity),
+      );
+      if (saved is Error<void>) return saved;
+      if (_disposed) return const Result.success(null);
+      if (_checkpointedDraft.boundIdentity != identity ||
+          _state.clientSubmissionId != clientSubmissionId) {
+        return Result.error(
+          Exception('Submission session is no longer current.'),
+        );
+      }
+      _state = _state.copyWith(boundIdentity: identity);
+      _emit();
+      return const Result.success(null);
     });
   }
 

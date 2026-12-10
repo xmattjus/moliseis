@@ -34,9 +34,13 @@ final class ContentSubmissionCommandFixture {
     this.staged,
     this.repository,
     this.remoteFailure,
+    this.guestIdentity,
   );
 
   static const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
+
+  /// Account D0 is already bound to; it stays current, so no binding save.
+  static const guest = 'fixture-guest';
   static const firstDigest = '1111111111111111111111111111111111111111';
   static const secondDigest = '2222222222222222222222222222222222222222';
   final ContentSubmissionViewModel vm;
@@ -44,6 +48,7 @@ final class ContentSubmissionCommandFixture {
   final FakeContentSubmissionStagedAssetRepository staged;
   final FakeContentSubmissionRepository repository;
   final Exception remoteFailure;
+  final FakeGuestIdentityRepository guestIdentity;
 
   /// Restores D0 and P/Q once; candidate bytes identify X (3), then Z (4).
   static Future<ContentSubmissionCommandFixture> ready({
@@ -60,6 +65,7 @@ final class ContentSubmissionCommandFixture {
           name: 'D0',
           userEmail: 'anna@example.test',
           userName: 'Anna',
+          boundIdentity: guest,
         ),
       ),
     );
@@ -76,10 +82,12 @@ final class ContentSubmissionCommandFixture {
     final repository = FakeContentSubmissionRepository(
       submitResult: remoteResult ?? Result.error(failure),
     );
+    final guestIdentity = FakeGuestIdentityRepository(currentIdentity: guest);
     final vm = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       draftRepository: drafts,
+      guestIdentityRepository: guestIdentity,
       stagedAssetRepository: staged,
       imagePicker:
           imagePicker ??
@@ -98,6 +106,7 @@ final class ContentSubmissionCommandFixture {
       staged,
       repository,
       failure,
+      guestIdentity,
     );
   }
 }

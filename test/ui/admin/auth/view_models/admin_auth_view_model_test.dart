@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result_command.dart';
@@ -122,7 +123,7 @@ void main() {
       );
     }
 
-    test('rejects a non-admin login and restores an anonymous user', () async {
+    test('rejects a non-admin login and leaves no session', () async {
       final auth = ControllableAdminAuth();
       addTearDown(auth.dispose);
       const credentials = (
@@ -145,15 +146,13 @@ void main() {
       expect(auth.viewModel.requestLogin(credentials), isTrue);
       await pumpEventQueue();
 
-      final user = auth.viewModel.currentUser;
       expect(auth.viewModel.loginSnapshot.hasFailure, isTrue);
       verify(() => auth.client.signOut()).called(1);
-      expect(user, isNotNull);
-      expect(user!.isAnonymous, isTrue);
-      expect(user.id, isNotEmpty);
+      expect(auth.viewModel.currentUser, isNull);
+      expect(auth.anonymousCalls, 0);
     });
 
-    test('restores a real anonymous user when logging out', () async {
+    test('logging out leaves no session', () async {
       final auth = ControllableAdminAuth(
         initialUser: makeAuthUser(isAdmin: true),
       );
@@ -162,11 +161,10 @@ void main() {
       expect(auth.viewModel.requestLogout(), isTrue);
       await pumpEventQueue();
 
-      final user = auth.viewModel.currentUser;
       expect(auth.viewModel.logoutSnapshot.completed, isTrue);
-      expect(user, isNotNull);
-      expect(user!.isAnonymous, isTrue);
-      expect(user.id, isNotEmpty);
+      expect(auth.viewModel.logoutSnapshot.hasFailure, isFalse);
+      expect(auth.viewModel.currentUser, isNull);
+      expect(auth.anonymousCalls, 0);
     });
 
     test(
@@ -215,22 +213,20 @@ void main() {
       },
     );
 
-    test(
-      'reports an error when anonymous restoration fails on logout',
-      () async {
-        final auth = ControllableAdminAuth(
-          initialUser: makeAuthUser(isAdmin: true),
-        );
-        addTearDown(auth.dispose);
-        auth.signInAnonymouslyError = const AuthException('restore failed');
+    test('logout attempts no anonymous restoration', () async {
+      final auth = ControllableAdminAuth(
+        initialUser: makeAuthUser(isAdmin: true),
+      );
+      addTearDown(auth.dispose);
+      auth.signInAnonymouslyError = const AuthException('never used');
 
-        expect(auth.viewModel.requestLogout(), isTrue);
-        await pumpEventQueue();
+      expect(auth.viewModel.requestLogout(), isTrue);
+      await pumpEventQueue();
 
-        expect(auth.viewModel.logoutSnapshot.hasFailure, isTrue);
-        expect(auth.viewModel.currentUser, isNull);
-      },
-    );
+      expect(auth.viewModel.logoutSnapshot.hasFailure, isFalse);
+      expect(auth.viewModel.currentUser, isNull);
+      expect(auth.anonymousCalls, 0);
+    });
 
     test('A2 wrong credentials remain expected and release the gate', () async {
       final auth = ControllableAdminAuth();
@@ -420,7 +416,8 @@ void main() {
           auth.viewModel.requestLogout();
           await pumpEventQueue();
           expect(auth.viewModel.logoutSnapshot.completed, clear);
-          expect(auth.anonymousCalls, clear ? 1 : 0);
+          expect(auth.viewModel.logoutSnapshot.hasFailure, !clear);
+          expect(auth.anonymousCalls, 0);
         },
       );
     }
@@ -500,43 +497,6 @@ void main() {
       },
     );
 
-    for (final logout in [false, true]) {
-      test(
-        'A8 dispose during anonymous restore logout=$logout freezes state',
-        () async {
-          final auth = ControllableAdminAuth();
-          final gate = Completer<AuthResponse>();
-          auth.onAnonymous = () => gate.future;
-          auth.onPassword = () async {
-            auth.setUser(makeAuthUser());
-            return AuthResponse(
-              user: auth.client.currentUser,
-              session: auth.client.currentSession,
-            );
-          };
-          if (logout) {
-            auth.viewModel.requestLogout();
-          } else {
-            auth.viewModel.requestLogin((email: 'a', password: 'secret'));
-          }
-          await pumpEventQueue();
-          expect(auth.anonymousCalls, 1);
-          final frozen = auth.viewModel.currentUser;
-          var notifications = 0;
-          auth.viewModel.addListener(() => notifications++);
-          auth.dispose();
-          final anonymous = makeAuthUser(isAnonymous: true);
-          auth.setUser(anonymous);
-          gate.complete(
-            AuthResponse(user: anonymous, session: auth.client.currentSession),
-          );
-          await pumpEventQueue();
-          expect(auth.viewModel.currentUser, same(frozen));
-          expect(notifications, 0);
-        },
-      );
-    }
-
     test(
       'A8 dispose during rejected-account signOut starts no restore',
       () async {
@@ -613,7 +573,7 @@ void main() {
           await pumpEventQueue();
           expect(auth.viewModel.loginSnapshot.hasFailure, isTrue);
           expect(auth.signOutCalls, 1);
-          expect(auth.anonymousCalls, clear ? 1 : 0);
+          expect(auth.anonymousCalls, 0);
           expect(
             auth.logger.eventsOfType<AdminAuthLogoutFailed>(),
             hasLength(1),
@@ -621,24 +581,6 @@ void main() {
         },
       );
     }
-
-    test('A3 rejected login restore failure remains access denied', () async {
-      final auth = ControllableAdminAuth();
-      addTearDown(auth.dispose);
-      auth.signInAnonymouslyError = const AuthException('restore failed');
-      auth.onPassword = () async {
-        auth.setUser(makeAuthUser());
-        return AuthResponse(
-          user: auth.client.currentUser,
-          session: auth.client.currentSession,
-        );
-      };
-      auth.viewModel.requestLogin((email: 'a', password: 'secret'));
-      await pumpEventQueue();
-      expect(auth.viewModel.loginSnapshot.hasFailure, isTrue);
-      expect(auth.viewModel.currentUser, isNull);
-      expect(auth.anonymousCalls, 1);
-    });
 
     test(
       'A8 old pending login cannot publish or clean replacement owner session',
@@ -653,6 +595,7 @@ void main() {
         auth.viewModel.dispose();
         final replacement = AdminAuthViewModel(
           authClient: auth.client,
+          admission: SupabaseAuthAdmission(),
           logger: auth.logger,
         );
         final b = makeAuthUser(isAdmin: true);

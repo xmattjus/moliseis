@@ -468,7 +468,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(20, 8436787422671765122),
     name: 'ContentSubmissionDraftEntity',
-    lastPropertyId: const obx_int.IdUid(20, 9046656296946601217),
+    lastPropertyId: const obx_int.IdUid(21, 1859244074603105706),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -565,6 +565,12 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(20, 9046656296946601217),
         name: 'allDay',
         type: 1,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(21, 1859244074603105706),
+        name: 'boundIdentity',
+        type: 9,
         flags: 0,
       ),
     ],
@@ -1644,7 +1650,10 @@ obx_int.ModelDefinition getObjectBoxModel() {
                 object.pendingEndCalendarDate == null
                 ? null
                 : fbb.writeString(object.pendingEndCalendarDate!);
-            fbb.startTable(21);
+            final boundIdentityOffset = object.boundIdentity == null
+                ? null
+                : fbb.writeString(object.boundIdentity!);
+            fbb.startTable(22);
             fbb.addInt64(0, object.id);
             fbb.addOffset(1, cityOffset);
             fbb.addOffset(2, nameOffset);
@@ -1671,6 +1680,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
             fbb.addOffset(17, clientSubmissionIdOffset);
             fbb.addOffset(18, pendingEndCalendarDateOffset);
             fbb.addBool(19, object.allDay);
+            fbb.addOffset(20, boundIdentityOffset);
             fbb.finish(fbb.endTable());
             return object.id;
           },
@@ -1747,6 +1757,9 @@ obx_int.ModelDefinition getObjectBoxModel() {
               rootOffset,
               22,
             );
+            final boundIdentityParam = const fb.StringReader(
+              asciiOptimization: true,
+            ).vTableGetNullable(buffer, rootOffset, 44);
             final object = ContentSubmissionDraftEntity(
               clientSubmissionId: clientSubmissionIdParam,
               categoryIndex: categoryIndexParam,
@@ -1763,6 +1776,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
               authorEmail: authorEmailParam,
               authorName: authorNameParam,
               acceptedTerms: acceptedTermsParam,
+              boundIdentity: boundIdentityParam,
             )..id = const fb.Int64Reader().vTableGet(buffer, rootOffset, 4, 0);
 
             return object;
@@ -2352,6 +2366,12 @@ class ContentSubmissionDraftEntity_ {
   static final allDay = obx.QueryBooleanProperty<ContentSubmissionDraftEntity>(
     _entities[6].properties[15],
   );
+
+  /// See [ContentSubmissionDraftEntity.boundIdentity].
+  static final boundIdentity =
+      obx.QueryStringProperty<ContentSubmissionDraftEntity>(
+        _entities[6].properties[16],
+      );
 }
 
 /// [ContentSubmissionStagedAssetEntity] entity fields to define ObjectBox queries.

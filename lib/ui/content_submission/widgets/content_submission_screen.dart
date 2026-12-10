@@ -13,10 +13,12 @@ import 'package:moliseis/ui/content_submission/view_models/content_submission_vi
 import 'package:moliseis/ui/content_submission/widgets/checkbox_form_field.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
+import 'package:moliseis/ui/content_submission/widgets/content_submission_unavailable_identity_notice.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
 
 /// Main content submission form screen.
@@ -243,6 +245,24 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     }
   }
 
+  /// Explicitly abandons a draft whose bound identity is unavailable.
+  void _discard(
+    ContentSubmissionViewModel owner,
+    Object generation,
+    String identity,
+  ) {
+    if (!mounted) return;
+    if (!_isCurrent(owner, generation, identity) ||
+        !_formRouteIsCurrent ||
+        _boundaryPending ||
+        owner.isSubmitting ||
+        owner.submissionFinalizationPending ||
+        !owner.boundIdentityUnavailable) {
+      return;
+    }
+    owner.requestClear();
+  }
+
   Future<void> _submit(
     ContentSubmissionViewModel owner,
     Object generation,
@@ -271,6 +291,8 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     }
     final token = acquire();
     if (token == null) return;
+    // The attempt keeps the account current when Invia was accepted.
+    final intent = owner.captureSubmitIntent();
     final boundary = Object();
     var handedOff = false;
     try {
@@ -283,7 +305,9 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
         showSnackBarGenericError(context: context);
         return;
       }
-      if (!_formRouteIsCurrent || !owner.requestSubmit()) return;
+      if (!_formRouteIsCurrent || !owner.requestSubmit(intent: intent)) {
+        return;
+      }
       if (!_isCurrent(owner, generation, identity) || !_formRouteIsCurrent) {
         return;
       }
@@ -370,6 +394,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
               }
 
               final isDirty = viewModel.hasUnsavedChanges;
+              final identityUnavailable = viewModel.boundIdentityUnavailable;
               final blocksIosGesture =
                   defaultTargetPlatform == TargetPlatform.iOS &&
                   (isDirty || _boundaryPending) &&
@@ -677,6 +702,14 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
+                          if (identityUnavailable) ...[
+                            ContentSubmissionUnavailableIdentityNotice(
+                              discardFailed: viewModel.clearSnapshot.hasFailure,
+                              onDiscard: () =>
+                                  _discard(viewModel, generation, identity),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           Align(
                             alignment: Alignment.centerRight,
                             child: Padding(
@@ -684,9 +717,15 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                                 horizontal: 16,
                               ),
                               child: FilledButton.tonalIcon(
-                                onPressed: () => unawaited(
-                                  _submit(viewModel, generation, identity),
-                                ),
+                                onPressed: identityUnavailable
+                                    ? null
+                                    : () => unawaited(
+                                        _submit(
+                                          viewModel,
+                                          generation,
+                                          identity,
+                                        ),
+                                      ),
                                 label: const Text('Invia'),
                                 icon: const Icon(Symbols.upload),
                               ),

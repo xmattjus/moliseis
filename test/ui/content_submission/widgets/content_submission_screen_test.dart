@@ -13,6 +13,7 @@ import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/checkbox_form_field.dart';
@@ -22,12 +23,16 @@ import 'package:moliseis/ui/content_submission/widgets/content_submission_screen
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthResponse;
 
 import '../../../support/command_test_support.dart';
 import '../../../support/content_submission_command_harness.dart';
+import '../../../support/content_submission_form_support.dart';
 import '../../../support/fake_external_url_service.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
+import '../../../support/fixtures.dart';
+import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
 
 void main() {
@@ -37,12 +42,15 @@ void main() {
     required ControllableSubmissionRepository submissionRepository,
     ContentSubmissionDraftRepository? draftRepository,
     FakeImagePicker? imagePicker,
+    GuestIdentityRepository? guestIdentityRepository,
   }) {
     final owner = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
       draftRepository:
           draftRepository ?? FakeContentSubmissionDraftRepository(),
+      guestIdentityRepository:
+          guestIdentityRepository ?? FakeGuestIdentityRepository(),
       stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),
     );
@@ -550,7 +558,271 @@ void main() {
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   }
 
+  group('ContentSubmissionScreen unavailable identity', () {
+    const notice = 'La sessione originale non è disponibile';
+    const discard = 'Scarta e inizia un nuovo suggerimento';
+    testOwnerUI('is hidden while the bound identity is available', (
+      tester,
+    ) async {
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
+        ),
+        guestIdentityRepository: FakeGuestIdentityRepository(
+          currentIdentity: 'guest-a',
+        ),
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
+      expect(find.text(notice), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('warns, disables Invia and discards into a new draft', (
+      tester,
+    ) async {
+      final repo = ControllableSubmissionRepository();
+      final guest = FakeGuestIdentityRepository();
+      final drafts = FakeContentSubmissionDraftRepository(
+        loadDraftResult: Result.success(
+          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+        ),
+      );
+      final vm = buildViewModel(
+        submissionRepository: repo,
+        draftRepository: drafts,
+        guestIdentityRepository: guest,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
+      expect(find.text(notice), findsOneWidget);
+      expect(find.textContaining('potrebbe essere già'), findsOneWidget);
+
+      final oldId = vm.state.clientSubmissionId;
+      await scrollToAndTap(tester, find.text(discard));
+      await tester.pumpAndSettle();
+
+      expect(drafts.clearDraftCallCount, 1);
+      expect(vm.state.clientSubmissionId, isNot(oldId));
+      expect(vm.state.boundIdentity, isNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
+      expect(find.text(notice), findsNothing);
+      expect(repo.submitCallCount, 0);
+      expect(guest.signInCalls, 0);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('follows identity changes while the form is open', (
+      tester,
+    ) async {
+      final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
+        ),
+        guestIdentityRepository: guest,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
+      expect(find.text(notice), findsNothing);
+
+      guest.currentIdentity = null;
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
+      expect(find.text(notice), findsOneWidget);
+
+      guest.currentIdentity = 'guest-b';
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
+
+      guest.currentIdentity = 'guest-a';
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
+      expect(find.text(notice), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('a restored draft that is unavailable at start recovers', (
+      tester,
+    ) async {
+      final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-b');
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
+        ),
+        guestIdentityRepository: guest,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
+      expect(find.text(notice), findsOneWidget);
+
+      guest.currentIdentity = 'guest-a';
+      await tester.pump(Duration.zero);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
+      expect(find.text(notice), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('keeps the draft and says so when discard fails', (
+      tester,
+    ) async {
+      final drafts = FakeContentSubmissionDraftRepository(
+        loadDraftResult: Result.success(
+          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+        ),
+        clearDraftResult: Result.error(Exception('disk')),
+      );
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: drafts,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+      final oldId = vm.state.clientSubmissionId;
+
+      await scrollToAndTap(tester, find.text(discard));
+      await tester.pumpAndSettle();
+
+      expect(vm.state.clientSubmissionId, oldId);
+      expect(find.text(notice), findsOneWidget);
+      expect(vm.clearSnapshot.hasFailure, isTrue);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+  });
+
   group('ContentSubmissionScreen Invia button', () {
+    for (final startingGuest in [false, true]) {
+      testOwnerUI(
+        'an Admin login completing during the form checkpoint is never '
+        'adopted (starting guest: $startingGuest)',
+        (tester) async {
+          final auth = startControllableAdminAuth(
+            initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
+          );
+          if (!startingGuest) auth.setUser(null);
+          final admitted = auth.client.currentUser?.id;
+          final password = Completer<AuthResponse>();
+          auth.onPassword = () => password.future;
+          expect(
+            auth.viewModel.requestLogin((
+              email: 'editor@example.com',
+              password: 'secret',
+            )),
+            isTrue,
+          );
+          await tester.pump(Duration.zero);
+
+          final repo = ControllableSubmissionRepository();
+          final drafts = FakeContentSubmissionDraftRepository();
+          final vm = buildViewModel(
+            submissionRepository: repo,
+            draftRepository: drafts,
+            guestIdentityRepository: auth.guestIdentityRepository,
+          );
+          await vm.initialize();
+          await tester.pumpWidget(buildApp(vm));
+          await fillValidForm(tester);
+          final checkpoint = Completer<Result<void>>();
+          drafts.pendingSaveDraft = checkpoint;
+          final saves = drafts.saveDraftCallCount;
+
+          await scrollToAndTap(
+            tester,
+            find.widgetWithText(FilledButton, 'Invia'),
+          );
+          expect(drafts.saveDraftCallCount, saves + 1);
+          expect(vm.isSubmitting, isFalse);
+
+          final admin = makeAuthUser(isAdmin: true);
+          auth.setUser(admin);
+          password.complete(
+            AuthResponse(user: admin, session: auth.client.currentSession),
+          );
+          await tester.pump(Duration.zero);
+          expect(auth.client.currentUser?.id, isNot(admitted));
+
+          checkpoint.complete(const Result.success(null));
+          await tester.pumpAndSettle();
+
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(repo.submitCallCount, 0);
+          expect(auth.anonymousCalls, 0);
+          expect(drafts.lastSavedState?.boundIdentity, isNull);
+          expect(vm.state.boundIdentity, isNull);
+        },
+        disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
+      );
+    }
+
     testOwnerUI('with invalid form does not navigate and does not submit', (
       tester,
     ) async {
@@ -1899,6 +2171,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: repo,
           draftRepository: draftRepo,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );
@@ -2003,6 +2276,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: repo,
           draftRepository: draftRepo,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );

@@ -3,6 +3,7 @@ import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_options.
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_preparation.dart';
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_preparation_client.dart';
 import 'package:moliseis/data/services/api/supabase_functions_fetch_error.dart';
+import 'package:moliseis/data/services/supabase_bound_authorization.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -24,6 +25,7 @@ final class SupabaseCloudinaryUploadPreparationClient
   Future<Result<CloudinaryUploadPreparation>> prepare({
     required String publicId,
     required CloudinaryUploadOptions options,
+    required String? identity,
   }) async {
     final match = _publicIdPattern.firstMatch(publicId);
     if (match == null || options.overwrite) {
@@ -32,8 +34,12 @@ final class SupabaseCloudinaryUploadPreparationClient
       );
     }
     try {
+      final headers = identity == null
+          ? null
+          : await boundAuthorization(_client.auth, identity);
       final response = await _client.functions.invoke(
         _functionName,
+        headers: headers,
         body: <String, Object?>{
           'content_sha256': match.group(1),
           'max_width': options.maxWidth,

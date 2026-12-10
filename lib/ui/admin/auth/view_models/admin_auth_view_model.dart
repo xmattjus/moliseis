@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/repositories/admin_dispatch_authority.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -32,15 +32,20 @@ typedef _Evidence = ({String account, String session});
 
 /// Staff authentication state for the admin area.
 ///
-/// Not user management: it only observes the Supabase Auth session,
-/// authenticates pre-existing editor accounts, and restores the anonymous
-/// session on logout. It is the sole owner of continuous Admin authority.
+/// Not user management: it only observes the Supabase Auth session and
+/// authenticates pre-existing editor accounts. Logout leaves no session. It is
+/// the sole owner of continuous Admin authority. Its login and logout reserve
+/// the application's shared [SupabaseAuthAdmission].
 class AdminAuthViewModel extends ChangeNotifier
     implements AdminDispatchAuthority {
   /// Creates the auth state that protects staff-only application routes.
-  AdminAuthViewModel({required GoTrueClient authClient, required Logger logger})
-    : _authClient = authClient,
-      _logger = logger {
+  AdminAuthViewModel({
+    required GoTrueClient authClient,
+    required SupabaseAuthAdmission admission,
+    required Logger logger,
+  }) : _authClient = authClient,
+       _admission = admission,
+       _logger = logger {
     _loginCommand = createResultCommandNoParam<void>(
       () => _execute(_login),
       debugName: 'admin_login',
@@ -61,6 +66,7 @@ class AdminAuthViewModel extends ChangeNotifier
       command.results.addListener(forward);
       command.isRunningSync.addListener(forward);
     }
+    _admission.addListener(_handleAdmissionChanged);
     _currentUser = _authClient.currentUser;
     _subscription = _authClient.onAuthStateChange.listen(
       _handleAuthStateChange,
@@ -69,6 +75,7 @@ class AdminAuthViewModel extends ChangeNotifier
   }
 
   final GoTrueClient _authClient;
+  final SupabaseAuthAdmission _admission;
   final Logger _logger;
   late final StreamSubscription<AuthState> _subscription;
   User? _currentUser;
@@ -88,6 +95,8 @@ class AdminAuthViewModel extends ChangeNotifier
   late commands.CommandResult<void, Result<void>?> _logoutSnapshot;
   final _publicObservers = <ResultCommand<void, void>, VoidCallback>{};
   final _observers = <ResultCommand<void, void>, VoidCallback>{};
+
+  /// Which of this owner's commands holds the shared reservation.
   ResultCommand<void, void>? _active;
   AdminLoginCredentials? _credentials;
   bool _actionSettled = false;
@@ -111,7 +120,7 @@ class AdminAuthViewModel extends ChangeNotifier
   bool get isAuthenticating => _active != null;
 
   /// Whether either intent can reserve the shared authentication gate.
-  bool get canLogin => !_disposed && _active == null;
+  bool get canLogin => !_disposed && _admission.isAvailable;
 
   /// Uses exactly the same admission predicate as [requestLogout].
   bool get canLogout => canLogin;
@@ -123,9 +132,18 @@ class AdminAuthViewModel extends ChangeNotifier
   /// Credentials never enter Command parameters, results or diagnostics.
   bool requestLogin(AdminLoginCredentials credentials) {
     if (!canLogin) return false;
+    // The intent is complete before reservation listeners run.
+    final settled = _actionSettled;
     _active = _loginCommand;
     _actionSettled = false;
     _credentials = credentials;
+    if (!_admission.reserve(this)) {
+      // canLogin was checked on this stack; never run without the reservation.
+      _active = null;
+      _actionSettled = settled;
+      _credentials = null;
+      return false;
+    }
     _loginCommand.run();
     return true;
   }
@@ -136,12 +154,27 @@ class AdminAuthViewModel extends ChangeNotifier
   /// runs while the captured authentication session is still live.
   bool requestLogout() {
     if (!canLogout) return false;
+    // The session to end is captured before reservation listeners can run,
+    // so a session they install is never mistaken for it.
+    final (session, evidence, failed) = (
+      _logoutSession,
+      _logoutEvidence,
+      _failedEvidence,
+    );
+    _active = _logoutCommand;
     _logoutSession = _authClient.currentSession;
     _logoutEvidence = _evidence(_logoutSession);
     // A session surviving a failed sign-out is not re-verified automatically.
     _failedEvidence = _logoutEvidence;
+    if (!_admission.reserve(this)) {
+      // canLogout was checked on this stack; never run without the reservation.
+      _active = null;
+      _logoutSession = session;
+      _logoutEvidence = evidence;
+      _failedEvidence = failed;
+      return false;
+    }
     _cancelVerification();
-    _active = _logoutCommand;
     _actionSettled = false;
     _revoke();
     _logoutCommand.run();
@@ -187,6 +220,7 @@ class AdminAuthViewModel extends ChangeNotifier
           // admission can no longer have its running flag reset by the old run.
           if (active != null) {
             _active = null;
+            _admission.release(this);
             if (!_disposed) notifyListeners();
           }
           if (_disposed && _active == null && !_released) {
@@ -540,13 +574,6 @@ class AdminAuthViewModel extends ChangeNotifier
       );
     }
     if (_disposed) return _unavailable();
-    if (_authClient.currentUser == null) {
-      await ensureAnonymousSupabaseSession(
-        authClient: _authClient,
-        logger: _logger,
-      );
-    }
-    if (_disposed) return _unavailable();
     _syncUser();
     return Result.error(
       Exception("Questo account non ha accesso all'area redazione."),
@@ -595,20 +622,9 @@ class AdminAuthViewModel extends ChangeNotifier
       );
     }
     if (_disposed) return _unavailable();
-    if (_authClient.currentUser == null) {
-      await ensureAnonymousSupabaseSession(
-        authClient: _authClient,
-        logger: _logger,
-      );
-    }
-    if (_disposed) return _unavailable();
     _syncUser();
-    if (_authClient.currentUser?.isAnonymous ?? false) {
-      return const Result.success(null);
-    }
-    return Result.error(
-      Exception('La sessione anonima non è stata ripristinata.'),
-    );
+    if (_authClient.currentUser == null) return const Result.success(null);
+    return Result.error(Exception('La sessione non è stata chiusa.'));
   }
 
   void _syncUser({bool verificationChanged = false}) {
@@ -626,6 +642,11 @@ class AdminAuthViewModel extends ChangeNotifier
   }
 
   void _handleAuthStateChange(AuthState _) => reconcileLiveAuthority();
+
+  /// Publishes availability changes caused by another holder.
+  void _handleAdmissionChanged() {
+    if (!_disposed && _active == null) notifyListeners();
+  }
 
   /// Confirms the originating interval qualifies before private work.
   bool ownsLiveAuthority(
@@ -700,6 +721,7 @@ class AdminAuthViewModel extends ChangeNotifier
       command.isRunningSync.removeListener(forward);
     }
     unawaited(_subscription.cancel());
+    _admission.removeListener(_handleAdmissionChanged);
     _scheduleSettlement();
     // A listener may revoke us while ChangeNotifier is dispatching.
     scheduleMicrotask(super.dispose);

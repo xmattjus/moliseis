@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:moliseis/data/repositories/admin_content_submission_repository_impl.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_input.dart';
 import 'package:moliseis/domain/models/content_category.dart';
@@ -41,7 +42,11 @@ void main() {
       httpClient: transport,
     );
     final logger = MockLogger();
-    final auth = AdminAuthViewModel(authClient: client.auth, logger: logger);
+    final auth = AdminAuthViewModel(
+      authClient: client.auth,
+      admission: SupabaseAuthAdmission(),
+      logger: logger,
+    );
     addTearDown(() async {
       final held = transport.releaseRefreshResponse;
       if (held != null && !held.isCompleted) held.complete();

@@ -21,6 +21,7 @@ class ContentSubmissionDraftEntity {
     this.authorEmail,
     this.authorName,
     this.acceptedTerms,
+    this.boundIdentity,
   }) : id = _draftId;
 
   @Id(assignable: true)
@@ -55,4 +56,7 @@ class ContentSubmissionDraftEntity {
   final String? authorName;
 
   final bool? acceptedTerms;
+
+  /// Account the submission is bound to; null in drafts saved before binding.
+  final String? boundIdentity;
 }

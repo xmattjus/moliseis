@@ -4,6 +4,7 @@ import 'package:moliseis/data/mappers/mappers.dart';
 import 'package:moliseis/data/repositories/content_submission_api_exception.dart';
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_client.dart';
 import 'package:moliseis/data/services/api/supabase_functions_fetch_error.dart';
+import 'package:moliseis/data/services/supabase_bound_authorization.dart';
 import 'package:moliseis/domain/models/content_submission.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
@@ -32,12 +33,21 @@ class ContentSubmissionRepositoryImpl implements ContentSubmissionRepository {
     required String clientSubmissionId,
     required ContentSubmission contentSubmission,
     required List<SubmissionAsset> submissionAssets,
+    required String identity,
   }) => runTracedResult('content-submission', () async {
+    final Map<String, String> headers;
+    try {
+      headers = await boundAuthorization(_supabaseClient.auth, identity);
+    } on Exception catch (exception) {
+      // Nothing was sent; the Auth owner reports SDK refresh failures.
+      return Result.error(exception);
+    }
     _logger.log(const ContentSubmissionUploadStarted());
 
     try {
       final response = await _supabaseClient.functions.invoke(
         'submit-content',
+        headers: headers,
         body: contentSubmissionToWireMap(
           clientSubmissionId: clientSubmissionId,
           contentSubmission: contentSubmission,
@@ -126,8 +136,8 @@ class ContentSubmissionRepositoryImpl implements ContentSubmissionRepository {
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image) =>
-      _cloudinaryUploadClient.uploadImageTask(image);
+  ImageUploadTask uploadImageTask(File image, {required String? identity}) =>
+      _cloudinaryUploadClient.uploadImageTask(image, identity: identity);
 
   @override
   void dispose() {

@@ -63,6 +63,7 @@ void main() {
       contentSubmissionRepository: FakeContentSubmissionRepository(),
       draftRepository:
           draftRepository ?? FakeContentSubmissionDraftRepository(),
+      guestIdentityRepository: FakeGuestIdentityRepository(),
       stagedAssetRepository:
           stagedAssetRepository ?? FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),

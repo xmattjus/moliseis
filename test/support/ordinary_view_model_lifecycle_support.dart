@@ -419,6 +419,7 @@ final class SubmissionOwnerHarness {
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       draftRepository: drafts,
+      guestIdentityRepository: FakeGuestIdentityRepository(),
       stagedAssetRepository: staged,
       imagePicker: picker,
     );

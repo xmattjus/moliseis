@@ -58,6 +58,7 @@ void main() {
             logger: MockLogger(),
             contentSubmissionRepository: repository,
             draftRepository: FakeContentSubmissionDraftRepository(),
+            guestIdentityRepository: FakeGuestIdentityRepository(),
             stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
             imagePicker: FakeImagePicker(),
           );

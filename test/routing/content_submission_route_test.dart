@@ -1597,7 +1597,8 @@ void main() {
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
 
-      expect(draftRepository.saveDraftCallCount, 2);
+      // Failed exit, attempt checkpoint, identity-binding checkpoint.
+      expect(draftRepository.saveDraftCallCount, 3);
       expect(repository.submitCallCount, 1);
       expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1694,6 +1695,7 @@ final class _ContentSubmissionRouteHarness {
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
       draftRepository: draftRepository,
+      guestIdentityRepository: FakeGuestIdentityRepository(),
       stagedAssetRepository: stagedAssetRepository,
       imagePicker: imagePicker,
     );
@@ -1779,6 +1781,7 @@ final class _RecordingContentSubmissionViewModel
     required super.contentSubmissionRepository,
     required super.draftRepository,
     required super.stagedAssetRepository,
+    required super.guestIdentityRepository,
     super.imagePicker,
   });
 

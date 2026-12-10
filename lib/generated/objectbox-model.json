@@ -359,7 +359,7 @@
     },
     {
       "id": "20:8436787422671765122",
-      "lastPropertyId": "20:9046656296946601217",
+      "lastPropertyId": "21:1859244074603105706",
       "name": "ContentSubmissionDraftEntity",
       "properties": [
         {
@@ -442,6 +442,11 @@
           "id": "20:9046656296946601217",
           "name": "allDay",
           "type": 1
+        },
+        {
+          "id": "21:1859244074603105706",
+          "name": "boundIdentity",
+          "type": 9
         }
       ],
       "relations": []
