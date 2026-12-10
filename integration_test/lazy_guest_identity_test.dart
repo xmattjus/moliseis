@@ -9,9 +9,11 @@ import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/data-sources/content_submission_draft_entry.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/main.dart';
 import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
+import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/checkbox_form_field.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list_item.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_cta_button.dart';
@@ -36,9 +38,16 @@ import '../test/support/test_image_files.dart';
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final guest in [false, true]) {
+  for (final (guest, firstContribution) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     testWidgets(
-      'pending Admin login with initial ${guest ? 'guest A' : 'no session'}',
+      firstContribution
+          ? 'first contribution creates a guest, then Admin login and logout'
+          : 'pending Admin login with initial '
+                '${guest ? 'guest A' : 'no session'}',
       (tester) async {
         final local = await TestObjectBoxEnvironment.create();
         addTearDown(local.dispose);
@@ -48,7 +57,9 @@ void main() {
           SettingsLocalDataSource(local.store, logger: logger),
         );
         expect((await settings.initialize()).isSuccess, isTrue);
-        final transport = LazyGuestNativeTransport();
+        final transport = LazyGuestNativeTransport(
+          allowGuestSignup: firstContribution,
+        );
         addTearDown(transport.client.close);
         final supabase = await Supabase.initialize(
           url: 'https://${AdminNativeTransport.host}',
@@ -68,6 +79,8 @@ void main() {
               LazyGuestNativeTransport.session(LazyGuestNativeTransport.guest),
             ),
           );
+        }
+        if (guest || firstContribution) {
           _installImageFixture(binding.defaultBinaryMessenger);
         }
         final auth = supabase.client.auth;
@@ -140,46 +153,56 @@ void main() {
             'Sync returned to Explore',
           );
           expect(transport.catalog.syncCalls, 1);
-          await tap(find.byTooltip('Altro'));
-          await tap(find.text('Impostazioni'));
-          await until(
-            () => settingsPage.evaluate().isNotEmpty,
-            'Settings opened',
-          );
-          final workspace = find.descendant(
-            of: settingsPage,
-            matching: find.text('Area redazione'),
-          );
-          await tester.scrollUntilVisible(
-            workspace,
-            160,
-            scrollable: find
-                .descendant(of: settingsPage, matching: find.byType(Scrollable))
-                .first,
-          );
-          await tap(workspace);
-          await visible(find.widgetWithText(TextFormField, 'Password'));
-          await tester.enterText(
-            find.widgetWithText(TextFormField, 'E-mail'),
-            'editor@example.invalid',
-          );
-          await tester.enterText(
-            find.widgetWithText(TextFormField, 'Password'),
-            'synthetic-password',
-          );
-          await tap(find.text('Accedi'));
-          await until(
-            () => transport.loginEntered.isCompleted,
-            'Password HTTP request held',
-          );
-          expect(currentPrincipal(), initial);
-          expect(transport.releaseLogin.isCompleted, isFalse);
-
           Finder inPage(Finder page, Finder child) =>
               find.descendant(of: page, matching: child);
-          await tap(inPage(login, find.byType(CustomBackButton)));
-          await tap(inPage(settingsPage, find.byType(CustomBackButton)));
-          await waitForRoute(explore, 'Explore is ready while login is held');
+
+          Future<void> startAdminLogin() async {
+            await tap(find.byTooltip('Altro'));
+            await tap(find.text('Impostazioni'));
+            await until(
+              () => settingsPage.evaluate().isNotEmpty,
+              'Settings opened',
+            );
+            final workspace = find.descendant(
+              of: settingsPage,
+              matching: find.text('Area redazione'),
+            );
+            await tester.scrollUntilVisible(
+              workspace,
+              160,
+              scrollable: find
+                  .descendant(
+                    of: settingsPage,
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+            await tap(workspace);
+            await visible(find.widgetWithText(TextFormField, 'Password'));
+            await tester.enterText(
+              find.widgetWithText(TextFormField, 'E-mail'),
+              'editor@example.invalid',
+            );
+            await tester.enterText(
+              find.widgetWithText(TextFormField, 'Password'),
+              'synthetic-password',
+            );
+            await tap(find.text('Accedi'));
+            await until(
+              () => transport.loginEntered.isCompleted,
+              'Password HTTP request held',
+            );
+          }
+
+          if (!firstContribution) {
+            await startAdminLogin();
+            expect(currentPrincipal(), initial);
+            expect(transport.releaseLogin.isCompleted, isFalse);
+
+            await tap(inPage(login, find.byType(CustomBackButton)));
+            await tap(inPage(settingsPage, find.byType(CustomBackButton)));
+            await waitForRoute(explore, 'Explore is ready while login is held');
+          }
           final suggestion = inPage(
             find.byType(ContentSubmissionCTAButton),
             find.byType(CustomInkWell),
@@ -216,7 +239,7 @@ void main() {
           await center(terms);
           await tap(terms);
 
-          if (guest) {
+          if (guest || firstContribution) {
             final addImage = find.byKey(
               const ValueKey('content-submission-asset-list-add-button'),
             );
@@ -238,7 +261,81 @@ void main() {
           );
           expect(transport.attempts, isEmpty);
           expect(transport.anonymousSignups, 0);
+          final admission = tester.element(form).read<SupabaseAuthAdmission>();
           await tap(submit);
+          if (firstContribution) {
+            await until(
+              () => transport.anonymousSignups == 1,
+              'First submission reached anonymous signup',
+            );
+            expect(auth.currentSession, isNull);
+            expect(admission.isAvailable, isFalse);
+            expect(transport.attempts, isEmpty);
+            expect(drafts.getAll().single.boundIdentity, isNull);
+
+            transport.releaseSignup.complete();
+            await until(
+              () => transport.preparationEntered.isCompleted,
+              'First upload preparation reached HTTP after guest signup',
+            );
+            expect(currentPrincipal(), 'A');
+            expect(auth.currentUser?.isAnonymous, isTrue);
+            expect(admission.isAvailable, isTrue);
+            final bound = drafts.getAll().single;
+            expect(bound.boundIdentity, auth.currentUser!.id);
+            expect(bound.name, title);
+            expect(bound.clientSubmissionId, isNotEmpty);
+            expect(transport.attempts, [('prepare', 'A')]);
+
+            transport.releasePreparation.complete();
+            await visible(find.text('Nuovo suggerimento'));
+            expect(transport.attempts, [('prepare', 'A'), ('submit', 'A')]);
+            expect(transport.submissionId, bound.clientSubmissionId);
+            expect(drafts.getAll(), isEmpty);
+
+            await tap(find.text('Torna alla home'));
+            await waitForRoute(explore, 'Returned to Explore after submission');
+            await tester.scrollUntilVisible(
+              inPage(explore, find.byTooltip('Altro')),
+              -250,
+              scrollable: inPage(explore, find.byType(Scrollable)).first,
+            );
+            await startAdminLogin();
+            expect(currentPrincipal(), 'A');
+            transport.releaseLogin.complete();
+            final dashboard = find.byType(AdminDashboardScreen);
+            final dashboardMenu = inPage(dashboard, find.byTooltip('Altro'));
+            final dashboardLogout = inPage(
+              dashboard,
+              find.byTooltip('Esegui il logout'),
+            );
+            await until(
+              () =>
+                  dashboardMenu.hitTestable().evaluate().isNotEmpty ||
+                  dashboardLogout.hitTestable().evaluate().isNotEmpty,
+              'Verified Admin dashboard opened',
+            );
+            expect(currentPrincipal(), 'B');
+            await until(() => admission.isAvailable, 'Admin login settled');
+            if (dashboardMenu.hitTestable().evaluate().isNotEmpty) {
+              await tap(dashboardMenu);
+              await tap(find.text('Logout'));
+            } else {
+              await tap(dashboardLogout);
+            }
+            await visible(find.widgetWithText(TextFormField, 'Password'));
+            await until(() => admission.isAvailable, 'Admin logout settled');
+            expect(auth.currentSession, isNull);
+            expect(currentPrincipal(), 'none');
+            expect(transport.anonymousSignups, 1);
+            expect(transport.logoutPrincipals, ['B']);
+            debugPrint(
+              'GUEST_FIRST signups=1 attempt=${transport.attempts} '
+              'binding=before-prepare admission=released '
+              'logout=${transport.logoutPrincipals} final=none',
+            );
+            return;
+          }
           final progress = find.byType(ContentSubmissionProgressScreen);
           final returnToForm = find.text('Torna al modulo');
           if (guest) {
@@ -310,6 +407,9 @@ void main() {
             );
           }
         } finally {
+          if (!transport.releaseSignup.isCompleted) {
+            transport.releaseSignup.complete();
+          }
           if (!transport.releaseLogin.isCompleted) {
             transport.releaseLogin.complete();
           }
