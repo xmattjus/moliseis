@@ -78,6 +78,7 @@ A valid draft saved before this change is recovered without a binding. Its first
 ## Risks / Trade-offs
 
 - **First contribution needs Auth.** A sign-in failure now surfaces at submit instead of startup. → It is an expected, retryable failure that keeps the draft.
+- **A pending guest sign-in holds the admission.** Guest sign-in runs only without a session, so no Admin session can need logging out meanwhile, but Admin login is refused until the sign-in settles. The app sets no Auth timeout: iOS `URLSession` fails a stalled request after its default 60 s, while the Dart IO fallback used on Android without Play Services has no read timeout. → Accepted. Releasing the admission on a timer could let a late sign-in install a session outside it, so the reservation is held until the SDK call settles.
 - **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Unchanged from today; the explicit abandonment avoids a stuck draft.
 - **Legacy drafts.** An ambiguous attempt made before the upgrade under another identity can still produce a duplicate. → Accepted; it is the existing idempotency limit.
 - **Staff contributing publicly.** A staff session submits under its permanent identity, as today.

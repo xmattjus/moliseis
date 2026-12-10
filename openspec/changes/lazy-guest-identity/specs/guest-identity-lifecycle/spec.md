@@ -42,7 +42,7 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout 
 
 ### Requirement: Session-changing operations never overlap
 
-Guest sign-in and the Admin operations that can install, replace or end the session SHALL share one application-scoped admission, their only one, reserved synchronously before deferred action entry and held through safe settlement. Conflicting intents SHALL be refused without queuing. Guest sign-in SHALL hold it until its own sign-in settles; a refusal SHALL be an expected, retryable failure. Reads and token refreshes SHALL NOT require it.
+Every operation that can install, replace or end the shared session, today Admin login with its cleanup, Admin logout and guest sign-in, SHALL use one application-scoped admission as its only one, reserved synchronously before deferred action entry and held through safe settlement. Conflicting intents SHALL be refused without queuing. Guest sign-in SHALL hold it until its sign-in settles; a refusal SHALL be an expected, retryable failure. Reads and token refreshes SHALL NOT require it.
 
 #### Scenario: Admin login pending, then guest sign-in
 
