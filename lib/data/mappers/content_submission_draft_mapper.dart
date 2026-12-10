@@ -25,6 +25,7 @@ extension ContentSubmissionDraftEntityMapper on ContentSubmissionDraftEntity {
       userEmail: authorEmail,
       userName: authorName,
       acceptedTerms: acceptedTerms,
+      boundIdentity: boundIdentity,
     );
   }
 }
@@ -131,5 +132,6 @@ extension ContentSubmissionDraftMapper on ContentSubmissionDraft {
     authorEmail: userEmail,
     authorName: userName,
     acceptedTerms: acceptedTerms,
+    boundIdentity: boundIdentity,
   );
 }

@@ -23,6 +23,21 @@ void main() {
     expect(env.requests.single.queryParameters, isEmpty);
   });
 
+  test('catalog sync reads as anon without creating a session', () async {
+    final env = MockSupabaseEnvironment()
+      ..stubRpcResponse('2026-10-12T12:00:00Z');
+    expect(env.client.auth.currentSession, isNull);
+    final result = await SupabaseSyncCursorSource(
+      env.client,
+      logger: MockLogger(),
+    ).getCurrentCursor();
+    expect(result, isA<Success<DateTime>>());
+    expect(env.client.auth.currentSession, isNull);
+    expect(env.requests.map((uri) => uri.path), [
+      '/rest/v1/rpc/get_content_sync_cursor',
+    ]);
+  });
+
   for (final value in <Object?>[null, 123, 'not-a-timestamp', <String>[]]) {
     test('malformed scalar $value returns an error without fallback', () async {
       final env = MockSupabaseEnvironment()..stubRpcResponse(value);

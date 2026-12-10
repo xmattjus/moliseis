@@ -12,7 +12,10 @@ final class FakeCloudinaryUploadPreparationClient
   final Queue<Completer<Result<CloudinaryUploadPreparation>>> _pending =
       Queue();
   final _preparationStarted = Completer<void>();
-  final calls = <({String publicId, CloudinaryUploadOptions options})>[];
+  final calls =
+      <
+        ({String publicId, CloudinaryUploadOptions options, String? identity})
+      >[];
 
   /// Completes when [prepare] first receives a request.
   Future<void> get whenPreparationStarted => _preparationStarted.future;
@@ -31,8 +34,9 @@ final class FakeCloudinaryUploadPreparationClient
   Future<Result<CloudinaryUploadPreparation>> prepare({
     required String publicId,
     required CloudinaryUploadOptions options,
+    String? identity,
   }) async {
-    calls.add((publicId: publicId, options: options));
+    calls.add((publicId: publicId, options: options, identity: identity));
     if (!_preparationStarted.isCompleted) _preparationStarted.complete();
     if (_pending.isNotEmpty) return await _pending.removeFirst().future;
     if (_results.isEmpty) {

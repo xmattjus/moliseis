@@ -31,6 +31,7 @@ import 'package:moliseis/data/services/api/cloudinary/exceptions/invalid_asset_d
 import 'package:moliseis/data/services/api/cloudinary/exceptions/upload_cancelled_exception.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -92,6 +93,7 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
   ImageUploadTask uploadImageTask(
     File image, {
     CloudinaryUploadOptions options = const CloudinaryUploadOptions(),
+    String? identity,
   }) {
     final token = CloudinaryUploadCancellationToken(logger: _logger);
     final progressController = StreamController<double>.broadcast();
@@ -100,6 +102,7 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
         _upload(
           image: image,
           options: options,
+          identity: identity,
           token: token,
           progressController: progressController,
         ).whenComplete(() {
@@ -124,6 +127,7 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
   Future<Result<SubmissionAsset>> _upload({
     required File image,
     required CloudinaryUploadOptions options,
+    required String? identity,
     required CloudinaryUploadCancellationToken token,
     required StreamController<double> progressController,
   }) async {
@@ -180,6 +184,7 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
       final preparation = await _preparationClient.prepare(
         publicId: publicId,
         options: options,
+        identity: identity,
       );
       if (token.isCancelled) throw const UploadCancelledException();
       if (preparation case Error<CloudinaryUploadPreparation>(:final error)) {
@@ -546,7 +551,10 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
         final category = switch (error) {
           _UploadHttpException() => CloudinaryFailureCategory.http,
           TimeoutException() => CloudinaryFailureCategory.timeout,
-          FileTooLargeException() => CloudinaryFailureCategory.validation,
+          FileTooLargeException() ||
+          // A local refusal before sending, not a backend failure.
+          GuestIdentityUnavailableException() =>
+            CloudinaryFailureCategory.validation,
           FileSystemException() => CloudinaryFailureCategory.fileRead,
           FormatException() when stage == CloudinaryFailureStage.preflight =>
             CloudinaryFailureCategory.validation,

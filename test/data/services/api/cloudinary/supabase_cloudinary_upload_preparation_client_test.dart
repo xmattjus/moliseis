@@ -1,4 +1,5 @@
 import 'dart:async' show TimeoutException;
+import 'dart:convert';
 import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,9 +7,11 @@ import 'package:http/http.dart' as http;
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_options.dart';
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_preparation.dart';
 import 'package:moliseis/data/services/api/cloudinary/supabase_cloudinary_upload_preparation_client.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/recording_supabase_functions_http_client.dart';
 
 void main() {
@@ -414,5 +417,71 @@ void main() {
         throwsA(isA<FormatException>()),
       );
     }
+  });
+  group('bound identity', () {
+    const guest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const successor = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    late RecordingSupabaseFunctionsHttpClient authHttp;
+    late SupabaseClient authenticated;
+    late SupabaseCloudinaryUploadPreparationClient bound;
+
+    setUp(() {
+      authHttp = RecordingSupabaseFunctionsHttpClient();
+      authenticated = SupabaseClient(
+        'https://test-project.supabase.co',
+        'test-publishable-key',
+        httpClient: authHttp,
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+      bound = SupabaseCloudinaryUploadPreparationClient(client: authenticated);
+    });
+    tearDown(() => authenticated.dispose());
+
+    Future<Session> install(String account) async {
+      final session = makeAuthSession(
+        makeAuthUser(id: account, isAnonymous: true),
+      );
+      await authenticated.auth.setInitialSession(jsonEncode(session.toJson()));
+      return session;
+    }
+
+    test('sends the bound account bearer', () async {
+      final session = await install(guest);
+      authHttp.queueJson(<String, Object?>{
+        'outcome': 'authorized',
+        'fields': <String, Object?>{
+          'api_key': 'runtime-key',
+          'public_id': publicId,
+          'timestamp': '1',
+          'overwrite': 'false',
+          'upload_preset': 'preset',
+          'signature': 'signature',
+        },
+      });
+      final result = await bound.prepare(
+        publicId: publicId,
+        options: const CloudinaryUploadOptions(),
+        identity: guest,
+      );
+      expect(result, isA<Success<CloudinaryUploadPreparation>>());
+      expect(
+        authHttp.requests.single.headers['authorization'],
+        'Bearer ${session.accessToken}',
+      );
+    });
+
+    test('refuses a successor session before sending', () async {
+      await install(successor);
+      final result = await bound.prepare(
+        publicId: publicId,
+        options: const CloudinaryUploadOptions(),
+        identity: guest,
+      );
+      expect(
+        (result as Error<CloudinaryUploadPreparation>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
+      expect(authHttp.requests, isEmpty);
+    });
   });
 }

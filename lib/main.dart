@@ -15,7 +15,6 @@ import 'package:moliseis/config/env/env.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/data/services/objectbox.dart';
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/routing/router.dart';
 import 'package:moliseis/ui/core/app_scroll_behavior.dart';
@@ -107,10 +106,6 @@ Future<void> _main() async {
           client: httpClient,
           enableErrors: false,
         ),
-      );
-      await ensureAnonymousSupabaseSession(
-        authClient: supabase.client.auth,
-        logger: _logger,
       );
       final cacheManager = DefaultCacheManager(
         connectionParameters: ConnectionParameters(

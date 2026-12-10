@@ -16,6 +16,7 @@ import 'package:moliseis/data/repositories/content_submission_draft_repository_i
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_staged_asset_repository_impl.dart';
 import 'package:moliseis/data/repositories/event_repository_impl.dart';
+import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/data/repositories/media_repository_impl.dart';
 import 'package:moliseis/data/repositories/place_repository_impl.dart';
 import 'package:moliseis/data/repositories/search_repository_impl.dart';
@@ -28,6 +29,7 @@ import 'package:moliseis/data/services/api/weather/model/hourly_forecast/hourly_
 import 'package:moliseis/data/services/api/weather/weather_api_client.dart';
 import 'package:moliseis/data/services/objectbox.dart';
 import 'package:moliseis/data/services/services.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/admin_submission_staged_asset_repository.dart';
@@ -36,6 +38,7 @@ import 'package:moliseis/domain/repositories/content_submission_draft_repository
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_staged_asset_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/repositories/media_repository.dart';
 import 'package:moliseis/domain/repositories/place_repository.dart';
 import 'package:moliseis/domain/repositories/search_repository.dart';
@@ -119,12 +122,26 @@ List<SingleChildWidget> providers(
   ),
   //#endregion
 
+  // One reservation for every operation that changes the shared session.
+  ChangeNotifierProvider<SupabaseAuthAdmission>(
+    create: (_) => SupabaseAuthAdmission(),
+  ),
   // The sole Admin authority owner precedes its privileged dispatch boundary.
   ChangeNotifierProvider<AdminAuthViewModel>(
     create: (context) => AdminAuthViewModel(
       authClient: supabase.client.auth,
+      admission: context.read(),
       logger: context.read(),
     ),
+  ),
+  Provider<GuestIdentityRepository>(
+    create: (context) =>
+        GuestIdentityRepositoryImpl(
+              authClient: supabase.client.auth,
+              admission: context.read(),
+              logger: context.read(),
+            )
+            as GuestIdentityRepository,
   ),
 
   //#region Repositories (sorted by name ascending)
@@ -288,6 +305,7 @@ List<SingleChildWidget> providers(
         draftRepository: context.read<ContentSubmissionDraftRepository>(),
         stagedAssetRepository: context
             .read<ContentSubmissionStagedAssetRepository>(),
+        guestIdentityRepository: context.read<GuestIdentityRepository>(),
       );
       unawaited(viewModel.initialize());
       return viewModel;

@@ -43,6 +43,7 @@ void main() {
             contentSubmissionRepository: submissionRepository,
             draftRepository:
                 draftRepository ?? FakeContentSubmissionDraftRepository(),
+            guestIdentityRepository: FakeGuestIdentityRepository(),
             stagedAssetRepository:
                 stagedAssetRepository ??
                 FakeContentSubmissionStagedAssetRepository(),
@@ -223,7 +224,8 @@ void main() {
     expect(drafts.clearDraftCallCount, 2);
     expect(repository.submitCallCount, 1);
     expect(repository.uploadedImages, isEmpty);
-    expect(drafts.saveDraftCallCount, 1);
+    // Attempt checkpoint plus the identity-binding checkpoint.
+    expect(drafts.saveDraftCallCount, 2);
     retryPending.complete(const Result.success(null));
     await tester.pumpAndSettle();
     expect(vm.submitSnapshot.completed, isTrue);
@@ -231,7 +233,7 @@ void main() {
     expect(find.text('Nuovo suggerimento'), findsOneWidget);
     expect(repository.submitCallCount, 1);
     expect(drafts.clearDraftCallCount, 2);
-    expect(drafts.saveDraftCallCount, 1);
+    expect(drafts.saveDraftCallCount, 2);
     expect(logger.eventsOfType<CommandExecutionFailed>(), hasLength(1));
   }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -490,7 +492,10 @@ void main() {
           () => viewModel.isAddingAsset,
         );
         final pendingIdentity = viewModel.state.clientSubmissionId;
-        final pendingState = viewModel.state;
+        // The first attempt persists the guest identity binding.
+        final pendingState = viewModel.state.copyWith(
+          boundIdentity: 'test-guest',
+        );
         await tester.pumpWidget(buildProgressFirstApp(viewModel));
 
         viewModel.requestSubmit();
@@ -676,7 +681,8 @@ void main() {
           vm.requestAddAsset,
           () => vm.isAddingAsset,
         );
-        final failedState = vm.state;
+        // The attempt persists the guest identity binding.
+        final failedState = vm.state.copyWith(boundIdentity: 'test-guest');
         final failedIdentity = vm.state.clientSubmissionId;
 
         final (router, app) = buildHomeFirstApp(vm);

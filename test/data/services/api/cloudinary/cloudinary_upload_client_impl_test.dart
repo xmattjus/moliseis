@@ -24,6 +24,7 @@ import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_preparat
 import 'package:moliseis/data/services/api/cloudinary/exceptions/file_too_large_exception.dart';
 import 'package:moliseis/data/services/api/cloudinary/exceptions/upload_cancelled_exception.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -643,6 +644,41 @@ void main() {
           'cloudinary_request_failed',
           cause,
           {'stage': 'preparation', 'category': 'preparation'},
+          captures: false,
+          hasStack: false,
+        );
+      },
+    );
+
+    test(
+      'an unavailable bound identity is a local refusal without a capture',
+      () async {
+        final reporting = ApplicationReportingHarness();
+        await reporting.start();
+        const cause = GuestIdentityUnavailableException();
+        preparationClient.enqueue(const Result.error(cause));
+        final uploadClient = CloudinaryUploadClientImpl(
+          logger: reporting.logger,
+          cloudName: server.cloudName,
+          preparationClient: preparationClient,
+          baseUrl: server.baseUri.toString(),
+        );
+        addTearDown(uploadClient.dispose);
+        final tempDir = await Directory.systemTemp.createTemp('prepare_bound_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final file = File('${tempDir.path}/image.jpg')..writeAsBytesSync([1]);
+
+        final result = await uploadClient
+            .uploadImageTask(file, identity: 'bound-account')
+            .result;
+
+        expect((result as Error<SubmissionAsset>).error, same(cause));
+        expect(preparationClient.calls.single.identity, 'bound-account');
+        expect(server.requests, isEmpty);
+        await reporting.expectTerminal(
+          'cloudinary_request_failed',
+          cause,
+          {'stage': 'preparation', 'category': 'validation'},
           captures: false,
           hasStack: false,
         );

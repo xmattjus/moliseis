@@ -165,9 +165,16 @@ void main() {
           property,
         );
       }
+      // Later additive properties: diagnostics consent and the draft binding.
       expect(
         newProperties.length,
-        oldProperties.length + (oldEntity['name'] == 'AppSettings' ? 1 : 0),
+        oldProperties.length +
+            (const {
+                  'AppSettings',
+                  'ContentSubmissionDraftEntity',
+                }.contains(oldEntity['name'])
+                ? 1
+                : 0),
       );
     }
     final settings = newEntities.singleWhere(

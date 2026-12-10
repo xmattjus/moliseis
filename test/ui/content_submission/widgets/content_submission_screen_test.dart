@@ -37,12 +37,15 @@ void main() {
     required ControllableSubmissionRepository submissionRepository,
     ContentSubmissionDraftRepository? draftRepository,
     FakeImagePicker? imagePicker,
+    FakeGuestIdentityRepository? guestIdentityRepository,
   }) {
     final owner = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
       draftRepository:
           draftRepository ?? FakeContentSubmissionDraftRepository(),
+      guestIdentityRepository:
+          guestIdentityRepository ?? FakeGuestIdentityRepository(),
       stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),
     );
@@ -549,6 +552,104 @@ void main() {
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   }
+
+  group('ContentSubmissionScreen unavailable identity', () {
+    const notice = 'Questo suggerimento non può più essere inviato';
+    const discard = 'Scarta e inizia un nuovo suggerimento';
+    ContentSubmissionDraft boundDraft() => ContentSubmissionDraft(
+      clientSubmissionId: '3b2a1c0d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
+      city: 'Rome',
+      name: 'Colosseum',
+      userEmail: 'jane@example.com',
+      userName: 'Jane',
+      acceptedTerms: true,
+      boundIdentity: 'guest-a',
+    );
+
+    Future<FilledButton> invia(WidgetTester tester) async {
+      final button = find.widgetWithText(FilledButton, 'Invia');
+      await tester.scrollUntilVisible(button, 200, scrollable: mainScrollable);
+      return tester.widget<FilledButton>(button);
+    }
+
+    testOwnerUI('is hidden while the bound identity is available', (
+      tester,
+    ) async {
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(boundDraft()),
+        ),
+        guestIdentityRepository: FakeGuestIdentityRepository(
+          currentIdentity: 'guest-a',
+        ),
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+
+      expect((await invia(tester)).onPressed, isNotNull);
+      expect(find.text(notice), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('warns, disables Invia and discards into a new draft', (
+      tester,
+    ) async {
+      final repo = ControllableSubmissionRepository();
+      final guest = FakeGuestIdentityRepository();
+      final drafts = FakeContentSubmissionDraftRepository(
+        loadDraftResult: Result.success(boundDraft()),
+      );
+      final vm = buildViewModel(
+        submissionRepository: repo,
+        draftRepository: drafts,
+        guestIdentityRepository: guest,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+
+      expect((await invia(tester)).onPressed, isNull);
+      expect(find.text(notice), findsOneWidget);
+      expect(find.textContaining('potrebbe essere già'), findsOneWidget);
+
+      final oldId = vm.state.clientSubmissionId;
+      await scrollToAndTap(tester, find.text(discard));
+      await tester.pumpAndSettle();
+
+      expect(drafts.clearDraftCallCount, 1);
+      expect(vm.state.clientSubmissionId, isNot(oldId));
+      expect(vm.state.boundIdentity, isNull);
+      expect((await invia(tester)).onPressed, isNotNull);
+      expect(find.text(notice), findsNothing);
+      expect(repo.submitCallCount, 0);
+      expect(guest.signInCalls, 0);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('keeps the draft and says so when discard fails', (
+      tester,
+    ) async {
+      final drafts = FakeContentSubmissionDraftRepository(
+        loadDraftResult: Result.success(boundDraft()),
+        clearDraftResult: Result.error(Exception('disk')),
+      );
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: drafts,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+      final oldId = vm.state.clientSubmissionId;
+
+      await scrollToAndTap(tester, find.text(discard));
+      await tester.pumpAndSettle();
+
+      expect(vm.state.clientSubmissionId, oldId);
+      expect(find.text(notice), findsOneWidget);
+      expect(vm.clearSnapshot.hasFailure, isTrue);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+  });
 
   group('ContentSubmissionScreen Invia button', () {
     testOwnerUI('with invalid form does not navigate and does not submit', (
@@ -1899,6 +2000,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: repo,
           draftRepository: draftRepo,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );
@@ -2003,6 +2105,7 @@ void main() {
           logger: MockLogger(),
           contentSubmissionRepository: repo,
           draftRepository: draftRepo,
+          guestIdentityRepository: FakeGuestIdentityRepository(),
           stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );

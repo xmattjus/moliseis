@@ -59,6 +59,8 @@ The attempt captures the identity and session it started with and records the id
 
 A token refresh is accepted only for the same identity. If the current identity differs, or the bound session can no longer be refreshed, the attempt stops with an expected error before sending anything, and the draft is kept. Idempotency by user and client submission ID is therefore preserved.
 
+*Implementation note:* the binding is the account ID. The guest-session operation returns that identity, not a session object. Before each remote request, the transport awaits the SDK's current session; if it belongs to the bound account, it sends that session's access token as an explicit bearer, refreshed if needed. Otherwise it refuses with nothing sent. A refresh rejected for the bound account removes the session and makes the identity unavailable. A retryable refresh failure keeps the session, so the attempt fails as retryable.
+
 ### Leaving a draft bound to an unavailable identity
 
 A bound identity is unavailable when another identity is current or no session for it remains after SDK recovery settled; a transient refresh or network failure is not unavailability. Only in that case, the form offers an explicit "discard and start a new suggestion" action through the existing explicit discard boundary (`requestClear`, currently unwired). The action explains that the earlier submission may already have arrived. Only that choice creates a new client submission ID. The ordinary "Scarta ed esci" restoring the checkpoint is unchanged.

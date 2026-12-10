@@ -36,6 +36,19 @@ void main() {
           .cast<Map<String, dynamic>>();
       for (final (index, oldEntity) in oldEntities.indexed) {
         final newEntity = newEntities[index];
+        if (oldEntity['name'] == 'ContentSubmissionDraftEntity') {
+          // Lazy guest identity adds only the nullable draft binding.
+          final newProperties = (newEntity['properties'] as List)
+              .cast<Map<String, dynamic>>();
+          final binding = newProperties.last;
+          expect(binding['name'], 'boundIdentity');
+          expect(newEntity, {
+            ...oldEntity,
+            'lastPropertyId': binding['id'],
+            'properties': [...oldEntity['properties'] as List, binding],
+          });
+          continue;
+        }
         if (oldEntity['name'] != 'AppSettings') {
           expect(newEntity, oldEntity);
           continue;

@@ -10,6 +10,7 @@ final class FakeCloudinaryUploadClient implements CloudinaryUploadClient {
   ImageUploadTask uploadImageTask(
     File image, {
     CloudinaryUploadOptions options = const CloudinaryUploadOptions(),
+    String? identity,
   }) => throw UnsupportedError('Image upload is outside this test boundary.');
 
   @override

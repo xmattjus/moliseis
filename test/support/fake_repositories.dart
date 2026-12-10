@@ -36,6 +36,7 @@ import 'package:moliseis/domain/repositories/content_submission_draft_repository
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_staged_asset_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/repositories/media_repository.dart';
 import 'package:moliseis/domain/repositories/place_repository.dart';
 import 'package:moliseis/domain/repositories/search_repository.dart';
@@ -1156,14 +1157,18 @@ final class FakeContentSubmissionRepository
   final submittedClientSubmissionIds = <String>[];
   final submittedContentSubmissions = <ContentSubmission>[];
   final submittedSubmissionAssets = <List<SubmissionAsset>>[];
+  final submittedIdentities = <String>[];
+  final uploadIdentities = <String?>[];
 
   @override
   Future<Result<void>> submit({
     required String clientSubmissionId,
     required ContentSubmission contentSubmission,
     required List<SubmissionAsset> submissionAssets,
+    required String identity,
   }) async {
     submitCalled = true;
+    submittedIdentities.add(identity);
     submitCallCount++;
     submittedClientSubmissionIds.add(clientSubmissionId);
     submittedContentSubmissions.add(contentSubmission);
@@ -1176,8 +1181,9 @@ final class FakeContentSubmissionRepository
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image) {
+  ImageUploadTask uploadImageTask(File image, {String? identity}) {
     uploadedImages.add(image);
+    uploadIdentities.add(identity);
     return uploadImageTaskResults.isNotEmpty
         ? uploadImageTaskResults.removeAt(0)
         : uploadImageTaskResult;
@@ -1233,6 +1239,48 @@ final class FakeImageUploadTask implements ImageUploadTask {
 }
 
 // ---------------------------------------------------------------------------
+// FakeGuestIdentityRepository
+// ---------------------------------------------------------------------------
+
+/// A [GuestIdentityRepository] whose current session tests set directly.
+///
+/// Without a current identity, an unbound request signs in as
+/// [signInIdentity], unless [signInResult] replaces that outcome.
+final class FakeGuestIdentityRepository implements GuestIdentityRepository {
+  FakeGuestIdentityRepository({
+    this.currentIdentity,
+    this.signInIdentity = 'test-guest',
+    this.signInResult,
+  });
+
+  @override
+  String? currentIdentity;
+
+  String signInIdentity;
+  Result<String>? signInResult;
+  int signInCalls = 0;
+
+  /// The bound identity passed by each request, in order.
+  final requestedBindings = <String?>[];
+
+  @override
+  Future<Result<String>> obtainIdentity({String? boundIdentity}) async {
+    requestedBindings.add(boundIdentity);
+    if (boundIdentity != null) {
+      return currentIdentity == boundIdentity
+          ? Result.success(boundIdentity)
+          : const Result.error(GuestIdentityUnavailableException());
+    }
+    final current = currentIdentity;
+    if (current != null) return Result.success(current);
+    signInCalls++;
+    final result = signInResult ?? Result.success(signInIdentity);
+    if (result case Success<String>(:final value)) currentIdentity = value;
+    return result;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // ControllableSubmissionRepository
 // ---------------------------------------------------------------------------
 
@@ -1273,6 +1321,7 @@ final class ControllableSubmissionRepository
     required String clientSubmissionId,
     required ContentSubmission contentSubmission,
     required List<SubmissionAsset> submissionAssets,
+    required String identity,
   }) async {
     submitCallCount++;
     submittedClientSubmissionIds.add(clientSubmissionId);
@@ -1291,7 +1340,7 @@ final class ControllableSubmissionRepository
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image) {
+  ImageUploadTask uploadImageTask(File image, {String? identity}) {
     final task = uploadImageTaskResult;
     if (task == null) {
       throw StateError(uploadImageTaskThrowMessage);

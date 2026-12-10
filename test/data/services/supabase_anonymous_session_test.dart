@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moliseis/data/services/supabase_anonymous_session.dart';
 import 'package:moliseis/utils/logging/logging.dart';
+import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../support/mock_gotrue_client.dart';
@@ -19,11 +20,12 @@ void main() {
 
       when(() => authClient.currentUser).thenReturn(MockUser());
 
-      await ensureAnonymousSupabaseSession(
+      final result = await ensureAnonymousSupabaseSession(
         authClient: authClient,
         logger: logger,
       );
 
+      expect(result, isA<Success<void>>());
       verifyNever(() => authClient.signInAnonymously());
       expect(logger.calls, isEmpty);
     });
@@ -37,11 +39,12 @@ void main() {
         () => authClient.signInAnonymously(),
       ).thenAnswer((_) async => MockAuthResponse());
 
-      await ensureAnonymousSupabaseSession(
+      final result = await ensureAnonymousSupabaseSession(
         authClient: authClient,
         logger: logger,
       );
 
+      expect(result, isA<Success<void>>());
       verify(() => authClient.signInAnonymously()).called(1);
       expect(logger.calls, isEmpty);
     });
@@ -58,13 +61,11 @@ void main() {
         when(() => authClient.currentUser).thenReturn(null);
         when(() => authClient.signInAnonymously()).thenThrow(exception);
 
-        await expectLater(
-          ensureAnonymousSupabaseSession(
-            authClient: authClient,
-            logger: logger,
-          ),
-          completes,
+        final result = await ensureAnonymousSupabaseSession(
+          authClient: authClient,
+          logger: logger,
         );
+        expect((result as Error<void>).error, same(exception));
 
         verify(() => authClient.signInAnonymously()).called(1);
         expect(
@@ -88,10 +89,11 @@ void main() {
       when(() => authClient.currentUser).thenReturn(null);
       when(() => authClient.signInAnonymously()).thenThrow(exception);
 
-      await expectLater(
-        ensureAnonymousSupabaseSession(authClient: authClient, logger: logger),
-        completes,
+      final result = await ensureAnonymousSupabaseSession(
+        authClient: authClient,
+        logger: logger,
       );
+      expect((result as Error<void>).error, same(exception));
 
       verify(() => authClient.signInAnonymously()).called(1);
       expect(

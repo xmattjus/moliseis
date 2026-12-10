@@ -2,6 +2,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 import 'dart:async' show TimeoutException;
+import 'dart:convert';
 import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:moliseis/data/repositories/content_submission_api_exception.dart
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/domain/models/content_submission.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:sentry/sentry.dart';
@@ -17,6 +19,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../support/application_reporting_harness.dart';
 import '../../support/fake_cloudinary_upload_client.dart';
+import '../../support/mock_gotrue_client.dart';
 import '../../support/mock_logger.dart';
 import '../../support/recording_sentry_transport.dart';
 import '../../support/recording_supabase_functions_http_client.dart';
@@ -26,6 +29,8 @@ void main() {
   late MockLogger logger;
   late SupabaseClient client;
   late ContentSubmissionRepositoryImpl repository;
+  late Session guestSession;
+  const guest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
   final submission = ContentSubmission(
     city: 'Isernia',
@@ -44,17 +49,20 @@ void main() {
         height: 200,
       ),
     ],
+    identity: guest,
   );
 
-  setUp(() {
+  setUp(() async {
     httpClient = RecordingSupabaseFunctionsHttpClient();
     logger = MockLogger();
     client = SupabaseClient(
       'https://test-project.supabase.co',
       'test-publishable-key',
       httpClient: httpClient,
-      accessToken: () async => 'test-access-token',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
     );
+    guestSession = makeAuthSession(makeAuthUser(id: guest, isAnonymous: true));
+    await client.auth.setInitialSession(jsonEncode(guestSession.toJson()));
     repository = ContentSubmissionRepositoryImpl(
       logger: logger,
       supabaseClient: client,
@@ -112,7 +120,10 @@ void main() {
       final request = httpClient.requests.single;
       expect(request.method, 'POST');
       expect(request.url.path, '/functions/v1/submit-content');
-      expect(request.headers['authorization'], 'Bearer test-access-token');
+      expect(
+        request.headers['authorization'],
+        'Bearer ${guestSession.accessToken}',
+      );
       expect(request.body, <String, dynamic>{
         'client_submission_id': '00000000-0000-4000-8000-000000000001',
         'category': null,
@@ -523,6 +534,7 @@ void main() {
           clientSubmissionId: '00000000-0000-4000-8000-000000000001',
           contentSubmission: submission,
           submissionAssets: assets,
+          identity: guest,
         );
         expect(result, isA<Success<void>>());
         expect(logger.eventsOfType<ContentSubmissionConfirmed>(), hasLength(1));
@@ -596,6 +608,7 @@ void main() {
           endDate: DateTime.utc(2026, 10, 14, 21, 59, 59, 999, 999),
         ),
         submissionAssets: [],
+        identity: guest,
       );
       expect(result.isSuccess, isTrue);
       expect(httpClient.requests, hasLength(1));
@@ -677,5 +690,121 @@ void main() {
         },
       );
     }
+  });
+
+  group('bound identity at the HTTP boundary', () {
+    const successor = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    Future<void> install(Session session) =>
+        client.auth.setInitialSession(jsonEncode(session.toJson()));
+    Session expired(String account) => makeAuthSession(
+      makeAuthUser(id: account, isAnonymous: true),
+      expiresAt: 1,
+      refreshToken: 'refresh-$account',
+    );
+    Iterable<String> functionPaths() => httpClient.requests
+        .map((request) => request.url.path)
+        .where((path) => path.startsWith('/functions/'));
+
+    test('a successor session is refused before sending', () async {
+      await install(
+        makeAuthSession(makeAuthUser(id: successor, isAnonymous: true)),
+      );
+      final result = await submit();
+      expect(
+        (result as Error<void>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
+      expect(httpClient.requests, isEmpty);
+      expect(logger.calls, isEmpty);
+    });
+
+    test('no remaining session is refused before sending', () async {
+      httpClient.queueJson(null, status: 204);
+      await client.auth.signOut();
+      httpClient.requests.clear();
+      final result = await submit();
+      expect(
+        (result as Error<void>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
+      expect(functionPaths(), isEmpty);
+    });
+
+    test('a same-identity refresh sends the refreshed bearer', () async {
+      await install(expired(guest));
+      final refreshed = makeAuthSession(
+        makeAuthUser(id: guest, isAnonymous: true),
+        refreshToken: 'refresh-next',
+      );
+      httpClient
+        ..queueJson(refreshed.toJson())
+        ..queueJson({'submission_id': 5, 'replayed': true});
+      expect(await submit(), isA<Success<void>>());
+      expect(httpClient.requests.map((request) => request.url.path), [
+        '/auth/v1/token',
+        '/functions/v1/submit-content',
+      ]);
+      expect(
+        httpClient.requests.last.headers['authorization'],
+        'Bearer ${refreshed.accessToken}',
+      );
+    });
+
+    test('a transient refresh failure sends nothing and keeps '
+        'the identity', () async {
+      await install(expired(guest));
+      httpClient.error = const SocketException('offline');
+      final result = await submit();
+      expect((result as Error<void>).error, isA<AuthRetryableFetchException>());
+      expect(functionPaths(), isEmpty);
+      expect(client.auth.currentUser?.id, guest);
+    });
+
+    test('a rejected refresh ends the identity before sending', () async {
+      await install(expired(guest));
+      httpClient.queueJson({
+        'code': 'refresh_token_not_found',
+        'message': 'Invalid Refresh Token',
+      }, status: 400);
+      final result = await submit();
+      expect(
+        (result as Error<void>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
+      expect(functionPaths(), isEmpty);
+      expect(client.auth.currentSession, isNull);
+    });
+
+    // Pins the installed SDK: an explicit bearer survives another current
+    // session, and a failing refresh of that session aborts before sending.
+    test('SDK keeps an explicit bearer under a successor session', () async {
+      await install(
+        makeAuthSession(makeAuthUser(id: successor, isAnonymous: true)),
+      );
+      httpClient.queueJson({'ok': true});
+      await client.functions.invoke(
+        'submit-content',
+        headers: {'Authorization': 'Bearer ${guestSession.accessToken}'},
+        body: const <String, Object?>{},
+      );
+      expect(
+        httpClient.requests.single.headers['authorization'],
+        'Bearer ${guestSession.accessToken}',
+      );
+    });
+
+    test('SDK aborts when a successor session fails to refresh', () async {
+      await install(expired(successor));
+      httpClient.error = const SocketException('offline');
+      await expectLater(
+        client.functions.invoke(
+          'submit-content',
+          headers: {'Authorization': 'Bearer ${guestSession.accessToken}'},
+          body: const <String, Object?>{},
+        ),
+        throwsA(anything),
+      );
+      expect(functionPaths(), isEmpty);
+    });
   });
 }

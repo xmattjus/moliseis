@@ -37,6 +37,9 @@ final class ContentSubmissionCommandFixture {
   );
 
   static const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
+
+  /// Account D0 is already bound to; it stays current, so no binding save.
+  static const guest = 'fixture-guest';
   static const firstDigest = '1111111111111111111111111111111111111111';
   static const secondDigest = '2222222222222222222222222222222222222222';
   final ContentSubmissionViewModel vm;
@@ -60,6 +63,7 @@ final class ContentSubmissionCommandFixture {
           name: 'D0',
           userEmail: 'anna@example.test',
           userName: 'Anna',
+          boundIdentity: guest,
         ),
       ),
     );
@@ -80,6 +84,9 @@ final class ContentSubmissionCommandFixture {
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       draftRepository: drafts,
+      guestIdentityRepository: FakeGuestIdentityRepository(
+        currentIdentity: guest,
+      ),
       stagedAssetRepository: staged,
       imagePicker:
           imagePicker ??

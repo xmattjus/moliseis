@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_repository_impl.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
@@ -103,7 +104,11 @@ void main() {
         );
         addTearDown(authClient.dispose);
         await authClient.setInitialSession(jsonEncode(fresh.toJson()));
-        final auth = AdminAuthViewModel(authClient: authClient, logger: logger);
+        final auth = AdminAuthViewModel(
+          authClient: authClient,
+          admission: SupabaseAuthAdmission(),
+          logger: logger,
+        );
         addTearDown(auth.dispose);
         expect(auth.requestVerification(), isTrue);
         await pumpEventQueue();
