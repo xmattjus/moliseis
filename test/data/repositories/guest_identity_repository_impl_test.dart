@@ -1,14 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/data/services/supabase_anonymous_session.dart';
+import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../support/mock_gotrue_client.dart';
+import '../../support/mock_logger.dart';
+import '../../support/recording_supabase_functions_http_client.dart';
 
 void main() {
   late ControllableAdminAuth auth;
@@ -25,27 +30,71 @@ void main() {
   }
 
   group('unbound attempt', () {
-    test('reuses an existing anonymous session without signing in', () async {
+    test('reuses the anonymous session admitted with the attempt', () async {
       final guest = makeAuthUser(isAnonymous: true);
       build(initialUser: guest);
-      final result = await repository.obtainIdentity();
+      final result = await repository.obtainIdentity(
+        expectedIdentity: guest.id,
+      );
       expect((result as Success<String>).value, guest.id);
       expect(auth.anonymousCalls, 0);
     });
 
-    test('reuses a permanent staff session', () async {
-      final staff = makeAuthUser(isAdmin: true);
-      build(initialUser: staff);
-      await auth.settle();
-      final result = await repository.obtainIdentity();
-      expect((result as Success<String>).value, staff.id);
-      expect(auth.anonymousCalls, 0);
-    });
+    test(
+      'reuses the permanent staff session admitted with the attempt',
+      () async {
+        final staff = makeAuthUser(isAdmin: true);
+        build(initialUser: staff);
+        await auth.settle();
+        final result = await repository.obtainIdentity(
+          expectedIdentity: staff.id,
+        );
+        expect((result as Success<String>).value, staff.id);
+        expect(auth.anonymousCalls, 0);
+      },
+    );
+
+    test(
+      'never adopts a session installed after a sessionless admission',
+      () async {
+        build(initialUser: makeAuthUser(isAdmin: true));
+        await auth.settle();
+        final result = await repository.obtainIdentity(expectedIdentity: null);
+        expect(
+          (result as Error<String>).error,
+          isA<GuestIdentityUnavailableException>(),
+        );
+        expect(auth.anonymousCalls, 0);
+        expect(auth.admission.isAvailable, isTrue);
+      },
+    );
+
+    test(
+      'a session installed by a reservation listener is never adopted',
+      () async {
+        build();
+        auth.setUser(null);
+        final successor = makeAuthUser(isAdmin: true);
+        void install() {
+          if (!auth.admission.isAvailable) auth.setUser(successor);
+        }
+
+        auth.admission.addListener(install);
+        addTearDown(() => auth.admission.removeListener(install));
+        final result = await repository.obtainIdentity(expectedIdentity: null);
+        expect(
+          (result as Error<String>).error,
+          isA<GuestIdentityUnavailableException>(),
+        );
+        expect(auth.anonymousCalls, 0);
+        expect(auth.admission.isAvailable, isTrue);
+      },
+    );
 
     test('signs in once without a session and then releases', () async {
       build();
       auth.setUser(null);
-      final result = await repository.obtainIdentity();
+      final result = await repository.obtainIdentity(expectedIdentity: null);
       expect((result as Success<String>).value, auth.client.currentUser!.id);
       expect(auth.client.currentUser!.isAnonymous, isTrue);
       expect(auth.anonymousCalls, 1);
@@ -59,7 +108,7 @@ void main() {
         ..signInAnonymouslyError = AuthRetryableFetchException(
           message: 'offline',
         );
-      final result = await repository.obtainIdentity();
+      final result = await repository.obtainIdentity(expectedIdentity: null);
       expect(
         (result as Error<String>).error,
         isA<AuthRetryableFetchException>(),
@@ -77,14 +126,16 @@ void main() {
     test('continues under its current identity', () async {
       final guest = makeAuthUser(isAnonymous: true);
       build(initialUser: guest);
-      final result = await repository.obtainIdentity(boundIdentity: guest.id);
+      final result = await repository.obtainIdentity(
+        expectedIdentity: guest.id,
+      );
       expect((result as Success<String>).value, guest.id);
     });
 
     test('a lost identity without a session is unavailable', () async {
       build();
       auth.setUser(null);
-      final result = await repository.obtainIdentity(boundIdentity: 'lost');
+      final result = await repository.obtainIdentity(expectedIdentity: 'lost');
       expect(
         (result as Error<String>).error,
         isA<GuestIdentityUnavailableException>(),
@@ -95,7 +146,7 @@ void main() {
 
     test('another current identity is unavailable', () async {
       build();
-      final result = await repository.obtainIdentity(boundIdentity: 'lost');
+      final result = await repository.obtainIdentity(expectedIdentity: 'lost');
       expect(
         (result as Error<String>).error,
         isA<GuestIdentityUnavailableException>(),
@@ -115,7 +166,7 @@ void main() {
       auth.onPassword = () => password.future;
       expect(auth.viewModel.requestLogin(credentials), isTrue);
       await pumpEventQueue();
-      final refused = await repository.obtainIdentity();
+      final refused = await repository.obtainIdentity(expectedIdentity: null);
       expect((refused as Error<String>).error, isNot(isA<AuthException>()));
       expect(auth.anonymousCalls, 0);
 
@@ -138,7 +189,7 @@ void main() {
       final signIn = Completer<AuthResponse>();
       auth.onAnonymous = () => signIn.future;
       final enabledLogin = auth.viewModel.canLogin;
-      final pending = repository.obtainIdentity();
+      final pending = repository.obtainIdentity(expectedIdentity: null);
       expect(enabledLogin, isTrue);
       expect(auth.viewModel.canLogin, isFalse);
       expect(auth.viewModel.canLogout, isFalse);
@@ -174,7 +225,7 @@ void main() {
         expect(auth.viewModel.requestLogout(), isTrue);
         await pumpEventQueue();
         expect(auth.signOutCalls, 1);
-        final refused = await repository.obtainIdentity();
+        final refused = await repository.obtainIdentity(expectedIdentity: null);
         expect(refused, isA<Error<String>>());
         expect(auth.anonymousCalls, 0);
         signOut.complete();
@@ -184,7 +235,7 @@ void main() {
 
         final signIn = Completer<AuthResponse>();
         auth.onAnonymous = () => signIn.future;
-        final pending = repository.obtainIdentity();
+        final pending = repository.obtainIdentity(expectedIdentity: null);
         expect(auth.viewModel.requestLogout(), isFalse);
         final guest = makeAuthUser(isAnonymous: true);
         auth.setUser(guest);
@@ -194,12 +245,32 @@ void main() {
       },
     );
 
+    test('logout never ends a session installed by a reservation '
+        'listener', () async {
+      build(initialUser: makeAuthUser(isAdmin: true));
+      await auth.settle();
+      final successor = makeAuthUser(isAdmin: true);
+      void replace() {
+        if (!auth.admission.isAvailable) auth.setUser(successor);
+      }
+
+      auth.admission.addListener(replace);
+      addTearDown(() => auth.admission.removeListener(replace));
+      expect(auth.viewModel.requestLogout(), isTrue);
+      await pumpEventQueue();
+
+      expect(auth.signOutCalls, 0);
+      expect(auth.client.currentUser?.id, successor.id);
+      expect(auth.viewModel.logoutSnapshot.data, isA<Error<void>>());
+      expect(auth.admission.isAvailable, isTrue);
+    });
+
     test('a second intent before deferred action entry is refused', () async {
       build();
       auth.setUser(null);
       expect(auth.viewModel.requestLogin(credentials), isTrue);
       // Same synchronous stack: command_it has not entered the login action.
-      final refused = repository.obtainIdentity();
+      final refused = repository.obtainIdentity(expectedIdentity: null);
       expect(auth.passwordCalls, 0);
       expect(await refused, isA<Error<String>>());
       await pumpEventQueue();
@@ -219,7 +290,7 @@ void main() {
         addTearDown(() => auth.admission.removeListener(listener));
         final signIn = Completer<AuthResponse>();
         auth.onAnonymous = () => signIn.future;
-        final pending = repository.obtainIdentity();
+        final pending = repository.obtainIdentity(expectedIdentity: null);
         expect(reentrant, isFalse);
         signIn.complete(AuthResponse());
         await pending;
@@ -246,13 +317,88 @@ void main() {
       await pumpEventQueue();
       expect(auth.signOutCalls, 1);
       expect(auth.admission.isAvailable, isFalse);
-      expect(await repository.obtainIdentity(), isA<Error<String>>());
+      expect(
+        await repository.obtainIdentity(expectedIdentity: null),
+        isA<Error<String>>(),
+      );
       cleanup.complete();
       await pumpEventQueue();
       expect(auth.viewModel.loginSnapshot.data, isA<Error<void>>());
       expect(auth.client.currentUser, isNull);
       expect(auth.anonymousCalls, 0);
       expect(auth.admission.isAvailable, isTrue);
+    });
+  });
+
+  // Pins the installed SDK: `Supabase.initialize` installs the persisted
+  // session as-is through `setInitialSession`, even when expired. A retryable
+  // refresh failure keeps it; only a rejected refresh removes it.
+  group('SDK session recovery', () {
+    const guest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    late RecordingSupabaseFunctionsHttpClient http;
+    late SupabaseClient client;
+    late GuestIdentityRepositoryImpl recovering;
+
+    setUp(() async {
+      http = RecordingSupabaseFunctionsHttpClient();
+      client = SupabaseClient(
+        'https://test-project.supabase.co',
+        'test-key',
+        httpClient: http,
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+      addTearDown(client.dispose);
+      recovering = GuestIdentityRepositoryImpl(
+        authClient: client.auth,
+        admission: SupabaseAuthAdmission(),
+        logger: MockLogger(),
+      );
+      final persisted = makeAuthSession(
+        makeAuthUser(id: guest, isAnonymous: true),
+        expiresAt: 1,
+        refreshToken: 'refresh-guest',
+      );
+      await client.auth.setInitialSession(jsonEncode(persisted.toJson()));
+    });
+
+    test('an expired persisted session is still the bound identity', () async {
+      final result = await recovering.obtainIdentity(expectedIdentity: guest);
+      expect((result as Success<String>).value, guest);
+      expect(http.requests, isEmpty);
+    });
+
+    test('a retryable refresh failure keeps the bound identity', () async {
+      http.error = const SocketException('offline');
+      await expectLater(
+        client.auth.getSession(),
+        throwsA(isA<AuthRetryableFetchException>()),
+      );
+      final result = await recovering.obtainIdentity(expectedIdentity: guest);
+      expect((result as Success<String>).value, guest);
+    });
+
+    test('a rejected refresh makes the identity unavailable', () async {
+      final changes = <void>[];
+      final subscription = recovering.identityChanges.listen(
+        changes.add,
+        onError: (Object _) {},
+      );
+      addTearDown(subscription.cancel);
+      http.queueJson({
+        'code': 'refresh_token_not_found',
+        'message': 'Invalid Refresh Token',
+      }, status: 400);
+      await expectLater(
+        client.auth.getSession(),
+        throwsA(isA<AuthException>()),
+      );
+      await pumpEventQueue();
+      expect(changes, isNotEmpty);
+      final result = await recovering.obtainIdentity(expectedIdentity: guest);
+      expect(
+        (result as Error<String>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
     });
   });
 }

@@ -15,6 +15,7 @@ import 'package:moliseis/data/data-sources/content_submission_staged_asset_entit
 import 'package:moliseis/data/repositories/content_submission_draft_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_staged_asset_repository_impl.dart';
+import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
@@ -6554,6 +6555,106 @@ void main() {
         expect(repository.submittedIdentities, ['test-guest']);
         expect(guest.signInCalls, 1);
         expect(vm.state.boundIdentity, 'test-guest');
+      });
+
+      for (final startingGuest in [false, true]) {
+        test('an Admin login completing after admission is never adopted '
+            '(starting guest: $startingGuest)', () async {
+          final auth = ControllableAdminAuth(
+            initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
+          );
+          addTearDown(auth.dispose);
+          if (!startingGuest) auth.setUser(null);
+          final admittedIdentity = auth.client.currentUser?.id;
+          final password = Completer<AuthResponse>();
+          auth.onPassword = () => password.future;
+          expect(
+            auth.viewModel.requestLogin((
+              email: 'editor@example.com',
+              password: 'secret',
+            )),
+            isTrue,
+          );
+          await pumpEventQueue();
+
+          final drafts = FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(completeDraft()),
+          );
+          final repository = FakeContentSubmissionRepository();
+          final vm = ContentSubmissionViewModel(
+            logger: MockLogger(),
+            contentSubmissionRepository: repository,
+            draftRepository: drafts,
+            guestIdentityRepository: GuestIdentityRepositoryImpl(
+              authClient: auth.client,
+              admission: auth.admission,
+              logger: auth.logger,
+            ),
+            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
+            imagePicker: FakeImagePicker(),
+          );
+          addTearDown(vm.dispose);
+          await vm.initialize();
+          // An edit makes the attempt checkpoint before identity.
+          vm.setName('Edited');
+          final checkpoint = Completer<Result<void>>();
+          drafts.pendingSaveDraft = checkpoint;
+
+          expect(vm.requestSubmit(), isTrue);
+          await pumpEventQueue();
+          expect(drafts.saveDraftCallCount, 1);
+
+          final admin = makeAuthUser(isAdmin: true);
+          auth.setUser(admin);
+          password.complete(
+            AuthResponse(user: admin, session: auth.client.currentSession),
+          );
+          await pumpEventQueue();
+          expect(auth.client.currentUser?.id, isNot(admittedIdentity));
+
+          checkpoint.complete(const Result.success(null));
+          while (vm.isSubmitting) {
+            await pumpEventQueue();
+          }
+
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(repository.submitCallCount, 0);
+          expect(repository.uploadIdentities, isEmpty);
+          expect(auth.anonymousCalls, 0);
+          expect(drafts.lastSavedState?.boundIdentity, isNull);
+          expect(vm.state.boundIdentity, isNull);
+        });
+      }
+
+      test('notifies only when binding availability changes', () async {
+        final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
+        final vm = buildViewModel(
+          draftRepository: FakeContentSubmissionDraftRepository(
+            loadDraftResult: Result.success(
+              completeDraft(boundIdentity: 'guest-a'),
+            ),
+          ),
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
+        await vm.initialize();
+        await pumpEventQueue();
+        var notifications = 0;
+        vm.addListener(() => notifications++);
+
+        guest.currentIdentity = null;
+        await pumpEventQueue();
+        expect(vm.boundIdentityUnavailable, isTrue);
+        expect(notifications, 1);
+
+        guest.currentIdentity = 'guest-b';
+        await pumpEventQueue();
+        expect(notifications, 1);
+
+        guest.currentIdentity = 'guest-a';
+        await pumpEventQueue();
+        expect(vm.boundIdentityUnavailable, isFalse);
+        expect(notifications, 2);
       });
 
       test('a draft bound to A is never sent under B', () async {

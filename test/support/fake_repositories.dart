@@ -1,4 +1,4 @@
-import 'dart:async' show Completer;
+import 'dart:async' show Completer, StreamController;
 import 'dart:io' show Directory, File;
 
 import 'package:http/http.dart' as http;
@@ -1248,32 +1248,53 @@ final class FakeImageUploadTask implements ImageUploadTask {
 /// [signInIdentity], unless [signInResult] replaces that outcome.
 final class FakeGuestIdentityRepository implements GuestIdentityRepository {
   FakeGuestIdentityRepository({
-    this.currentIdentity,
+    String? currentIdentity,
     this.signInIdentity = 'test-guest',
     this.signInResult,
-  });
+  }) : _currentIdentity = currentIdentity;
+
+  final _changes = StreamController<void>.broadcast();
+  String? _currentIdentity;
 
   @override
-  String? currentIdentity;
+  String? get currentIdentity => _currentIdentity;
+
+  /// Replaces the current session's account and announces the change.
+  set currentIdentity(String? value) {
+    _currentIdentity = value;
+    _changes.add(null);
+  }
+
+  @override
+  Stream<void> get identityChanges => _changes.stream;
 
   String signInIdentity;
   Result<String>? signInResult;
   int signInCalls = 0;
 
-  /// The bound identity passed by each request, in order.
+  /// When non-null, holds the next sign-in open until the test completes it.
+  Completer<void>? pendingSignIn;
+
+  /// The expected identity passed by each request, in order.
   final requestedBindings = <String?>[];
 
   @override
-  Future<Result<String>> obtainIdentity({String? boundIdentity}) async {
-    requestedBindings.add(boundIdentity);
-    if (boundIdentity != null) {
-      return currentIdentity == boundIdentity
-          ? Result.success(boundIdentity)
+  Future<Result<String>> obtainIdentity({
+    required String? expectedIdentity,
+  }) async {
+    requestedBindings.add(expectedIdentity);
+    if (expectedIdentity != null) {
+      return currentIdentity == expectedIdentity
+          ? Result.success(expectedIdentity)
           : const Result.error(GuestIdentityUnavailableException());
     }
-    final current = currentIdentity;
-    if (current != null) return Result.success(current);
+    if (currentIdentity != null) {
+      return const Result.error(GuestIdentityUnavailableException());
+    }
     signInCalls++;
+    final pending = pendingSignIn;
+    pendingSignIn = null;
+    if (pending != null) await pending.future;
     final result = signInResult ?? Result.success(signInIdentity);
     if (result case Success<String>(:final value)) currentIdentity = value;
     return result;

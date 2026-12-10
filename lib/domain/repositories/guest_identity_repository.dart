@@ -5,18 +5,24 @@ abstract interface class GuestIdentityRepository {
   /// Account of the current session, or null when no session exists.
   String? get currentIdentity;
 
+  /// Emits whenever the current session's account may have changed.
+  Stream<void> get identityChanges;
+
   /// Resolves the identity a public attempt may use.
   ///
-  /// With [boundIdentity], it never signs in: it succeeds only while that
+  /// [expectedIdentity] is the draft's binding or, for an unbound draft, the
+  /// account current when the attempt was admitted. It never adopts another
+  /// account: with an expected identity it succeeds only while that
   /// account's session is current, and otherwise fails with
-  /// [GuestIdentityUnavailableException]. Without it, it reuses any current
-  /// session, including a permanent one, or creates an anonymous identity.
-  /// Sign-in failures and refusals are expected, retryable failures.
-  Future<Result<String>> obtainIdentity({String? boundIdentity});
+  /// [GuestIdentityUnavailableException]. With none, it creates an anonymous
+  /// identity, and fails with [GuestIdentityUnavailableException] if a
+  /// session appeared since admission. Sign-in failures and refusals are
+  /// expected, retryable failures.
+  Future<Result<String>> obtainIdentity({required String? expectedIdentity});
 }
 
-/// The identity a draft is bound to is no longer available on this device:
-/// another account is current, or no session for it remains.
+/// The identity an attempt expects is not current on this device: another
+/// account is current, or no session for it remains.
 final class GuestIdentityUnavailableException implements Exception {
   const GuestIdentityUnavailableException();
 

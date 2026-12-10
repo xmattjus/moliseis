@@ -22,15 +22,21 @@ class GuestIdentityRepositoryImpl implements GuestIdentityRepository {
   String? get currentIdentity => _authClient.currentSession?.user.id;
 
   @override
-  Future<Result<String>> obtainIdentity({String? boundIdentity}) async {
-    final current = currentIdentity;
-    if (boundIdentity != null) {
-      // A bound draft is recovered only through the SDK's own session.
-      return current == boundIdentity
-          ? Result.success(boundIdentity)
+  Stream<void> get identityChanges => _authClient.onAuthStateChange;
+
+  @override
+  Future<Result<String>> obtainIdentity({
+    required String? expectedIdentity,
+  }) async {
+    // Only the SDK's own session is accepted; another account is never adopted.
+    if (expectedIdentity != null) {
+      return currentIdentity == expectedIdentity
+          ? Result.success(expectedIdentity)
           : const Result.error(GuestIdentityUnavailableException());
     }
-    if (current != null) return Result.success(current);
+    if (currentIdentity != null) {
+      return const Result.error(GuestIdentityUnavailableException());
+    }
 
     final reservation = Object();
     if (!_admission.reserve(reservation)) {
@@ -38,6 +44,10 @@ class GuestIdentityRepositoryImpl implements GuestIdentityRepository {
     }
     String? identity;
     try {
+      // Reservation listeners run synchronously and may install a session.
+      if (currentIdentity != null) {
+        return const Result.error(GuestIdentityUnavailableException());
+      }
       final signedIn = await ensureAnonymousSupabaseSession(
         authClient: _authClient,
         logger: _logger,

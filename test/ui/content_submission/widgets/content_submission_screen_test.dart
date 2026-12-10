@@ -626,6 +626,38 @@ void main() {
       expect(guest.signInCalls, 0);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
+    testOwnerUI('follows identity changes while the form is open', (
+      tester,
+    ) async {
+      final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
+      final vm = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+        draftRepository: FakeContentSubmissionDraftRepository(
+          loadDraftResult: Result.success(boundDraft()),
+        ),
+        guestIdentityRepository: guest,
+      );
+      await vm.initialize();
+      await tester.pumpWidget(buildApp(vm));
+      await tester.pump(Duration.zero);
+      expect((await invia(tester)).onPressed, isNotNull);
+      expect(find.text(notice), findsNothing);
+
+      guest.currentIdentity = null;
+      await tester.pump(Duration.zero);
+      expect((await invia(tester)).onPressed, isNull);
+      expect(find.text(notice), findsOneWidget);
+
+      guest.currentIdentity = 'guest-b';
+      await tester.pump(Duration.zero);
+      expect((await invia(tester)).onPressed, isNull);
+
+      guest.currentIdentity = 'guest-a';
+      await tester.pump(Duration.zero);
+      expect((await invia(tester)).onPressed, isNotNull);
+      expect(find.text(notice), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
     testOwnerUI('keeps the draft and says so when discard fails', (
       tester,
     ) async {

@@ -132,10 +132,11 @@ class AdminAuthViewModel extends ChangeNotifier
   /// Credentials never enter Command parameters, results or diagnostics.
   bool requestLogin(AdminLoginCredentials credentials) {
     if (!canLogin) return false;
+    // The intent is complete before reservation listeners run.
     _active = _loginCommand;
-    _admission.reserve(this);
     _actionSettled = false;
     _credentials = credentials;
+    _admission.reserve(this);
     _loginCommand.run();
     return true;
   }
@@ -146,13 +147,14 @@ class AdminAuthViewModel extends ChangeNotifier
   /// runs while the captured authentication session is still live.
   bool requestLogout() {
     if (!canLogout) return false;
-    // Reserved before any notification can admit a competing operation.
+    // The session to end is captured before reservation listeners can run,
+    // so a session they install is never mistaken for it.
     _active = _logoutCommand;
-    _admission.reserve(this);
     _logoutSession = _authClient.currentSession;
     _logoutEvidence = _evidence(_logoutSession);
     // A session surviving a failed sign-out is not re-verified automatically.
     _failedEvidence = _logoutEvidence;
+    _admission.reserve(this);
     _cancelVerification();
     _actionSettled = false;
     _revoke();

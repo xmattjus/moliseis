@@ -470,6 +470,37 @@ void main() {
       );
     });
 
+    test(
+      'an Admin preparation after authority loss creates no guest',
+      () async {
+        final admin = makeAuthSession(makeAuthUser(isAdmin: true));
+        await authenticated.auth.setInitialSession(jsonEncode(admin.toJson()));
+        authHttp.queueJson(null, status: 204);
+        await authenticated.auth.signOut();
+        authHttp.requests.clear();
+        authHttp.queueJson(<String, Object?>{
+          'code': 'UNAUTHORIZED',
+          'message': 'Unauthorized',
+        }, status: 401);
+
+        // The Admin editor path carries no identity.
+        final result = await bound.prepare(
+          publicId: publicId,
+          options: const CloudinaryUploadOptions(),
+        );
+
+        expect(result, isA<Error<CloudinaryUploadPreparation>>());
+        expect(authenticated.auth.currentSession, isNull);
+        expect(authHttp.requests.map((request) => request.url.path), [
+          '/functions/v1/prepare-cloudinary-upload',
+        ]);
+        expect(
+          authHttp.requests.single.headers['authorization'],
+          isNot('Bearer ${admin.accessToken}'),
+        );
+      },
+    );
+
     test('refuses a successor session before sending', () async {
       await install(successor);
       final result = await bound.prepare(

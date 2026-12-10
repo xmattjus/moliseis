@@ -95,12 +95,14 @@ class _SubmitRequest {
     this.membership,
     this.finalizationIdentity, {
     required this.finalizationOnly,
+    required this.admittedIdentity,
   });
 
   final _SessionRequest session;
   final Future<_MembershipOutcome>? membership;
   final String? finalizationIdentity;
   final bool finalizationOnly;
+  final String? admittedIdentity;
 }
 
 /// Outcome of an `addAsset` selection session.
@@ -232,6 +234,12 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       _runningForwarders[command] = forwardRunning;
       command.isRunningSync.addListener(forwardRunning);
     }
+    _identitySubscription = guestIdentityRepository.identityChanges.listen(
+      (_) => _publishIdentityAvailability(),
+      // Auth stream failures are reported by the Auth owner; availability is
+      // re-read on the next event.
+      onError: (Object _) {},
+    );
   }
 
   /// Maximum number of assets that a content submission can include.
@@ -243,6 +251,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    unawaited(_identitySubscription.cancel());
     for (final command in _commands) {
       command.results.removeListener(_forwardCommandState);
       command.isRunningSync.removeListener(_runningForwarders.remove(command)!);
@@ -256,6 +265,8 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   final ContentSubmissionDraftRepository _draftRepository;
   final ContentSubmissionStagedAssetRepository _stagedAssetRepository;
   final GuestIdentityRepository _guestIdentityRepository;
+  late final StreamSubscription<void> _identitySubscription;
+  bool _publishedIdentityUnavailable = false;
   final ImagePicker _imagePicker;
   ContentSubmissionDraft _state = ContentSubmissionDraft();
   late ContentSubmissionDraft _checkpointedDraft;
@@ -284,6 +295,11 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   bool get boundIdentityUnavailable {
     final bound = _state.boundIdentity;
     return bound != null && _guestIdentityRepository.currentIdentity != bound;
+  }
+
+  void _publishIdentityAvailability() {
+    if (_disposed) return;
+    if (boundIdentityUnavailable != _publishedIdentityUnavailable) _emit();
   }
 
   /// Whether remote submission succeeded but local session retirement failed.
@@ -475,6 +491,8 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       membership,
       finalizationIdentity,
       finalizationOnly: finalizationOnly,
+      // The attempt never adopts an account installed after its admission.
+      admittedIdentity: _guestIdentityRepository.currentIdentity,
     );
     _submitCommand.run();
     return true;
@@ -940,6 +958,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
 
   void _emit() {
     if (!_disposed) {
+      _publishedIdentityUnavailable = boundIdentityUnavailable;
       notifyListeners();
     }
   }
@@ -1195,9 +1214,9 @@ class ContentSubmissionViewModel extends ChangeNotifier {
 
     Future<Result<void>> performAttempt() async {
       if (_disposed) return const Result.success(null);
-      // Only an unbound draft may create an identity; a bound one never does.
+      // Only an unbound draft admitted without a session creates an identity.
       final obtained = await _guestIdentityRepository.obtainIdentity(
-        boundIdentity: draft.boundIdentity,
+        expectedIdentity: draft.boundIdentity ?? request.admittedIdentity,
       );
       if (obtained case Error<String>(:final error)) {
         if (error is GuestIdentityUnavailableException) _emit();
