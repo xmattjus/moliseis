@@ -8,7 +8,7 @@ Create the anonymous identity only when a contribution needs it, and keep sessio
 
 ### Requirement: Anonymous identities exist only for contributions
 
-The app SHALL NOT create an anonymous account at startup, after an Admin logout or from the shared upload and submit transport. A public submit attempt SHALL create one at its entry when no session exists and SHALL otherwise reuse the existing session, including a permanent one. A creation failure SHALL reach the attempt as an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
+The app SHALL NOT create an anonymous account at startup, after an Admin logout or from the shared upload and submit transport. Only a public submit attempt for a draft without a bound identity SHALL create one, when no session exists; otherwise it SHALL reuse the existing session, including a permanent one. A creation failure SHALL be an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
 
 #### Scenario: Browsing without contributing
 
@@ -19,6 +19,11 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout 
 
 - **WHEN** the user submits a first contribution without a session
 - **THEN** an anonymous account is created before upload preparation and the submission proceeds with it
+
+#### Scenario: Bound draft without a session
+
+- **WHEN** a draft bound to a guest whose session is definitively lost is reopened with no session and the user submits
+- **THEN** no anonymous sign-in occurs, nothing is sent and the draft is kept
 
 #### Scenario: Creation fails
 
@@ -37,9 +42,44 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout 
 
 ### Requirement: Session-changing operations never overlap
 
-Guest sign-in and the Admin operations that can install, replace or end the session SHALL share one admission on the shared client, so only one runs at a time. An Admin login SHALL hold its single reservation until its rejected-login cleanup completes. A refused guest sign-in SHALL be reported as an expected, retryable failure. Reads and token refreshes SHALL NOT require the admission.
+Guest sign-in and the Admin operations that can install, replace or end the session SHALL share one application-scoped admission, their only one, reserved synchronously before deferred action entry and held through safe settlement. Conflicting intents SHALL be refused without queuing. Guest sign-in SHALL hold it until its own sign-in settles; a refusal SHALL be an expected, retryable failure. Reads and token refreshes SHALL NOT require it.
 
-#### Scenario: Overlapping sign-ins
+#### Scenario: Admin login pending, then guest sign-in
 
-- **WHEN** an Admin password sign-in is pending and the user starts a public submit from Explore, or the reverse
-- **THEN** only one sign-in runs at a time, and no request of the public attempt is sent with an identity other than the one it started with
+- **WHEN** an Admin password sign-in is pending and the user starts a public submit that needs a guest
+- **THEN** guest sign-in is refused as a retryable failure, and no request of the public attempt is sent with an identity other than the one it started with
+
+#### Scenario: Guest sign-in pending, then Admin login
+
+- **WHEN** a guest sign-in is pending and an Admin login is requested
+- **THEN** the login is refused without retaining its credentials or queuing a sign-in
+
+#### Scenario: Admin logout and guest sign-in
+
+- **WHEN** Admin logout and guest sign-in are requested concurrently, in either order
+- **THEN** only the first admitted runs and the other is refused without queuing
+
+#### Scenario: Two intents before action entry
+
+- **WHEN** two incompatible intents are requested before the first one's deferred action starts
+- **THEN** only the first is admitted
+
+#### Scenario: Rejected-login cleanup
+
+- **WHEN** a correlated non-Admin login runs its cleanup
+- **THEN** the cleanup runs under the login's reservation and no second reservation is requested
+
+#### Scenario: Reentrant request during settlement
+
+- **WHEN** a consumer requests a session-changing operation during terminal or running-state notification of an admitted one
+- **THEN** admission does not reopen inside the old execution stack
+
+#### Scenario: Auth event during an admitted operation
+
+- **WHEN** an authentication event arrives while an operation holds the reservation
+- **THEN** the reservation stays held until that operation settles
+
+#### Scenario: Stale enabled control
+
+- **WHEN** a callback from a control that was enabled earlier runs after another operation reserved admission
+- **THEN** it is refused without starting any operation or feedback

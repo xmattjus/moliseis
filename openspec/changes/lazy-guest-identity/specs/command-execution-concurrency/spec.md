@@ -2,7 +2,7 @@
 
 ### Requirement: Admin session intents share synchronous admission
 
-Admin login and logout SHALL share one owner-local admission boundary. While either is admitted, duplicate and conflicting local intents SHALL be rejected before deferred action entry, without queuing, changing snapshots or replacing credentials. Admission SHALL remain reserved through safe execution settlement. Authentication events SHALL not reopen admission.
+Admin login and logout SHALL use the application-scoped Auth admission shared with guest sign-in, as their only admission boundary. While either is admitted, duplicate and conflicting local intents SHALL be rejected before deferred action entry, without queuing, changing snapshots or replacing credentials. Admission SHALL remain reserved through safe execution settlement. Authentication events SHALL not reopen admission.
 
 #### Scenario: Duplicate password intent before action entry
 - **WHEN** a second login is requested before the first deferred action starts
@@ -15,6 +15,10 @@ Admin login and logout SHALL share one owner-local admission boundary. While eit
 #### Scenario: Logout during login
 - **WHEN** logout is requested while password sign-in or rejected-account cleanup is pending
 - **THEN** logout is rejected and no independent sign-out is queued
+
+#### Scenario: Guest sign-in pending
+- **WHEN** login or logout is requested while a guest sign-in holds the admission
+- **THEN** it is rejected without retaining credentials or queuing a sign-in or sign-out
 
 #### Scenario: Duplicate logout
 - **WHEN** logout is requested twice before settlement
