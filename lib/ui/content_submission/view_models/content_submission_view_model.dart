@@ -89,6 +89,13 @@ class _RemoveRequest {
   final Exception? error;
 }
 
+/// An accepted submit intent; opaque outside this ViewModel.
+final class SubmitIntent {
+  SubmitIntent._(this._identity);
+
+  final String? _identity;
+}
+
 class _SubmitRequest {
   _SubmitRequest(
     this.session,
@@ -455,8 +462,16 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     return true;
   }
 
+  /// Records the account current when the user's submit intent is accepted,
+  /// before any checkpoint that precedes [requestSubmit].
+  SubmitIntent captureSubmitIntent() =>
+      SubmitIntent._(_guestIdentityRepository.currentIdentity);
+
   /// Registers the membership position in the existing arbiter before run.
-  bool requestSubmit() {
+  ///
+  /// The attempt runs under the account recorded by [intent], or the current
+  /// one when no earlier intent was captured.
+  bool requestSubmit({SubmitIntent? intent}) {
     if (_disposed || isSubmitting) return false;
     final session = _captureSession();
     final finalizationOnly = _submissionFinalizationPending;
@@ -492,7 +507,9 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       finalizationIdentity,
       finalizationOnly: finalizationOnly,
       // The attempt never adopts an account installed after its admission.
-      admittedIdentity: _guestIdentityRepository.currentIdentity,
+      admittedIdentity: intent == null
+          ? _guestIdentityRepository.currentIdentity
+          : intent._identity,
     );
     _submitCommand.run();
     return true;
@@ -958,9 +975,15 @@ class ContentSubmissionViewModel extends ChangeNotifier {
 
   void _emit() {
     if (!_disposed) {
-      _publishedIdentityUnavailable = boundIdentityUnavailable;
       notifyListeners();
     }
+  }
+
+  @override
+  void notifyListeners() {
+    // Every publication records the availability it shows.
+    _publishedIdentityUnavailable = boundIdentityUnavailable;
+    super.notifyListeners();
   }
 
   Future<Result<void>> checkpointDraft() async {

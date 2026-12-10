@@ -291,6 +291,8 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     }
     final token = acquire();
     if (token == null) return;
+    // The attempt keeps the account current when Invia was accepted.
+    final intent = owner.captureSubmitIntent();
     final boundary = Object();
     var handedOff = false;
     try {
@@ -303,7 +305,9 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
         showSnackBarGenericError(context: context);
         return;
       }
-      if (!_formRouteIsCurrent || !owner.requestSubmit()) return;
+      if (!_formRouteIsCurrent || !owner.requestSubmit(intent: intent)) {
+        return;
+      }
       if (!_isCurrent(owner, generation, identity) || !_formRouteIsCurrent) {
         return;
       }

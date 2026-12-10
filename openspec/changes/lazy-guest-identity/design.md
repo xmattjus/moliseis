@@ -60,10 +60,10 @@ The attempt captures the identity and session it started with and records the id
 A token refresh is accepted only for the same identity. If the current identity differs, or the bound session can no longer be refreshed, the attempt stops with an expected error before sending anything, and the draft is kept. Idempotency by user and client submission ID is therefore preserved.
 
 *Implementation note:* the binding is the account ID. The guest-session operation returns that identity, not a session object.
-- The attempt records the account current at its admission. It expects the draft's binding or, for an unbound draft, that account, and never adopts an account installed later: a mismatch stops it before binding or sending. An attempt admitted without a session creates an identity only if none has appeared since.
+- The attempt records the account current when the user's submit intent is accepted, before the form's checkpoint. It expects the draft's binding or, for an unbound draft, that account, and never adopts an account installed later: a mismatch stops it before binding or sending. An attempt admitted without a session creates an identity only if none has appeared since.
 - Before each remote request, the transport awaits the SDK's current session. If it belongs to the bound account, it sends that session's access token as an explicit bearer, refreshed if needed. Otherwise it refuses with nothing sent.
 - The installed SDK restores the persisted session as-is at initialization, even when expired. A retryable refresh failure keeps it; a rejected refresh removes it. So the current session's account is the bound identity during recovery and is absent only once the identity is definitively lost.
-- The form follows Auth changes through the repository and republishes only when the binding's availability changes.
+- The form follows Auth changes through the repository and republishes only when the binding's availability differs from the one last published.
 
 ### Leaving a draft bound to an unavailable identity
 
