@@ -10,7 +10,7 @@ Let people delete the anonymous account Molise Is creates for them and its assoc
 
 The privacy section of Settings on Android and iOS SHALL offer «Elimina i miei dati». It SHALL explain:
 - the effects;
-- that the account is deleted immediately;
+- that the account is deleted when the request is processed, and in any case within 30 days;
 - that image and published-content cleanup finishes within 30 days of the request.
 
 It SHALL also link to web assistance and require explicit confirmation. The backend SHALL derive the target only from the verified session and accept only anonymous accounts.
@@ -65,7 +65,17 @@ The data transaction SHALL durably record the deletion, after which no new sugge
 #### Scenario: Process stops after the data commit
 
 - **WHEN** the deletion function stops right after the data transaction commits and the app is never reopened
-- **THEN** the operator completes the Auth deletion from the record and the identity can no longer submit in the meantime
+- **THEN** the operator completes the Auth deletion from the record alone, without the app, the original access token or enumeration of Auth users, and the identity can no longer submit in the meantime
+
+#### Scenario: Process stops after the Auth deletion but before recording it
+
+- **WHEN** the Auth hard delete succeeded and the process stopped before recording it
+- **THEN** a later attempt receives a definitive not-found for that user ID, records the Auth deletion as confirmed and clears the plain user ID
+
+#### Scenario: Transient Auth failure
+
+- **WHEN** the Auth hard delete or lookup fails with an error other than a definitive not-found
+- **THEN** the record stays pending Auth deletion and the outcome is not reported as account deleted
 
 #### Scenario: Direct deletion of a staff or importer account
 
@@ -84,11 +94,11 @@ Upload preparation SHALL refuse an identity whose deletion is recorded. An autho
 #### Scenario: Preparation races the data commit
 
 - **WHEN** a preparation passes the identity check just before the deletion commits and its upload completes up to one hour later
-- **THEN** no suggestion can reference that upload and it is destroyed within 29 days of its upload
+- **THEN** the deleted identity cannot reference that upload, and unless another account legitimately references the same image it is destroyed within 30 days of its upload
 
 ### Requirement: The deletion record survives until the request completes
 
-A service-role-only deletion record without the plain account ID SHALL exist from the data commit. It SHALL be completed only when the Auth deletion is confirmed and every queued entry is closed. A completed record SHALL keep only what confirms the outcome and SHALL be removed 30 days after completion. No record SHALL be removed before completion.
+A service-role-only deletion record SHALL exist from the data commit. It SHALL hold the plain account ID only while the Auth deletion is pending, so that an operator can complete it, and SHALL clear it when the Auth deletion is confirmed. It SHALL be completed only when the Auth deletion is confirmed and every queued entry is closed. A completed record SHALL keep only what confirms the outcome and SHALL be removed 30 days after completion. No record SHALL be removed before completion.
 
 #### Scenario: Cleanup closes before the Auth deletion
 
@@ -102,7 +112,7 @@ A service-role-only deletion record without the plain account ID SHALL exist fro
 
 ### Requirement: The outcome is recoverable without the access token
 
-The app SHALL generate a random recovery token, persist it before sending the request and send it only in the request body. The backend SHALL store only its digest. A status request with the token SHALL return the deletion state and cleanup deadline and nothing that identifies the account. The token SHALL authorize no other operation. A missing record SHALL never be reported as a completed deletion.
+The app SHALL generate a random recovery token, persist it before sending the request and send it only in the request body. The backend SHALL store only its digest. A status request with the token SHALL return the deletion state and cleanup deadline and nothing that identifies the account. The token SHALL authorize no other operation. A missing record SHALL never be reported as a completed deletion. A record still pending Auth deletion SHALL be reported as in progress.
 
 #### Scenario: Response lost after deletion
 
@@ -118,6 +128,24 @@ The app SHALL generate a random recovery token, persist it before sending the re
 
 - **WHEN** the status request finds no record and the requesting session is no longer usable
 - **THEN** the app shows the outcome as unconfirmed with the web assistance link and keeps the local session and draft
+
+### Requirement: Status requests and deletion requests have separate authority
+
+A status request without a valid access token SHALL reach the backend through the deployed gateway. The deletion request SHALL be refused, before any data change, without a verified anonymous session.
+
+#### Scenario: Status request through the gateway
+
+- **WHEN** a status request with only a recovery token and no access token is sent to the deployed function
+- **THEN** it reaches the handler and returns the state, while a deletion request without a verified session is refused before any data changes
+
+### Requirement: Repeated deletion requests are idempotent
+
+An authenticated repeat for an account that already has a record SHALL delete nothing more and return that record. If it carries a different recovery token, that token SHALL replace the stored one.
+
+#### Scenario: Repeat after local state loss
+
+- **WHEN** the device lost its marker and the still-valid session repeats the deletion with a new token
+- **THEN** no further data is deleted, the existing record's state is returned and the new token reads the status from then on
 
 ### Requirement: Outcomes distinguish account deletion from pending cleanup
 
@@ -164,7 +192,7 @@ App-uploaded images SHALL be destroyed only through one path, which acts only on
 
 ### Requirement: Image cleanup meets the declared deadlines
 
-Images recorded by an account deletion and no longer referenced SHALL be destroyed within 30 days of the request; those still referenced elsewhere SHALL be kept and leave the deletion scope. Other unreferenced app uploads SHALL be destroyed within 30 days of upload or, if later, 7 days after their last reference is removed. Overdue work SHALL be reported to the operator.
+Images recorded by an account deletion and no longer referenced SHALL be destroyed within 30 days of the request; those still referenced elsewhere SHALL be kept and leave the deletion scope. Other unreferenced app uploads SHALL be destroyed within 30 days of upload or, if later, 30 days after their last reference is removed. Overdue work SHALL be reported to the operator.
 
 #### Scenario: Recently uploaded image of a deleted account
 
@@ -184,7 +212,21 @@ Images recorded by an account deletion and no longer referenced SHALL be destroy
 #### Scenario: Reference removed after a long time
 
 - **WHEN** staff removes the only reference to an image uploaded 40 days earlier
-- **THEN** the image is destroyed within 7 days of the removal
+- **THEN** the image is destroyed within 30 days of the removal, normally at the next weekly run
+
+### Requirement: Image cleanup tolerates interrupted runs
+
+Candidate selection SHALL leave at least one weekly run of margin before each declared deadline. Work due before the next scheduled run SHALL be reported to the operator. Every run SHALL resolve all unconfirmed tombstones before taking new candidates.
+
+#### Scenario: One weekly run is skipped
+
+- **WHEN** an orphan becomes a candidate and the next weekly run does not happen
+- **THEN** the following run, or the manual run triggered by the due-soon report, still destroys it within 30 days of its upload
+
+#### Scenario: Process stops between destroy and confirmation
+
+- **WHEN** the tool destroyed an orphan that belongs to no queue and stopped before confirming its tombstone
+- **THEN** the next run resolves the unconfirmed tombstone from its recorded `asset_id`, and identical bytes can be uploaded and referenced again
 
 ### Requirement: Published entries are kept and reviewed
 
@@ -195,14 +237,19 @@ Deletion SHALL NOT remove published places or events. Each queued entry SHALL be
 - **WHEN** a reviewed entry has the contributor's name in its title and a legitimate third-party photo credit
 - **THEN** the name is removed from title, slug and social metadata while the third-party credit remains
 
-### Requirement: Review entries hold no content copy
+### Requirement: Review entries hold minimal evidence and no content copy
 
-A review entry SHALL hold only the published entry's reference, the request time, its status and the outcome with a short reason, readable only by authorized operators. The operator SHALL review the current published entry.
+A review entry SHALL hold the published entry's reference, the request time, its status and the outcome with a short reason. Until resolution it SHALL also hold the contributor's declared contact name and email and the asset IDs of the deleted submission, and nothing else from it. Resolution SHALL clear that evidence. Entries SHALL be readable only by authorized operators, who review the current published entry against the evidence.
+
+#### Scenario: Several people named in the published entry
+
+- **WHEN** a published entry names an organizer, a photographer and a contact address, and its submission was deleted
+- **THEN** an operator without prior knowledge identifies from the evidence which name, address and photos belong to the contributor and removes only those
 
 #### Scenario: Entry resolved
 
 - **WHEN** an operator resolves a review entry
-- **THEN** the entry records the outcome and reason, and no copy of the contributed content exists in the queue
+- **THEN** the entry records the outcome and reason, the contributor evidence is cleared and no copy of the contributed content exists in the queue
 
 ### Requirement: Reading does not depend on the deleted account
 
