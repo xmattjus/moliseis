@@ -39,24 +39,24 @@
 
 A `security definer` operation, executable only by the service role, takes the account ID and runs these steps in one transaction:
 1. Refuse non-anonymous users.
-2. Lock the quota row as submit does, then the account's submissions `for update` as promotion does.
+2. Create the quota row if missing and lock it, exactly as submit does, then lock the account's submissions `for update` as promotion does. A brand-new guest's first submit therefore serializes on the same row: either it commits first and its suggestion is seen, or it checks the deletion record after the lock and is refused.
 3. From those final rows, insert into the private review queue every promoted place or event with a minimal snapshot: the suggestion's name, description, rich description and asset `public_id`s.
 4. Insert the account's asset `public_id`s into the image queue.
 5. Delete the submissions, whose asset rows cascade, and the quota row.
 
-The same transaction records the account as pending Auth deletion with `requested_at`. From that commit on, submission persistence refuses the identity, so no new suggestion can block the Auth deletion. Every queued row carries `requested_at`. A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
+The same transaction inserts a service-role-only deletion record holding a SHA-256 hash of the user ID and `requested_at`, marked as pending Auth deletion. From that commit on, submission persistence refuses the identity, so no new suggestion can block the Auth deletion. Every queued row references the deletion record. A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
 
 *Alternative considered:* `ON DELETE CASCADE`. It is atomic, but it loses review work raced by promotion and extends to staff and importer accounts.
 
 ### Edge operation and outcomes
 
-An authenticated Edge Function, reusing the `submit-content` authentication, accepts no account identifier. It runs the transaction, which is idempotent, then calls the Auth Admin hard delete and removes the pending record. Because submissions are refused once the record exists, the restrictive foreign keys cannot block the Auth deletion.
+An authenticated Edge Function, reusing the `submit-content` authentication, accepts no account identifier. It runs the transaction, which is idempotent, then calls the Auth Admin hard delete and marks the record as Auth-deleted. The record is removed only when all its queued work has closed, at most 30 days after the request. Because submissions are refused once the record exists, the restrictive foreign keys cannot block the Auth deletion.
 
 If the process stops after the commit, the record stays. Retrying the function, or the operator tool described below, completes the Auth deletion without the app. The tool reports pending Auth deletions older than one day.
 
 The response states two facts: `account_deleted`, and the presence and deadline of cleanup work. The app shows "Account eliminato" together with "pulizia in corso entro il <data>" when work is pending. It never shows a single "completed" for both.
 
-**Lost response.** The app persists a "deletion requested" marker and keeps the original access token. Retrying with that token returns `account_deleted` when Auth reports that the validly signed token's user no longer exists. Pending work stays tracked server-side whatever happens to the token. An expired token yields "unconfirmed" with the web assistance link.
+**Lost response.** The app persists a "deletion requested" marker and keeps the original access token. Retrying with that token returns `account_deleted` when Auth reports that the validly signed token's user no longer exists, together with the pending-work deadline found through the deletion record for the token's `sub`. Once the record is gone, nothing is pending and the retry returns `account_deleted` alone. Pending work stays tracked server-side whatever happens to the token. An expired token yields "unconfirmed" with the web assistance link.
 
 ### One destructive image path with per-image serialization
 
@@ -65,17 +65,17 @@ Only one operator tool destroys `content_submissions/` images. Every submission-
 **Tool, for each candidate.** In one transaction:
 1. Take the lock.
 2. Check references in `media` and `submissions_assets` by `public_id`.
-3. Drop the candidate if it is referenced. Otherwise insert a tombstone with the marking instant.
+3. Drop the candidate if it is referenced. Otherwise insert a tombstone recording the selected instance's `asset_id` and URL version, with destruction unconfirmed.
 4. Commit.
 
-The tombstone records the immutable Cloudinary `asset_id` selected for cleanup. Only after that commit does the tool destroy the image by that `asset_id` with `invalidate`, extending the existing Upload API destroy helper. The Admin API is not used, because its invalidation needs enabling by Cloudinary support. The tool then records the outcome. A retry after a lost response therefore cannot remove a later upload that reused the same `public_id`.
+The tombstone records the immutable Cloudinary `asset_id` selected for cleanup. Only after that commit does the tool destroy the image by that `asset_id` with `invalidate`, extending the existing Upload API destroy helper. The Admin API is not used, because its invalidation needs enabling by Cloudinary support. The tool then marks the tombstone's destruction as confirmed. A retry after a lost response therefore cannot remove a later upload that reused the same `public_id`.
 
-**Insertion.** Under the same lock, `add_submission_assets` refuses an asset whose URL version is not newer than an existing tombstone.
+**Insertion.** Under the same lock, `add_submission_assets` refuses every version of a `public_id` whose tombstone is unconfirmed. After confirmation it refuses only versions not newer than the destroyed instance's version. A re-upload in the same second as the marking is therefore accepted once the destroy is confirmed, and a caller-supplied future version cannot pass during the pending window. A forged future version after confirmation stays the accepted risk of structural-only URL validation: it points to no image and grants no deletion.
 
 Either order is therefore safe:
 - A writer that commits first is seen by the check.
 - A tombstone that commits first makes the writer refuse.
-- A fresh upload of the same bytes gets a newer version and is accepted.
+- A fresh upload of the same bytes after the confirmed destroy gets a newer version and is accepted.
 
 Refused public submits map to an existing failure, which the client already retries. Retrying after the destroy re-uploads through the existing duplicate lookup.
 
@@ -149,7 +149,10 @@ The marker is closed only after all three steps are confirmed. The existing expl
 
 1. Deploy the migration (operation, queues, tombstones, RPC checks), the `asset_id` deletion helper and the Edge Function. Legacy apps are unaffected.
 2. Run the image tool in report-only mode on production, review its candidates, then enable destruction.
-3. Release the app with the Settings action, lazy guest creation, the Admin logout change and the Admin retry.
-4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, then update the store declarations.
+3. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, and verify them signed out.
+4. Update the store declarations.
+5. Release the app with the Settings action, lazy guest creation, the Admin logout change and the Admin retry.
+
+Between steps 3 and 5 the policy describes an in-app action that is not yet released; the web assistance path covers that interval.
 
 To roll back, hide the action. Completed deletions and redactions are irreversible.

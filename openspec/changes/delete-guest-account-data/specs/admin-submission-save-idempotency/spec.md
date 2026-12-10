@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: New Admin asset insertions refuse retired uploads
-When no exact replay match exists, a new staged association or an «Aggiungi foto» insertion on an existing submission SHALL be refused, with a distinct outcome and no insertion, if its URL refers to an upload made before the image was retired by cleanup. Exact replay of an existing association SHALL keep returning it.
+When no exact replay match exists, a new staged association or an «Aggiungi foto» insertion on an existing submission SHALL be refused, with a distinct outcome and no insertion, if its URL refers to an image retired by cleanup whose destruction is unconfirmed, or to an upload not newer than the destroyed one. Exact replay of an existing association SHALL keep returning it.
 
 #### Scenario: Old receipt after cleanup retired the image
 - **WHEN** a new association references an upload that cleanup has retired
