@@ -52,6 +52,7 @@ void main() {
     final result = await client.prepare(
       publicId: publicId,
       options: const CloudinaryUploadOptions(tags: ['content']),
+      identity: null,
     );
     expect(result, isA<Success<CloudinaryUploadPreparation>>());
     expect(
@@ -86,6 +87,7 @@ void main() {
     final result = await client.prepare(
       publicId: publicId,
       options: const CloudinaryUploadOptions(),
+      identity: null,
     );
     expect(result.getOrNull(), isA<CloudinaryDuplicateUploadPreparation>());
   });
@@ -135,15 +137,18 @@ void main() {
     final first = await client.prepare(
       publicId: publicId,
       options: const CloudinaryUploadOptions(),
+      identity: null,
     );
     final second = await client.prepare(
       publicId: publicId,
       options: const CloudinaryUploadOptions(),
+      identity: null,
     );
     httpClient.error = http.ClientException('offline');
     final third = await client.prepare(
       publicId: publicId,
       options: const CloudinaryUploadOptions(),
+      identity: null,
     );
     expect(first, isA<Error<CloudinaryUploadPreparation>>());
     expect(second, isA<Error<CloudinaryUploadPreparation>>());
@@ -162,6 +167,7 @@ void main() {
       final result = await client.prepare(
         publicId: publicId,
         options: const CloudinaryUploadOptions(),
+        identity: null,
       );
 
       expect(result, isA<Error<CloudinaryUploadPreparation>>());
@@ -250,6 +256,7 @@ void main() {
         final result = await client.prepare(
           publicId: publicId,
           options: const CloudinaryUploadOptions(),
+          identity: null,
         );
 
         expect(result, isA<Error<CloudinaryUploadPreparation>>());
@@ -275,6 +282,7 @@ void main() {
         final result = await client.prepare(
           publicId: publicId,
           options: const CloudinaryUploadOptions(),
+          identity: null,
         );
 
         expect(result, isA<Error<CloudinaryUploadPreparation>>());
@@ -487,6 +495,7 @@ void main() {
         final result = await bound.prepare(
           publicId: publicId,
           options: const CloudinaryUploadOptions(),
+          identity: null,
         );
 
         expect(result, isA<Error<CloudinaryUploadPreparation>>());

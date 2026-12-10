@@ -9,6 +9,6 @@ abstract interface class CloudinaryUploadPreparationClient {
   Future<Result<CloudinaryUploadPreparation>> prepare({
     required String publicId,
     required CloudinaryUploadOptions options,
-    String? identity,
+    required String? identity,
   });
 }

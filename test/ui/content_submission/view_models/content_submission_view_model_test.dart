@@ -6739,6 +6739,48 @@ void main() {
         expect(repository.submittedIdentities, ['staff']);
       });
 
+      test('every upload and the submit carry the bound identity', () async {
+        final f = await ContentSubmissionCommandFixture.ready(
+          remoteResult: const Result.success(null),
+        );
+        addTearDown(f.vm.dispose);
+
+        await requestAndWait(f.vm.requestSubmit, () => f.vm.isSubmitting);
+
+        const bound = ContentSubmissionCommandFixture.guest;
+        expect(f.repository.uploadIdentities, [bound, bound]);
+        expect(f.repository.submittedIdentities, [bound]);
+      });
+
+      test('an account change after the first upload never moves later '
+          'uploads to the successor', () async {
+        final f = await ContentSubmissionCommandFixture.ready(
+          remoteResult: const Result.success(null),
+        );
+        addTearDown(f.vm.dispose);
+        final first = FakeImageUploadTask.pending();
+        f.repository.uploadImageTaskResults.add(first);
+
+        final submit = requestAndWait(
+          f.vm.requestSubmit,
+          () => f.vm.isSubmitting,
+        );
+        while (f.repository.uploadIdentities.isEmpty) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        f.guestIdentity.currentIdentity = 'successor';
+        first.complete(
+          const Result.success(
+            SubmissionAsset(secureUrl: '', width: 2048, height: 2048),
+          ),
+        );
+        await submit;
+
+        const bound = ContentSubmissionCommandFixture.guest;
+        expect(f.repository.uploadIdentities, [bound, bound]);
+        expect(f.repository.submittedIdentities, [bound]);
+      });
+
       test(
         'discarding an unavailable draft starts a new unbound one',
         () async {

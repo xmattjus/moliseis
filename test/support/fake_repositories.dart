@@ -1181,7 +1181,7 @@ final class FakeContentSubmissionRepository
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image, {String? identity}) {
+  ImageUploadTask uploadImageTask(File image, {required String? identity}) {
     uploadedImages.add(image);
     uploadIdentities.add(identity);
     return uploadImageTaskResults.isNotEmpty
@@ -1361,7 +1361,7 @@ final class ControllableSubmissionRepository
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image, {String? identity}) {
+  ImageUploadTask uploadImageTask(File image, {required String? identity}) {
     final task = uploadImageTaskResult;
     if (task == null) {
       throw StateError(uploadImageTaskThrowMessage);

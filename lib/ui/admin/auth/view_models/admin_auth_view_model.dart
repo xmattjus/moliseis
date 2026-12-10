@@ -133,10 +133,17 @@ class AdminAuthViewModel extends ChangeNotifier
   bool requestLogin(AdminLoginCredentials credentials) {
     if (!canLogin) return false;
     // The intent is complete before reservation listeners run.
+    final settled = _actionSettled;
     _active = _loginCommand;
     _actionSettled = false;
     _credentials = credentials;
-    _admission.reserve(this);
+    if (!_admission.reserve(this)) {
+      // canLogin was checked on this stack; never run without the reservation.
+      _active = null;
+      _actionSettled = settled;
+      _credentials = null;
+      return false;
+    }
     _loginCommand.run();
     return true;
   }
@@ -149,12 +156,24 @@ class AdminAuthViewModel extends ChangeNotifier
     if (!canLogout) return false;
     // The session to end is captured before reservation listeners can run,
     // so a session they install is never mistaken for it.
+    final (session, evidence, failed) = (
+      _logoutSession,
+      _logoutEvidence,
+      _failedEvidence,
+    );
     _active = _logoutCommand;
     _logoutSession = _authClient.currentSession;
     _logoutEvidence = _evidence(_logoutSession);
     // A session surviving a failed sign-out is not re-verified automatically.
     _failedEvidence = _logoutEvidence;
-    _admission.reserve(this);
+    if (!_admission.reserve(this)) {
+      // canLogout was checked on this stack; never run without the reservation.
+      _active = null;
+      _logoutSession = session;
+      _logoutEvidence = evidence;
+      _failedEvidence = failed;
+      return false;
+    }
     _cancelVerification();
     _actionSettled = false;
     _revoke();

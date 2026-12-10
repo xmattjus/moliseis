@@ -1,30 +1,5 @@
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
-import 'package:moliseis/utils/logging/logging.dart';
-import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
-/// Ensures that Supabase has a session, creating an anonymous one if needed.
-///
-/// A current session is reused as-is. Otherwise anonymous sign-in is attempted
-/// once; an expected Supabase Auth failure is logged and returned.
-Future<Result<void>> ensureAnonymousSupabaseSession({
-  required GoTrueClient authClient,
-  required Logger logger,
-}) async {
-  if (authClient.currentUser != null) return const Result.success(null);
-
-  try {
-    await authClient.signInAnonymously();
-    return const Result.success(null);
-  } on AuthException catch (error, stackTrace) {
-    logger.log(
-      const SupabaseAuthAnonymousLoginFailed(),
-      error: error,
-      stackTrace: stackTrace,
-    );
-    return Result.error(error);
-  }
-}
 
 /// Headers that pin a public contribution request to [identity]'s session.
 ///

@@ -16,9 +16,19 @@ abstract interface class GuestIdentityRepository {
   /// account's session is current, and otherwise fails with
   /// [GuestIdentityUnavailableException]. With none, it creates an anonymous
   /// identity, and fails with [GuestIdentityUnavailableException] if a
-  /// session appeared since admission. Sign-in failures and refusals are
-  /// expected, retryable failures.
+  /// session appeared since admission, or with [AuthAdmissionBusyException]
+  /// while another session-changing operation is admitted. Sign-in failures
+  /// and refusals are expected, retryable failures.
   Future<Result<String>> obtainIdentity({required String? expectedIdentity});
+}
+
+/// Another session-changing operation holds the shared Auth admission; a
+/// later retry may succeed.
+final class AuthAdmissionBusyException implements Exception {
+  const AuthAdmissionBusyException();
+
+  @override
+  String toString() => 'AuthAdmissionBusyException';
 }
 
 /// The identity an attempt expects is not current on this device: another

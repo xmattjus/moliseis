@@ -278,6 +278,7 @@ class AppLogger implements Logger {
           report:
               hasReportableCause &&
               event.category != CloudinaryFailureCategory.validation &&
+              event.category != CloudinaryFailureCategory.identity &&
               event.category != CloudinaryFailureCategory.fileRead,
           data: {
             'stage': event.stage.name,

@@ -3,7 +3,7 @@
 
 import 'dart:async' show TimeoutException;
 import 'dart:convert';
-import 'dart:io' show SocketException;
+import 'dart:io' show File, SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -690,6 +690,23 @@ void main() {
         },
       );
     }
+  });
+
+  test("upload forwards the caller's identity choice", () {
+    final uploads = FakeCloudinaryUploadClient();
+    final forwarding = ContentSubmissionRepositoryImpl(
+      logger: MockLogger(),
+      supabaseClient: client,
+      cloudinaryUploadClient: uploads,
+    );
+    final image = File('unused.jpg');
+    for (final identity in ['guest-a', null]) {
+      expect(
+        () => forwarding.uploadImageTask(image, identity: identity),
+        throwsUnsupportedError,
+      );
+    }
+    expect(uploads.identities, ['guest-a', null]);
   });
 
   group('bound identity at the HTTP boundary', () {

@@ -4,7 +4,7 @@ import 'package:moliseis/data/mappers/mappers.dart';
 import 'package:moliseis/data/repositories/content_submission_api_exception.dart';
 import 'package:moliseis/data/services/api/cloudinary/cloudinary_upload_client.dart';
 import 'package:moliseis/data/services/api/supabase_functions_fetch_error.dart';
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
+import 'package:moliseis/data/services/supabase_bound_authorization.dart';
 import 'package:moliseis/domain/models/content_submission.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
@@ -136,7 +136,7 @@ class ContentSubmissionRepositoryImpl implements ContentSubmissionRepository {
   }
 
   @override
-  ImageUploadTask uploadImageTask(File image, {String? identity}) =>
+  ImageUploadTask uploadImageTask(File image, {required String? identity}) =>
       _cloudinaryUploadClient.uploadImageTask(image, identity: identity);
 
   @override

@@ -1,8 +1,9 @@
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Explains that the draft's bound identity is gone and offers the explicit
-/// discard that starts a new suggestion.
+/// Explains that the draft's bound identity is not current, which may be
+/// temporary for a staff session, and offers the explicit discard that starts
+/// a new suggestion.
 class ContentSubmissionUnavailableIdentityNotice extends StatelessWidget {
   const ContentSubmissionUnavailableIdentityNotice({
     required this.onDiscard,
@@ -31,12 +32,12 @@ class ContentSubmissionUnavailableIdentityNotice extends StatelessWidget {
             spacing: 8,
             children: [
               Text(
-                'Questo suggerimento non può più essere inviato',
+                'La sessione originale non è disponibile',
                 style: textTheme.titleSmall,
               ),
               const Text(
-                'La sessione con cui è stato avviato non è più disponibile su '
-                'questo dispositivo. Un invio precedente potrebbe essere già '
+                'Per inviare questo suggerimento è necessaria la sessione con '
+                'cui è stato avviato. Un invio precedente potrebbe essere già '
                 'arrivato a Molise Is. Puoi scartarlo e iniziare un nuovo '
                 'suggerimento.',
               ),

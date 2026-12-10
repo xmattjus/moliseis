@@ -2505,8 +2505,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           _phase(AdminSavePhase.partialFailure);
           return Result.error(error);
         }
+        // Admin uploads use the current Admin session, never a guest.
         final task = _contentSubmissionRepository.uploadImageTask(
           (file as Success<File>).value,
+          identity: null,
         );
         _activeImageUploadTask = task;
         late final Result<SubmissionAsset> uploaded;
@@ -3097,6 +3099,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       }
       final task = _contentSubmissionRepository.uploadImageTask(
         File(image.path),
+        identity: null,
       );
       _activeImageUploadTask = task;
       try {

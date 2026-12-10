@@ -559,7 +559,7 @@ void main() {
   }
 
   group('ContentSubmissionScreen unavailable identity', () {
-    const notice = 'Questo suggerimento non può più essere inviato';
+    const notice = 'La sessione originale non è disponibile';
     const discard = 'Scarta e inizia un nuovo suggerimento';
     testOwnerUI('is hidden while the bound identity is available', (
       tester,

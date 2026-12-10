@@ -1,4 +1,3 @@
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/logging/logging.dart';
@@ -40,7 +39,7 @@ class GuestIdentityRepositoryImpl implements GuestIdentityRepository {
 
     final reservation = Object();
     if (!_admission.reserve(reservation)) {
-      return Result.error(Exception('Accesso in corso. Riprova tra poco.'));
+      return const Result.error(AuthAdmissionBusyException());
     }
     String? identity;
     try {
@@ -48,11 +47,16 @@ class GuestIdentityRepositoryImpl implements GuestIdentityRepository {
       if (currentIdentity != null) {
         return const Result.error(GuestIdentityUnavailableException());
       }
-      final signedIn = await ensureAnonymousSupabaseSession(
-        authClient: _authClient,
-        logger: _logger,
-      );
-      if (signedIn case Error<void>(:final error)) return Result.error(error);
+      try {
+        await _authClient.signInAnonymously();
+      } on AuthException catch (error, stackTrace) {
+        _logger.log(
+          const SupabaseAuthAnonymousLoginFailed(),
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return Result.error(error);
+      }
       identity = currentIdentity;
     } finally {
       // Released only once this sign-in has settled.

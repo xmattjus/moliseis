@@ -92,8 +92,8 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
   @override
   ImageUploadTask uploadImageTask(
     File image, {
+    required String? identity,
     CloudinaryUploadOptions options = const CloudinaryUploadOptions(),
-    String? identity,
   }) {
     final token = CloudinaryUploadCancellationToken(logger: _logger);
     final progressController = StreamController<double>.broadcast();
@@ -551,10 +551,9 @@ class CloudinaryUploadClientImpl implements CloudinaryUploadClient {
         final category = switch (error) {
           _UploadHttpException() => CloudinaryFailureCategory.http,
           TimeoutException() => CloudinaryFailureCategory.timeout,
-          FileTooLargeException() ||
-          // A local refusal before sending, not a backend failure.
+          FileTooLargeException() => CloudinaryFailureCategory.validation,
           GuestIdentityUnavailableException() =>
-            CloudinaryFailureCategory.validation,
+            CloudinaryFailureCategory.identity,
           FileSystemException() => CloudinaryFailureCategory.fileRead,
           FormatException() when stage == CloudinaryFailureStage.preflight =>
             CloudinaryFailureCategory.validation,

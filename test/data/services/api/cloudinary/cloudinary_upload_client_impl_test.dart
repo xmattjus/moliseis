@@ -82,7 +82,9 @@ void main() {
             },
           ),
         ]);
-        final result = await client.uploadImageTask(file).result;
+        final result = await client
+            .uploadImageTask(file, identity: null)
+            .result;
         expect(result.isSuccess, isTrue);
         expect(
           server.requests.where((r) => r.method == 'POST'),
@@ -131,6 +133,7 @@ void main() {
         final result = await client
             .uploadImageTask(
               file,
+              identity: null,
               options: CloudinaryUploadOptions(
                 overwrite: failure == 'overwrite',
               ),
@@ -168,7 +171,12 @@ void main() {
         final directory = await Directory.systemTemp.createTemp('missing_');
         addTearDown(() => directory.delete(recursive: true));
         await expectLater(
-          client.uploadImageTask(File('${directory.path}/missing.jpg')).result,
+          client
+              .uploadImageTask(
+                File('${directory.path}/missing.jpg'),
+                identity: null,
+              )
+              .result,
           throwsA(isA<FileSystemException>()),
         );
         final terminal = logger.eventsOfType<CloudinaryRequestFailed>().single;
@@ -183,7 +191,7 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final file = File('${directory.path}/image.jpg')..writeAsBytesSync([1]);
       final pending = preparationClient.makeNextPreparationPending();
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       await preparationClient.whenPreparationStarted;
       await file.delete();
       pending.complete(
@@ -210,6 +218,7 @@ void main() {
         addTearDown(() => directory.delete(recursive: true));
         final task = client.uploadImageTask(
           File('${directory.path}/missing.jpg'),
+          identity: null,
         );
         task.cancel();
         await expectLater(task.result, throwsA(isA<FileSystemException>()));
@@ -254,7 +263,9 @@ void main() {
           addTearDown(() => directory.delete(recursive: true));
           final file = File('${directory.path}/image.jpg')
             ..writeAsBytesSync([1]);
-          final result = await safeClient.uploadImageTask(file).result;
+          final result = await safeClient
+              .uploadImageTask(file, identity: null)
+              .result;
           expect(result.isError, isTrue);
           expect((result as Error).error.toString(), isNot(contains(canary)));
           await transport.settleCaptures();
@@ -304,7 +315,9 @@ void main() {
                   preparationClient: preparationClient,
                 );
                 try {
-                  final result = await faultClient.uploadImageTask(file).result;
+                  final result = await faultClient
+                      .uploadImageTask(file, identity: null)
+                      .result;
                   expect(result, isA<Error<SubmissionAsset>>());
                   await Future<void>.delayed(Duration.zero);
                   expect(
@@ -353,7 +366,7 @@ void main() {
           },
         );
 
-        final task = client.uploadImageTask(file);
+        final task = client.uploadImageTask(file, identity: null);
         final progressValues = <double>[];
         final progressSubscription = task.progress.listen(progressValues.add);
 
@@ -401,7 +414,9 @@ void main() {
         final file = File('${tempDir.path}/$digest')..writeAsBytesSync(payload);
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final result = await client.uploadImageTask(file).result;
+        final result = await client
+            .uploadImageTask(file, identity: null)
+            .result;
 
         expect(result.isSuccess, isTrue);
         final request = server.requests.singleWhere(
@@ -434,7 +449,9 @@ void main() {
           ..writeAsBytesSync([1, 2, 3, 4, 5]);
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final result = await client.uploadImageTask(file).result;
+        final result = await client
+            .uploadImageTask(file, identity: null)
+            .result;
 
         expect(result.isSuccess, isTrue);
         expect(result.getOrNull()?.mimeType, 'image/webp');
@@ -459,7 +476,9 @@ void main() {
           },
         );
 
-        final result = await client.uploadImageTask(file).result;
+        final result = await client
+            .uploadImageTask(file, identity: null)
+            .result;
 
         expect(result.isSuccess, isTrue);
         expect(result.getOrNull()?.mimeType, isNull);
@@ -492,7 +511,7 @@ void main() {
           ),
         );
 
-        final task = client.uploadImageTask(file);
+        final task = client.uploadImageTask(file, identity: null);
         final progressValues = <double>[];
         final progressSubscription = task.progress.listen(progressValues.add);
 
@@ -526,7 +545,7 @@ void main() {
 
       server.enqueueSlowUploads(1);
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
 
       // Cancel as soon as bytes actually start streaming.
       unawaited(
@@ -571,9 +590,9 @@ void main() {
 
         final publicIdB = await CloudinaryPublicIdGenerator().generate(fileB);
         server.makeNextUploadSlow(publicIdB);
-        final taskA = client.uploadImageTask(fileA);
-        final taskB = client.uploadImageTask(fileB);
-        final taskC = client.uploadImageTask(fileC);
+        final taskA = client.uploadImageTask(fileA, identity: null);
+        final taskB = client.uploadImageTask(fileB, identity: null);
+        final taskC = client.uploadImageTask(fileC, identity: null);
 
         // Start all three and cancel B as soon as it starts streaming.
         final futures = [taskA.result, taskB.result, taskC.result];
@@ -611,7 +630,7 @@ void main() {
         ..writeAsBytesSync([1, 2, 3]);
       addTearDown(() => tempDir.delete(recursive: true));
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       final result = await task.result;
 
       expect(result.isError, isTrue);
@@ -635,7 +654,9 @@ void main() {
         addTearDown(() => tempDir.delete(recursive: true));
         final file = File('${tempDir.path}/image.jpg')..writeAsBytesSync([1]);
 
-        final result = await uploadClient.uploadImageTask(file).result;
+        final result = await uploadClient
+            .uploadImageTask(file, identity: null)
+            .result;
 
         expect((result as Error<SubmissionAsset>).error, same(cause));
         expect(preparationClient.calls, hasLength(1));
@@ -678,7 +699,7 @@ void main() {
         await reporting.expectTerminal(
           'cloudinary_request_failed',
           cause,
-          {'stage': 'preparation', 'category': 'validation'},
+          {'stage': 'preparation', 'category': 'identity'},
           captures: false,
           hasStack: false,
         );
@@ -697,7 +718,9 @@ void main() {
         final file = File('${tempDir.path}/image.jpg')..writeAsBytesSync([1]);
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final result = await client.uploadImageTask(file).result;
+        final result = await client
+            .uploadImageTask(file, identity: null)
+            .result;
 
         expect(result.isError, isTrue);
         final terminal = logger.eventsOfType<CloudinaryRequestFailed>().single;
@@ -718,6 +741,7 @@ void main() {
       final result = await client
           .uploadImageTask(
             file,
+            identity: null,
             options: const CloudinaryUploadOptions(overwrite: true),
           )
           .result;
@@ -737,7 +761,7 @@ void main() {
         ..writeAsBytesSync([1, 2, 3]);
       addTearDown(() => tempDir.delete(recursive: true));
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       final result = await task.result;
 
       expect(result.isError, isTrue);
@@ -753,7 +777,7 @@ void main() {
         ..writeAsBytesSync([1, 2, 3]);
       addTearDown(() => tempDir.delete(recursive: true));
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       final result = await task.result;
 
       expect(result.isError, isTrue);
@@ -780,7 +804,7 @@ void main() {
         ..writeAsBytesSync([1, 2, 3]);
       addTearDown(() => tempDir.delete(recursive: true));
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       final progressValues = <double>[];
       final progressSubscription = task.progress.listen(progressValues.add);
 
@@ -835,7 +859,7 @@ void main() {
       );
       addTearDown(shortTimeoutClient.dispose);
 
-      final task = shortTimeoutClient.uploadImageTask(file);
+      final task = shortTimeoutClient.uploadImageTask(file, identity: null);
       final progressValues = <double>[];
       final progressSubscription = task.progress.listen(progressValues.add);
 
@@ -911,7 +935,9 @@ void main() {
             );
             addTearDown(faultClient.dispose);
 
-            final result = await faultClient.uploadImageTask(file).result;
+            final result = await faultClient
+                .uploadImageTask(file, identity: null)
+                .result;
             expect((result as Error<SubmissionAsset>).error, same(cause));
             expect(http.closeCalled, !late);
             if (late) {
@@ -963,7 +989,9 @@ void main() {
 
         final Result<SubmissionAsset> result;
         try {
-          result = await shortTimeoutClient.uploadImageTask(file).result;
+          result = await shortTimeoutClient
+              .uploadImageTask(file, identity: null)
+              .result;
         } finally {
           shortTimeoutClient.dispose();
           await server.stop();
@@ -1005,7 +1033,7 @@ void main() {
         ..writeAsBytesSync([1, 2, 3]);
       addTearDown(() => tempDir.delete(recursive: true));
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       final result = await task.result;
 
       expect(result.isError, isTrue);
@@ -1022,7 +1050,7 @@ void main() {
         )..writeAsBytesSync(List<int>.filled(kCloudinaryMaxUploadBytes + 1, 0));
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final task = client.uploadImageTask(file);
+        final task = client.uploadImageTask(file, identity: null);
         final result = await task.result;
 
         expect(result.isError, isTrue);
@@ -1044,7 +1072,7 @@ void main() {
         final file = File('${tempDir.path}/image.jpg')..writeAsBytesSync([1]);
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final task = client.uploadImageTask(file);
+        final task = client.uploadImageTask(file, identity: null);
         task.cancel();
         final result = await task.result;
 
@@ -1062,7 +1090,7 @@ void main() {
       addTearDown(() => tempDir.delete(recursive: true));
       final pending = preparationClient.makeNextPreparationPending();
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       await preparationClient.whenPreparationStarted;
       expect(preparationClient.calls, hasLength(1));
       task.cancel();
@@ -1119,7 +1147,7 @@ void main() {
         final file = File('${tempDir.path}/image.jpg')..writeAsBytesSync([1]);
         addTearDown(() => tempDir.delete(recursive: true));
 
-        final task = backoffClient.uploadImageTask(file);
+        final task = backoffClient.uploadImageTask(file, identity: null);
         await backoffStarted.future;
         task.cancel();
         final result = await task.result;
@@ -1159,7 +1187,7 @@ void main() {
         Result.success(CloudinaryAuthorizedUploadPreparation(fields)),
       );
 
-      final result = await client.uploadImageTask(file).result;
+      final result = await client.uploadImageTask(file, identity: null).result;
 
       expect(result.isSuccess, isTrue);
       expect(server.requests.single.multipartFields, fields);
@@ -1180,7 +1208,7 @@ void main() {
       );
       addTearDown(shortTimeoutClient.dispose);
 
-      final task = shortTimeoutClient.uploadImageTask(file);
+      final task = shortTimeoutClient.uploadImageTask(file, identity: null);
       await delayed.headersSent;
       final result = await task.result;
 
@@ -1198,7 +1226,7 @@ void main() {
       addTearDown(() => tempDir.delete(recursive: true));
       final delayed = server.makeNextResponseBodySlow();
 
-      final task = client.uploadImageTask(file);
+      final task = client.uploadImageTask(file, identity: null);
       await delayed.headersSent;
       task.cancel();
       final result = await task.result;

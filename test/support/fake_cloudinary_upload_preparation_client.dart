@@ -34,7 +34,7 @@ final class FakeCloudinaryUploadPreparationClient
   Future<Result<CloudinaryUploadPreparation>> prepare({
     required String publicId,
     required CloudinaryUploadOptions options,
-    String? identity,
+    required String? identity,
   }) async {
     calls.add((publicId: publicId, options: options, identity: identity));
     if (!_preparationStarted.isCompleted) _preparationStarted.complete();

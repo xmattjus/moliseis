@@ -4,8 +4,8 @@ import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
-import 'package:moliseis/data/services/supabase_anonymous_session.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
+import 'package:moliseis/data/services/supabase_bound_authorization.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -97,11 +97,10 @@ void main() {
     });
 
     test('a sign-in failure is an expected failure that releases', () async {
+      final failure = AuthRetryableFetchException(message: 'offline');
       auth = startControllableAdminAuth()
         ..setUser(null)
-        ..signInAnonymouslyError = AuthRetryableFetchException(
-          message: 'offline',
-        );
+        ..signInAnonymouslyError = failure;
       final result = await auth.guestIdentityRepository.obtainIdentity(
         expectedIdentity: null,
       );
@@ -115,6 +114,10 @@ void main() {
         auth.logger.eventsOfType<SupabaseAuthAnonymousLoginFailed>(),
         hasLength(1),
       );
+      final logged = auth.logger
+          .firstCallOfType<SupabaseAuthAnonymousLoginFailed>()!;
+      expect(logged.error, same(failure));
+      expect(logged.stackTrace, isNotNull);
     });
   });
 
@@ -167,7 +170,10 @@ void main() {
       final refused = await auth.guestIdentityRepository.obtainIdentity(
         expectedIdentity: null,
       );
-      expect((refused as Error<String>).error, isNot(isA<AuthException>()));
+      expect(
+        (refused as Error<String>).error,
+        isA<AuthAdmissionBusyException>(),
+      );
       expect(auth.anonymousCalls, 0);
 
       final admin = makeAuthUser(isAdmin: true);
@@ -231,7 +237,10 @@ void main() {
         final refused = await auth.guestIdentityRepository.obtainIdentity(
           expectedIdentity: null,
         );
-        expect(refused, isA<Error<String>>());
+        expect(
+          (refused as Error<String>).error,
+          isA<AuthAdmissionBusyException>(),
+        );
         expect(auth.anonymousCalls, 0);
         signOut.complete();
         await pumpEventQueue();
@@ -282,7 +291,10 @@ void main() {
         expectedIdentity: null,
       );
       expect(auth.passwordCalls, 0);
-      expect(await refused, isA<Error<String>>());
+      expect(
+        ((await refused) as Error<String>).error,
+        isA<AuthAdmissionBusyException>(),
+      );
       await pumpEventQueue();
       expect(auth.passwordCalls, 1);
       expect(auth.anonymousCalls, 0);
@@ -310,6 +322,32 @@ void main() {
       },
     );
 
+    test('a disposed Admin owner keeps the shared reservation until its '
+        'login settles, then a guest sign-in can take it', () async {
+      auth = startControllableAdminAuth()..setUser(null);
+      final password = Completer<AuthResponse>();
+      auth.onPassword = () => password.future;
+      expect(auth.viewModel.requestLogin(credentials), isTrue);
+      await pumpEventQueue();
+      expect(auth.passwordCalls, 1);
+      var notifications = 0;
+      auth.viewModel
+        ..addListener(() => notifications++)
+        ..dispose();
+      await pumpEventQueue();
+      expect(auth.admission.isAvailable, isFalse);
+
+      password.completeError(const AuthException('rejected'));
+      await pumpEventQueue();
+      expect(auth.admission.isAvailable, isTrue);
+      expect(notifications, 0);
+      final guest = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
+      expect(guest, isA<Success<String>>());
+      expect(auth.anonymousCalls, 1);
+    });
+
     test('rejected-login cleanup keeps the login reservation and leaves '
         'no session', () async {
       auth = startControllableAdminAuth()..setUser(null);
@@ -327,11 +365,12 @@ void main() {
       await pumpEventQueue();
       expect(auth.signOutCalls, 1);
       expect(auth.admission.isAvailable, isFalse);
+      final refused = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect(
-        await auth.guestIdentityRepository.obtainIdentity(
-          expectedIdentity: null,
-        ),
-        isA<Error<String>>(),
+        (refused as Error<String>).error,
+        isA<AuthAdmissionBusyException>(),
       );
       cleanup.complete();
       await pumpEventQueue();
