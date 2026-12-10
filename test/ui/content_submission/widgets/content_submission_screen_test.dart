@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
@@ -28,9 +27,11 @@ import 'package:supabase_flutter/supabase_flutter.dart' show AuthResponse;
 
 import '../../../support/command_test_support.dart';
 import '../../../support/content_submission_command_harness.dart';
+import '../../../support/content_submission_form_support.dart';
 import '../../../support/fake_external_url_service.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
+import '../../../support/fixtures.dart';
 import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
 
@@ -560,29 +561,15 @@ void main() {
   group('ContentSubmissionScreen unavailable identity', () {
     const notice = 'Questo suggerimento non può più essere inviato';
     const discard = 'Scarta e inizia un nuovo suggerimento';
-    ContentSubmissionDraft boundDraft() => ContentSubmissionDraft(
-      clientSubmissionId: '3b2a1c0d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
-      city: 'Rome',
-      name: 'Colosseum',
-      userEmail: 'jane@example.com',
-      userName: 'Jane',
-      acceptedTerms: true,
-      boundIdentity: 'guest-a',
-    );
-
-    Future<FilledButton> invia(WidgetTester tester) async {
-      final button = find.widgetWithText(FilledButton, 'Invia');
-      await tester.scrollUntilVisible(button, 200, scrollable: mainScrollable);
-      return tester.widget<FilledButton>(button);
-    }
-
     testOwnerUI('is hidden while the bound identity is available', (
       tester,
     ) async {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
         draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(boundDraft()),
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
         ),
         guestIdentityRepository: FakeGuestIdentityRepository(
           currentIdentity: 'guest-a',
@@ -592,7 +579,13 @@ void main() {
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
 
-      expect((await invia(tester)).onPressed, isNotNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
       expect(find.text(notice), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -602,7 +595,9 @@ void main() {
       final repo = ControllableSubmissionRepository();
       final guest = FakeGuestIdentityRepository();
       final drafts = FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(boundDraft()),
+        loadDraftResult: Result.success(
+          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+        ),
       );
       final vm = buildViewModel(
         submissionRepository: repo,
@@ -613,7 +608,13 @@ void main() {
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
 
-      expect((await invia(tester)).onPressed, isNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
       expect(find.text(notice), findsOneWidget);
       expect(find.textContaining('potrebbe essere già'), findsOneWidget);
 
@@ -624,7 +625,13 @@ void main() {
       expect(drafts.clearDraftCallCount, 1);
       expect(vm.state.clientSubmissionId, isNot(oldId));
       expect(vm.state.boundIdentity, isNull);
-      expect((await invia(tester)).onPressed, isNotNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
       expect(find.text(notice), findsNothing);
       expect(repo.submitCallCount, 0);
       expect(guest.signInCalls, 0);
@@ -637,28 +644,54 @@ void main() {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
         draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(boundDraft()),
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
         ),
         guestIdentityRepository: guest,
       );
       await vm.initialize();
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNotNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
       expect(find.text(notice), findsNothing);
 
       guest.currentIdentity = null;
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
       expect(find.text(notice), findsOneWidget);
 
       guest.currentIdentity = 'guest-b';
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
 
       guest.currentIdentity = 'guest-a';
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNotNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
       expect(find.text(notice), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -669,19 +702,33 @@ void main() {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
         draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(boundDraft()),
+          loadDraftResult: Result.success(
+            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+          ),
         ),
         guestIdentityRepository: guest,
       );
       await vm.initialize();
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNull,
+      );
       expect(find.text(notice), findsOneWidget);
 
       guest.currentIdentity = 'guest-a';
       await tester.pump(Duration.zero);
-      expect((await invia(tester)).onPressed, isNotNull);
+      expect(
+        (await scrollToSubmitButton(
+          tester,
+          scrollable: mainScrollable,
+        )).onPressed,
+        isNotNull,
+      );
       expect(find.text(notice), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -689,7 +736,9 @@ void main() {
       tester,
     ) async {
       final drafts = FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(boundDraft()),
+        loadDraftResult: Result.success(
+          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
+        ),
         clearDraftResult: Result.error(Exception('disk')),
       );
       final vm = buildViewModel(
@@ -716,10 +765,9 @@ void main() {
         'an Admin login completing during the form checkpoint is never '
         'adopted (starting guest: $startingGuest)',
         (tester) async {
-          final auth = ControllableAdminAuth(
+          final auth = startControllableAdminAuth(
             initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
           );
-          addTearDown(auth.dispose);
           if (!startingGuest) auth.setUser(null);
           final admitted = auth.client.currentUser?.id;
           final password = Completer<AuthResponse>();
@@ -738,11 +786,7 @@ void main() {
           final vm = buildViewModel(
             submissionRepository: repo,
             draftRepository: drafts,
-            guestIdentityRepository: GuestIdentityRepositoryImpl(
-              authClient: auth.client,
-              admission: auth.admission,
-              logger: auth.logger,
-            ),
+            guestIdentityRepository: auth.guestIdentityRepository,
           );
           await vm.initialize();
           await tester.pumpWidget(buildApp(vm));

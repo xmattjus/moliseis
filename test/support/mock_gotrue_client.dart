@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/utils/logging/logging.dart';
@@ -171,6 +173,14 @@ final class ControllableAdminAuth {
   /// The real view model controlled by this harness.
   late final AdminAuthViewModel viewModel;
 
+  /// The real guest repository on this harness's client, admission and logger.
+  late final GuestIdentityRepositoryImpl guestIdentityRepository =
+      GuestIdentityRepositoryImpl(
+        authClient: client,
+        admission: admission,
+        logger: logger,
+      );
+
   /// Error thrown by anonymous sign-in instead of installing an anonymous user.
   Object? signInAnonymouslyError;
 
@@ -215,6 +225,13 @@ final class ControllableAdminAuth {
     unawaited(events.close());
     viewModel.dispose();
   }
+}
+
+/// Creates a [ControllableAdminAuth] disposed when the current test ends.
+ControllableAdminAuth startControllableAdminAuth({User? initialUser}) {
+  final auth = ControllableAdminAuth(initialUser: initialUser);
+  addTearDown(auth.dispose);
+  return auth;
 }
 
 void _registerFallbackValues() {

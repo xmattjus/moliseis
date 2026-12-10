@@ -26,6 +26,7 @@ void main() {
   test('catalog sync reads as anon without creating a session', () async {
     final env = MockSupabaseEnvironment()
       ..stubRpcResponse('2026-10-12T12:00:00Z');
+    addTearDown(env.client.dispose);
     expect(env.client.auth.currentSession, isNull);
     final result = await SupabaseSyncCursorSource(
       env.client,

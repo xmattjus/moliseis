@@ -28,13 +28,18 @@ Future<Result<void>> ensureAnonymousSupabaseSession({
 
 /// Headers that pin a public contribution request to [identity]'s session.
 ///
-/// Shares any SDK refresh first. Throws [GuestIdentityUnavailableException]
-/// before anything is sent when no session of [identity] remains; other
-/// refresh failures propagate as [AuthException].
+/// Shares any SDK refresh of [identity]'s session first. Throws
+/// [GuestIdentityUnavailableException] before anything is sent when no
+/// session of [identity] remains; other refresh failures propagate as
+/// [AuthException].
 Future<Map<String, String>> boundAuthorization(
   GoTrueClient authClient,
   String identity,
 ) async {
+  // Another account's session is refused untouched, never refreshed.
+  if (authClient.currentSession?.user.id != identity) {
+    throw const GuestIdentityUnavailableException();
+  }
   try {
     await authClient.getSession();
   } on AuthException {

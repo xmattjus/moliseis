@@ -15,7 +15,6 @@ import 'package:moliseis/data/data-sources/content_submission_staged_asset_entit
 import 'package:moliseis/data/repositories/content_submission_draft_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_staged_asset_repository_impl.dart';
-import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
@@ -23,6 +22,7 @@ import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
+import 'package:moliseis/generated/objectbox.g.dart' show openStore;
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/app_log_level.dart';
@@ -36,6 +36,7 @@ import '../../../support/content_submission_command_harness.dart';
 import '../../../support/fake_cloudinary_upload_client.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
+import '../../../support/fixtures.dart';
 import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
 import '../../../support/mock_objectbox.dart';
@@ -6432,42 +6433,46 @@ void main() {
     });
 
     group('guest identity binding', () {
-      ContentSubmissionDraft completeDraft({String? boundIdentity}) =>
-          ContentSubmissionDraft(
-            clientSubmissionId: '3b2a1c0d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
-            city: 'Rome',
-            name: 'Colosseum',
-            userEmail: 'jane@example.com',
-            userName: 'Jane',
-            boundIdentity: boundIdentity,
-          );
-
       test('model and mapper keep the binding', () {
-        final bound = completeDraft(boundIdentity: 'guest-a');
-        expect(bound, isNot(completeDraft()));
+        final bound = makeSubmittableDraft(boundIdentity: 'guest-a');
+        expect(bound, isNot(makeSubmittableDraft()));
         expect(bound.copyWith(), bound);
-        expect(completeDraft().copyWith(boundIdentity: 'guest-a'), bound);
+        expect(
+          makeSubmittableDraft().copyWith(boundIdentity: 'guest-a'),
+          bound,
+        );
         expect(bound.toString(), isNot(contains('guest-a')));
       });
 
       test('binding persistence failure sends nothing', () async {
         final drafts = FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(completeDraft()),
+          loadDraftResult: Result.success(makeSubmittableDraft()),
         );
         final repository = FakeContentSubmissionRepository();
         final vm = buildViewModel(
           draftRepository: drafts,
           contentSubmissionRepository: repository,
+          imagePicker: FakeImagePicker(
+            onPickMultipleMedia: () async => [
+              XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'a.jpg'),
+            ],
+          ),
         );
         addTearDown(vm.dispose);
         await vm.initialize();
+        // A staged asset makes any upload started before the binding visible.
+        await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
+        expect(vm.assets, hasLength(1));
+        final saves = drafts.saveDraftCallCount;
         drafts.saveDraftResult = Result.error(Exception('disk full'));
 
         await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
         expect(vm.submitSnapshot.hasFailure, isTrue);
+        expect(drafts.saveDraftCallCount, saves + 1);
         expect(drafts.lastSavedState?.boundIdentity, 'test-guest');
         expect(repository.submitCallCount, 0);
+        expect(repository.uploadedImages, isEmpty);
         expect(repository.uploadIdentities, isEmpty);
         expect(vm.state.boundIdentity, isNull);
       });
@@ -6478,7 +6483,7 @@ void main() {
           final guest = FakeGuestIdentityRepository();
           final drafts = FakeContentSubmissionDraftRepository(
             loadDraftResult: Result.success(
-              completeDraft(boundIdentity: 'guest-a'),
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
             ),
           );
           final repository = FakeContentSubmissionRepository();
@@ -6508,7 +6513,7 @@ void main() {
             signInResult: Result.error(Exception('refused')),
           );
           final drafts = FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(completeDraft()),
+            loadDraftResult: Result.success(makeSubmittableDraft()),
           );
           final repository = FakeContentSubmissionRepository();
           final vm = buildViewModel(
@@ -6538,7 +6543,7 @@ void main() {
         );
         final vm = buildViewModel(
           draftRepository: FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(completeDraft()),
+            loadDraftResult: Result.success(makeSubmittableDraft()),
           ),
           contentSubmissionRepository: repository,
           guestIdentityRepository: guest,
@@ -6560,10 +6565,9 @@ void main() {
       for (final startingGuest in [false, true]) {
         test('an Admin login completing after admission is never adopted '
             '(starting guest: $startingGuest)', () async {
-          final auth = ControllableAdminAuth(
+          final auth = startControllableAdminAuth(
             initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
           );
-          addTearDown(auth.dispose);
           if (!startingGuest) auth.setUser(null);
           final admittedIdentity = auth.client.currentUser?.id;
           final password = Completer<AuthResponse>();
@@ -6578,18 +6582,14 @@ void main() {
           await pumpEventQueue();
 
           final drafts = FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(completeDraft()),
+            loadDraftResult: Result.success(makeSubmittableDraft()),
           );
           final repository = FakeContentSubmissionRepository();
           final vm = ContentSubmissionViewModel(
             logger: MockLogger(),
             contentSubmissionRepository: repository,
             draftRepository: drafts,
-            guestIdentityRepository: GuestIdentityRepositoryImpl(
-              authClient: auth.client,
-              admission: auth.admission,
-              logger: auth.logger,
-            ),
+            guestIdentityRepository: auth.guestIdentityRepository,
             stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
             imagePicker: FakeImagePicker(),
           );
@@ -6631,7 +6631,7 @@ void main() {
         final vm = buildViewModel(
           draftRepository: FakeContentSubmissionDraftRepository(
             loadDraftResult: Result.success(
-              completeDraft(boundIdentity: 'guest-a'),
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
             ),
           ),
           guestIdentityRepository: guest,
@@ -6663,7 +6663,7 @@ void main() {
         final vm = buildViewModel(
           draftRepository: FakeContentSubmissionDraftRepository(
             loadDraftResult: Result.success(
-              completeDraft(boundIdentity: 'guest-a'),
+              makeSubmittableDraft(boundIdentity: 'guest-a'),
             ),
           ),
           contentSubmissionRepository: repository,
@@ -6685,7 +6685,7 @@ void main() {
         () async {
           final guest = FakeGuestIdentityRepository();
           final drafts = FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(completeDraft()),
+            loadDraftResult: Result.success(makeSubmittableDraft()),
           );
           final repository = FakeContentSubmissionRepository(
             submitResult: Result.error(Exception('offline')),
@@ -6724,7 +6724,7 @@ void main() {
         final repository = FakeContentSubmissionRepository();
         final vm = buildViewModel(
           draftRepository: FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(completeDraft()),
+            loadDraftResult: Result.success(makeSubmittableDraft()),
           ),
           contentSubmissionRepository: repository,
           guestIdentityRepository: guest,
@@ -6747,7 +6747,7 @@ void main() {
           final vm = buildViewModel(
             draftRepository: FakeContentSubmissionDraftRepository(
               loadDraftResult: Result.success(
-                completeDraft(boundIdentity: 'guest-a'),
+                makeSubmittableDraft(boundIdentity: 'guest-a'),
               ),
             ),
             contentSubmissionRepository: repository,
@@ -6791,7 +6791,10 @@ void main() {
         test('binding survives a restart and is refused once lost', () async {
           env = await TestObjectBoxEnvironment.create();
           final drafts = draftsOn();
-          expect(await drafts.saveDraft(completeDraft()), isA<Success<void>>());
+          expect(
+            await drafts.saveDraft(makeSubmittableDraft()),
+            isA<Success<void>>(),
+          );
           final repository = FakeContentSubmissionRepository(
             submitResult: Result.error(Exception('offline')),
           );
@@ -6803,6 +6806,7 @@ void main() {
             stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
             imagePicker: FakeImagePicker(),
           );
+          addTearDown(firstOwner.dispose);
           await firstOwner.initialize();
           await requestAndWait(
             firstOwner.requestSubmit,
@@ -6811,7 +6815,15 @@ void main() {
           expect(repository.submittedIdentities, ['test-guest']);
           firstOwner.dispose();
 
-          final reloaded = await draftsOn().loadDraft();
+          // Restart: the database is closed and reopened from its directory.
+          env.close();
+          final reopened = await openStore(directory: env.directory.path);
+          addTearDown(reopened.close);
+          final reopenedDrafts = ContentSubmissionDraftRepositoryImpl(
+            logger: MockLogger(),
+            objectBoxI: TestObjectBox(reopened),
+          );
+          final reloaded = await reopenedDrafts.loadDraft();
           expect(
             (reloaded as Success<ContentSubmissionDraft?>).value?.boundIdentity,
             'test-guest',
@@ -6822,7 +6834,7 @@ void main() {
           final second = ContentSubmissionViewModel(
             logger: MockLogger(),
             contentSubmissionRepository: repository,
-            draftRepository: draftsOn(),
+            draftRepository: reopenedDrafts,
             guestIdentityRepository: guest,
             stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
             imagePicker: FakeImagePicker(),

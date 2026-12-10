@@ -718,6 +718,21 @@ void main() {
       expect(logger.calls, isEmpty);
     });
 
+    test('an expired successor is refused without refreshing it', () async {
+      final successorSession = expired(successor);
+      await install(successorSession);
+      final result = await submit();
+      expect(
+        (result as Error<void>).error,
+        isA<GuestIdentityUnavailableException>(),
+      );
+      expect(httpClient.requests, isEmpty);
+      expect(
+        client.auth.currentSession?.accessToken,
+        successorSession.accessToken,
+      );
+    });
+
     test('no remaining session is refused before sending', () async {
       httpClient.queueJson(null, status: 204);
       await client.auth.signOut();
@@ -802,9 +817,19 @@ void main() {
           headers: {'Authorization': 'Bearer ${guestSession.accessToken}'},
           body: const <String, Object?>{},
         ),
-        throwsA(anything),
+        throwsA(
+          isA<FunctionsFetchException>().having(
+            (error) => error.details,
+            'details',
+            isA<AuthRetryableFetchException>(),
+          ),
+        ),
       );
-      expect(functionPaths(), isEmpty);
+      // GoTrue retries the refresh; no Function request is ever sent.
+      expect(
+        httpClient.requests.map((request) => request.url.path),
+        allOf(isNotEmpty, everyElement('/auth/v1/token')),
+      );
     });
   });
 }

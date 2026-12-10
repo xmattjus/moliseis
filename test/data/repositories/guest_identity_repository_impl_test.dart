@@ -17,23 +17,12 @@ import '../../support/recording_supabase_functions_http_client.dart';
 
 void main() {
   late ControllableAdminAuth auth;
-  late GuestIdentityRepositoryImpl repository;
-
-  void build({User? initialUser}) {
-    auth = ControllableAdminAuth(initialUser: initialUser);
-    addTearDown(auth.dispose);
-    repository = GuestIdentityRepositoryImpl(
-      authClient: auth.client,
-      admission: auth.admission,
-      logger: auth.logger,
-    );
-  }
 
   group('unbound attempt', () {
     test('reuses the anonymous session admitted with the attempt', () async {
       final guest = makeAuthUser(isAnonymous: true);
-      build(initialUser: guest);
-      final result = await repository.obtainIdentity(
+      auth = startControllableAdminAuth(initialUser: guest);
+      final result = await auth.guestIdentityRepository.obtainIdentity(
         expectedIdentity: guest.id,
       );
       expect((result as Success<String>).value, guest.id);
@@ -44,9 +33,9 @@ void main() {
       'reuses the permanent staff session admitted with the attempt',
       () async {
         final staff = makeAuthUser(isAdmin: true);
-        build(initialUser: staff);
+        auth = startControllableAdminAuth(initialUser: staff);
         await auth.settle();
-        final result = await repository.obtainIdentity(
+        final result = await auth.guestIdentityRepository.obtainIdentity(
           expectedIdentity: staff.id,
         );
         expect((result as Success<String>).value, staff.id);
@@ -57,9 +46,13 @@ void main() {
     test(
       'never adopts a session installed after a sessionless admission',
       () async {
-        build(initialUser: makeAuthUser(isAdmin: true));
+        auth = startControllableAdminAuth(
+          initialUser: makeAuthUser(isAdmin: true),
+        );
         await auth.settle();
-        final result = await repository.obtainIdentity(expectedIdentity: null);
+        final result = await auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        );
         expect(
           (result as Error<String>).error,
           isA<GuestIdentityUnavailableException>(),
@@ -72,8 +65,7 @@ void main() {
     test(
       'a session installed by a reservation listener is never adopted',
       () async {
-        build();
-        auth.setUser(null);
+        auth = startControllableAdminAuth()..setUser(null);
         final successor = makeAuthUser(isAdmin: true);
         void install() {
           if (!auth.admission.isAvailable) auth.setUser(successor);
@@ -81,7 +73,9 @@ void main() {
 
         auth.admission.addListener(install);
         addTearDown(() => auth.admission.removeListener(install));
-        final result = await repository.obtainIdentity(expectedIdentity: null);
+        final result = await auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        );
         expect(
           (result as Error<String>).error,
           isA<GuestIdentityUnavailableException>(),
@@ -92,9 +86,10 @@ void main() {
     );
 
     test('signs in once without a session and then releases', () async {
-      build();
-      auth.setUser(null);
-      final result = await repository.obtainIdentity(expectedIdentity: null);
+      auth = startControllableAdminAuth()..setUser(null);
+      final result = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect((result as Success<String>).value, auth.client.currentUser!.id);
       expect(auth.client.currentUser!.isAnonymous, isTrue);
       expect(auth.anonymousCalls, 1);
@@ -102,13 +97,14 @@ void main() {
     });
 
     test('a sign-in failure is an expected failure that releases', () async {
-      build();
-      auth
+      auth = startControllableAdminAuth()
         ..setUser(null)
         ..signInAnonymouslyError = AuthRetryableFetchException(
           message: 'offline',
         );
-      final result = await repository.obtainIdentity(expectedIdentity: null);
+      final result = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect(
         (result as Error<String>).error,
         isA<AuthRetryableFetchException>(),
@@ -125,17 +121,18 @@ void main() {
   group('bound attempt never signs in', () {
     test('continues under its current identity', () async {
       final guest = makeAuthUser(isAnonymous: true);
-      build(initialUser: guest);
-      final result = await repository.obtainIdentity(
+      auth = startControllableAdminAuth(initialUser: guest);
+      final result = await auth.guestIdentityRepository.obtainIdentity(
         expectedIdentity: guest.id,
       );
       expect((result as Success<String>).value, guest.id);
     });
 
     test('a lost identity without a session is unavailable', () async {
-      build();
-      auth.setUser(null);
-      final result = await repository.obtainIdentity(expectedIdentity: 'lost');
+      auth = startControllableAdminAuth()..setUser(null);
+      final result = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: 'lost',
+      );
       expect(
         (result as Error<String>).error,
         isA<GuestIdentityUnavailableException>(),
@@ -145,8 +142,10 @@ void main() {
     });
 
     test('another current identity is unavailable', () async {
-      build();
-      final result = await repository.obtainIdentity(expectedIdentity: 'lost');
+      auth = startControllableAdminAuth();
+      final result = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: 'lost',
+      );
       expect(
         (result as Error<String>).error,
         isA<GuestIdentityUnavailableException>(),
@@ -160,13 +159,14 @@ void main() {
 
     test('Admin login pending refuses guest sign-in, then the bound '
         'attempt refuses the successor identity', () async {
-      build();
-      auth.setUser(null);
+      auth = startControllableAdminAuth()..setUser(null);
       final password = Completer<AuthResponse>();
       auth.onPassword = () => password.future;
       expect(auth.viewModel.requestLogin(credentials), isTrue);
       await pumpEventQueue();
-      final refused = await repository.obtainIdentity(expectedIdentity: null);
+      final refused = await auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect((refused as Error<String>).error, isNot(isA<AuthException>()));
       expect(auth.anonymousCalls, 0);
 
@@ -184,12 +184,13 @@ void main() {
     });
 
     test('guest sign-in pending refuses Admin login and logout', () async {
-      build();
-      auth.setUser(null);
+      auth = startControllableAdminAuth()..setUser(null);
       final signIn = Completer<AuthResponse>();
       auth.onAnonymous = () => signIn.future;
       final enabledLogin = auth.viewModel.canLogin;
-      final pending = repository.obtainIdentity(expectedIdentity: null);
+      final pending = auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect(enabledLogin, isTrue);
       expect(auth.viewModel.canLogin, isFalse);
       expect(auth.viewModel.canLogout, isFalse);
@@ -215,7 +216,9 @@ void main() {
     test(
       'logout and guest sign-in exclude each other in both orders',
       () async {
-        build(initialUser: makeAuthUser(isAdmin: true));
+        auth = startControllableAdminAuth(
+          initialUser: makeAuthUser(isAdmin: true),
+        );
         await auth.settle();
         final signOut = Completer<void>();
         auth.onSignOut = () async {
@@ -225,7 +228,9 @@ void main() {
         expect(auth.viewModel.requestLogout(), isTrue);
         await pumpEventQueue();
         expect(auth.signOutCalls, 1);
-        final refused = await repository.obtainIdentity(expectedIdentity: null);
+        final refused = await auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        );
         expect(refused, isA<Error<String>>());
         expect(auth.anonymousCalls, 0);
         signOut.complete();
@@ -235,7 +240,9 @@ void main() {
 
         final signIn = Completer<AuthResponse>();
         auth.onAnonymous = () => signIn.future;
-        final pending = repository.obtainIdentity(expectedIdentity: null);
+        final pending = auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        );
         expect(auth.viewModel.requestLogout(), isFalse);
         final guest = makeAuthUser(isAnonymous: true);
         auth.setUser(guest);
@@ -247,7 +254,9 @@ void main() {
 
     test('logout never ends a session installed by a reservation '
         'listener', () async {
-      build(initialUser: makeAuthUser(isAdmin: true));
+      auth = startControllableAdminAuth(
+        initialUser: makeAuthUser(isAdmin: true),
+      );
       await auth.settle();
       final successor = makeAuthUser(isAdmin: true);
       void replace() {
@@ -266,11 +275,12 @@ void main() {
     });
 
     test('a second intent before deferred action entry is refused', () async {
-      build();
-      auth.setUser(null);
+      auth = startControllableAdminAuth()..setUser(null);
       expect(auth.viewModel.requestLogin(credentials), isTrue);
       // Same synchronous stack: command_it has not entered the login action.
-      final refused = repository.obtainIdentity(expectedIdentity: null);
+      final refused = auth.guestIdentityRepository.obtainIdentity(
+        expectedIdentity: null,
+      );
       expect(auth.passwordCalls, 0);
       expect(await refused, isA<Error<String>>());
       await pumpEventQueue();
@@ -281,8 +291,7 @@ void main() {
     test(
       'a reservation notification cannot admit a competing intent',
       () async {
-        build();
-        auth.setUser(null);
+        auth = startControllableAdminAuth()..setUser(null);
         bool? reentrant;
         void listener() =>
             reentrant ??= auth.viewModel.requestLogin(credentials);
@@ -290,7 +299,9 @@ void main() {
         addTearDown(() => auth.admission.removeListener(listener));
         final signIn = Completer<AuthResponse>();
         auth.onAnonymous = () => signIn.future;
-        final pending = repository.obtainIdentity(expectedIdentity: null);
+        final pending = auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        );
         expect(reentrant, isFalse);
         signIn.complete(AuthResponse());
         await pending;
@@ -301,8 +312,7 @@ void main() {
 
     test('rejected-login cleanup keeps the login reservation and leaves '
         'no session', () async {
-      build();
-      auth.setUser(null);
+      auth = startControllableAdminAuth()..setUser(null);
       final cleanup = Completer<void>();
       auth.onPassword = () async {
         final user = makeAuthUser();
@@ -318,7 +328,9 @@ void main() {
       expect(auth.signOutCalls, 1);
       expect(auth.admission.isAvailable, isFalse);
       expect(
-        await repository.obtainIdentity(expectedIdentity: null),
+        await auth.guestIdentityRepository.obtainIdentity(
+          expectedIdentity: null,
+        ),
         isA<Error<String>>(),
       );
       cleanup.complete();
