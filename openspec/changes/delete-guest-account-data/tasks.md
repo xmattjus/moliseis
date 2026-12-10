@@ -3,11 +3,12 @@
 ## 1. Database and deletion function
 
 - [ ] 1.1 Add a migration with:
-  - the service-role-only deletion operation, which refuses non-anonymous users, takes the quota lock and then the submission locks, queues review and image work from the final rows with `requested_at`, deletes the suggestions and quota, and records the pending Auth deletion, after which the submit RPC refuses that identity;
+  - the service-role-only deletion operation, which refuses non-anonymous users, creates and locks the quota row as submit does and then the submission locks, records a deletion row with the hashed user ID and `requested_at`, queues review and image work from the final rows referencing it, deletes the suggestions and quota, and marks the Auth deletion pending, after which the submit RPC refuses that identity;
   - private review and image queues with RLS enabled and no `anon` or `authenticated` access;
   - snapshot deletion when an entry is resolved or after 30 days.
 
   Keep the user foreign keys `RESTRICT`. Add a `supabase/tests` DB test and runner that verify:
+  - a brand-new guest's first submit racing the deletion is either deleted or refused;
   - promotion committing before the lock gets queued;
   - promotion waiting on the lock publishes nothing;
   - a submit committed before the operation is removed, and one arriving after it is refused without quota consumption;
@@ -16,19 +17,19 @@
   - another account's data untouched.
 
   Then run the existing submission idempotency, promotion and asset-invariant DB suites.
-- [ ] 1.2 Add an image tombstone table and a per-`public_id` transaction advisory lock inside `add_submission_assets`, the insertion point shared by public submit, Admin staged association and Admin `addAsset`. It takes the locks in `public_id` order and refuses a new asset whose URL version is not newer than a tombstone; exact Admin replay still returns the existing row. A service-role marking operation takes the same lock, checks references and inserts the tombstone in one transaction. Verify with two-connection DB tests covering both orders:
+- [ ] 1.2 Add an image tombstone table and a per-`public_id` transaction advisory lock inside `add_submission_assets`, the insertion point shared by public submit, Admin staged association and Admin `addAsset`. It takes the locks in `public_id` order and refuses every version of a `public_id` whose tombstone is unconfirmed and, once destruction is confirmed, any version not newer than the destroyed instance's; exact Admin replay still returns the existing row. A service-role marking operation takes the same lock, checks references and inserts the tombstone in one transaction. Verify with two-connection DB tests covering both orders:
   - a writer holding an uncommitted reference makes marking wait and then keep the image;
   - a committed tombstone makes the writer refuse without quota consumption;
   - both orders exercised through public submit, staged association and `addAsset`.
 
-  Also verify that a newer upload is accepted and that exact Admin replay is unaffected.
+  Also verify that a future-version URL is refused while destruction is unconfirmed, that a newer upload, including one in the same second as the marking, is accepted after confirmation, and that exact Admin replay is unaffected.
 
-  Record the Cloudinary `asset_id` with each tombstone. Before release, confirm against Cloudinary:
+  Record the Cloudinary `asset_id` and URL version with each tombstone. Before release, confirm against Cloudinary:
   - the URL version equals the upload timestamp;
   - a re-upload after deletion gets a new `asset_id`;
   - Upload API destroy by `asset_id` with `invalidate` is available on the account;
   - after an ambiguous destroy and a re-upload, the retry acts on the original ID while the old URL and a transformed variant stop being served after CDN propagation.
-- [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the idempotent operation, then calls the Auth Admin hard delete and removes the pending record. It returns `account_deleted` with the pending-work deadline, and `account_deleted` when a validly signed token's user no longer exists. Verify with Deno handler tests for:
+- [ ] 1.3 Add the authenticated deletion Edge Function, reusing the `submit-content` authentication pattern. It refuses identifier-bearing requests, runs the idempotent operation, then calls the Auth Admin hard delete and marks the record Auth-deleted; the record is removed when its queued work closes. It returns `account_deleted` with the pending-work deadline, also on a retry with a validly signed token whose user no longer exists. Verify with Deno handler tests for:
   - success with and without pending work;
   - refusal for permanent accounts and missing sessions;
   - a lost-response retry;
@@ -37,8 +38,8 @@
 
 ## 2. Cloudinary and operations
 
-- [ ] 2.1 Extend the existing Upload API destroy helper to target an `asset_id` with `invalidate`, keeping the `public_id` call used by the external-event importer, and check the signed request in its tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it with invalidation. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
-  - a referenced candidate skipped;
+- [ ] 2.1 Extend the existing Upload API destroy helper to target an `asset_id` with `invalidate`, keeping the `public_id` call used by the external-event importer, and check the signed request in its tests. Add the single `supabase/tools` image tool. It takes image-queue entries and unreferenced `content_submissions/` images older than 23 days. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it with invalidation, then confirms the tombstone. A queued image still referenced elsewhere is kept and its row closed. The same tool completes pending Auth deletions and reports those older than one day. It records outcomes, closes queue rows only after a confirmed destroy and reports overdue entries. It defaults to report-only mode. Verify with a Deno test using fake clients for:
+  - a referenced candidate skipped, including a queued image shared with another account;
   - a destroy that succeeded with a lost response, a new upload of the same bytes and a retry that leaves the new asset available;
   - a pending Auth deletion completed without the app;
   - a destroy timeout leaving the row open;
@@ -97,10 +98,10 @@
 - [ ] 4.1 On `xmattjus/molise-is-webpage`, add the static assistance route with the legal layout, linked from the Privacy Policy and Terms. Update:
   - Terms §8 so the licence survives deletion;
   - Privacy Policy §3 so the anonymous account is created at the first contribution, not at first use;
-  - Privacy Policy §§19–22 with immediate account deletion, cleanup within 30 days, the email-assistance scope and residual provider retention.
+  - Privacy Policy §§19–22 with immediate account deletion, cleanup within 30 days, the hashed deletion record kept until that cleanup closes, the email-assistance scope and residual provider retention.
 
-  Deploy with the TASK-60 §11 text. Verify the signed-out route and links on the built site, and that `ContentDetail` renders media without an author.
-- [ ] 4.2 Update Google Play Data safety (deletion URL) and App Store Connect App Privacy with owner approval. Verify that the listings, legal pages and released app describe the same paths, deadlines and limits.
+  Deploy with the TASK-60 §11 text before the app release. Verify the signed-out route and links on the built site, and that `ContentDetail` renders media without an author.
+- [ ] 4.2 Before the app release, update Google Play Data safety (deletion URL) and App Store Connect App Privacy with owner approval. Verify that the listings, legal pages and released app describe the same paths, deadlines and limits.
 
 ## 5. End-to-end acceptance
 

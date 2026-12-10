@@ -44,6 +44,15 @@ In one transaction serialized with submission and promotion of the same account,
 - **WHEN** a staff promotion waits on the deletion transaction
 - **THEN** it finds no suggestion after the commit and publishes nothing
 
+### Requirement: Deletion serializes with a first submission
+
+The data transaction SHALL serialize with a submission of the same identity even when the identity has no quota row yet.
+
+#### Scenario: First submission races the deletion
+
+- **WHEN** a guest with no quota row submits for the first time while its deletion runs
+- **THEN** either the suggestion commits first and is deleted by the transaction, or the submission is refused
+
 ### Requirement: The Auth identity is deleted after its data
 
 The data transaction SHALL durably record the pending Auth deletion, after which no new suggestion SHALL be accepted for that identity. The backend SHALL then hard-delete the Auth identity, revoking its sessions and refresh tokens. An interrupted deletion SHALL be completed by a retry or by an operator without the app. Suggestions SHALL keep blocking the deletion of an Auth user that still owns them.
@@ -68,6 +77,15 @@ The data transaction SHALL durably record the pending Auth deletion, after which
 - **WHEN** a request presents an access token issued to the deleted account
 - **THEN** it cannot create suggestions or upload authorizations
 
+### Requirement: A deletion record outlives pending work
+
+A service-role-only deletion record without the plain account ID SHALL remain until all pending work of the request closes, so a retry can report the deadline, and SHALL then be removed.
+
+#### Scenario: Pending work closes
+
+- **WHEN** the last queued image or review entry of a deleted account closes
+- **THEN** its deletion record is removed and a retry with the old credentials reports the account as deleted without pending work
+
 ### Requirement: Outcomes distinguish account deletion from pending cleanup
 
 The app SHALL report that the account is deleted only after the backend confirms the Auth deletion. When image or review work remains, it SHALL report that cleanup is pending together with its deadline. It SHALL never present the whole request as completed while work is pending. Pending work SHALL stay traceable server-side by its request time, independently of the app or its credentials.
@@ -80,7 +98,7 @@ The app SHALL report that the account is deleted only after the backend confirms
 #### Scenario: Response lost after deletion
 
 - **WHEN** the account was deleted but the response was lost
-- **THEN** a retry with the original credentials reports the account as deleted and the pending work stays queued
+- **THEN** a retry with the original credentials reports the account as deleted with the pending-work deadline, and the work stays queued
 
 #### Scenario: Outcome cannot be established
 
@@ -101,6 +119,11 @@ App-uploaded images SHALL be destroyed only through one path. That path SHALL re
 - **WHEN** cleanup has committed the tombstone before a writer checks it
 - **THEN** the writer refuses the reference and no stored row points to a destroyed upload
 
+#### Scenario: Future version presented before destruction is confirmed
+
+- **WHEN** a writer presents a URL of the retired image with a version later than the tombstone while its destruction is unconfirmed
+- **THEN** the writer refuses the reference
+
 #### Scenario: Destroy retried after a lost response
 
 - **WHEN** a destroy succeeded but its response was lost, identical bytes were then uploaded again, and the destroy is retried
@@ -108,17 +131,22 @@ App-uploaded images SHALL be destroyed only through one path. That path SHALL re
 
 #### Scenario: Re-upload after destruction
 
-- **WHEN** identical bytes are uploaded again after the image was destroyed
+- **WHEN** identical bytes are uploaded again after the destruction was confirmed, even within the second of the marking
 - **THEN** the new upload can be referenced normally
 
 ### Requirement: Image cleanup meets the declared deadlines
 
-Images recorded by an account deletion SHALL be destroyed within 30 days of the request. App-uploaded images that no row references SHALL be destroyed no later than 30 days after upload. Overdue work SHALL be reported to the operator.
+Images recorded by an account deletion and no longer referenced SHALL be destroyed within 30 days of the request. A recorded image still referenced by another suggestion or by published media SHALL be kept and leave the deletion scope, since the deleted account's association is already removed. App-uploaded images that no row references SHALL be destroyed no later than 30 days after upload. Overdue work SHALL be reported to the operator.
 
 #### Scenario: Recently uploaded image of a deleted account
 
 - **WHEN** an account is deleted one day after uploading an exclusive image
 - **THEN** that image is destroyed within 30 days of the deletion request, independently of its age
+
+#### Scenario: Recorded image shared with another account
+
+- **WHEN** an image recorded by an account deletion is still referenced by another guest's suggestion
+- **THEN** the image is kept and its queue entry closes without destruction
 
 #### Scenario: Upload never submitted
 
