@@ -13,7 +13,6 @@ Tests listed under a task are written before its code. Each one targets an invar
   - repeat with a different token deletes nothing and keeps both digests valid;
   - the plain user ID cleared when `auth_deleted_at` is set; a completed record removed only after 30 days;
   - review entries hold only the reference, request time and evidence fields;
-  - the deleted rows' Brevo message IDs copied into the record;
   - a historical accepted row without links that the check placed under review gets its review entry, and an accepted row confirmed unpublished gets none.
 - [ ] 1.2 Add a pre-activation check, in `supabase/tools`, that lists accepted suggestions of anonymous accounts with neither link. For each, the operator records a link backed by verified evidence, a manual review entry with its evidence, or confirmation that it was never published; a link is never inferred from `accepted` alone. Run it on production before enabling new requests. Deno test with fake clients.
 
@@ -32,7 +31,7 @@ Tests listed under a task are written before its code. Each one targets an invar
 
   Exercise both branches through `supabase functions serve`.
 - [ ] 2.2 In `prepare-cloudinary-upload`, refuse an identity with a deletion record. Handler test for the refusal.
-- [ ] 2.3 Expose the deletion operation to the operator tool for an account ID chosen by the assisted procedure of `assist-privacy-requests`, without a recovery token; DB test that it behaves as an app request. Add a `supabase/tools` command that completes pending Auth deletions from the record with the not-found rule, deletes the recorded Brevo logs by message ID, removes records completed more than 30 days ago, reports records pending for more than one day and exits with a failure when an Auth deletion fails. Deno test with fake clients for a completed deletion, a persistent failure, an expired record removed and a recent one kept. Document it in the operator runbook. The weekly job of `clean-up-orphan-images` runs it on schedule and owns the alerts to the named owner; until that job runs it, go-live does not happen (5.2).
+- [ ] 2.3 Expose the deletion operation to the operator tool for an account ID chosen by the assisted procedure of `assist-privacy-requests`, without a recovery token; DB test that it behaves as an app request. Add a `supabase/tools` command that completes pending Auth deletions from the record with the not-found rule, removes records completed more than 30 days ago, reports records pending for more than one day and exits with a failure when an Auth deletion fails. Deno test with fake clients for a completed deletion, a persistent failure, an expired record removed and a recent one kept. Document it in the operator runbook. The weekly job of `clean-up-orphan-images` runs it on schedule and owns the alerts to the named owner; until that job runs it, go-live does not happen (5.2).
 - [ ] 2.4 Map the new `deletion_pending` outcome of `submit_content` in `SubmissionStore` and in the `submit-content` handler to a distinct response, neither the generic 500 nor `rate_limited`. Test through the RPC and the handler while the Auth user still exists and the deletion is recorded. Gate new deletion requests behind a server setting; test that while disabled a new request is refused, a status request still answers and the 2.3 command still completes an accepted deletion.
 
 ## 3. App
@@ -56,7 +55,7 @@ Tests listed under a task are written before its code. Each one targets an invar
 
 - [ ] 4.1 On `xmattjus/molise-is-webpage`, add the signed-out help route linked from the Privacy Policy and Terms, describing only active channels, and align the §20 in the website's PR #2 to the same rule. Verify the route and links on the built site and that `ContentDetail` renders media without an author.
 - [ ] 4.2 Prepare the in-app deletion text, including the in-flight status email limit, for the Privacy Policy and the store declarations (Google Play Data safety deletion URL, App Store Connect App Privacy), naming the app version, for owner approval.
-- [ ] 4.3 Check the Brevo account's transactional log and preview retention, set it to the shortest period, and record the setting before publishing the Privacy Policy text.
+- [ ] 4.3 Check the Brevo account's transactional log and preview retention, set it to the shortest period, and record the setting and the resulting expiry in the Privacy Policy text.
 
 ## 5. Release
 

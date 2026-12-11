@@ -54,7 +54,7 @@ Repeating the operation for an account that already has a record deletes nothing
 
 ### The deletion record
 
-The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digests, the Brevo message IDs still to delete, `requested_at`, `auth_deleted_at` and `completed_at`. The record completes only when both the Auth deletion and the Brevo log deletion are confirmed; status still reports only the Auth state. While it exists, submission persistence and upload preparation refuse the identity.
+The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digests, `requested_at`, `auth_deleted_at` and `completed_at`. While it exists, submission persistence and upload preparation refuse the identity.
 
 | State | Data held |
 | --- | --- |
@@ -114,7 +114,7 @@ The marker closes only after all three steps are confirmed, and unfinished retir
 - **Recovery token exposure.** → A token reveals only the Auth deletion state, is stored as a digest and expires with the receipt.
 - **Status email in flight.** A notification that claimed its send before the data commit may still deliver one email, to the address given in that same suggestion, after the deletion; no later notification is admitted because its row no longer exists. → Declared in the deletion text, as `assist-privacy-requests` does for anonymization.
 - **Pending deletions and expired records.** → The weekly job of `clean-up-orphan-images` runs the 2.3 command, alerts the owner through its Sentry monitor and is live before go-live (Migration Plan step 4).
-- **Residual provider data.** Brevo keeps transactional logs and previews indefinitely unless the account's retention is set, and they hold the name, email and notification content. → The transaction copies the deleted rows' `status_email_message_id` values into the record, and the 2.3 command deletes those logs through the Brevo API (`DELETE /smtp/log/{identifier}`), keeping the IDs until Brevo confirms. The Brevo account's retention is set to the shortest period before go-live (task 4.3). `auth.audit_log_entries`, function logs and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
+- **Residual provider data.** Brevo keeps transactional logs and previews indefinitely unless the account's retention is set, and they hold the name, email and notification content. → The Brevo account's retention is set to the shortest period before go-live (task 4.3), so every log, including one from a send in flight during the deletion, expires on its own. Deleting logs per message ID was rejected: a send claimed before the deletion may receive its ID only after the row is gone, so a per-ID list can never be complete. `auth.audit_log_entries`, function logs and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
 - **Historical publications without links.** Promotion links were added after some suggestions were already published, and accepted rows may legitimately have no link. → A pre-activation check (task 1.2) resolves each of them before the operation is enabled.
 - **Plain user ID in the record.** → Service-role-only, needed to finish the deletion, cleared on confirmation.
 
