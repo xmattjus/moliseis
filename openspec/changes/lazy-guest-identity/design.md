@@ -61,7 +61,7 @@ A token refresh is accepted only for the same identity. If the current identity 
 
 *Implementation note:* the binding is the account ID. The guest-session operation returns that identity, not a session object.
 - The attempt records the account current when the user's submit intent is accepted, before the form's checkpoint. It expects the draft's binding or, for an unbound draft, that account, and never adopts an account installed later: a mismatch stops it before binding or sending. An attempt admitted without a session creates an identity only if no session is current at the checks made immediately before guest sign-in.
-- Before each remote request, the transport awaits the SDK's current session. If it belongs to the bound account, it sends that session's access token as an explicit bearer, refreshed if needed. Otherwise it refuses without sending that request.
+- Before each Supabase request, the transport awaits the SDK's current session. If it belongs to the bound account, it sends that session's access token as an explicit bearer, refreshed if needed. Otherwise it refuses without sending that request.
 - The installed SDK restores the persisted session as-is at initialization, even when expired. A retryable refresh failure keeps it; a rejected refresh removes it. So the current session's account is the bound identity during recovery and is absent only once the identity is definitively lost.
 - The form follows Auth changes through the repository and republishes only when the binding's availability differs from the one last published.
 

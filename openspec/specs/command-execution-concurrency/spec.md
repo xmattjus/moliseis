@@ -1527,8 +1527,8 @@ Admin access SHALL require a current non-anonymous SDK session with valid accoun
 - **THEN** that session is respected and logout exposes expected failure
 - **AND** if the original non-anonymous session remains installed, its Admin authority is not automatically re-established. Explicit retry requires fresh authorization
 
-#### Scenario: Sign-out failure after session clearance
-- **WHEN** sign-out logs an expected failure after clearing the session and no session is current when the logout action determines its result
+#### Scenario: No session remains when logout determines its result
+- **WHEN** sign-out completes normally or with a logged expected failure, and no session is current when the logout action determines its result
 - **THEN** logout succeeds and no anonymous session is created
 
 #### Scenario: Anonymous restoration fails
