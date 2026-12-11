@@ -49,7 +49,7 @@ Resolving a review entry SHALL record the outcome and a short reason and clear t
 
 ### Requirement: Removed photos disappear everywhere
 
-A removed photo SHALL be removed logically, with its URL replaced by a neutral placeholder and its description and author cleared in the same update. After removal, no `media` row SHALL carry the old URL. Replacing a photo SHALL NOT be part of review resolution.
+A removed photo SHALL be removed logically, with its URL replaced by a neutral placeholder and its description and author cleared in the same update. After removal, the removed row SHALL NOT carry the old URL. Other rows that show the same image SHALL be unaffected, and the image SHALL stay on Cloudinary until its last reference is removed. Replacing a photo SHALL NOT be part of review resolution.
 
 #### Scenario: Cached installation
 
@@ -58,8 +58,13 @@ A removed photo SHALL be removed logically, with its URL replaced by a neutral p
 
 #### Scenario: Public read after removal
 
-- **WHEN** anyone reads the `media` table after the removal
-- **THEN** the old URL is not returned
+- **WHEN** anyone reads the removed `media` row
+- **THEN** its old URL is not returned
+
+#### Scenario: Same photo on two entries
+
+- **WHEN** the same image is shown by two entries and only the reviewed one removes it
+- **THEN** the reviewed entry loses the photo, the other keeps showing it, and the image is kept on Cloudinary until its last reference is removed
 
 #### Scenario: Restore of the removed row
 
@@ -68,7 +73,7 @@ A removed photo SHALL be removed logically, with its URL replaced by a neutral p
 
 #### Scenario: Old image after removal
 
-- **WHEN** the old image has no other reference
+- **WHEN** the old image has no other reference after the removal
 - **THEN** image cleanup treats it as unreferenced and destroys it within its deadline
 
 ### Requirement: Corrections reach distributed copies

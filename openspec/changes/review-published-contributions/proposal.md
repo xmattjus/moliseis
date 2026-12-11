@@ -9,7 +9,7 @@ When a guest account is deleted, its published places and events stay in the cat
 - Operators resolve each review entry within 30 days of the deletion request, removing the contributor's personal data from title, descriptions, credits and photos while keeping objective information and legitimate third-party data.
 - Entries without a reference to a published entry are located through their title, locality and dates; an uncertain match is recorded and the catalog left intact.
 - The contact name, email and asset IDs in a review entry are treated as unverified evidence. A name that does not match is not assumed to be a third party's; unresolved identifying material is checked before the entry closes.
-- A photo is only removed; replacement is left to a later editorial change. The `media` row is removed logically and its public fields are redacted, so sync propagates the removal, public reads no longer expose the old URL, the old image loses its reference for `clean-up-orphan-images`, and a restore cannot republish it.
+- A photo is only removed; replacement is left to a later editorial change. The `media` row is removed logically and its public fields are redacted, so sync propagates the removal, public reads no longer expose the old URL, the removed row stops referencing the image for `clean-up-orphan-images`, and a restore cannot republish it.
 - Resolution clears the evidence and records the outcome and reason. Corrections reach installations through sync and the website through a corrective deploy.
 - The treatment of contributors' original photos is decided before implementation, in light of Apple's account deletion guidance.
 

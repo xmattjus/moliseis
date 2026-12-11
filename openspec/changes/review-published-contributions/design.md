@@ -23,8 +23,8 @@
 ## Invariants
 
 1. A resolved entry holds no evidence, no search hints and no copy of contributed content.
-2. A removed photo's old URL is readable from no public row and cannot return through a restore.
-3. A removed photo no longer counts as a reference for image cleanup.
+2. A removed row no longer exposes the old URL and cannot bring it back through a restore; other rows showing the same image are untouched.
+3. A removed row no longer counts as a reference for image cleanup; the image is destroyed only once no reference remains.
 
 ## Decisions
 
@@ -42,7 +42,7 @@ Resolution runs through a service-role operation that records the outcome and a 
 
 A service-role operation sets `deleted_at` and, in the same update, replaces `url` with a fixed neutral placeholder URL and clears `description` and `author`. Replacing a photo is left to a later editorial change: it would write a new reference into `media` while `clean-up-orphan-images` applies its destruction rules. The entry may stay without a photo meanwhile.
 
-The old `public_id` no longer appears in any `media` row, so the old image becomes unreferenced and `clean-up-orphan-images` destroys it within its deadline. Sync propagates the change through the advanced `modified_at`, public reads expose only the placeholder, and a later restore of the row brings back the placeholder, not the retired URL.
+The removed row no longer carries the old `public_id`. If no other row references it, the image becomes unreferenced and `clean-up-orphan-images` destroys it within its deadline. Sync propagates the change through the advanced `modified_at`, public reads expose only the placeholder, and a later restore of the row brings back the placeholder, not the retired URL.
 
 ### Distributing corrections
 
