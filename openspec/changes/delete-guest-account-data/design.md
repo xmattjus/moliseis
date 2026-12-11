@@ -38,6 +38,9 @@
 - Tightening the existing host-only Admin URL validation.
 - Author attribution.
 - Deletion of contributions or accounts on email evidence alone.
+- Per-request tracking of image cleanup: the app does not certify that every image of a request is already destroyed.
+- Retention thresholds for rejected, pending or published suggestions, their contact data and guests without suggestions, which belong to a separate `submission-data-retention` change.
+- A credential that proves a guest identity after its session is lost, which belongs to a separate change.
 
 ## Decisions
 
@@ -47,9 +50,8 @@ A `security definer` operation, executable only by the service role, takes the a
 1. Refuse non-anonymous users.
 2. Create the quota row if missing and lock it, exactly as submit does, then lock the account's submissions `for update` as promotion does. A brand-new guest's first submit therefore serializes on the same row: either it commits first and its suggestion is seen, or it checks the deletion record after the lock and is refused.
 3. From those final rows, insert into the private review queue a reference to every promoted place or event, with the review evidence described below.
-4. Insert the `public_id` of every asset of those rows into the image queue, whoever uploaded it.
-5. Delete the submissions, whose asset rows cascade, and the quota row.
-6. Insert the deletion record.
+4. Delete the submissions, whose asset rows cascade, and the quota row. Their images lose these references and fall to the global image cleanup.
+5. Insert the deletion record.
 
 A promotion that committed first is seen in the final row. One waiting on the lock finds no submission afterwards. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose their suggestions through a dashboard deletion.
 
@@ -65,14 +67,14 @@ The record is readable only by the service role. It holds:
 - the SHA-256 digest of the recovery token;
 - `requested_at`, `auth_deleted_at` and `completed_at`.
 
-Every queued row references it. While the record exists, submission persistence and upload preparation refuse the identity.
+Every review row references it. While the record exists, submission persistence and upload preparation refuse the identity.
 
 States:
 | State | Data held |
 | --- | --- |
 | Pending Auth deletion, from the data commit until the Auth Admin hard delete is confirmed | Plain user ID, user ID digest, token digest, `requested_at` |
-| Cleanup pending, while any image or review row is open | User ID digest, token digest, timestamps; queued rows reference the record |
-| Completed, once Auth deletion is confirmed and every queued row is closed | Token digest, `requested_at`, `completed_at` as a receipt |
+| Review pending, while any review row is open | User ID digest, token digest, timestamps; review rows reference the record |
+| Completed, once Auth deletion is confirmed and every review row is closed | Token digest, `requested_at`, `completed_at` as a receipt |
 | Expired, 30 days after `completed_at` | No record |
 
 A record is never deleted before it is completed, so the identity block and operator recovery survive any failure of the Auth deletion. The operator completes a pending Auth deletion from the record alone, without the app, the original access token or any enumeration of Auth users.
@@ -87,7 +89,7 @@ The Edge Function is deployed with `verify_jwt = false`, as `notify-submission-s
 
 The deletion request accepts no account identifier. It runs the transaction, then calls the Auth Admin hard delete and records `auth_deleted_at`. Because submissions are refused once the record exists, the restrictive foreign keys cannot block the Auth deletion. If the process stops after the commit, a retry or the operator tool completes the Auth deletion without the app, from the plain user ID kept in the record. The tool reports records pending Auth deletion for more than one day.
 
-The same function answers an unauthenticated status request carrying only the recovery token. It returns the record's state and the cleanup deadline, and nothing that identifies the account. The token authorizes nothing else: it cannot start, resume or alter a deletion.
+The same function answers an unauthenticated status request carrying only the recovery token. It returns the Auth deletion state, whether review is open and the review deadline, and nothing that identifies the account. The token authorizes nothing else: it cannot start, resume or alter a deletion.
 
 | Operation | Authority |
 | --- | --- |
@@ -95,7 +97,7 @@ The same function answers an unauthenticated status request carrying only the re
 | Read the outcome of a recorded deletion | Recovery token |
 | Resume Auth deletion or cleanup | Service role, through the operator tool |
 
-**Outcomes.** The response states two facts: whether the account is deleted, and the presence and deadline of cleanup work. The app shows "Account eliminato" together with "pulizia in corso entro il <data>" when work is pending. It never shows a single "completed" for both.
+**Outcomes.** The response states only what the backend knows: whether the Auth deletion is confirmed, whether review of published entries is still open, and the review deadline, 30 days after `requested_at`. The app shows "Account eliminato" and, while review is open, "revisione dei contenuti pubblicati entro il <data>". For images it explains the general rule instead of a date: images no longer referenced are removed within 30 days of upload or, if later, of the removal of their last reference, and images still referenced elsewhere are kept. A photo that loses its last reference during a review on day 29 may therefore be removed up to day 59, so no single image date is promised. A completed receipt attests that the Auth deletion is confirmed and the review is closed, not that every image is destroyed.
 
 **Lost response.** The app asks for the status with its token. Recovery never interprets Auth error codes or depends on the access token's expiry.
 - A record in any state gives the corresponding outcome. A record still pending Auth deletion is reported as "deletion in progress", never as "account deleted"; the app keeps its marker, session and draft and asks again at the next start.
@@ -122,7 +124,7 @@ Only after that commit does the tool destroy the image by that `asset_id` with `
 
 A failed destroy is retried with backoff within the same run. Before retrying, the tool looks up the `asset_id`: an instance that no longer exists confirms the tombstone.
 
-**Unconfirmed tombstones are a work source of their own.** Every run starts from all unconfirmed tombstones, whatever produced them, before listing new candidates. For each it looks up the recorded `asset_id`: a missing instance confirms the tombstone, an existing one is destroyed by that `asset_id` and then confirmed. This covers a process that stops between a successful destroy and the confirmation, for an orphan that belongs to no queue and no longer appears in the Cloudinary listing. The tombstone is already the durable record, so no other table or queue is added. The tool reports tombstones that stay unconfirmed at the end of a run.
+**Unconfirmed tombstones are a work source of their own.** Every run starts from all unconfirmed tombstones, whatever produced them, before listing new candidates. For each it looks up the recorded `asset_id`: a missing instance confirms the tombstone, an existing one is destroyed by that `asset_id` and then confirmed. This covers a process that stops between a successful destroy and the confirmation, for an orphan that no longer appears in the Cloudinary listing. The tombstone is already the durable record of that image, so no image queue is added. The tool reports tombstones that stay unconfirmed at the end of a run.
 
 **Insertion.** Under the same lock, `add_submission_assets` refuses every version of a `public_id` whose tombstone is unconfirmed. After confirmation it refuses only versions not newer than the destroyed instance's version. A re-upload in the same second as the marking is therefore accepted once the destroy is confirmed, and a caller-supplied future version cannot pass during the pending window. Cloudinary documents the version as the upload timestamp and also delivers URLs carrying a future version, so a forged future version after confirmation can resolve to whatever instance later holds that `public_id`, or to nothing. That stays the accepted risk of structural URL validation: it can reference only an existing or future upload of the same bytes, never resurrect the destroyed instance, and grants no deletion.
 
@@ -139,37 +141,40 @@ Either order is therefore safe:
 
 Submit still protects references when the marking happens between preparation and submit. Refused public submits keep the draft, and a new submit attempt prepares the photos again. Installed builds show their generic error for both refusals. Another account is blocked only while a destruction is unconfirmed, which the in-run retry keeps short and the report exposes.
 
-### Candidates and deadlines
+### One cleanup job, its deadlines and missed runs
 
-The tool runs weekly. Each run takes, in this order:
+One job runs weekly. Each run takes, in this order:
 - **Unconfirmed tombstones**, as described above.
 - **Pending Auth deletions** from the deletion records.
-- **Every open image-queue entry**, whatever its due date, so an entry is first attempted within a week of its request. A queued image still referenced elsewhere is kept and its row closed.
-- **Unreferenced `content_submissions/` images** whose Cloudinary `created_at` is more than 15 days old.
+- **Unreferenced `content_submissions/` images** whose Cloudinary `created_at` is more than 7 days old.
 
-A weekly run selects candidates; it does not guarantee their destruction. The thresholds therefore leave room for one skipped run and for retries:
+An account deletion queues no images: its data transaction removes the references, and the third source picks the images up like any other orphan. A weekly run selects candidates; it does not guarantee their destruction. The 7-day threshold therefore leaves room for one skipped run and for retries:
 
-| Case | Internal target | Declared deadline |
-| --- | --- | --- |
-| Image recorded by an account deletion | First run after the request, at most 7 days | 30 days after the request |
-| Auth deletion interrupted after the data commit | First run after the request, at most 7 days | 30 days after the request |
-| Upload never referenced, including a late upload after a deletion | 22 days after upload | 30 days after upload |
-| Image that loses its last reference after day 15 | 7 days after the reference is removed | 30 days after the removal |
-| Admin receipt older than 15 days and not yet associated | Swept like any unreferenced upload; the Admin retry uploads it again | 30 days after upload |
+| Case | First attempt, on schedule | First attempt, one run skipped | Declared deadline |
+| --- | --- | --- | --- |
+| Image uploaded just before an account deletion, or a late upload after it | 14 days after upload | 21 days after upload | 30 days after upload |
+| Image older than 7 days that loses its last reference, including through an account deletion | 7 days after the removal | 14 days after the removal | 30 days after the removal |
+| Auth deletion interrupted after the data commit | 7 days after the request | 14 days after the request | 30 days after the request |
+| Admin receipt older than 7 days and not yet associated | Swept like any unreferenced upload; Save invalidates the retired receipt and uploads the staged bytes again | Same | 30 days after upload |
 
-The gap between target and declared deadline, at least one full weekly period, is deliberate operational margin, not a second promise.
+At least 9 days remain after the latest first attempt. That margin is for recovering a missed or incomplete run and retrying failed operations, not a second promise.
 
-The Privacy Policy states orphan removal as "within 30 days of upload or, if later, of the removal of the last reference". Replaced photos from editorial review use the same tool. The tool closes a queue row only after the destroy is confirmed or the image is kept.
+The Privacy Policy states orphan removal as "within 30 days of upload or, if later, of the removal of the last reference". Replaced photos from editorial review use the same job.
 
-**Operator responsibility.** The weekly run and its report have a named owner, documented in the runbook. The report lists overdue work and work due within the next 8 days that is still open or unconfirmed. Anything in the second list is retried by a manual run within two working days; a skipped weekly run is made up the same way. Persistent Cloudinary or Auth failures on due-soon work are escalated by the owner, and automation is reassessed if a declared deadline is missed.
+**Run record and missed runs.** Each run records one summary row in a private service-role-only table: start, end, mode, whether its Cloudinary listing completed, and counts of destroyed, kept and failed images. Unconfirmed tombstones carry the per-image detail of work still to finish, so the run record holds no per-image rows. A run whose listing did not complete, or that ended with failed destroys or unconfirmed tombstones, is incomplete. A report-only run never counts as a successful cleanup.
+
+Scheduled runs can be delayed or dropped, so missed runs are detected outside the job's own schedule by a Sentry cron monitor. The job checks in at start and at end with its outcome; the monitor's check-in margin and maximum runtime are set so that a missed start, an explicit failure or an overrun alerts the owner within 24 hours of the scheduled time. Check-ins carry only the outcome and the run reference, never user data or asset URLs. The owner then starts a manual recovery run within two working days, without waiting for the next week.
+
+**Operator responsibility.** The job, its alert and its report have a named owner, documented in the runbook. The report lists the last successful scan, failed or unconfirmed destroys, Auth deletions pending for more than one day, and review rows overdue or due within the next 8 days. Persistent Cloudinary or Auth failures are escalated by the owner, and automation is reassessed if a declared deadline is missed.
 
 *Alternatives considered:*
 - A per-account `public_id` namespace. It removes cross-account sharing, but installed apps reject any other `public_id`, so legacy builds would keep producing global IDs and the tombstones would still be needed.
 - A Cloudinary lookup in each writer, or a tombstone written before an unlocked recheck. Both leave a window in which an uncommitted reference is invisible to the destroyer.
+- A per-account image queue filled by the data transaction. It would let each request track and confirm its images one by one, but the global scan with a 7-day threshold meets the same deadline with one job and one work source.
 
 ### Admin association retry
 
-Exact replay of an existing association still returns it first. A refused new association invalidates only the remote upload receipt, and the editor's normal Save uploads the same staged bytes again. No new orchestration step is added.
+Exact replay of an existing association still returns it first. A refused new association invalidates only the remote upload receipt, and the editor's normal Save uploads the same staged bytes again. No new orchestration step is added. With the 7-day threshold, an unassociated Admin receipt can be retired while its draft is still open, so destruction is enabled only after a Save with a retired receipt has been verified to upload the staged file again without losing the operator's work.
 
 ### Published entries: manual review with minimal evidence, without snapshots
 
@@ -190,12 +195,20 @@ The operator removes personal data of the contributor that the entry still carri
 
 Objective information on places and events, entity identity, legitimate third-party credits and contributed photos without personal data remain. The Terms state that the licence on submitted content survives deletion. The classification of original photos and descriptions is recorded per row as the outcome's reason.
 
-### Web assistance locates data, it does not prove ownership
+### Web assistance: submitting a request is not identifying the account
 
-The static website route explains how to write to `privacy@moliseis.it` and the 30-day handling time. After a challenge proves control of an address, the assistance tool anonymizes the contact name and email of suggestions carrying that address and stops their notifications.
-- Deleting those contributions or an account requires further proof of authorship that covers that scope, evaluated by the operator.
+The static website route lets anyone submit a request without the app, by writing to `privacy@moliseis.it`, and states the 30-day handling time. Submitting a request does not identify the account to delete: the guest account is pseudonymous, so the action is proportional to the evidence the operator can verify.
+
+| Evidence | Proportional action |
+| --- | --- |
+| Control of an email address, proved by a challenge | Anonymize the contact name and email of suggestions carrying that address and stop their notifications. The form accepts anyone's address, so nothing else follows from it |
+| Verifiable evidence about one suggestion | Manual evaluation limited to that suggestion and to the data the evidence covers. Public details such as title, date and photos only help locate it; the runbook defines which further, non-public evidence justifies acting on it |
+| Verifiable proof tied to the guest identity itself | Deletion of the account and its data. No such credential exists in this change; a code issued while the original session is still authenticated is left to a separate change |
+
 - The tool never deletes on email match alone.
-- The reply explains the outcome without revealing other data.
+- An identity document is not requested routinely: it shows who a person is, not which pseudonymous account is theirs. Under GDPR Articles 11 and 12 the operator may ask for the additional information needed when identification is uncertain.
+- When the request cannot be linked to an account, the operator says so and applies the action the evidence supports.
+- The reply never reveals other people's data.
 
 ### Device state after deletion
 
@@ -217,20 +230,23 @@ The marker is closed only after all three steps are confirmed. The existing expl
 - **Recovery token exposure.** Anyone holding it learns only the deletion state. → It is random, sent only in a request body, stored as a digest and expires with the receipt.
 - **Late uploads.** An authorization issued just before the commit can still upload for about one hour. → The deleted identity cannot reference it; unless another account legitimately references the same bytes, the sweep removes it within 30 days of its upload.
 - **Residual provider data.** `auth.audit_log_entries`, function logs, Brevo and Sentry keep data until provider expiry. → This is declared in the Privacy Policy.
-- **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Assistance can anonymize contacts by verified email. Deleting such an account needs proof of authorship.
-- **Operator lag.** → Queues carry deadlines, thresholds leave one weekly period of margin, the tool reports overdue and due-soon work, and automation is reassessed if deadlines are missed.
+- **Lost identities.** Reinstalling, clearing app data or signing in as Admin leaves an earlier guest unreachable in-app. → Assistance can anonymize contacts by verified email and act on a suggestion the evidence covers. Without a proof tied to the guest identity, the account itself may stay undeleted; the operator tells the requester so.
+- **Missed or late runs.** Scheduled runs can be delayed or dropped. → The 7-day threshold leaves 9 days after the latest first attempt, the Sentry cron monitor alerts within 24 hours of a missed, failed or overrunning run, and a manual recovery run follows within two working days.
+- **No per-request image confirmation.** → The app states the review deadline and the general image rule instead of a completion it cannot know.
 - **Plain user ID in the record.** It is personal data held after the deletion request. → It is service-role-only, needed to finish the requested deletion, and cleared as soon as Auth deletion is confirmed.
 - **Client-coupled `public_id`.** The client contract fixes the global ID format. → Recorded as technical debt; a server-assigned ID in a future protocol version would allow a per-account namespace.
 
 ## Migration Plan
 
 1. `guest-identity-lifecycle` (#61) is merged; release it in the same app version or earlier.
-2. Deploy the migration (operation, record, queues, tombstones, RPC checks), the preparation checks, the `asset_id` deletion helper and the Edge Function. Installed apps are unaffected apart from the refusals described above.
-3. Run the image tool in report-only mode on production, review its candidates, then enable destruction. The Cloudinary feasibility checks of task 1.0 must already have passed, since the tombstone logic depends on them.
+2. Deploy the migration (operation, record, review queue, tombstones, run record, RPC checks), the preparation checks, the `asset_id` deletion helper and the Edge Function. Installed apps are unaffected apart from the refusals described above.
+3. Configure the Sentry cron monitor and run the cleanup job in production in report-only mode. Check that a missed start and an incomplete scan both alert the owner. Report-only runs never check in as a successful cleanup.
 4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, and verify them signed out.
 5. Update the store declarations.
-6. Release the app with the Settings action and the Admin retry.
+6. Release the app with the Admin retry and the Settings action, keeping the Settings entry disabled in production.
+7. Enable destruction only when the Cloudinary feasibility checks of task 1.0 have passed, the build used by operators includes the Admin retry, the retry has been verified after a restart (task 3.3) and the alerts have been proven (task 5.2). The first destructive run clears the backlog of orphans.
+8. Enable the Settings entry.
 
-Between steps 4 and 6 the policy describes an in-app action that is not yet released; the web assistance path covers that interval.
+Between steps 4 and 8 the policy describes an in-app action that is not yet available; the web assistance path covers that interval. Between steps 4 and 7 the declared orphan deadline is not yet enforced, so step 7 follows step 6 without delay.
 
-To roll back, hide the action. Completed deletions and redactions are irreversible.
+To roll back, hide the action and return the job to report-only mode. Completed deletions and redactions are irreversible.

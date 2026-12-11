@@ -19,4 +19,4 @@ Confirmed upload receipts and association IDs SHALL persist separately from loca
 #### Scenario: Receipt refers to a retired upload
 - **GIVEN** an Admin draft holds a confirmed upload receipt that cleanup has since retired
 - **WHEN** Save's association is refused as retired
-- **THEN** only the receipt is invalidated and the next normal Save uploads the same private bytes and associates the new receipt
+- **THEN** only the receipt is invalidated and the next normal Save uploads the same private bytes and associates the new receipt, keeping the draft's other edits
