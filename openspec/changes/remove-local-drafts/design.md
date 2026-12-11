@@ -4,20 +4,22 @@
 
 - **Public form.** `ContentSubmissionViewModel` (about 1,600 lines) serializes checkpoints, staged-asset mutations, Android lost-data recovery and submit attempts against one ObjectBox draft slot and a private staging directory under `getApplicationSupportDirectory`.
 - **Admin editor.** `AdminDraftSession` (about 1,350 lines) persists account- and session-bound drafts, unresolved Save intents and upload/association receipts, and the Dashboard offers recovery of an interrupted picker request.
-- **Picker.** `image_picker` 1.2 runs the Android picker in a separate activity. `retrieveLostData` returns the picked files after the activity is recreated; today only the public form calls it.
-- **Restoration.** The router already declares `restorationScopeId`, and one screen uses `RestorationMixin`.
+- **Picker.** `image_picker` 1.2 runs the Android picker in a separate activity. `retrieveLostData` returns the picked files after the activity is recreated, with paths and picker metadata only: nothing says which screen, account or editor launched the picker. Today only the public form calls it and imports the result whichever screen launched the picker; Admin never calls it.
+- **Restoration.** The router already declares `restorationScopeId`, and one screen uses `RestorationMixin`. The Admin Workspace runs its own `Navigator` without a restoration scope, rebuilt for every verified authority, and opens the editor with `Navigator.push`; after process death GoRouter restores `/admin` but not the editor.
 - **Server.** `submit-content` deduplicates by `client_submission_id`; Admin association replay deduplicates by exact receipt. Neither changes.
 
 ## Goals / Non-Goals
 
 **Goals.**
 - No local persistence of editor work, in either editor.
-- An editor interrupted by the Android picker comes back with its work, in both editors.
+- The public form interrupted by the Android picker comes back with its work and the picked images.
+- Picked images are imported only by the form that launched the picker.
 - Fewer states for the privacy changes to handle.
 
 **Non-Goals.**
 - Recovering work after the user closes the app.
 - Restoration on iOS, where the picker does not recreate the app.
+- Restoring the Admin editor after activity recreation or process death. Few operators use it, and doing so would mean making the Workspace Navigator restorable and deferring restoration until authority is verified again.
 - Changing server idempotency or the Admin moderation workflow.
 
 ## Decisions
@@ -28,17 +30,23 @@ Each editor holds its fields, its selected images as picker file references and,
 
 *Alternative considered:* keeping a single in-progress draft only for the public form. It keeps most of the machinery for one case and still leaves drafts that outlive accounts.
 
-### Android restoration through Flutter state restoration
+### Android restoration of the public form only
 
-Both editor routes become restorable and keep fields, image references, the account and session identifiers and the submission identity in their restoration bucket. Android saves the bucket in the activity's saved state, so it survives activity recreation and process death by the system, but not a user closing the app. After restoration the editor calls `retrieveLostData` once and adds the returned files to the restored image list. Admin uses the same call; the persisted Admin picker request, its nonce and the Dashboard recovery card are removed.
+The public form route becomes restorable and keeps fields, image references, the client submission identity and the identity bound to it in its restoration bucket. Android saves the bucket in the activity's saved state, so it survives activity recreation and process death by the system, but not a user closing the app.
 
-Only one editor can launch the picker at a time, so the returned files belong to the editor on top of the restored route stack; no other screen calls `retrieveLostData`.
+Before launching the picker, the form writes a `pickerPending` marker into its bucket, waits for the end of the frame so the engine has the data, and only then launches the picker; it clears the marker when the picker returns normally. After restoration the form calls `retrieveLostData` once. It adds the returned files only if its restored bucket carries `pickerPending`; otherwise it reads and discards them. The marker, not the plugin, identifies who launched the picker, so images picked by Admin can no longer reach the public form.
 
-Restored state is applied only if the current account and session match the stored identifiers; otherwise state and returned files are dropped. Restoration only rebuilds the editor and never admits Save, submit or upload.
+Restored state is applied only if the current identity matches the bound one; otherwise state and returned files are dropped. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and tells the user to fill the form and pick the images again.
 
-The Android saved state has a size limit of about 1 MB. Restoration data stays small: image references are paths, and the rich description is the largest field. If writing or reading the bucket fails, the editor opens without it and shows a notice.
+The Android saved state has a size limit of about 1 MB. Restoration data stays small: image references are paths, and the rich description is the largest field.
 
 *Alternative considered:* a temporary file holding the editor state during picking. It survives larger states but reintroduces local persistence and its cleanup.
+
+### Admin is not restored
+
+Admin never calls `retrieveLostData` and its routes are not restorable. If Android recreates the activity or ends the process while an Admin picker is open, the app comes back to `/admin`, verifies authority again and shows the Dashboard. Unsaved fields and the picked images are lost; the operator reopens the submission and repeats the work. The persisted picker request, its nonce and the Dashboard recovery card are removed.
+
+*Alternative considered:* restoring the Admin editor through the Workspace Navigator. It needs a restorable private Navigator, a deferred restoration after asynchronous authority checks and an owner for the returned images, which is most of the machinery being removed.
 
 ### Picked images
 
@@ -46,25 +54,27 @@ Picked files stay where `image_picker` placed them, in the app cache, and are re
 
 ### Submission identity and retries
 
-The public form creates a client submission identity when it opens and keeps it, including through restoration, until a successful submit resets the form. A retry after a lost response in the same form is deduplicated. After a restart the identity is new, so a resubmission may create a duplicate, accepted as rare.
+The public form creates a client submission identity when it opens and keeps it, including through restoration, until a successful submit resets the form. Before the first upload it binds that identity in memory to the current account. A retry after a lost response from the same account is deduplicated, since the server's key is `(user_id, client_submission_id)`; if the account changed, upload and submit are refused. After a restart the identity is new, so a resubmission may create a duplicate, accepted as rare.
 
-Admin keeps receipts in memory. A retry in the same editor skips confirmed uploads and associations; closing the editor drops them, and uploaded but unassociated images are left to orphan image cleanup.
+Admin keeps in memory, for the life of the editor, the Create UUID, the captured Save intent, the field version token of an Update and the upload and association receipts. A retry in the same editor replays the Create with the same UUID, skips confirmed uploads and associations, and resolves an ambiguous Update by read-back before any new write. A definitive association rejection invalidates that receipt, so the next Save uploads the selected file again. Closing the editor drops everything; uploaded but unassociated images are left to orphan image cleanup.
 
 ### Legacy cleanup
 
-At the first start of the new version, the app deletes the four ObjectBox entity types' rows and both staging directories, then removes the entities from the ObjectBox model. Nothing is uploaded or submitted.
+The four entities are removed from the ObjectBox model in the same release; ObjectBox drops their data when it opens the store with the new model. At the first start of the new version the app also deletes both legacy staging directories. Nothing is uploaded or submitted.
 
 ## Risks / Trade-offs
 
 - **Lost work when the app is closed.** → Exit decision inside the app; release notes tell operators to save Admin work before updating.
+- **Lost Admin work when Android kills the app during picking.** → Accepted for a few operators; the operator repeats the edit. Saving before adding images avoids it.
+- **Marker not saved before the picker covers the app.** → The form waits for the end of the frame before launching; device verification covers it. Without the marker the images are discarded, never misattributed.
 - **Duplicate after a restart following a lost response.** → Rare; server idempotency still covers retries in the same form.
 - **Restoration size limit.** → Small payload; explicit notice when state cannot be restored.
 - **Cache files evicted before upload.** → Existing per-image upload error and a new pick.
-- **Large removal.** → Done in its own release, before the privacy changes, with device verification of both picker paths.
+- **Large removal.** → Done in its own release, before the privacy changes, with device verification of the public picker path and of Admin images never reaching the public form.
 
 ## Migration Plan
 
-1. Release the version with in-memory editors, Android restoration and legacy cleanup. Release notes ask operators to save Admin drafts before updating.
+1. Release the version with in-memory editors, Android restoration of the public form and legacy cleanup. Release notes ask operators to save Admin drafts before updating.
 2. Update `delete-guest-account-data` and `clean-up-orphan-images` to drop the parts that depended on local drafts, before implementing them.
 
 Rollback is a corrective release; drafts deleted at upgrade cannot be recovered.
