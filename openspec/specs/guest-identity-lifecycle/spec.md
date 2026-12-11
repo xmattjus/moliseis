@@ -17,8 +17,8 @@ The app SHALL NOT create an anonymous account at startup, after Admin logout or 
 
 #### Scenario: First contribution
 
-- **WHEN** the user submits a first contribution without a session and no session is current at the checks before guest sign-in
-- **THEN** an anonymous account is created before upload preparation and the submission proceeds with it
+- **WHEN** the user submits a first contribution without a session, no session is current at the checks before guest sign-in, and guest sign-in succeeds
+- **THEN** an anonymous account is created and the attempt uses it for the binding before upload preparation or submit
 
 #### Scenario: Session current before guest sign-in
 

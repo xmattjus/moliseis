@@ -15,7 +15,7 @@
   - a refused guest sign-in reported as an expected, retryable failure.
 
   Run the existing Admin Auth, command admission, authority and session-correlation suites unchanged except for removed anonymous restoration.
-- [x] 1.3 Add a domain-facing guest-session operation that reuses the existing sign-in and returns a `Result` with the account identity, not a session. The attempt records the account current when the user's submit intent is accepted, before the form's checkpoint, and reuses that session, including a permanent one; it never adopts an account installed later. Call the operation at the public attempt entry after reading the draft's binding; it creates an identity only for an unbound draft admitted without a session. Persist the bound identity with the draft's client submission ID through the existing draft checkpoint before any remote request. Send upload preparation and submit with the bound account's current access token, resolved before each request. Stop on a different or unrecoverable identity. Verify with tests for:
+- [x] 1.3 Add a domain-facing guest-session operation that reuses the existing sign-in and returns a `Result` with the account identity, not a session. The attempt records the account current when the user's submit intent is accepted, before the form's checkpoint, and reuses that session, including a permanent one; it never adopts an account installed later. Call the operation at the public attempt entry after reading the draft's binding; it creates an identity only for an unbound draft admitted without a session. Persist the bound identity with the draft's client submission ID through the existing draft checkpoint before upload preparation or submit. Send upload preparation and submit with the bound account's current access token, resolved before each request. Stop on a different or unrecoverable identity. Verify with tests for:
   - sign-in failure sending nothing;
   - binding persistence failure sending nothing;
   - the binding surviving a restart between persistence and the first remote request;
@@ -28,7 +28,7 @@
   - at the HTTP boundary, the bearer actually sent for upload preparation and submit, and the outcome when a successor session is current or its refresh fails;
   - a staff session submitting publicly;
   - an Admin upload after authority loss creating no guest.
-- [x] 1.4 Wire `requestClear` to an explicit "discard and start a new suggestion" action shown only for a draft whose bound identity is unavailable, warning that the earlier submission may already have arrived. Verify that, apart from completing local retirement of an acknowledged submission, a new client submission ID is created only on that choice, that the new draft is unbound and may create a guest, and that "Scarta ed esci" is unchanged.
+- [x] 1.4 Wire `requestClear` to an explicit "discard and start a new suggestion" action shown only for a draft whose bound identity is unavailable, warning that the earlier submission may already have arrived. Verify that the draft can be abandoned only through that choice, that a successful discard opens a new session with a new client submission ID, that the new draft is unbound and may create a guest, and that "Scarta ed esci" is unchanged.
 
 ## 2. Website
 

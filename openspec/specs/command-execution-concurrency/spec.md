@@ -1523,12 +1523,12 @@ Admin access SHALL require a current non-anonymous SDK session with valid accoun
 - **THEN** it is logged and exposed as an expected Result failure, without unexpected-error reporting
 
 #### Scenario: Session remains when logout determines its result
-- **WHEN** sign-out returns, normally or with a logged expected failure, and a session is current when the logout action determines its result, whether the original session or a successor installed meanwhile
+- **WHEN** the application Auth owner is live, sign-out returns normally or with a logged expected failure, and a session is current when the logout action determines its result, whether the original session or a successor installed meanwhile
 - **THEN** that session is respected and logout exposes expected failure
 - **AND** if the original non-anonymous session remains installed, its Admin authority is not automatically re-established. Explicit retry requires fresh authorization
 
 #### Scenario: No session remains when logout determines its result
-- **WHEN** sign-out completes normally or with a logged expected failure, and no session is current when the logout action determines its result
+- **WHEN** the application Auth owner is live, sign-out completes normally or with a logged expected failure, and no session is current when the logout action determines its result
 - **THEN** logout succeeds and no anonymous session is created
 
 #### Scenario: Anonymous restoration fails
