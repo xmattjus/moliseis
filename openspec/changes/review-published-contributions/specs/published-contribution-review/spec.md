@@ -29,18 +29,27 @@ The declared contact name and email in a review entry SHALL be treated as unveri
 - **WHEN** a published entry names an organizer, a photographer and a contact address
 - **THEN** the operator uses the evidence to identify the contributor's data and removes only what is attributed to the contributor
 
+### Requirement: Entries without a reference are located before acting
+
+An entry without a reference SHALL be matched to a published entry through its search hints before any correction. When the match stays uncertain, the outcome SHALL record it and the catalog SHALL be left intact.
+
+#### Scenario: Uncertain match
+
+- **WHEN** the hints of an entry without a reference match no published entry with confidence
+- **THEN** the operator records the uncertain outcome, changes nothing in the catalog and resolves the entry
+
 ### Requirement: Resolution clears the evidence
 
-Resolving a review entry SHALL record the outcome and a short reason and clear the evidence in the same update. A resolved entry SHALL hold no copy of contributed content.
+Resolving a review entry SHALL record the outcome and a short reason and clear the evidence and any search hints in the same update. A resolved entry SHALL hold no copy of contributed content.
 
 #### Scenario: Entry resolved
 
 - **WHEN** an operator resolves a review entry
-- **THEN** the entry records the outcome and reason, and its evidence fields are empty
+- **THEN** the entry records the outcome and reason, and its evidence and hint fields are empty
 
 ### Requirement: Removed photos disappear everywhere
 
-A photo removed without replacement SHALL be removed logically, with its URL replaced by a neutral placeholder and its description and author cleared in the same update. After removal or replacement, no `media` row SHALL carry the old URL.
+A removed photo SHALL be removed logically, with its URL replaced by a neutral placeholder and its description and author cleared in the same update. After removal, no `media` row SHALL carry the old URL. Replacing a photo SHALL NOT be part of review resolution.
 
 #### Scenario: Cached installation
 

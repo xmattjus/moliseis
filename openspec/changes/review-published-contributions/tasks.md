@@ -8,12 +8,12 @@ Tests listed under a task are written before its code. Each one targets an invar
 
 ## 1. Database
 
-- [ ] 1.1 Add the service-role resolution operation: it records outcome and reason and clears the evidence in one update. DB test: a resolved entry has no evidence and no content copy.
+- [ ] 1.1 Add the service-role resolution operation: it records outcome and reason and clears the evidence and search hints in one update. DB tests: a resolved entry has no evidence, hints or content copy; an entry without a reference resolved as uncertain leaves the catalog unchanged.
 - [ ] 1.2 Add the service-role photo removal operation: `deleted_at`, neutral placeholder URL, cleared description and author in one update. DB tests: `modified_at` advances; an anonymous read returns no old URL; a restore brings back the placeholder; the old `public_id` appears in no `media` row.
 
 ## 2. Procedure
 
-- [ ] 2.1 Write the review section of the operator runbook: comparing the current entry with the evidence, treating evidence as unverified, checking or recording unresolved identifying material, removing personal data from title, plain and rich descriptions, `media.description` and `media.author`, replacing or removing photos with the operations of 1.2, advancing `modified_at`, redeploying the website and checking detail and list pages, slug, social metadata and that an identifying old URL is no longer served.
+- [ ] 2.1 Write the review section of the operator runbook: comparing the current entry with the evidence, treating evidence as unverified, checking or recording unresolved identifying material, removing personal data from title, plain and rich descriptions, `media.description` and `media.author`, locating entries without a reference through their hints and recording uncertain matches, removing photos with the operation of 1.2 (no replacement), advancing `modified_at`, redeploying the website and checking detail and list pages, slug, social metadata and that an identifying old URL is no longer served.
 - [ ] 2.2 Report review entries overdue or due within the next 8 days, in the operator report of `clean-up-orphan-images` or as its own command.
 
 ## 3. Acceptance
