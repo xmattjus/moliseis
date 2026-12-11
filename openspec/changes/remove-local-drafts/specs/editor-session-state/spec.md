@@ -54,7 +54,7 @@ Before launching the picker, the public form SHALL record a picker-pending marke
 #### Scenario: Restoration state missing
 
 - **WHEN** the public form returns after process death without its restoration state while the picker returned two images
-- **THEN** the form opens empty, imports no image and tells the user that unsaved changes were lost and the images must be picked again
+- **THEN** the form opens empty, imports no image and shows a warning in the project's custom snack bar asking the user to pick the images again
 
 ### Requirement: Restored state belongs to its account
 
@@ -144,11 +144,11 @@ When Admin authority is lost, the Admin editor and its private surfaces SHALL cl
 - **WHEN** the operator is logged out while the Admin editor holds unsaved fields
 - **THEN** the editor closes, the unsaved fields are discarded and the Dashboard offers no recovery
 
-### Requirement: Legacy local drafts are deleted at upgrade
+### Requirement: Legacy local drafts are abandoned at upgrade
 
-The version that removes local drafts SHALL drop the four draft and staged-asset entities from its local store model, and at its first start SHALL delete the public and Admin staging directories left by earlier versions, without uploading or submitting anything. Other local data SHALL remain usable.
+The version that removes local drafts SHALL drop the four draft and staged-asset entities from its local store model. It SHALL NOT read, upload, submit or delete the public and Admin staging directories left by earlier versions; operators clear the app's data by hand after updating.
 
 #### Scenario: Store from an earlier version
 
-- **WHEN** a user upgrades with an unsent public draft, an Admin draft and staged images
-- **THEN** the drafts and their files are gone, nothing is submitted, the form opens empty, and favourites, settings and the local catalogue remain available
+- **WHEN** a user upgrades with an unsent public draft and staged images
+- **THEN** the form opens empty, nothing is submitted and the old staged files are not read

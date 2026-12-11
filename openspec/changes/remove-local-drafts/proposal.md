@@ -12,13 +12,13 @@ Local draft persistence for the public form and the Admin editor drives most of 
 - Picked images are no longer copied into durable private staging. The Admin Create UUID, Save intent, Update version token and receipts live in memory, so a retry in the same editor neither duplicates a Create nor repeats confirmed work.
 - The public form keeps one client submission identity, bound in memory to its account, while open, so a retry after a lost response stays deduplicated; after a restart a new identity is used.
 - The Admin Dashboard recovery card and the persisted picker request disappear.
-- **BREAKING** At the first start of the new version, drafts and staged files left by earlier versions are deleted without being submitted.
+- **BREAKING** Drafts left by earlier versions are dropped with the ObjectBox model change and never submitted. Their staged files are left on disk unread; operators clear the app's data by hand after updating.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `editor-session-state`: in-memory editor work, the exit decision, Android restoration of the public form around image picking, Admin Save outcomes within the open editor, and the deletion of legacy drafts.
+- `editor-session-state`: in-memory editor work, the exit decision, Android restoration of the public form around image picking, Admin Save outcomes within the open editor, and the abandonment of legacy drafts.
 
 ### Modified Capabilities
 

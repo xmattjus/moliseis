@@ -36,7 +36,7 @@ The public form route becomes restorable and keeps fields, image references, the
 
 Before launching the picker, the form writes a `pickerPending` marker into its bucket, waits for the end of the frame so the engine has the data, and only then launches the picker; it clears the marker when the picker returns normally. After restoration the form calls `retrieveLostData` once. It adds the returned files only if its restored bucket carries `pickerPending`; otherwise it reads and discards them. The marker, not the plugin, identifies who launched the picker, so images picked by Admin can no longer reach the public form.
 
-Restored state is applied only if the current identity matches the bound one; otherwise state and returned files are dropped. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and tells the user to fill the form and pick the images again.
+Restored state is applied only if the current identity matches the bound one; otherwise state and returned files are dropped. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and shows a warning through the project's custom snack bar (`showSnackBar` with `SnackBarType.warning`), the same path the form already uses for oversized photos, asking the user to pick the images again.
 
 The Android saved state has a size limit of about 1 MB. Restoration data stays small: image references are paths, and the rich description is the largest field.
 
@@ -60,7 +60,7 @@ Admin keeps in memory, for the life of the editor, the Create UUID, the captured
 
 ### Legacy cleanup
 
-The four entities are removed from the ObjectBox model in the same release; ObjectBox drops their data when it opens the store with the new model. At the first start of the new version the app also deletes both legacy staging directories. Nothing is uploaded or submitted.
+The four entities are removed from the ObjectBox model in the same release; ObjectBox drops their data when it opens the store with the new model. The legacy staging directories are not deleted by the app: nothing reads them any more, and no cleanup code or upgrade test is written. Few public users are likely to have a draft; operators are alerted after the update and clear the app's data by hand. Nothing is uploaded or submitted.
 
 ## Risks / Trade-offs
 
@@ -68,13 +68,14 @@ The four entities are removed from the ObjectBox model in the same release; Obje
 - **Lost Admin work when Android kills the app during picking.** → Accepted for a few operators; the operator repeats the edit. Saving before adding images avoids it.
 - **Marker not saved before the picker covers the app.** → The form waits for the end of the frame before launching; device verification covers it. Without the marker the images are discarded, never misattributed.
 - **Duplicate after a restart following a lost response.** → Rare; server idempotency still covers retries in the same form.
-- **Restoration size limit.** → Small payload; explicit notice when state cannot be restored.
+- **Restoration size limit.** → Small payload; a warning snack bar when state cannot be restored.
+- **Orphaned staging files on public devices.** → Rare and private to the app; removed when the user clears app data or uninstalls.
 - **Cache files evicted before upload.** → Existing per-image upload error and a new pick.
 - **Large removal.** → Done in its own release, before the privacy changes, with device verification of the public picker path and of Admin images never reaching the public form.
 
 ## Migration Plan
 
-1. Release the version with in-memory editors, Android restoration of the public form and legacy cleanup. Release notes ask operators to save Admin drafts before updating.
+1. Release the version with in-memory editors, Android restoration of the public form and the ObjectBox model without draft entities. Release notes ask operators to save Admin drafts before updating and to clear the app's data afterwards.
 2. Update `delete-guest-account-data` and `clean-up-orphan-images` to drop the parts that depended on local drafts, before implementing them.
 
-Rollback is a corrective release; drafts deleted at upgrade cannot be recovered.
+Rollback is a corrective release; drafts dropped at upgrade cannot be recovered.
