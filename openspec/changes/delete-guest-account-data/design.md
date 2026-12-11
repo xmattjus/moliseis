@@ -17,7 +17,7 @@
   - The upload preset is signed and carries no relevant configuration. Account backups are disabled.
 - **Asset writers.** Every submission-asset insertion goes through `add_submission_assets`: the public submit RPC, the Admin staged association, the Admin «Aggiungi foto» path through `addAsset`, and the external-event importer, whose IDs fall outside the prefix.
 - **Upload timing.** The public app prepares and uploads every photo again at each submit attempt and keeps no receipts. The Admin editor persists an upload receipt before association, and Admin drafts never expire.
-- **Identity lifecycle.** This change depends on `lazy-guest-identity`: the app creates an anonymous account only at the first contribution, and session-changing operations share one Auth admission.
+- **Identity lifecycle.** This change builds on the `guest-identity-lifecycle` capability delivered by #61: the app creates an anonymous account only at the first contribution, and session-changing operations share one Auth admission.
 - **Static website.** The website is a static build. Slugs derive from `name`, and titles feed social metadata.
 
 ## Goals / Non-Goals
@@ -224,7 +224,7 @@ The marker is closed only after all three steps are confirmed. The existing expl
 
 ## Migration Plan
 
-1. Merge and release `lazy-guest-identity` in the same app version or earlier.
+1. `guest-identity-lifecycle` (#61) is merged; release it in the same app version or earlier.
 2. Deploy the migration (operation, record, queues, tombstones, RPC checks), the preparation checks, the `asset_id` deletion helper and the Edge Function. Installed apps are unaffected apart from the refusals described above.
 3. Run the image tool in report-only mode on production, review its candidates, then enable destruction. The Cloudinary feasibility checks of task 1.0 must already have passed, since the tombstone logic depends on them.
 4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, and verify them signed out.

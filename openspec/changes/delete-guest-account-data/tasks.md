@@ -87,7 +87,7 @@
   - an unknown outcome with an unusable session, shown as unconfirmed;
   - a record still pending Auth deletion, shown as in progress;
   - a backend error.
-- [ ] 3.2 After a confirmed deletion, persist a retirement marker with the deleted identity and the `clientSubmissionId` to retire. Clear the persisted draft only if its ID still matches, remove that ID's staged files checking the staged-asset `Result`, and end the local session under the shared Auth admission from `lazy-guest-identity` only if it is still the requesting session. Close the marker only when all steps are confirmed, resume at startup, and leave the existing explicit discard path unchanged. Verify with tests for:
+- [ ] 3.2 After a confirmed deletion, persist a retirement marker with the deleted identity and the `clientSubmissionId` to retire. Clear the persisted draft only if its ID still matches, remove that ID's staged files checking the staged-asset `Result`, and end the local session under the shared Auth admission from `guest-identity-lifecycle` only if it is still the requesting session. Close the marker only when all steps are confirmed, resume at startup, and leave the existing explicit discard path unchanged. Verify with tests for:
   - ObjectBox cleared, staged removal failing and a restart with a successor session that has its own draft: the retry removes the original files and keeps the successor session and draft;
   - a successor session installed before the local end, left untouched;
   - restart without a new account;
