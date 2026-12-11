@@ -8,9 +8,9 @@ Tests listed under a task are written before its code. Each one targets an invar
 
 ## 2. Tool and procedure
 
-- [ ] 2.1 Add the `supabase/tools` assistance command: given an address verified by challenge, it anonymizes the contact name and email of matching suggestions and suppresses their notifications in one transaction, and never deletes. Deno test where account A used B's address: A's contact fields are anonymized while A and its contributions remain.
-- [ ] 2.2 Write the assistance section of the operator runbook: the email challenge; the three evidence levels and their actions; which non-public evidence justifies acting on one suggestion, since public title, date and photos only locate it; no routine identity document; the reply when a request cannot be linked to an account, including the limit on notifications already admitted; no third-party data in replies.
+- [ ] 2.1 Add the `supabase/tools` assistance command: given an address verified by challenge, under the identity lock it deletes the account through the `delete-guest-account-data` operation when exactly one guest account carries the address in all of its suggestions; otherwise it anonymizes the contact name and email of matching suggestions and suppresses their notifications in one transaction. Deno and DB tests: a single-address account deleted; account A with B's address and another address only anonymized; an address in two accounts only anonymized; a suggestion with another address committed during the check leading to anonymization.
+- [ ] 2.2 Write the assistance section of the operator runbook: the email challenge; the evidence levels and their actions, including the single-address deletion rule; which non-public evidence justifies acting on one suggestion, since public title, date and photos only locate it; no routine identity document; the reply when a request cannot be linked to an account, including the limit on notifications already admitted; no third-party data in replies.
 
 ## 3. Acceptance
 
-- [ ] 3.1 Exercise the web path once with an address used by another account, on a local Supabase stack, and record the evidence.
+- [ ] 3.1 Exercise the web path on a local Supabase stack with the app uninstalled: a test account deleted on its single verified address, and a refusal to delete when the address belongs to another account that also used other addresses. Record the evidence.

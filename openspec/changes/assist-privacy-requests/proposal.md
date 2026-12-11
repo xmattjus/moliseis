@@ -6,9 +6,9 @@ People without the app, or who lost the guest session, can only ask for their da
 
 ## What Changes
 
-- Three evidence levels decide the action: a verified email address only anonymizes the contacts of suggestions carrying it and stops their notifications; verifiable evidence about one suggestion allows a manual evaluation of that suggestion only; deleting an account needs proof tied to that guest identity.
-- No deletion on email match alone, no routine identity document, an explicit reply when a request cannot be linked to an account, and no third-party data in replies.
-- A `supabase/tools` command anonymizes contacts and suppresses notifications after the email challenge.
+- Evidence levels decide the action: a verified email address deletes the guest account when it is the only address of exactly one account, so a person who uninstalled the app can still delete it, and otherwise only anonymizes the contacts of suggestions carrying it and stops their notifications; verifiable evidence about one suggestion allows a manual evaluation of that suggestion only; in other cases deleting an account needs proof tied to that guest identity.
+- No deletion beyond the single-address rule, no routine identity document, an explicit reply when a request cannot be linked to an account, and no third-party data in replies.
+- A `supabase/tools` command, after the email challenge, deletes under the single-address rule through the operation of `delete-guest-account-data`, or anonymizes contacts and suppresses notifications.
 - `notify-submission-status` admits a send only while the recipient is unchanged and builds the payload from the admitted row.
 
 ## Capabilities
@@ -23,6 +23,7 @@ None.
 
 ## Impact
 
+- Dependency: the deletion operation and scheduled completion of `delete-guest-account-data`.
 - Supabase: the assistance command and a change to the send admission in `notify-submission-status`.
 - Operator runbook: the assistance section.
 - Website: the help page of `delete-guest-account-data` links to this procedure.
