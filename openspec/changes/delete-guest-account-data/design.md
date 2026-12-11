@@ -39,7 +39,7 @@ The design is checked against these invariants. Interleavings that could break t
 
 ### One transaction removes the data
 
-A `security definer` operation, executable only by the service role, takes the account ID and a recovery token digest and runs in one transaction:
+A `security definer` operation, executable only by the service role, takes the account ID and, for app requests, a recovery token digest. The assisted procedure of `assist-privacy-requests` calls it without a token. It runs in one transaction:
 1. Refuse non-anonymous users.
 2. Take a transaction-scoped advisory lock on the identity, then lock the account's submissions `for update` as promotion does.
 3. Insert a review entry for every promoted place or event of those rows, with the evidence fields.
@@ -54,7 +54,7 @@ Repeating the operation for an account that already has a record deletes nothing
 
 ### The deletion record
 
-The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digests, `requested_at`, `auth_deleted_at` and `completed_at`. While it exists, submission persistence and upload preparation refuse the identity.
+The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digests, the Brevo message IDs still to delete, `requested_at`, `auth_deleted_at` and `completed_at`. The record completes only when both the Auth deletion and the Brevo log deletion are confirmed; status still reports only the Auth state. While it exists, submission persistence and upload preparation refuse the identity.
 
 | State | Data held |
 | --- | --- |
@@ -98,8 +98,10 @@ The ViewModel captures the current identity when the user confirms and stores it
 
 With a permanent session the entry explains the guest scope and links to the web help page instead of deleting.
 
-After a confirmed deletion, retirement runs these steps:
-1. Clear the persisted draft only while its `clientSubmissionId` still matches the marker.
+As soon as the backend confirms the deletion, the app writes `auth_confirmed` into the marker, before any cleanup. From then on retirement needs no status request, so an expired receipt does not block it.
+
+After a confirmed deletion, retirement runs these steps inside the ViewModel's `_serialize` boundary, the one that already orders draft saves:
+1. Remove the persisted draft with a compare-and-remove in one ObjectBox transaction, only while its `clientSubmissionId` still matches the marker. The repository keeps a single slot and `clearDraft()` removes it unconditionally, so a check followed by `clearDraft()` could remove a newer draft. The retired ID is kept in the marker, and `saveDraft` refuses a draft carrying it, so a queued snapshot of the deleted draft cannot write it back.
 2. Remove that ID's staged files, checking the staged-asset `Result`.
 3. Under the shared Auth admission, end the local session only if it is still the confirmed identity's session.
 
@@ -112,19 +114,20 @@ The marker closes only after all three steps are confirmed, and unfinished retir
 - **Recovery token exposure.** → A token reveals only the Auth deletion state, is stored as a digest and expires with the receipt.
 - **Status email in flight.** A notification that claimed its send before the data commit may still deliver one email, to the address given in that same suggestion, after the deletion; no later notification is admitted because its row no longer exists. → Declared in the deletion text, as `assist-privacy-requests` does for anonymization.
 - **Pending deletions and expired records.** → The weekly job of `clean-up-orphan-images` runs the 2.3 command, alerts the owner through its Sentry monitor and is live before go-live (Migration Plan step 4).
-- **Residual provider data.** `auth.audit_log_entries`, function logs, Brevo and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
+- **Residual provider data.** Brevo keeps transactional logs and previews indefinitely unless the account's retention is set, and they hold the name, email and notification content. → The transaction copies the deleted rows' `status_email_message_id` values into the record, and the 2.3 command deletes those logs through the Brevo API (`DELETE /smtp/log/{identifier}`), keeping the IDs until Brevo confirms. The Brevo account's retention is set to the shortest period before go-live (task 4.3). `auth.audit_log_entries`, function logs and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
+- **Historical publications without links.** Promotion links were added after some suggestions were already published, and accepted rows may legitimately have no link. → A pre-activation check (task 1.2) resolves each of them before the operation is enabled.
 - **Plain user ID in the record.** → Service-role-only, needed to finish the deletion, cleared on confirmation.
 
 ## Migration Plan
 
 **Preparation, with no public change.**
-1. Deploy the migration and the Edge Function. Installed apps are unaffected apart from the refusals described above.
+1. Deploy the migration and the Edge Function with new deletion requests disabled by a server setting. While disabled, the function refuses new requests but still serves status requests, and the 2.3 command still completes accepted ones. Run the pre-activation check of task 1.2.
 2. Publish the web help page describing only the channels active at that time, so store review can reach it.
 3. Submit the app version with «Elimina i miei dati» for store review with manual release (App Store manual release, Google Play managed publishing).
-4. Have `clean-up-orphan-images` destroying in production and `review-published-contributions` operational.
+4. Have `clean-up-orphan-images` destroying in production and `review-published-contributions` operational, then enable new deletion requests.
 
 **Go-live.**
 5. Release the approved version in both stores. Apple may take up to 24 hours to make it available.
-6. When the version is available, publish the in-app deletion text on the website and in the store declarations, naming that version.
+6. When the version is available, publish the in-app deletion text on the website and in the store declarations, naming that version. The deletion URL is declared to Google Play only once `assist-privacy-requests` is operational.
 
 To roll back before step 5, do not release. After it, hiding the action needs a corrective release. Completed deletions are irreversible.

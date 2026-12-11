@@ -36,12 +36,22 @@ The app SHALL capture the identity current when the user confirms, and SHALL sen
 
 ### Requirement: Account data removal is atomic
 
-In one transaction serialized with submission and promotion of the same account, the backend SHALL delete the account's suggestions in every status, their asset rows and the account's quota row, and SHALL record a review entry for each published entry derived from those suggestions as they stand at commit.
+In one transaction serialized with submission and promotion of the same account, the backend SHALL delete the account's suggestions in every status, their asset rows and the account's quota row, and SHALL record a review entry for each published entry derived from those suggestions as they stand at commit. The operation SHALL be enabled only after a check has resolved every accepted suggestion without a promotion link, so that a missing link always means the suggestion was not published.
 
 #### Scenario: Promotion completes just before deletion
 
 - **WHEN** a staff promotion of one of the account's suggestions commits before the deletion takes its locks
 - **THEN** the resulting published entry has a review entry
+
+#### Scenario: Historical publication without a link
+
+- **WHEN** an accepted suggestion was published before promotion links existed and has neither a place nor an event link
+- **THEN** the operation is not enabled until that suggestion is linked through verified evidence or placed under manual review with its evidence, and acceptance alone never produces a link
+
+#### Scenario: Accepted suggestion never published
+
+- **WHEN** an accepted suggestion has no link and the pre-activation check confirmed it was never published
+- **THEN** it is deleted without a review entry
 
 #### Scenario: Promotion waits on deletion
 
@@ -182,6 +192,21 @@ An authenticated repeat for an account that already has a record SHALL delete no
 
 After the deletion is confirmed, the app SHALL durably record which draft identity to retire, remove that draft and its staged files, and end the requesting session under the shared Auth admission only if it is still current. It SHALL consider retirement complete only after each step is confirmed, resuming at the next start otherwise. A successor session and its draft SHALL be preserved. Favourites and settings SHALL remain available.
 
+#### Scenario: A newer draft is saved during retirement
+
+- **WHEN** a save replaces the deleted identity's draft A with draft B while retirement runs
+- **THEN** B survives, because retirement removes the stored draft only if it is still A, in the same serialized boundary as saves
+
+#### Scenario: A queued save of the deleted draft completes after retirement
+
+- **WHEN** a save of draft A was suspended and completes after retirement removed A
+- **THEN** the save is refused and A does not reappear
+
+#### Scenario: Restart after the receipt expired
+
+- **WHEN** the deletion was confirmed, removing A's staged files failed, and the app restarts more than 30 days later with session B active
+- **THEN** the durably recorded confirmation lets retirement finish A's files without a status request, and B is untouched
+
 #### Scenario: Staged file removal fails after the draft was cleared
 
 - **WHEN** the persisted draft was cleared but removing its staged files failed, and the app restarts with a successor session that has its own draft
@@ -228,3 +253,12 @@ The in-app deletion text on the website and in the store declarations SHALL be p
 
 - **WHEN** a status notification claimed its send before the data commit
 - **THEN** that one email may still be delivered, as the text declares, and no notification is admitted for the deleted rows afterwards
+
+### Requirement: The Google Play deletion URL follows the assisted procedure
+
+The deletion URL SHALL be declared to Google Play only once the assisted procedure of `assist-privacy-requests` handles a request from a person without the app up to the outcome its evidence allows.
+
+#### Scenario: App uninstalled
+
+- **WHEN** a person who uninstalled the app starts from the URL declared on Google Play
+- **THEN** the request is handled up to the outcome its evidence allows, and an address belonging to another account obtains nothing on that account
