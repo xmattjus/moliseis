@@ -9,7 +9,7 @@
 - **Existing locks.** `submit_content` inserts the account's quota row if missing, then locks it `for update`. Promotion locks the source submission row.
 - **Auth checks.** `submit-content` and `prepare-cloudinary-upload` verify callers with Auth `getUser()`. A deleted user's access token stays cryptographically valid until it expires.
 - **Identity lifecycle.** `guest-identity-lifecycle` (#61) creates an anonymous account only at the first contribution, binds drafts to an identity, shares one Auth admission among session-changing operations and sends attempt requests through `boundAuthorization`.
-- **Explicit discard.** `requestClear` checks the draft removal result but ignores the staged-file cleanup result, then rotates the draft ID.
+- **Explicit discard.** `requestClear` starts the form's discard: its `true` means only that the command started. It checks the draft removal result but ignores the staged-file cleanup result, then rotates the draft ID. «Scarta ed esci» restores the last checkpoint instead, so it can leave the saved draft intact.
 
 ## Goals / Non-Goals
 
@@ -30,36 +30,36 @@
 The design is checked against these invariants. Interleavings that could break them are listed in `tasks.md` as tests written before the code.
 
 1. After the data commit, no suggestion or quota row of the identity exists, and none is ever committed again.
-2. A published entry derived from the account has a review entry, whatever the order of promotion and deletion.
+2. Every accepted suggestion of the account has a review entry, whatever the order of promotion and deletion.
 3. No authenticated deletion request is sent under an identity other than the one the user confirmed.
 4. "Account deleted" is shown only after the backend confirmed the Auth deletion; a missing record is never shown as deleted.
-5. A successor session and its draft are never retired.
+5. A successor session is never ended.
 
 ## Decisions
 
 ### One transaction removes the data
 
-A `security definer` operation, executable only by the service role, takes the account ID and, for app requests, a recovery token digest. The assisted procedure of `assist-privacy-requests` calls it without a token. It runs in one transaction:
+A `security definer` operation, executable only by the service role, takes the account ID and a recovery token digest and runs in one transaction:
 1. Refuse non-anonymous users.
 2. Take a transaction-scoped advisory lock on the identity, then lock the account's submissions `for update` as promotion does.
-3. Insert a review entry for every promoted place or event of those rows, with the evidence fields.
+3. Insert a review entry for every accepted row, with the evidence fields. A row with a promotion link gives the reference; a row without one gives no reference and keeps its title, locality and dates as search hints until resolution. No link is ever inferred from `accepted`.
 4. Delete the submissions, whose asset rows cascade, and the quota row.
 5. Insert the deletion record.
 
 `submit_content` takes the same identity lock before inserting the quota row, then checks the deletion record. A refusal returns before any insertion, so a refused submit never leaves a quota row that would block the Auth deletion. Foreign keys stay `RESTRICT`, so staff and importer accounts cannot lose suggestions through a dashboard deletion.
 
-Repeating the operation for an account that already has a record deletes nothing more and returns that record. A different token digest is added to the record; earlier digests stay valid until the receipt expires, so a device whose first response was lost can still read the outcome.
+Repeating the operation for an account that already has a record deletes nothing more and returns that record's state. The record keeps the first token's digest only. The app reuses its persisted token, so a repeat normally carries the same one; if the marker was lost, the receipt can no longer be read on that device, while the scheduled job still completes the deletion.
 
 *Alternative considered:* `ON DELETE CASCADE`. It is atomic, but it loses review entries raced by promotion and extends to staff and importer accounts.
 
 ### The deletion record
 
-The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digests, `requested_at`, `auth_deleted_at` and `completed_at`. While it exists, submission persistence and upload preparation refuse the identity.
+The record is readable only by the service role. It holds the plain user ID while Auth deletion is pending, a SHA-256 digest of the user ID, the recovery token digest, `requested_at` and `completed_at`, set when the Auth deletion is confirmed and starting the expiry. While it exists, submission persistence and upload preparation refuse the identity.
 
 | State | Data held |
 | --- | --- |
-| Pending Auth deletion | Plain user ID, user ID digest, token digests, `requested_at` |
-| Completed, once the Auth deletion is confirmed | User ID digest, token digests, timestamps |
+| Pending Auth deletion | Plain user ID, user ID digest, token digest, `requested_at` |
+| Completed, once the Auth deletion is confirmed | User ID digest, token digest, timestamps |
 | Expired, 30 days after `completed_at` | No record |
 
 Review entries have their own lifecycle, defined by `review-published-contributions`; they do not hold the record open.
@@ -68,11 +68,11 @@ Review entries have their own lifecycle, defined by `review-published-contributi
 
 ### Edge operation and recovery token
 
-The app generates a 32-byte recovery token, persists it in its deletion marker and sends it only in the request body. The server stores only digests and never logs tokens.
+The app generates a 32-byte recovery token, persists it in its deletion marker and sends it only in the request body. The server stores only the digest and never logs tokens.
 
 The Edge Function is deployed with `verify_jwt = false`, as `notify-submission-status` already is, so that a status request without a valid access token reaches it. The deletion branch verifies the caller with Auth `getUser()`, reusing the `submit-content` pattern, and refuses before any database call when verification fails. Both branches are tested through the local gateway.
 
-The deletion request accepts no account identifier. It runs the transaction, then the Auth Admin hard delete, and records `auth_deleted_at`. If the process stops after the commit, a retry by the app or the operator tool completes the Auth deletion from the record.
+The deletion request accepts no account identifier. It runs the transaction, then the Auth Admin hard delete, and records `completed_at`. If the process stops after the commit, a retry by the app or the operator tool completes the Auth deletion from the record.
 
 | Operation | Authority |
 | --- | --- |
@@ -83,12 +83,12 @@ The deletion request accepts no account identifier. It runs the transaction, the
 **Outcomes.** The response states only whether the Auth deletion is confirmed. The app shows "Account eliminato" or "eliminazione in corso".
 
 **Lost response.** The app asks for the status with its token.
-- A record gives its state. A pending record is shown as in progress; the app keeps marker, session and draft and asks again at the next start.
+- A record gives its state. A pending record is shown as in progress; the app keeps marker and session and asks again at the next start.
 - No record means the request may never have arrived. If the confirmed identity's session is still usable, the app repeats the request with the same token. Otherwise it shows the outcome as unconfirmed with the web help link.
 
 ### Sending under the confirmed identity
 
-The ViewModel captures the current identity when the user confirms and stores it in the marker with the token and the bound draft's `clientSubmissionId`. The repository sends every authenticated request through `boundAuthorization` for that identity, which refuses without sending when another identity is current and accepts a refresh of the same one.
+The ViewModel captures the current identity when the user confirms and stores it in the marker with the token. The repository sends every authenticated request through `boundAuthorization` for that identity, which refuses without sending when another identity is current and accepts a refresh of the same one.
 
 ### Upload authorizations end with the deletion
 
@@ -98,14 +98,9 @@ The ViewModel captures the current identity when the user confirms and stores it
 
 With a permanent session the entry explains the guest scope and links to the web help page instead of deleting.
 
-As soon as the backend confirms the deletion, the app writes `auth_confirmed` into the marker, before any cleanup. From then on retirement needs no status request, so an expired receipt does not block it.
+**Draft before the request.** When a contribution draft exists, the confirmation discards it first through `requestClear` and sends the request only after the discard command completes successfully; a failure sends nothing. «Scarta ed esci» is not used, because it restores the last checkpoint. Staged files that the discard fails to remove are left to the normal staged-file reconciliation: they are local only and the deletion contract does not cover them. No draft retirement runs after the deletion.
 
-After a confirmed deletion, retirement runs these steps inside the ViewModel's `_serialize` boundary, the one that already orders draft saves:
-1. Remove the persisted draft with a compare-and-remove in one ObjectBox transaction, only while its `clientSubmissionId` still matches the marker. The repository keeps a single slot and `clearDraft()` removes it unconditionally, so a check followed by `clearDraft()` could remove a newer draft. The retired ID is kept in the marker, and `saveDraft` refuses a draft carrying it, so a queued snapshot of the deleted draft cannot write it back.
-2. Remove that ID's staged files, checking the staged-asset `Result`.
-3. Under the shared Auth admission, end the local session only if it is still the confirmed identity's session.
-
-The marker closes only after all three steps are confirmed, and unfinished retirement resumes at startup. `requestClear` is not reused, because it ignores the staged cleanup result and rotates the ID.
+**Ending the session.** As soon as the backend confirms the deletion, the app records the confirmation in the marker. Then, under the shared Auth admission, it ends the local session only if it is still the confirmed identity's session, and closes the marker. An unfinished end resumes at startup.
 
 ## Risks / Trade-offs
 
@@ -113,21 +108,19 @@ The marker closes only after all three steps are confirmed, and unfinished retir
 - **Images remain until `clean-up-orphan-images` is live.** → The go-live of the in-app entry waits for that change; see Migration Plan.
 - **Recovery token exposure.** → A token reveals only the Auth deletion state, is stored as a digest and expires with the receipt.
 - **Status email in flight.** A notification that claimed its send before the data commit may still deliver one email, to the address given in that same suggestion, after the deletion; no later notification is admitted because its row no longer exists. → Declared in the deletion text, as `assist-privacy-requests` does for anonymization.
-- **Pending deletions and expired records.** → The weekly job of `clean-up-orphan-images` runs the 2.3 command, alerts the owner through its Sentry monitor and is live before go-live (Migration Plan step 4).
-- **Residual provider data.** Brevo keeps transactional logs and previews indefinitely unless the account's retention is set, and they hold the name, email and notification content. → The Brevo account's retention is set to the shortest period before go-live (task 4.3), so every log, including one from a send in flight during the deletion, expires on its own. Deleting logs per message ID was rejected: a send claimed before the deletion may receive its ID only after the row is gone, so a per-ID list can never be complete. `auth.audit_log_entries`, function logs and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
-- **Historical publications without links.** Promotion links were added after some suggestions were already published, and accepted rows may legitimately have no link. → A pre-activation check (task 1.2) resolves each of them before the operation is enabled.
+- **Pending deletions and expired records.** → The weekly job of `clean-up-orphan-images` runs the 2.3 command, alerts the owner through its Sentry monitor and is live before the public function is deployed (Migration Plan step 2).
+- **Residual provider data.** Brevo keeps transactional logs and previews indefinitely unless the account's retention is set, and they hold the name, email and notification content. → The retention of the sender used by the app is checked and set to Brevo's documented minimum, one month from sending plus up to 24 hours for removal (task 4.3), so every log, including one from a send in flight during the deletion, expires on its own. The Privacy Policy states that period, distinct from the 30 days promised for the account. Deleting logs per message ID was rejected: a send claimed before the deletion may receive its ID only after the row is gone, so a per-ID list can never be complete. `auth.audit_log_entries`, function logs and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
+- **Accepted suggestions without links.** Some predate promotion links, others were never published. → Each gets a review entry without a reference, with title, locality and dates as hints; `review-published-contributions` records the outcome when the match stays uncertain and leaves the catalog intact.
+- **Lost marker.** → The receipt can no longer be read on that device; the scheduled job still completes the deletion.
 - **Plain user ID in the record.** → Service-role-only, needed to finish the deletion, cleared on confirmation.
 
 ## Migration Plan
 
-**Preparation, with no public change.**
-1. Deploy the migration and the Edge Function with new deletion requests disabled by a server setting. While disabled, the function refuses new requests but still serves status requests, and the 2.3 command still completes accepted ones. Run the pre-activation check of task 1.2.
-2. Publish the web help page describing only the channels active at that time, so store review can reach it.
-3. Submit the app version with «Elimina i miei dati» for store review with manual release (App Store manual release, Google Play managed publishing).
-4. Have `clean-up-orphan-images` destroying in production and `review-published-contributions` operational, then enable new deletion requests.
+1. Deploy the migration of this change and the 2.3 command. They create the deletion record and the review entries table used by `review-published-contributions` and the command invoked by `clean-up-orphan-images`. Nothing calls the deletion operation yet.
+2. Have `clean-up-orphan-images` destroying in production and `review-published-contributions` operational.
+3. Deploy the public Edge Function and run a smoke test: delete a test guest account, read its status with the token, and check that a status request without an access token reaches the function.
+4. Publish the web help page, describing only the channels active at that time, and submit the app version with «Elimina i miei dati» for store review with manual release (App Store manual release, Google Play managed publishing). The reviewers find deletion working.
+5. Release the approved version. For Android, release only after the web page receives account deletion requests and the assistance procedure answers them (task 5.2). Apple may take up to 24 hours to make the version available.
+6. When the version is available, publish the in-app deletion text on the website and in the store declarations, naming that version.
 
-**Go-live.**
-5. Release the approved version in both stores. Apple may take up to 24 hours to make it available.
-6. When the version is available, publish the in-app deletion text on the website and in the store declarations, naming that version. The deletion URL is declared to Google Play only once `assist-privacy-requests` is operational.
-
-To roll back before step 5, do not release. After it, hiding the action needs a corrective release. Completed deletions are irreversible.
+To roll back before step 3, do not deploy the function. After step 5, hiding the action needs a corrective release. Completed deletions are irreversible.

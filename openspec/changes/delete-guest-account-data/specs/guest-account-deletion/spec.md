@@ -25,6 +25,15 @@ The privacy section of Settings on Android and iOS SHALL offer «Elimina i miei 
 - **WHEN** a request carries another account identifier, comes from a permanent account or has no valid session
 - **THEN** no account or data is deleted and no other account's state is disclosed
 
+### Requirement: An existing draft is discarded before the request
+
+When a contribution draft exists, the app SHALL send the deletion request only after the form's existing discard operation has completed successfully. Removal of local staged files SHALL NOT be part of this contract.
+
+#### Scenario: Draft in progress
+
+- **WHEN** a draft exists and the user confirms the deletion
+- **THEN** the draft is discarded first, and the request is sent only after the discard succeeds; if it fails, nothing is sent
+
 ### Requirement: The deletion request runs under the confirmed identity
 
 The app SHALL capture the identity current when the user confirms, and SHALL send every authenticated deletion request only with that identity's session. A token refresh of that identity SHALL be accepted.
@@ -36,22 +45,17 @@ The app SHALL capture the identity current when the user confirms, and SHALL sen
 
 ### Requirement: Account data removal is atomic
 
-In one transaction serialized with submission and promotion of the same account, the backend SHALL delete the account's suggestions in every status, their asset rows and the account's quota row, and SHALL record a review entry for each published entry derived from those suggestions as they stand at commit. The operation SHALL be enabled only after a check has resolved every accepted suggestion without a promotion link, so that a missing link always means the suggestion was not published.
+In one transaction serialized with submission and promotion of the same account, the backend SHALL delete the account's suggestions in every status, their asset rows and the account's quota row, and SHALL record a review entry for each accepted suggestion as it stands at commit, whether or not it carries a promotion link.
 
 #### Scenario: Promotion completes just before deletion
 
 - **WHEN** a staff promotion of one of the account's suggestions commits before the deletion takes its locks
-- **THEN** the resulting published entry has a review entry
+- **THEN** the resulting published entry has a review entry with its reference
 
-#### Scenario: Historical publication without a link
+#### Scenario: Accepted suggestion without a link
 
-- **WHEN** an accepted suggestion was published before promotion links existed and has neither a place nor an event link
-- **THEN** the operation is not enabled until that suggestion is linked through verified evidence or placed under manual review with its evidence, and acceptance alone never produces a link
-
-#### Scenario: Accepted suggestion never published
-
-- **WHEN** an accepted suggestion has no link and the pre-activation check confirmed it was never published
-- **THEN** it is deleted without a review entry
+- **WHEN** an accepted suggestion has neither a place nor an event link, because it predates promotion links or was never published
+- **THEN** it gets a review entry without a reference, and no link is inferred from its accepted status
 
 #### Scenario: Promotion waits on deletion
 
@@ -74,12 +78,26 @@ After the data transaction commits, no suggestion or quota row of that identity 
 
 ### Requirement: Review entries record minimal evidence
 
-A review entry SHALL hold the published entry's reference and the request time. Until it is resolved it SHALL also hold the contributor's declared contact name and email and the asset IDs of the deleted submission, as unverified evidence, and nothing else from it. Review entries SHALL be readable only by the service role.
+A review entry SHALL hold the published entry's reference when the suggestion carried a link, and the request time. Until it is resolved it SHALL also hold the contributor's declared contact name and email and the asset IDs of the deleted submission, as unverified evidence. Review entries SHALL be readable only by the service role.
 
 #### Scenario: Entry recorded without a content copy
 
 - **WHEN** a deleted suggestion had been promoted
 - **THEN** its review entry holds the reference, the request time and the evidence fields, and no title, description or other contributed text
+
+#### Scenario: Entry without a reference
+
+- **WHEN** a deleted accepted suggestion had no promotion link
+- **THEN** its review entry keeps the title, locality and dates with the evidence fields until resolution, and no description or other text
+
+### Requirement: Entries without a reference keep search hints
+
+An entry without a reference SHALL also keep the title, locality and dates of the suggestion until resolution, as the only hints to find the publication. Nothing else SHALL be kept from the suggestion.
+
+#### Scenario: Hints cleared at resolution
+
+- **WHEN** an entry without a reference is resolved
+- **THEN** its hints and evidence fields are cleared with the resolution
 
 ### Requirement: The Auth identity is deleted after its data
 
@@ -121,12 +139,12 @@ Upload preparation SHALL refuse an identity whose deletion is recorded. An uploa
 
 ### Requirement: The deletion record survives until the Auth deletion is confirmed
 
-A service-role-only deletion record SHALL exist from the data commit. It SHALL hold the plain account ID only while the Auth deletion is pending and SHALL clear it when the Auth deletion is confirmed, which completes the record. A completed record SHALL keep only what confirms the outcome and SHALL be removed by the first scheduled run after 30 days from completion. No record SHALL be removed before completion.
+A service-role-only deletion record SHALL exist from the data commit. It SHALL hold the plain account ID only while the Auth deletion is pending and SHALL clear it when the Auth deletion is confirmed, recording a single `completed_at` that also starts the expiry. A completed record SHALL keep only what confirms the outcome and SHALL be removed by the first scheduled run after 30 days from completion. No record SHALL be removed before completion.
 
 #### Scenario: Receipt after completion
 
 - **WHEN** a request completed less than 30 days ago
-- **THEN** its recovery tokens still report the account as deleted
+- **THEN** its recovery token still reports the account as deleted
 
 #### Scenario: Expired record
 
@@ -144,7 +162,7 @@ A scheduled job SHALL run the completion of pending Auth deletions and the remov
 
 ### Requirement: The outcome is recoverable without the access token
 
-The app SHALL generate a random recovery token, persist it before sending the request and send it only in the request body. The backend SHALL store only digests. A status request with a token SHALL return the Auth deletion state and nothing that identifies the account. A token SHALL authorize no other operation.
+The app SHALL generate one random recovery token, persist it before sending the request, reuse it for every repeat and send it only in the request body. The backend SHALL store only its digest, one per record. A status request with a token SHALL return the Auth deletion state and nothing that identifies the account. A token SHALL authorize no other operation.
 
 #### Scenario: Response lost after deletion
 
@@ -163,12 +181,12 @@ A missing record SHALL never be reported as a completed deletion. A record still
 #### Scenario: Auth deletion still pending
 
 - **WHEN** a status request finds a record whose Auth deletion is not yet confirmed
-- **THEN** the app shows the deletion as in progress and keeps its marker, session and draft
+- **THEN** the app shows the deletion as in progress and keeps its marker and session
 
 #### Scenario: Outcome cannot be established
 
 - **WHEN** the status request finds no record and the requesting session is no longer usable
-- **THEN** the app shows the outcome as unconfirmed with the web help link and keeps the local session and draft
+- **THEN** the app shows the outcome as unconfirmed with the web help link and keeps the local session
 
 ### Requirement: Status requests and deletion requests have separate authority
 
@@ -181,46 +199,26 @@ A status request without a valid access token SHALL reach the backend through th
 
 ### Requirement: Repeated deletion requests are idempotent
 
-An authenticated repeat for an account that already has a record SHALL delete nothing more and return that record. A different recovery token SHALL be added to the record without invalidating earlier ones, which stay valid until the receipt expires.
+An authenticated repeat for an account that already has a record SHALL delete nothing more and return that record's state. The record SHALL keep the first token's digest; a repeat with a different token SHALL NOT change the receipt.
 
-#### Scenario: Repeat from a second device state
+#### Scenario: Repeat with another token
 
-- **WHEN** the first request committed with token A and lost its response, and the still-valid session repeats with token B
-- **THEN** no further data is deleted, and both A and B report the outcome until the receipt expires
+- **WHEN** the first request committed with token A and lost its response, and the still-valid session repeats with token B because the local marker was lost
+- **THEN** no further data is deleted, the response reports the state, and only token A reads the receipt afterwards
 
-### Requirement: The device retires account-bound state
+### Requirement: The device ends the deleted session
 
-After the deletion is confirmed, the app SHALL durably record which draft identity to retire, remove that draft and its staged files, and end the requesting session under the shared Auth admission only if it is still current. It SHALL consider retirement complete only after each step is confirmed, resuming at the next start otherwise. A successor session and its draft SHALL be preserved. Favourites and settings SHALL remain available.
-
-#### Scenario: A newer draft is saved during retirement
-
-- **WHEN** a save replaces the deleted identity's draft A with draft B while retirement runs
-- **THEN** B survives, because retirement removes the stored draft only if it is still A, in the same serialized boundary as saves
-
-#### Scenario: A queued save of the deleted draft completes after retirement
-
-- **WHEN** a save of draft A was suspended and completes after retirement removed A
-- **THEN** the save is refused and A does not reappear
-
-#### Scenario: Restart after the receipt expired
-
-- **WHEN** the deletion was confirmed, removing A's staged files failed, and the app restarts more than 30 days later with session B active
-- **THEN** the durably recorded confirmation lets retirement finish A's files without a status request, and B is untouched
-
-#### Scenario: Staged file removal fails after the draft was cleared
-
-- **WHEN** the persisted draft was cleared but removing its staged files failed, and the app restarts with a successor session that has its own draft
-- **THEN** the retry removes the original staged files, and the successor session and its draft remain intact
+After the deletion is confirmed, the app SHALL durably record the confirmation and then end the requesting session under the shared Auth admission only if it is still current, resuming at the next start otherwise. A successor session SHALL be preserved. Favourites and settings SHALL remain available. Local staged files left by a discard that could not remove them SHALL be left to the normal staged-file reconciliation and are not part of this contract.
 
 #### Scenario: Successor session before the local end
 
 - **WHEN** another session was installed on the device after the deletion request was sent
-- **THEN** the local end leaves that session untouched and only the requesting session's local state is retired
+- **THEN** the local end leaves that session untouched
 
 #### Scenario: Restart after deletion
 
 - **WHEN** the app restarts after a confirmed deletion and before any new contribution
-- **THEN** no anonymous account is created, unfinished local cleanup completes and the catalog still syncs
+- **THEN** no anonymous account is created, an unfinished local end completes and the catalog still syncs
 
 ### Requirement: Reading does not depend on the deleted account
 
@@ -233,7 +231,7 @@ App and website SHALL render catalog entries and media without an author value a
 
 ### Requirement: A web page explains deletion without the app
 
-The public website SHALL provide a route, reachable signed out and linked from the legal pages and store listings, that explains how to delete the account in the app and how to submit a request by email without the app, with the 30-day handling time. It SHALL describe only channels active at its publication.
+The public website SHALL provide a route, reachable signed out and linked from the legal pages and store listings, that explains how to delete the account in the app and how to request account deletion by email without the app, with the 30-day handling time, and what happens when the guest identity cannot be verified. It SHALL describe only channels active at its publication.
 
 #### Scenario: Signed-out visitor
 
@@ -242,7 +240,7 @@ The public website SHALL provide a route, reachable signed out and linked from t
 
 ### Requirement: Disclosures follow availability
 
-The in-app deletion text on the website and in the store declarations SHALL be published only when the app version offering it is available, and SHALL name that version. Until then, they SHALL describe only the channels already active. The text SHALL state that a status email already being sent when the deletion is processed may still be delivered to the address given in that suggestion.
+The in-app deletion text on the website and in the store declarations SHALL be published only when the app version offering it is available, and SHALL name that version. Until then, they SHALL describe only the channels already active. The text SHALL state that a status email already being sent when the deletion is processed may still be delivered to the address given in that suggestion, and that Brevo keeps email logs for one month from sending, plus up to 24 hours for removal.
 
 #### Scenario: One store makes the build available first
 
@@ -253,12 +251,3 @@ The in-app deletion text on the website and in the store declarations SHALL be p
 
 - **WHEN** a status notification claimed its send before the data commit
 - **THEN** that one email may still be delivered, as the text declares, and no notification is admitted for the deleted rows afterwards
-
-### Requirement: The Google Play deletion URL follows the assisted procedure
-
-The deletion URL SHALL be declared to Google Play only once the assisted procedure of `assist-privacy-requests` handles a request from a person without the app up to the outcome its evidence allows.
-
-#### Scenario: App uninstalled
-
-- **WHEN** a person who uninstalled the app starts from the URL declared on Google Play
-- **THEN** the request is handled up to the outcome its evidence allows, and an address belonging to another account obtains nothing on that account
