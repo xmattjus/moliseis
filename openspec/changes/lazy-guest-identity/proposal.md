@@ -9,7 +9,7 @@ The app creates an anonymous Supabase account at every startup and after every A
 - Bootstrap, Admin logout and rejected-login cleanup stop creating anonymous sessions.
 - A public submit attempt for a draft not yet bound to an identity obtains a guest identity at its entry when no session exists, and reuses any existing session, including a permanent staff session. A bound draft never creates one.
 - The existing Admin Auth admission moves into an application-scoped boundary on the shared Supabase client and remains the only admission for these operations. It covers exactly the operations that can install, replace or end the session: Admin login with its rejected-login cleanup, Admin logout and guest sign-in. Later changes may add session-ending operations to it.
-- A public attempt stays bound to the identity it started with: the binding is persisted before any remote request, every request of the attempt carries that session's token, and a different identity stops the attempt before sending.
+- A public attempt stays bound to the identity it started with: the binding is persisted before upload preparation or submit, every Supabase request of the attempt, upload preparation and submit, carries that session's token, and a different identity stops the attempt before sending the affected request.
 - A draft bound to an identity that is no longer available can be explicitly abandoned to start a new suggestion.
 - The Privacy Policy states that the anonymous account is created at the first contribution.
 

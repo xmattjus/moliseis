@@ -8,7 +8,7 @@ Create the anonymous identity only when a contribution needs it, and keep sessio
 
 ### Requirement: Anonymous identities exist only for contributions
 
-The app SHALL NOT create an anonymous account at startup, after an Admin logout or from the shared upload and submit transport. Only a public submit attempt for a draft without a bound identity SHALL create one, when no session exists; otherwise it SHALL reuse the existing session, including a permanent one. A creation failure SHALL be an expected, retryable failure that preserves the draft. Catalog browsing and sync SHALL work without a session.
+The app SHALL NOT create an anonymous account at startup, after Admin logout or from the shared transport. Only a public submit for an unbound draft, admitted without a session, SHALL create one, if no session is current at the checks just before guest sign-in. An unbound attempt admitted with a session SHALL use only that account, including a permanent one. A creation failure SHALL be expected and retryable, preserving the draft. Catalog browsing and sync SHALL work without a session.
 
 #### Scenario: Browsing without contributing
 
@@ -17,8 +17,13 @@ The app SHALL NOT create an anonymous account at startup, after an Admin logout 
 
 #### Scenario: First contribution
 
-- **WHEN** the user submits a first contribution without a session
-- **THEN** an anonymous account is created before upload preparation and the submission proceeds with it
+- **WHEN** the user submits a first contribution without a session, no session is current at the checks before guest sign-in, and guest sign-in succeeds
+- **THEN** an anonymous account is created and the attempt uses it for the binding before upload preparation or submit
+
+#### Scenario: Session current before guest sign-in
+
+- **WHEN** a first contribution was admitted without a session and another session is current at one of the checks before guest sign-in
+- **THEN** no account is created, nothing is sent, an expected failure is reported and the draft is kept
 
 #### Scenario: Bound draft without a session
 

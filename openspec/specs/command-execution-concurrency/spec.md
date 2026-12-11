@@ -929,23 +929,27 @@ Owner disposal SHALL immediately revoke new acceptance, public forwarding, prese
 
 ### Requirement: Admin session intents share synchronous admission
 
-Admin login and logout SHALL share one owner-local admission boundary. While either is admitted, duplicate and conflicting local intents SHALL be rejected before deferred action entry, without queuing, changing snapshots or replacing credentials. Admission SHALL remain reserved through safe execution settlement. Authentication events SHALL not reopen admission.
+Admin login and logout SHALL use the application-scoped Auth admission shared with guest sign-in, as their only admission boundary. While either is admitted, duplicate and conflicting local intents SHALL be rejected before deferred action entry, without queuing, changing snapshots or replacing credentials. Admission SHALL remain reserved through safe execution settlement. Authentication events SHALL not reopen admission.
 
 #### Scenario: Duplicate password intent before action entry
 - **WHEN** a second login is requested before the first deferred action starts
 - **THEN** only the first credentials are used and exactly one sign-in is issued
 
 #### Scenario: Login during logout
-- **WHEN** login is requested while sign-out or anonymous restoration is pending
+- **WHEN** login is requested while sign-out is pending
 - **THEN** login is rejected without retaining its credentials or queuing another sign-in
 
 #### Scenario: Logout during login
 - **WHEN** logout is requested while password sign-in or rejected-account cleanup is pending
 - **THEN** logout is rejected and no independent sign-out is queued
 
+#### Scenario: Guest sign-in pending
+- **WHEN** login or logout is requested while a guest sign-in holds the admission
+- **THEN** it is rejected without retaining credentials or queuing a sign-in or sign-out
+
 #### Scenario: Duplicate logout
 - **WHEN** logout is requested twice before settlement
-- **THEN** one sign-out/restoration sequence runs and the original execution state is preserved
+- **THEN** one sign-out runs and the original execution state is preserved
 
 #### Scenario: Reentrant settlement
 - **WHEN** a consumer requests another operation during terminal or running-state notification
@@ -977,11 +981,11 @@ A login SHALL succeed only with a correlated current attempt session and current
 
 #### Scenario: Correlated rejected login
 - **WHEN** response A and the actual current session demonstrate the same non-Admin login attempt
-- **THEN** cleanup can start once after a final live correlation check, anonymous restoration requires an absent session, and login remains access denied
+- **THEN** cleanup can start once after a final live correlation check, no anonymous session is created afterwards, and login remains access denied
 
 #### Scenario: Different current Admin identity
 - **WHEN** login returns A but actual current session belongs to B Admin
-- **THEN** A's login reports expected session-changed failure, sign-out and anonymous restoration are not started, and only current valid evidence for B can establish Admin authority
+- **THEN** A's login reports expected session-changed failure, sign-out is not started, and only current valid evidence for B can establish Admin authority
 
 #### Scenario: Different current nonadmin identity
 - **WHEN** login returns A but actual current session belongs to distinct B non-Admin
@@ -989,7 +993,7 @@ A login SHALL succeed only with a correlated current attempt session and current
 
 #### Scenario: Missing login correlation evidence
 - **WHEN** response user/session evidence is absent, inconsistent, or no longer identifies the current attempt session, even with the same user ID
-- **THEN** login reports expected unverifiable-session failure without cleanup, anonymous restoration or false success, while actual client session remains authoritative
+- **THEN** login reports expected unverifiable-session failure without cleanup or false success, while actual client session remains authoritative
 
 #### Scenario: Reentrant identity change before cleanup
 - **WHEN** notification or logging replaces correlated A with B before sign-out invocation
@@ -997,11 +1001,11 @@ A login SHALL succeed only with a correlated current attempt session and current
 
 #### Scenario: External identity after cleanup entry
 - **WHEN** guarded cleanup has already entered sign-out and an external event establishes B
-- **THEN** the owner does not claim cancellation or atomic session protection, preserves actual B on settlement, and starts no anonymous restoration while B exists
+- **THEN** the owner does not claim cancellation or atomic session protection and preserves actual B on settlement
 
 #### Scenario: Revoked before rejected-account cleanup
 - **WHEN** the owner is revoked after password completion but before cleanup invocation
-- **THEN** no sign-out, restore, state publication or follow-up phase starts from the revoked owner
+- **THEN** no sign-out, state publication or follow-up phase starts from the revoked owner
 
 ### Requirement: Logout availability matches shared Auth admission
 
@@ -1024,7 +1028,7 @@ Logout SHALL use the shared Auth gate and require a live originating control and
 - **WHEN** a reentrant notification or navigation occurs before deferred sign-out
 - **THEN** only the still-valid reservation under the live application Auth owner and matching captured session can invoke sign-out
 - **AND** replacement, invalidation of the captured session, supersession of the intent or Auth-owner disposal prevents an obsolete invocation
-- **AND** no obsolete result publishes effects or authorizes anonymous restoration over a successor session
+- **AND** no obsolete result publishes effects or signs out a successor session
 
 ### Requirement: Dashboard reads and reactivation share coordinated admission
 
@@ -1518,18 +1522,18 @@ Admin access SHALL require a current non-anonymous SDK session with valid accoun
 - **WHEN** password sign-in returns an expected authentication exception
 - **THEN** it is logged and exposed as an expected Result failure, without unexpected-error reporting
 
-#### Scenario: Sign-out failure with real session remaining
-- **WHEN** sign-out fails and a non-anonymous session remains current
-- **THEN** the failure is logged, restoration respects the existing session, and logout exposes expected restore failure
+#### Scenario: Session remains when logout determines its result
+- **WHEN** the application Auth owner is live, sign-out returns normally or with a logged expected failure, and a session is current when the logout action determines its result, whether the original session or a successor installed meanwhile
+- **THEN** that session is respected and logout exposes expected failure
 - **AND** if the original non-anonymous session remains installed, its Admin authority is not automatically re-established. Explicit retry requires fresh authorization
 
-#### Scenario: Sign-out failure after session clearance
-- **WHEN** sign-out logs an expected failure after clearing the session and anonymous restoration succeeds
-- **THEN** logout succeeds according to the final anonymous session
+#### Scenario: No session remains when logout determines its result
+- **WHEN** the application Auth owner is live, sign-out completes normally or with a logged expected failure, and no session is current when the logout action determines its result
+- **THEN** logout succeeds and no anonymous session is created
 
 #### Scenario: Anonymous restoration fails
-- **WHEN** anonymous restoration has an expected authentication failure
-- **THEN** it is logged, no anonymous session is fabricated, and logout returns expected failure if final session is not anonymous
+- **WHEN** logout or rejected-login cleanup ends the current session
+- **THEN** no anonymous sign-in is attempted, so no restoration failure can occur, and the outcome depends only on sign-out
 
 ### Requirement: Dashboard entry and manual refresh retain their presentation
 
