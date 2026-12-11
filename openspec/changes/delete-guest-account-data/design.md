@@ -110,6 +110,8 @@ The marker closes only after all three steps are confirmed, and unfinished retir
 - **Auth deletion interrupted.** → The record keeps the identity refused and holds the plain user ID; a retry or the operator tool completes the deletion, and the tool reports records pending for more than one day.
 - **Images remain until `clean-up-orphan-images` is live.** → The go-live of the in-app entry waits for that change; see Migration Plan.
 - **Recovery token exposure.** → A token reveals only the Auth deletion state, is stored as a digest and expires with the receipt.
+- **Status email in flight.** A notification that claimed its send before the data commit may still deliver one email, to the address given in that same suggestion, after the deletion; no later notification is admitted because its row no longer exists. → Declared in the deletion text, as `assist-privacy-requests` does for anonymization.
+- **Pending deletions and expired records.** → The weekly job of `clean-up-orphan-images` runs the 2.3 command, alerts the owner through its Sentry monitor and is live before go-live (Migration Plan step 4).
 - **Residual provider data.** `auth.audit_log_entries`, function logs, Brevo and Sentry keep data until provider expiry. → Declared in the Privacy Policy.
 - **Plain user ID in the record.** → Service-role-only, needed to finish the deletion, cleared on confirmation.
 

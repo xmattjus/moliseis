@@ -29,7 +29,7 @@ Tests listed under a task are written before its code. Each one targets an invar
 
   Exercise both branches through `supabase functions serve`.
 - [ ] 2.2 In `prepare-cloudinary-upload`, refuse an identity with a deletion record. Handler test for the refusal.
-- [ ] 2.3 Add a `supabase/tools` command that completes pending Auth deletions from the record with the not-found rule, and reports records pending for more than one day. Deno test with fake clients. Document it in the operator runbook.
+- [ ] 2.3 Add a `supabase/tools` command that completes pending Auth deletions from the record with the not-found rule, removes records completed more than 30 days ago, reports records pending for more than one day and exits with a failure when an Auth deletion fails. Deno test with fake clients for a completed deletion, a persistent failure, an expired record removed and a recent one kept. Document it in the operator runbook. The weekly job of `clean-up-orphan-images` runs it on schedule and owns the alerts to the named owner; until that job runs it, go-live does not happen (5.2).
 
 ## 3. App
 
@@ -49,7 +49,7 @@ Tests listed under a task are written before its code. Each one targets an invar
 ## 4. Website and stores
 
 - [ ] 4.1 On `xmattjus/molise-is-webpage`, add the signed-out help route linked from the Privacy Policy and Terms, describing only active channels, and align the §20 in the website's PR #2 to the same rule. Verify the route and links on the built site and that `ContentDetail` renders media without an author.
-- [ ] 4.2 Prepare the in-app deletion text for the Privacy Policy and the store declarations (Google Play Data safety deletion URL, App Store Connect App Privacy), naming the app version, for owner approval.
+- [ ] 4.2 Prepare the in-app deletion text, including the in-flight status email limit, for the Privacy Policy and the store declarations (Google Play Data safety deletion URL, App Store Connect App Privacy), naming the app version, for owner approval.
 
 ## 5. Release
 

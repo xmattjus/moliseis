@@ -111,12 +111,26 @@ Upload preparation SHALL refuse an identity whose deletion is recorded. An uploa
 
 ### Requirement: The deletion record survives until the Auth deletion is confirmed
 
-A service-role-only deletion record SHALL exist from the data commit. It SHALL hold the plain account ID only while the Auth deletion is pending and SHALL clear it when the Auth deletion is confirmed, which completes the record. A completed record SHALL keep only what confirms the outcome and SHALL be removed 30 days after completion. No record SHALL be removed before completion.
+A service-role-only deletion record SHALL exist from the data commit. It SHALL hold the plain account ID only while the Auth deletion is pending and SHALL clear it when the Auth deletion is confirmed, which completes the record. A completed record SHALL keep only what confirms the outcome and SHALL be removed by the first scheduled run after 30 days from completion. No record SHALL be removed before completion.
 
 #### Scenario: Receipt after completion
 
 - **WHEN** a request completed less than 30 days ago
 - **THEN** its recovery tokens still report the account as deleted
+
+#### Scenario: Expired record
+
+- **WHEN** the scheduled run finds a record completed more than 30 days ago
+- **THEN** it removes the record, and a status request with its token then finds no record
+
+### Requirement: Pending deletions are completed on a schedule
+
+A scheduled job SHALL run the completion of pending Auth deletions and the removal of expired records at least weekly, without the app. A record pending for more than one day SHALL alert the owner, so that a persistent failure is handled well before the 30 days promised in the app. A failed Auth deletion SHALL make the run fail.
+
+#### Scenario: Persistent Auth failure
+
+- **WHEN** a record stays pending because the Auth deletion keeps failing
+- **THEN** the run reports a failure, the owner is alerted within a day of the next scheduled run, and the record stays pending until the deletion is confirmed
 
 ### Requirement: The outcome is recoverable without the access token
 
@@ -203,9 +217,14 @@ The public website SHALL provide a route, reachable signed out and linked from t
 
 ### Requirement: Disclosures follow availability
 
-The in-app deletion text on the website and in the store declarations SHALL be published only when the app version offering it is available, and SHALL name that version. Until then, they SHALL describe only the channels already active.
+The in-app deletion text on the website and in the store declarations SHALL be published only when the app version offering it is available, and SHALL name that version. Until then, they SHALL describe only the channels already active. The text SHALL state that a status email already being sent when the deletion is processed may still be delivered to the address given in that suggestion.
 
 #### Scenario: One store makes the build available first
 
 - **WHEN** one store makes the version with «Elimina i miei dati» available before the other
 - **THEN** the published text names that version, so neither store's users are told of an action their installed version lacks
+
+#### Scenario: Status email in flight
+
+- **WHEN** a status notification claimed its send before the data commit
+- **THEN** that one email may still be delivered, as the text declares, and no notification is admitted for the deleted rows afterwards
