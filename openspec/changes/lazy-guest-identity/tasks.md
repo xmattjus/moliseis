@@ -28,7 +28,7 @@
   - at the HTTP boundary, the bearer actually sent for upload preparation and submit, and the outcome when a successor session is current or its refresh fails;
   - a staff session submitting publicly;
   - an Admin upload after authority loss creating no guest.
-- [x] 1.4 Wire `requestClear` to an explicit "discard and start a new suggestion" action shown only for a draft whose bound identity is unavailable, warning that the earlier submission may already have arrived. Verify that a new client submission ID is created only on that choice, that the new draft is unbound and may create a guest, and that "Scarta ed esci" is unchanged.
+- [x] 1.4 Wire `requestClear` to an explicit "discard and start a new suggestion" action shown only for a draft whose bound identity is unavailable, warning that the earlier submission may already have arrived. Verify that, apart from completing local retirement of an acknowledged submission, a new client submission ID is created only on that choice, that the new draft is unbound and may create a guest, and that "Scarta ed esci" is unchanged.
 
 ## 2. Website
 
