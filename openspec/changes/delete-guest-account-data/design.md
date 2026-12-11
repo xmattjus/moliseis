@@ -163,7 +163,7 @@ The Privacy Policy states orphan removal as "within 30 days of upload or, if lat
 
 **Run record and missed runs.** Each run records one summary row in a private service-role-only table: start, end, mode, whether its Cloudinary listing completed, and counts of destroyed, kept and failed images. Unconfirmed tombstones carry the per-image detail of work still to finish, so the run record holds no per-image rows. A run whose listing did not complete, or that ended with failed destroys or unconfirmed tombstones, is incomplete. A report-only run never counts as a successful cleanup.
 
-Scheduled runs can be delayed or dropped, so missed runs are detected outside the job's own schedule by a Sentry cron monitor. The job checks in at start and at end with its outcome; the monitor's check-in margin and maximum runtime are set so that a missed start, an explicit failure or an overrun alerts the owner within 24 hours of the scheduled time. Check-ins carry only the outcome and the run reference, never user data or asset URLs. The owner then starts a manual recovery run within two working days, without waiting for the next week.
+Scheduled runs can be delayed or dropped, so missed runs are detected outside the job's own schedule by a Sentry cron monitor. The job checks in at start and at end with its outcome; the monitor's check-in margin and maximum runtime are set so that a missed start, an explicit failure or an overrun alerts the owner within 24 hours of the scheduled time. Check-ins carry only the outcome and the run reference, never user data or asset URLs. Report-only runs check in to a separate Sentry environment, and the production cleanup monitor receives an ok check-in only after a complete destructive run. The owner then starts a manual recovery run within two working days, without waiting for the next week.
 
 **Operator responsibility.** The job, its alert and its report have a named owner, documented in the runbook. The report lists the last successful scan, failed or unconfirmed destroys, Auth deletions pending for more than one day, and review rows overdue or due within the next 8 days. Persistent Cloudinary or Auth failures are escalated by the owner, and automation is reassessed if a declared deadline is missed.
 
@@ -238,15 +238,20 @@ The marker is closed only after all three steps are confirmed. The existing expl
 
 ## Migration Plan
 
+Nothing public changes until one go-live day; everything before it is invisible preparation.
+
+**Preparation.**
 1. `guest-identity-lifecycle` (#61) is merged; release it in the same app version or earlier.
 2. Deploy the migration (operation, record, review queue, tombstones, run record, RPC checks), the preparation checks, the `asset_id` deletion helper and the Edge Function. Installed apps are unaffected apart from the refusals described above.
-3. Configure the Sentry cron monitor and run the cleanup job in production in report-only mode. Check that a missed start and an incomplete scan both alert the owner. Report-only runs never check in as a successful cleanup.
-4. Deploy the website route, Terms and Privacy Policy together with the TASK-60 §11 text, and verify them signed out.
-5. Update the store declarations.
-6. Release the app with the Admin retry and the Settings action, keeping the Settings entry disabled in production.
-7. Enable destruction only when the Cloudinary feasibility checks of task 1.0 have passed, the build used by operators includes the Admin retry, the retry has been verified after a restart (task 3.3) and the alerts have been proven (task 5.2). The first destructive run clears the backlog of orphans.
-8. Enable the Settings entry.
+3. Run the cleanup job in production in report-only mode, checking in to a separate Sentry environment. Pass the Cloudinary feasibility checks of task 1.0 and prove that a missed start, an incomplete scan and an overrun each alert the owner.
+4. Submit the app version with the Settings action and the Admin retry for store review with manual release (App Store manual release, Google Play managed publishing). Operators use the same build through TestFlight or the internal testing track, and the Admin retry is verified after a restart there (task 3.3).
+5. Enable destruction once steps 3 and 4 hold and complete a first full pass in production to clear the backlog of orphans. This changes nothing public and may happen days before go-live.
 
-Between steps 4 and 8 the policy describes an in-app action that is not yet available; the web assistance path covers that interval. Between steps 4 and 7 the declared orphan deadline is not yet enforced, so step 7 follows step 6 without delay.
+**Go-live, on one day, in this order.**
+6. Publish the TASK-61 website texts (assistance route, Terms, Privacy Policy) and verify them signed out.
+7. Release the approved app version in both stores.
+8. Update the store declarations.
 
-To roll back, hide the action and return the job to report-only mode. Completed deletions and redactions are irreversible.
+The TASK-60 §11 text is independent and ships when its own release requires it. Until go-live, §20 describes only the channels already active, so it presents neither «Elimina i miei dati» nor the image deadlines as available.
+
+To roll back before step 7, do not release the app and return the job to report-only mode. After step 7, a corrective app release is needed to hide the action. Completed deletions and redactions are irreversible.

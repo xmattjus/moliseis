@@ -20,6 +20,7 @@ Molise Is automatically creates an anonymous Supabase account that can own sugge
 - After a confirmed deletion, the device discards the public draft and staged files and ends the local session; no new account is created until the next contribution. Favourites and settings are kept. This relies on `guest-identity-lifecycle` (#61), which must ship in the same app version or earlier.
 - The website gets an assistance page through which anyone can submit a request without the app. Submitting a request does not identify the account: the action is proportional to verifiable evidence. A verified email address anonymizes the contact details of suggestions carrying it; evidence about one suggestion allows a manual evaluation of that suggestion; deleting the account needs a proof tied to the guest identity, which this change does not provide. A code that proves the guest identity after the app is gone, and retention thresholds for ordinary submissions, are separate changes.
 - The Terms are updated so the licence on contributed photos survives deletion. The Privacy Policy and store declarations are aligned with the released behaviour.
+- Backend, cleanup job, Cloudinary gate, alerts and the store-approved app build are prepared without public change; website texts, app release and store declarations then go live on one day.
 
 ## Capabilities
 
