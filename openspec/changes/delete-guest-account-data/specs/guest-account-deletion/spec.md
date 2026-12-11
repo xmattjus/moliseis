@@ -40,7 +40,7 @@ The app SHALL capture the identity current when the user confirms, and SHALL sen
 
 #### Scenario: Session changes before sending
 
-- **WHEN** guest A confirms, and guest B becomes current while the marker is being persisted
+- **WHEN** guest A confirms, and guest B becomes current while the draft is discarded or the marker is persisted
 - **THEN** no deletion request is sent under B, and A's request is sent only while A's session is current
 
 ### Requirement: Account data removal is atomic

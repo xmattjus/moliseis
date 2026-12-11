@@ -98,7 +98,7 @@ The ViewModel captures the current identity when the user confirms and stores it
 
 With a permanent session the entry explains the guest scope and links to the web help page instead of deleting.
 
-**Draft before the request.** When a contribution draft exists, the confirmation discards it first through `requestClear` and sends the request only after the discard command completes successfully; a failure sends nothing. «Scarta ed esci» is not used, because it restores the last checkpoint. Staged files that the discard fails to remove are left to the normal staged-file reconciliation: they are local only and the deletion contract does not cover them. No draft retirement runs after the deletion.
+**Draft before the request.** The identity is captured at confirmation, before the discard. When a contribution draft exists, the confirmation discards it first through `requestClear` and sends the request only after the discard command completes successfully; a failure sends nothing. «Scarta ed esci» is not used, because it restores the last checkpoint. Staged files that the discard fails to remove are left to the normal staged-file reconciliation: they are local only and the deletion contract does not cover them. No draft retirement runs after the deletion.
 
 **Ending the session.** As soon as the backend confirms the deletion, the app records the confirmation in the marker. Then, under the shared Auth admission, it ends the local session only if it is still the confirmed identity's session, and closes the marker. An unfinished end resumes at startup.
 

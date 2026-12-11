@@ -35,10 +35,10 @@ Tests listed under a task are written before its code. Each one targets an invar
 
 ## 3. App
 
-- [ ] 3.1 Add a domain-facing deletion repository and use case and a `createResultCommandNoParam` in the Settings ViewModel. When a draft exists, run the form's `requestClear` and wait for the discard command to complete successfully before anything else; on failure send nothing. Capture the confirmed identity, persist it with one 32-byte secure random token in the marker, and send through `boundAuthorization` for that identity, reusing the token on every repeat. Recover a lost response with the status request; repeat only when no record exists and the confirmed identity's session is usable; otherwise show the outcome as unconfirmed. ViewModel and widget tests:
+- [ ] 3.1 Add a domain-facing deletion repository and use case and a `createResultCommandNoParam` in the Settings ViewModel. Capture the confirmed identity when the user confirms. Then, when a draft exists, run the form's `requestClear` and wait for the discard command to complete successfully; on failure send nothing. Persist the captured identity with one 32-byte secure random token in the marker, and send through `boundAuthorization` for that identity, reusing the token on every repeat. Recover a lost response with the status request; repeat only when no record exists and the confirmed identity's session is usable; otherwise show the outcome as unconfirmed. ViewModel and widget tests:
   - cancel; permanent session;
   - draft present: request sent only after the discard succeeds; discard failure sends nothing;
-  - guest A confirms and guest B becomes current during marker persistence: nothing sent under B; a refresh of A still sends;
+  - guest A confirms and guest B becomes current during the discard or during marker persistence: nothing sent under B; a refresh of A still sends;
   - deletion confirmed; record pending shown as in progress;
   - lost response recovered by status; request never arrived, repeated with the same token;
   - unknown outcome with an unusable session shown as unconfirmed;
