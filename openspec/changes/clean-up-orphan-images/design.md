@@ -60,11 +60,9 @@ Either order is therefore safe:
 - A tombstone that commits first makes the writer refuse.
 - A fresh upload of the same bytes after the confirmed destroy gets a newer version and is accepted.
 
-**Preparation.** `prepare-cloudinary-upload` also consults tombstones, because its duplicate lookup would otherwise return the image being retired:
-- with an unconfirmed tombstone, it returns a distinct retryable error and no URL;
-- after confirmation, the lookup finds no image and the bytes are uploaded again, or finds a newer upload of the same bytes, which is reused.
+**Preparation.** `prepare-cloudinary-upload` does not consult tombstones. During an unconfirmed destruction its duplicate lookup may still return the image being retired; the decisive check is the writer, which refuses that reference at submit or Admin Save. After confirmation the lookup finds no image and the bytes are uploaded again, or finds a newer upload of the same bytes, which is reused.
 
-Submit still protects references when the marking happens between preparation and submit. Refused public submits keep the draft, and a new submit attempt prepares the photos again. Installed builds show their generic error for both refusals. Another account is blocked only while a destruction is unconfirmed, which the in-run retry keeps short and the report exposes.
+Refused public submits keep the draft, and a new submit attempt prepares the photos again. Installed builds show their generic error for the refusal. Another account is blocked only while a destruction is unconfirmed, which the in-run retry keeps short and the report exposes.
 
 ### One cleanup job, its deadlines and missed runs
 
@@ -84,9 +82,9 @@ An account deletion queues no images: its data transaction removes the reference
 
 At least 9 days remain after the latest first attempt. That margin is for recovering a missed or incomplete run and retrying failed operations, not a second promise.
 
-The Privacy Policy states orphan removal as "within 30 days of upload or, if later, of the removal of the last reference". Photos removed or replaced by `review-published-contributions` become unreferenced and use the same job.
+The Privacy Policy states orphan removal as "within 30 days of upload or, if later, of the removal of the last reference". Photos removed by `review-published-contributions` become unreferenced and use the same job.
 
-**Run record and missed runs.** Each run records one summary row in a private service-role-only table: start, end, mode, whether its Cloudinary listing completed, and counts of destroyed, kept and failed images. Unconfirmed tombstones carry the per-image detail of work still to finish, so the run record holds no per-image rows. A run whose listing did not complete, or that ended with failed destroys, unconfirmed tombstones or a failed Auth deletion, is incomplete. A report-only run never counts as a successful cleanup.
+**Run outcome and missed runs.** Each run writes its mode, whether its Cloudinary listing completed, and counts of destroyed, kept and failed images to the GitHub Actions job summary, and exits with a failure when incomplete. Unconfirmed tombstones carry the work still to finish. No run table is kept until a concrete consumer of that history exists. A run whose listing did not complete, or that ended with failed destroys, unconfirmed tombstones or a failed Auth deletion, is incomplete. A report-only run never counts as a successful cleanup.
 
 Scheduled runs can be delayed or dropped, so missed runs are detected outside the job's own schedule by a Sentry cron monitor. The job checks in at start and at end with its outcome; the monitor's check-in margin and maximum runtime are set so that a missed start, an explicit failure or an overrun alerts the owner within 24 hours of the scheduled time. Check-ins carry only the outcome and the run reference, never user data or asset URLs. Report-only runs check in to a separate Sentry environment, and the production cleanup monitor receives an ok check-in only after a complete destructive run. The owner then starts a manual recovery run within two working days, without waiting for the next week.
 
@@ -101,7 +99,7 @@ Scheduled runs can be delayed or dropped, so missed runs are detected outside th
 
 ### Admin association retry
 
-Exact replay of an existing association still returns it first. A refused new association invalidates only the remote upload receipt, and the editor's normal Save uploads the same staged bytes again. No new orchestration step is added. While the tombstone is unconfirmed, preparation returns its retryable error and Save keeps the draft; once confirmed, Save succeeds. If preparation then returns a newer deduplicated asset of the same bytes, Save reuses it without uploading again. With the 7-day threshold, an unassociated Admin receipt can be retired while its draft is still open, so destruction is enabled only after a Save with a retired receipt has been verified to upload the staged file again without losing the operator's work.
+Exact replay of an existing association still returns it first. A refused new association invalidates only the remote upload receipt, and the editor's normal Save uploads the same staged bytes again. No new orchestration step is added. While the tombstone is unconfirmed, the association is refused again and Save keeps the draft; once confirmed, Save succeeds. If preparation then returns a newer deduplicated asset of the same bytes, Save reuses it without uploading again. With the 7-day threshold, an unassociated Admin receipt can be retired while its draft is still open, so destruction is enabled only after a Save with a retired receipt has been verified to upload the staged file again without losing the operator's work.
 
 ## Risks / Trade-offs
 
@@ -112,7 +110,7 @@ Exact replay of an existing association still returns it first. A refused new as
 ## Migration Plan
 
 1. Pass the Cloudinary feasibility checks of task 1.0.
-2. Deploy the migration, the preparation checks and the `asset_id` destroy helper.
+2. Deploy the migration and the `asset_id` destroy helper.
 3. Configure the GitHub Actions workflow and the Sentry monitor, and run the job in report-only mode in production. Prove that a missed start, an incomplete scan and an overrun each alert the owner.
 4. Ship the Admin retry in the build used by operators and verify it after a restart (task 3.1).
 5. Enable destruction and complete a first full pass to clear the backlog of orphans.

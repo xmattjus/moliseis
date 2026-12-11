@@ -8,7 +8,7 @@ Destroy app-uploaded Cloudinary images that no stored row references, within dec
 
 ### Requirement: Image destruction never breaks a live reference
 
-App-uploaded images SHALL be destroyed only through one path, which acts only on app-upload IDs of the project's cloud. That path SHALL retire the image before rechecking references, keep any image that is still referenced, destroy the others with CDN invalidation and record the outcome. No new suggestion or association SHALL reference an upload made before its retirement, and upload preparation SHALL NOT return an image being retired.
+App-uploaded images SHALL be destroyed only through one path, which acts only on app-upload IDs of the project's cloud. That path SHALL retire the image before rechecking references, keep any image that is still referenced, destroy the others with CDN invalidation and record the outcome. No new suggestion or association SHALL reference an upload made before its retirement, even when upload preparation returned it.
 
 #### Scenario: Writer starts before cleanup marks the image
 
@@ -29,11 +29,6 @@ App-uploaded images SHALL be destroyed only through one path, which acts only on
 
 - **WHEN** a promotion copies an image into `media` and an account deletion then removes its staging row while cleanup checks that image
 - **THEN** cleanup sees at least one of the two references and keeps the image
-
-#### Scenario: Preparation during an unconfirmed destruction
-
-- **WHEN** upload preparation finds an existing image whose destruction is unconfirmed
-- **THEN** it returns a distinct retryable error and no URL of that image
 
 #### Scenario: Destroy retried after a lost response
 
@@ -80,12 +75,12 @@ The weekly job SHALL take unreferenced uploads older than 7 days, so that with o
 
 ### Requirement: Missed or incomplete cleanup runs are detected and recovered
 
-Every run SHALL record a summary outcome; a failed destroy, an unconfirmed tombstone or a failed Auth deletion SHALL make it incomplete, and a report-only run SHALL NOT count as a successful cleanup. A Sentry cron monitor, independent of the job's schedule, SHALL alert the owner within 24 hours of the scheduled time when a run does not start, reports a failure or exceeds its maximum duration. A manual recovery run SHALL follow without waiting for the next scheduled run.
+Every run SHALL report its outcome in the scheduler's run summary; a failed destroy, an unconfirmed tombstone or a failed Auth deletion SHALL make it incomplete, and a report-only run SHALL NOT count as a successful cleanup. A Sentry cron monitor, independent of the job's schedule, SHALL alert the owner within 24 hours of the scheduled time when a run does not start, reports a failure or exceeds its maximum duration. A manual recovery run SHALL follow without waiting for the next scheduled run.
 
 #### Scenario: Scan incomplete with a provider error
 
 - **WHEN** a run's Cloudinary listing stops early or a destroy fails, in the same cycle as a skipped run
-- **THEN** the run is recorded as incomplete, the operator is alerted, and a recovery run within the margin completes the scan and retries the destroy
+- **THEN** the run is reported as incomplete, the operator is alerted, and a recovery run within the margin completes the scan and retries the destroy
 
 #### Scenario: Process stops between destroy and confirmation
 

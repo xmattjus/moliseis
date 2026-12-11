@@ -20,24 +20,23 @@ Tests listed under a task are written before its code. Each one targets an invar
   Also verify that a future-version URL is refused while destruction is unconfirmed, that a newer upload, including one in the same second as the marking, is accepted after confirmation, and that exact Admin replay is unaffected.
 
   Record the Cloudinary `asset_id` and URL version with each tombstone. Start only after task 1.1 has passed.
-- [ ] 1.3 In `prepare-cloudinary-upload`, return a distinct retryable error, with no URL, when the duplicate lookup finds a `public_id` whose tombstone is unconfirmed; after confirmation, return a newer deduplicated upload if one exists. Handler tests for the refusal, for a confirmed tombstone leading to a new authorization and for a newer upload being returned.
-- [ ] 1.4 Two-connection DB test: a promotion copying an image into `media` and an account deletion removing its staging row, interleaved with the marking operation's reference check; the image is kept.
+- [ ] 1.3 Two-connection DB test: a promotion copying an image into `media` and an account deletion removing its staging row, interleaved with the marking operation's reference check; the image is kept.
 
 ## 2. Cleanup job
 
 - [ ] 2.1 Extend the existing Upload API destroy helper to target an `asset_id` with `invalidate`, keeping the `public_id` call used by the external-event importer, and check the signed request in its tests. Add the single `supabase/tools` cleanup job. It acts only on `content_submissions/<sha256>` IDs of the project's cloud, reporting any other URL. Each run takes, in order: every unconfirmed tombstone, resolved by looking up its recorded `asset_id` and destroying or confirming it; pending Auth deletions, through the command of `delete-guest-account-data`; and unreferenced `content_submissions/` images whose Cloudinary `created_at` is more than 7 days old, listed through the Admin API with pagination and its rate limits. For each candidate it calls the marking operation, and only after the tombstone commits destroys the image by the `asset_id` recorded in it with invalidation, then confirms the tombstone. A failed destroy is retried with backoff in the same run after looking up the `asset_id`; an instance that no longer exists confirms the tombstone, and tombstones left unconfirmed are reported. The reference check reads `media` and `submissions_assets` in a single query.
 
-  Add a private, service-role-only run record in a migration: one summary row per run with start, end, mode, whether the Cloudinary listing completed, and counts of destroyed, kept and failed images. Unconfirmed tombstones give the per-image detail of work still to finish. A run whose listing stopped early, or that ended with failed destroys, unconfirmed tombstones or a failed Auth deletion, is incomplete; a report-only run never counts as a successful cleanup. Add Sentry cron check-ins at start and end carrying only the outcome and run reference, and configure the monitor's margin and maximum runtime to alert within 24 hours of the scheduled time on a missed start, a failure or an overrun. The report lists the last successful scan, failed or unconfirmed destroys, and Auth deletions pending for more than one day. The job defaults to report-only mode. Report-only runs check in to a separate Sentry environment; the production cleanup monitor receives an ok check-in only after a complete destructive run. Verify with a Deno test using fake clients for:
+  Write each run's mode, listing completeness and counts of destroyed, kept and failed images to the GitHub Actions job summary, and exit with a failure when the run is incomplete; unconfirmed tombstones give the work still to finish. A run whose listing stopped early, or that ended with failed destroys, unconfirmed tombstones or a failed Auth deletion, is incomplete; a report-only run never counts as a successful cleanup. Add Sentry cron check-ins at start and end carrying only the outcome and run reference, and configure the monitor's margin and maximum runtime to alert within 24 hours of the scheduled time on a missed start, a failure or an overrun. The report lists the last successful scan, failed or unconfirmed destroys, and Auth deletions pending for more than one day. The job defaults to report-only mode. Report-only runs check in to a separate Sentry environment; the production cleanup monitor receives an ok check-in only after a complete destructive run. Verify with a Deno test using fake clients for:
   - a referenced candidate skipped, including an image of a deleted account shared with another account;
-  - a failed Auth deletion with a successful image scan, recorded as incomplete with a failure check-in;
+  - a failed Auth deletion with a successful image scan, reported as incomplete with a failure check-in;
   - an image whose only references an account deletion removed, picked up without any per-request queue;
   - a destroy that succeeded with a lost response, a new upload of the same bytes and a retry that leaves the new asset available;
   - a pending Auth deletion completed without the app from the record alone, and one already deleted confirmed by not-found;
   - a destroy timeout retried in the run, and a missing instance confirming the tombstone;
   - a run stopped after destroying an orphan and before confirming it, resolved by the next run so the same bytes can be referenced again;
   - the 7-day threshold on `created_at`, including an image whose last reference was removed after day 7;
-  - a skipped run and a Cloudinary error in the same cycle: the run is recorded as incomplete, the failure check-in is sent, and a recovery run completes the scan within the margin;
-  - a report-only run recorded and checked in without counting as a successful cleanup;
+  - a skipped run and a Cloudinary error in the same cycle: the run is reported as incomplete, the failure check-in is sent, and a recovery run completes the scan within the margin;
+  - a report-only run reported and checked in without counting as a successful cleanup;
   - check-in payloads carrying no user data or asset URLs;
   - a non-app URL ignored and reported;
   - report contents.
@@ -46,8 +45,8 @@ Tests listed under a task are written before its code. Each one targets an invar
 
 ## 3. Clients
 
-- [ ] 3.1 Map the Admin association "retired" outcome to invalidating only the upload receipt, so the normal Save uploads the same bytes again or reuses a newer deduplicated upload. Extend the Admin staged-save tests: after the server refuses the receipt, restart the editor, then check that the next Save uploads the staged file again and keeps the draft's other edits; with the tombstone still unconfirmed, check that Save keeps the draft and succeeds after confirmation; confirm that ambiguous outcomes still keep the receipt.
-- [ ] 3.2 Focused repository tests: a public submit refused by a tombstone, or by the preparation's retryable error, keeps the draft, and a later attempt prepares the photos again or reuses a newer deduplicated upload.
+- [ ] 3.1 Map the Admin association "retired" outcome to invalidating only the upload receipt, so the normal Save uploads the same bytes again or reuses a newer deduplicated upload. Extend the Admin staged-save tests: after the server refuses the receipt, restart the editor, then check that the next Save uploads the staged file again and keeps the draft's other edits; with the tombstone still unconfirmed, check that the association is refused again, Save keeps the draft and succeeds after confirmation; confirm that ambiguous outcomes still keep the receipt.
+- [ ] 3.2 Focused repository tests: a public submit refused by a tombstone keeps the draft, and a later attempt prepares the photos again or reuses a newer deduplicated upload.
 
 ## 4. Release
 

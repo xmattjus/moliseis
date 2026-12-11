@@ -23,5 +23,5 @@ Confirmed upload receipts and association IDs SHALL persist separately from loca
 
 #### Scenario: Destruction still unconfirmed
 - **GIVEN** an Admin draft's receipt was refused as retired and the image's destruction is not yet confirmed
-- **WHEN** the next Save prepares the upload again
-- **THEN** preparation returns its retryable error, the draft and its private bytes are kept, and a Save after confirmation succeeds
+- **WHEN** the next Save associates the upload again
+- **THEN** the association is refused again, the draft and its private bytes are kept, and a Save after confirmation succeeds
