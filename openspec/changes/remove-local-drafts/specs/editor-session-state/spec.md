@@ -73,7 +73,7 @@ A valid Android snapshot with a pending picker marker SHALL restore the Public f
 
 ### Requirement: Android legal links preserve the Public form through interruption
 
-Before opening Terms or Privacy from the Public form on Android, capture that form in the same bounded restoration scope as image picking, with a legal-link marker. A qualified restore SHALL preserve the form identity, fields and available selected photos without relaunching the link. Retire the marker on live foreground return, failed launch, superseding form action, exit or owner loss.
+Before opening Terms or Privacy from the Public form on Android, capture that form in the same bounded restoration scope as image picking, with a legal-link marker. A qualified restore SHALL preserve the form identity, fields and available selected photos without relaunching the link. Retire the marker and snapshot on live foreground return, failed launch, any form edit, superseding action, exit or owner loss.
 
 #### Scenario: Android interrupts the form while a legal document is open
 
@@ -86,6 +86,11 @@ Before opening Terms or Privacy from the Public form on Android, capture that fo
 - **WHEN** the launcher accepts the handoff and the original form is still live
 - **THEN** the snapshot remains eligible during the absence and is retired when that same form regains the foreground
 - **AND** a failure clears the launch's snapshot and leaves the in-memory form usable with the existing error feedback
+
+#### Scenario: The form is edited while the legal-link marker is live
+
+- **WHEN** a field or the Terms checkbox changes after a legal launch without a background and foreground cycle
+- **THEN** the same edit clears the pending marker and snapshot immediately, keeps the new live value, and prevents a later restart from restoring older values
 
 ### Requirement: Public form restoration survives the root Sync gate
 
