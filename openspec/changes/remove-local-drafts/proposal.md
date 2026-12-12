@@ -7,7 +7,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 ## What Changes
 
 - **BREAKING** The public form and the Admin editor keep their work only in memory. Closing the editor or the app discards unsaved work; an exit decision with «Esci senza salvare» and «Annulla» protects it. «Salva ed esci» disappears.
-- On Android, the public form is restored with its fields and selected images after the system recreates the activity or ends the process while its image picker is open. The returned images are added only if the form recorded, before launching the picker, that it was the one picking. Restored state is applied only for the same identity and never starts remote work.
+- On Android, the public form is restored with its fields and selected images after the system recreates the activity or ends the process while its image picker is open. The returned images are added only if the form recorded, before launching the picker, that it was the one picking. Restored state applies only for the recorded picker owner, including a form opened while signed out, and never starts remote work.
 - **BREAKING** The Admin editor is not restored after activity recreation or process death: the app returns to the Dashboard and unsaved Admin work and picked images are lost. Admin never reads the picker's lost data.
 - Picked images are no longer copied into durable private staging. The Admin Create UUID, Save intent, Update version token and receipts live in memory, so a retry in the same editor neither duplicates a Create nor repeats confirmed work.
 - The public form keeps one client submission identity, bound in memory to its account, while open, so a retry after a lost response stays deduplicated; after a restart a new identity is used.
@@ -28,6 +28,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 - `admin-local-asset-staging`: removed.
 - `editor-picker-restoration`: Admin persisted recovery, the picker nonce and the Dashboard recovery card removed; Admin still performs no lost-media recovery.
 - `content-submission-navigation-lifecycle`: checkpoint-based exit, external boundaries, durable submission transition and persisted finalization removed.
+- `unsaved-changes-dialog`: the two editors share Discard and Exit and Cancel with copy for in-memory work.
 - `content-submission-submit-orchestration`: durable attempt and finalization retry removed.
 - `admin-submission-editor`: local hydration, Save and Exit, local discard boundaries, local preservation on Auth loss and durable Update recovery removed; Save progress, recovery and editor ownership rewritten for the life of the open editor.
 

@@ -4,13 +4,27 @@
 
 Provide account-isolated Admin draft persistence and local session semantics for the application-owned editor, including lossless checkpoints, confirmed identity adoption and durable unresolved Save intent.
 
-## Delivery Boundary
-
-The local persistence boundary supports the active Admin editor and SHALL remain free of authentication subscriptions, HTTP, platform picker, route and widget orchestration. The application layer owns those integrations and remote Save; local arbitration orders checkpoints, hydration publication, identity adoption and staged commits without holding remote or picker interactions. Local identifiers alone do not establish backend idempotency; server replay and conditional Update are defined in `admin-submission-save-idempotency`.
-
-Durable owners remain retained after Save and asset cleanup; owner retirement/finalization is not implemented. Admin restores its exact-account editor independently of interrupted media and does not consume native lost data. The accepted Android shared-cache attribution limitation remains unresolved; Public recovery is unchanged. Explicit stale field recovery is defined below. Admin field-exit decisions are defined in `admin-submission-editor`; the local boundary provides reviewed checkpoint and effective-field discard authority without owning presentation or navigation.
-
 ## Requirements
+
+### Requirement: Local persistence remains separate from editor integrations
+The application layer owns authentication, HTTP, picker, navigation and remote Save. Local persistence arbitration SHALL order checkpoints, hydration, identity adoption and staged commits without holding remote or picker interactions. Local identifiers alone grant no backend idempotency. Replay and conditional Update are defined in `admin-submission-save-idempotency`.
+
+#### Scenario: An editor operation reaches an external boundary
+- **WHEN** an Admin editor operation needs authentication, navigation, a picker or remote Save
+- **THEN** the application layer runs the integration outside local arbitration
+
+#### Scenario: Save or asset cleanup settles
+- **WHEN** Save or asset cleanup finishes for a durable owner
+- **THEN** that owner remains retained without owner retirement or finalization
+
+#### Scenario: The Admin editor resumes
+- **WHEN** Admin resumes its exact-account editor
+- **THEN** it restores editor state independently of interrupted media and does not read native lost data
+- **AND** Android shared-cache attribution remains unresolved and Public recovery is unaffected
+
+#### Scenario: The Admin editor reviews a field exit
+- **WHEN** the Admin editor presents the field-exit decision defined in `admin-submission-editor`
+- **THEN** the persistence boundary supplies reviewed checkpoint and effective-field discard authority without owning presentation or navigation
 
 ### Requirement: Local identity binds exact account session and target
 A local draft SHALL have a stable secure local session identity and editing-account identity distinct from its technical storage key and optional remote submission ID. Durable lookup SHALL distinguish a new target from each existing remote target. Account/target changes SHALL NOT reassign an existing session's fields or assets.

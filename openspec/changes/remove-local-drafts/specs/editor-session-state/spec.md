@@ -2,7 +2,7 @@
 
 ### Requirement: Editor work lives only in memory
 
-The public form and the Admin editor SHALL NOT write field edits, picked images, upload receipts or submission identities to local storage. Their work SHALL last only while the editor is open, apart from Android state restoration. Admin remote Save SHALL remain the only persistence of Admin work.
+Editor fields, selection state, receipts and submission identities SHALL live in memory, except for Public Android state restoration. Picker-created cache files MAY be read by path while their editor is open or that Public selection is being restored. The app SHALL NOT copy them into durable staging. Admin remote Save SHALL remain the only persistence of Admin editing work.
 
 #### Scenario: App closed with unsaved work
 
@@ -30,7 +30,7 @@ Removing an editor route with unsaved work SHALL present exactly «Esci senza sa
 
 ### Requirement: Android activity recreation while picking images preserves the public form
 
-On Android, when the system recreates the activity, or ends the process, while the image picker launched by the public form is open, the app SHALL reopen the public form with its fields and selected images, and SHALL add the images the picker returned.
+On Android, when the system recreates the activity, or ends the process, while the Public picker is open, a valid, owned and size-bounded snapshot SHALL reopen the form with its fields and available images. Returned images SHALL pass the same intake rules as a live picker result.
 
 #### Scenario: Activity recreated during public picking
 
@@ -44,7 +44,7 @@ On Android, when the system recreates the activity, or ends the process, while t
 
 ### Requirement: Returned images belong to the form that recorded the picker launch
 
-Before launching the picker, the public form SHALL record a picker-pending marker in its restoration state and SHALL launch the picker only after that state has been handed to the platform. After restoration the form SHALL read the picker's lost data once and SHALL add the returned images only when its restored state carries the marker. In every other case, including missing or unreadable restoration state, the returned images SHALL be discarded and never offered in a form.
+The Public form SHALL restore fields and selection only from a snapshot with a pending picker marker. For a recoverable pick, record the marker and picker owner and hand the snapshot to the platform before launching. The form SHALL read lost data once and import it only with a valid marker and matching owner. Any other lost result SHALL be discarded.
 
 #### Scenario: Images picked by the Admin editor
 
@@ -58,12 +58,40 @@ Before launching the picker, the public form SHALL record a picker-pending marke
 
 ### Requirement: Restored state belongs to its account
 
-Restored public form state and returned images SHALL be applied only when the account current at restoration is the one bound to the form. Otherwise they SHALL be discarded without any remote effect. Restoration SHALL never start an upload or submit.
+The Public form SHALL record the current account or an explicit signed-out owner at picker launch. After Auth initialization, restore only for that same owner and, if already bound, the same submission account. Missing ownership SHALL reject restoration. Picking and restoring SHALL NOT create a guest account or start upload or submit.
+
+#### Scenario: First picker use while signed out
+
+- **WHEN** a signed-out user opens the picker before their first submit and the form is restored still signed out
+- **THEN** the form restores its selection without creating a guest or binding a submission account
+
+#### Scenario: A session appeared after signed-out picking
+
+- **WHEN** a form launched the picker while signed out and an account is current at restoration
+- **THEN** the earlier fields and picker result are discarded without remote work
 
 #### Scenario: Account changed before restoration
 
 - **WHEN** the guest identity was replaced while the picker was open and the app restarts with another account
 - **THEN** the restored state and the returned images are discarded and nothing is uploaded
+
+### Requirement: Public restoration snapshots have a size bound
+
+Before publishing the complete encoded snapshot, the Public form SHALL enforce a 64 KiB budget. An oversized snapshot SHALL clear the older snapshot and pending marker. It SHALL preserve live fields and warn before opening the picker that the selection cannot survive interruption.
+
+#### Scenario: Oversized rich description
+
+- **WHEN** the current state exceeds the encoded budget at picker launch
+- **THEN** no large or stale snapshot is published, the live form is preserved and the warning is shown before the picker opens
+
+### Requirement: Public image selection preserves capacity and deduplication
+
+The Public form SHALL keep at most five selected images and reject duplicates using the existing SHA-1 content digest. Live and recovered results SHALL share the same size checks, ordered intake and capacity. Rejecting one candidate SHALL NOT discard other eligible images.
+
+#### Scenario: Recovered images compete for the last slot
+
+- **WHEN** four images were restored and lost data returns a duplicate and two distinct valid images
+- **THEN** the duplicate is refused and only the first eligible image is added
 
 ### Requirement: The Admin editor is not restored after activity recreation
 
@@ -73,6 +101,29 @@ The Admin editor SHALL NOT be restored after the system recreates the activity o
 
 - **WHEN** the system ends the process while the picker launched by the Admin editor is open and the operator then selects an image
 - **THEN** after authority is verified the Dashboard opens, no editor is reopened, no image is imported and nothing is uploaded
+
+### Requirement: Public submit is single-flight
+
+A validated Public submit SHALL reserve the form's transition before deferred execution. Competing taps or callbacks SHALL start neither another submit execution nor another progress route while that attempt owns the transition.
+
+#### Scenario: Rapid submit taps
+
+- **WHEN** multiple valid taps arrive before the first submit has handed off to Progress
+- **THEN** one execution starts and one Progress route opens
+
+### Requirement: Public Progress observes one live attempt
+
+Progress SHALL show running as soon as submit is admitted and block departure while it runs. A valid acknowledgement SHALL reset the live form once before success navigation. Failure SHALL preserve the form and use Back, Home or `Torna al modulo` without immediate retry. Restored idle Progress SHALL offer return without sending anything.
+
+#### Scenario: Ordinary or runtime failure
+
+- **WHEN** Progress reports an application or handled runtime failure
+- **THEN** returning to the form leaves its identity, fields and images available. Home applies the normal dirty-exit decision.
+
+#### Scenario: Successful Progress actions
+
+- **WHEN** the current submission was acknowledged and the form reset
+- **THEN** Back or `Nuovo suggerimento` reveals the clean form and Home leaves it without another reset
 
 ### Requirement: Submission identity lasts for the open form
 
@@ -90,7 +141,12 @@ The public form SHALL keep one client submission identity while it stays open, s
 
 ### Requirement: The submission identity is bound to one account in memory
 
-Before the first upload the public form SHALL bind its client submission identity in memory to the current account, because the server deduplicates per account. Upload and submit SHALL be refused while the current account differs from the bound one. A refresh of the same account SHALL keep the binding, and a successful submit SHALL clear it.
+Before upload preparation or final submit, the Public form SHALL bind its client submission identity in memory to the account resolved for the admitted attempt. Every authenticated request SHALL use that account. A different account SHALL block the affected request. Refreshing the same account keeps the binding, and success clears it.
+
+#### Scenario: Image-free first submit
+
+- **WHEN** a valid Public submission has no images
+- **THEN** the account is resolved and bound before the final request
 
 #### Scenario: Retry after a refresh of the same account
 
@@ -104,12 +160,12 @@ Before the first upload the public form SHALL bind its client submission identit
 
 ### Requirement: Admin Save retries skip confirmed work within the open editor
 
-An Admin Save SHALL capture fields and selected images at admission. Uploads and associations confirmed earlier in the same open editor SHALL NOT be repeated by a retry. A definitive rejection of an association SHALL invalidate that receipt in memory, so that the next Save uploads the selected file again. Closing the editor SHALL discard unsaved images and receipts; images already uploaded but not associated SHALL be left to orphan image cleanup.
+An Admin Save SHALL capture fields and selected images at admission. Uploads and associations confirmed earlier in the same open editor SHALL NOT be repeated by a retry. A definitive rejection identifying an unusable upload receipt SHALL invalidate that receipt in memory, so the next Save prepares the selected file again. Closing the editor SHALL discard unsaved images and receipts; images already uploaded but not associated SHALL be left to orphan image cleanup.
 
-#### Scenario: Retry after a failed association
+#### Scenario: Association response is lost
 
-- **WHEN** the first of two images was associated and the second failed
-- **THEN** a retry in the same editor uploads and associates only the second image
+- **WHEN** the first image was associated and the second image's association response was lost
+- **THEN** retry skips the first and replays the second association with its existing upload receipt
 
 #### Scenario: Association rejects a withdrawn receipt
 
@@ -118,7 +174,7 @@ An Admin Save SHALL capture fields and selected images at admission. Uploads and
 
 ### Requirement: Admin Save outcomes are resolved within the open editor
 
-For the life of the open editor, the Admin editor SHALL keep in memory the Create UUID, the captured Save intent and, for an Update, its field version token. A Create retry SHALL reuse the same UUID and adopt the existing record. An Update with an unknown outcome SHALL be resolved by read-back before any new field write. Closing the editor SHALL drop these values; reopening starts from the server's row.
+For the life of the open editor, the Admin editor SHALL keep in memory the Create UUID, the captured Save intent and, for an Update, its field version token. A Create retry SHALL reuse the same UUID and adopt the existing record. An Update with an unknown outcome SHALL require read-back before any new field write. Equality confirms only the observed fields and token. Closing the editor SHALL drop these values; reopening starts from the server's row.
 
 #### Scenario: Create committed with a lost response, then edited
 
@@ -128,12 +184,35 @@ For the life of the open editor, the Admin editor SHALL keep in memory the Creat
 #### Scenario: Ambiguous Update read back at the captured version
 
 - **WHEN** an Update's response is lost and read-back finds the row still at the captured version
-- **THEN** fields equal to the intent confirm it, otherwise the operator may explicitly retry the same intent with the same version
+- **THEN** the read confirms only the observed row and token, even if its fields equal the intent. The outcome stays unknown and only an explicit retry of the original intent at the captured version is eligible for a write
 
 #### Scenario: Ambiguous Update followed by a different version
 
 - **WHEN** an Update's response is lost and read-back finds the row at another version with different fields
 - **THEN** local fields are kept, no Save is sent automatically, the editor reports neither success nor failure, and a new Save is admitted only after the operator explicitly chooses to save against the observed version
+
+### Requirement: Admin hydration preserves newer live edits
+
+A successful remote read SHALL update its qualifying observation without overwriting fields edited after that read began. Existing failed-read and Create-adoption guarantees remain in force.
+
+#### Scenario: Typing outlives a read started in the same editor
+
+- **WHEN** the operator edits a field after a remote read begins and that read succeeds under the same activation
+- **THEN** the newer field remains in the editor and is not reported as saved by the response
+
+### Requirement: Admin recovery choices retain their observation authority
+
+Each Admin recovery choice SHALL bind the live account, session, target, activation, remote observation and local field revision. New edits, reads, mutations or revocation SHALL invalidate it. Recheck before changing fields, the accepted baseline or write authority.
+
+#### Scenario: Edit or refresh supersedes a recovery choice
+
+- **WHEN** an edit or newer read supersedes a rendered choice in the same activation
+- **THEN** the older choice has no effect, even when the newer read fails
+
+#### Scenario: Repeated or retired recovery callback
+
+- **WHEN** a choice has already been consumed or its originating activation has retired
+- **THEN** the callback has no effect, including when the same account and target are open again
 
 ### Requirement: Authority loss closes editors without local preservation
 

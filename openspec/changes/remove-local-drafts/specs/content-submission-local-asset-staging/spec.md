@@ -17,8 +17,8 @@
 **Migration**: Images returned after an Android activity recreation are recovered through `editor-session-state`; legacy staged files are left on disk unread.
 
 ### Requirement: Deduplication and capacity include durable session state
-**Reason**: Picked images are no longer copied into durable private staging; they stay referenced in memory for the editor's lifetime.
-**Migration**: Images returned after an Android activity recreation are recovered through `editor-session-state`; legacy staged files are left on disk unread.
+**Reason**: Picked images stay referenced in memory for the editor's lifetime.
+**Migration**: Live and restored images share the five-image cap and duplicate-content rejection in `editor-session-state`.
 
 ### Requirement: Initialization restores one coordinated durable session
 **Reason**: Picked images are no longer copied into durable private staging; they stay referenced in memory for the editor's lifetime.

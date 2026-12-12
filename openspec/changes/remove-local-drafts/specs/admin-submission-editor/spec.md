@@ -34,15 +34,15 @@
 
 ### Requirement: Unresolved Update recovery distinguishes version and projection
 **Reason**: Unresolved Update recovery was defined against durable intents, checkpoints and process death, which no longer exist.
-**Migration**: Create replay, ambiguous Update read-back and the explicit choice against a new version are defined for the open editor in `editor-session-state` (`Admin Save outcomes are resolved within the open editor`); stale callbacks stay covered by `Account and activation authority guard every effect`.
+**Migration**: Create replay, ambiguous Update read-back and the explicit choice against a new version are defined for the open editor in `editor-session-state` (`Admin Save outcomes are resolved within the open editor`); stale choices are covered by `Admin recovery choices retain their observation authority`.
 
 ### Requirement: Recovery choices require current observation authority
-**Reason**: Unresolved Update recovery was defined against durable intents, checkpoints and process death, which no longer exist.
-**Migration**: Create replay, ambiguous Update read-back and the explicit choice against a new version are defined for the open editor in `editor-session-state` (`Admin Save outcomes are resolved within the open editor`); stale callbacks stay covered by `Account and activation authority guard every effect`.
+**Reason**: Recovery choices apply to an open editor and no longer arbitrate durable draft checkpoints.
+**Migration**: `Admin recovery choices retain their observation authority` in `editor-session-state` preserves live observation and field-revision checks.
 
 ### Requirement: Fresh Save authority cannot replace unresolved request authority
 **Reason**: Unresolved Update recovery was defined against durable intents, checkpoints and process death, which no longer exist.
-**Migration**: Create replay, ambiguous Update read-back and the explicit choice against a new version are defined for the open editor in `editor-session-state` (`Admin Save outcomes are resolved within the open editor`); stale callbacks stay covered by `Account and activation authority guard every effect`.
+**Migration**: Create replay, ambiguous Update read-back and the explicit choice against a new version are defined for the open editor in `editor-session-state` (`Admin Save outcomes are resolved within the open editor`); stale choices are covered by `Admin recovery choices retain their observation authority`.
 
 ## MODIFIED Requirements
 
@@ -62,7 +62,11 @@ Editor effects SHALL require the originating live presentation, reconciled conti
 New submissions SHALL permit local selection, preview and exact-identity removal before Create. Save SHALL keep in memory, for the open editor, the selected picker files and the confirmed upload and association facts. Retry SHALL skip confirmed work and retain failed/unstarted files. Moderation SHALL remain unavailable while fields, staged work or remote outcomes remain unconfirmed.
 
 #### Scenario: Second image upload fails
-- **GIVEN** first association and second upload receipt are confirmed but later work fails
+- **WHEN** the first association is confirmed and the second image upload fails
+- **THEN** retry skips the first association and uploads the second in its original order
+
+#### Scenario: Second association needs retry with a valid receipt
+- **GIVEN** the first association is confirmed and the second image has a confirmed, still-usable upload receipt
 - **WHEN** retry is explicitly admitted
 - **THEN** confirmed association is not uploaded or inserted again, and confirmed second upload is reused
 - **AND** unstarted files retain deterministic order
@@ -82,7 +86,7 @@ Progress SHALL distinguish completed, partial, recoverable failure, unknown remo
 #### Scenario: Unknown Update
 - **WHEN** Update response is lost
 - **THEN** the editor retains local fields and progress offers return/read-back without claiming failure or success
-- **AND** equality confirms observed fields and further writes remain conditional on the exact server token, while different/missing/moderated remote state follows `Admin Save outcomes are resolved within the open editor`
+- **AND** equality confirms only the observed row and token, and further writes remain conditional on the exact server token and the eligibility defined in `Admin Save outcomes are resolved within the open editor`
 
 #### Scenario: Local adoption or receipt persistence fails
 - **WHEN** remote work is confirmed but the editor is closed before it records the outcome in memory

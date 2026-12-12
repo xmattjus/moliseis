@@ -30,15 +30,17 @@ Each editor holds its fields, its selected images as picker file references and,
 
 *Alternative considered:* keeping a single in-progress draft only for the public form. It keeps most of the machinery for one case and still leaves drafts that outlive accounts.
 
+The existing application layer owns Auth, picker, navigation and Save. The open Admin editor owns only its current editing state and operation authority. Server replay and conditional Update stay governed by `admin-submission-save-idempotency`.
+
 ### Android restoration of the public form only
 
-The public form route becomes restorable and keeps fields, image references, the client submission identity and the identity bound to it in its restoration bucket. Android saves the bucket in the activity's saved state, so it survives activity recreation and process death by the system, but not a user closing the app.
+The public form route becomes restorable and keeps fields, image references, the client submission identity and the identity bound to it in its restoration bucket, when already bound. Android saves the bucket in the activity's saved state, so it survives activity recreation and process death by the system, but not a user closing the app.
 
-Before launching the picker, the form writes a `pickerPending` marker into its bucket, waits for the end of the frame so the engine has the data, and only then launches the picker; it clears the marker when the picker returns normally. After restoration the form calls `retrieveLostData` once. It adds the returned files only if its restored bucket carries `pickerPending`; otherwise it reads and discards them. The marker, not the plugin, identifies who launched the picker, so images picked by Admin can no longer reach the public form.
+Before launching a recoverable pick, the form records `pickerPending` and the current account ID or an explicit signed-out owner in the same snapshot. It waits for the end of the frame before launching and clears the marker on normal completion. Picker ownership does not create an account or bind the submission identity. After restoration the form reads `retrieveLostData` once. It admits the result only with the restored marker and matching owner, using the same five-image limit and content deduplication as ordinary selection.
 
-Restored state is applied only if the current identity matches the bound one; otherwise state and returned files are dropped. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and shows a warning through the project's custom snack bar (`showSnackBar` with `SnackBarType.warning`), the same path the form already uses for oversized photos, asking the user to pick the images again.
+After Auth initialization, restoration compares the current account or signed-out state with the picker owner and, when present, the submission's bound account. An absent owner record is distinct from an explicitly signed-out owner. A mismatch discards state and returned files. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and shows a warning through the project's custom snack bar (`showSnackBar` with `SnackBarType.warning`), the same path the form already uses for oversized photos, asking the user to pick the images again.
 
-The Android saved state has a size limit of about 1 MB. Restoration data stays small: image references are paths, and the rich description is the largest field.
+The Android saved-state limit covers more than the form. Give the complete encoded Public snapshot a 64 KiB budget, including ownership, marker, fields and paths. Check the encoded size before writing it to the bucket. If it exceeds the budget, clear any stale snapshot and picker marker, keep the current editor in memory and warn before opening the picker that this selection cannot be recovered after interruption. The picker may still be used. The budget limits restoration only and does not change validation or submission limits.
 
 *Alternative considered:* a temporary file holding the editor state during picking. It survives larger states but reintroduces local persistence and its cleanup.
 
@@ -54,9 +56,9 @@ Picked files stay where `image_picker` placed them, in the app cache, and are re
 
 ### Submission identity and retries
 
-The public form creates a client submission identity when it opens and keeps it, including through restoration, until a successful submit resets the form. Before the first upload it binds that identity in memory to the current account. A retry after a lost response from the same account is deduplicated, since the server's key is `(user_id, client_submission_id)`; if the account changed, upload and submit are refused. After a restart the identity is new, so a resubmission may create a duplicate, accepted as rare.
+The public form creates a client submission identity when it opens and keeps it, including through restoration, until a successful submit resets the form. Before any upload preparation or final submit, including an image-free submit, it binds that identity in memory to the account resolved for the admitted attempt through the existing guest lifecycle. A retry after a lost response from the same account is deduplicated, since the server's key is `(user_id, client_submission_id)`; if the account changed, upload and submit are refused. After a restart the identity is new, so a resubmission may create a duplicate, accepted as rare.
 
-Admin keeps in memory, for the life of the editor, the Create UUID, the captured Save intent, the field version token of an Update and the upload and association receipts. A retry in the same editor replays the Create with the same UUID, skips confirmed uploads and associations, and resolves an ambiguous Update by read-back before any new write. A definitive association rejection invalidates that receipt, so the next Save uploads the selected file again. Closing the editor drops everything; uploaded but unassociated images are left to orphan image cleanup.
+Admin keeps in memory, for the life of the editor, the Create UUID, the captured Save intent, the field version token of an Update and the upload and association receipts. A retry in the same editor replays the Create with the same UUID, skips confirmed uploads and associations, and resolves an ambiguous Update by read-back before any new write. A definitive rejection that identifies the receipt as unusable invalidates that receipt, so the next Save prepares the selected file again. A read-back confirms only the observed fields and token. Equality at the captured version leaves the old Update unresolved. Hydration and recovery choices also remain qualified by observation and field revision so they cannot erase newer typing. Closing the editor drops everything; uploaded but unassociated images are left to orphan image cleanup.
 
 ### Legacy cleanup
 
@@ -68,7 +70,7 @@ The four entities are removed from the ObjectBox model in the same release; Obje
 - **Lost Admin work when Android kills the app during picking.** → Accepted for a few operators; the operator repeats the edit. Saving before adding images avoids it.
 - **Marker not saved before the picker covers the app.** → The form waits for the end of the frame before launching; device verification covers it. Without the marker the images are discarded, never misattributed.
 - **Duplicate after a restart following a lost response.** → Rare; server idempotency still covers retries in the same form.
-- **Restoration size limit.** → Small payload; a warning snack bar when state cannot be restored.
+- **Restoration size limit.** → Check the encoded snapshot against the form's budget and warn before launching an unrecoverable selection.
 - **Orphaned staging files on public devices.** → Rare and private to the app; removed when the user clears app data or uninstalls.
 - **Cache files evicted before upload.** → Existing per-image upload error and a new pick.
 - **Large removal.** → Done in its own release, before the privacy changes, with device verification of the public picker path and of Admin images never reaching the public form.
