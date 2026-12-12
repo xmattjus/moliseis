@@ -67,7 +67,7 @@ The shared provider SHALL preserve acquisition, synchronous key resolution, key/
 ## REMOVED Requirements
 
 ### Requirement: Local and remote image failures provide accessible empty states
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Live picker references replace staged-path resolution. Accessible placeholders and the private-file diagnostics contract continue to apply.
 **Migration**: See `Image failures show an accessible unavailable state` in this capability.
 
 ## ADDED Requirements

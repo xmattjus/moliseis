@@ -1,6 +1,6 @@
 ## Purpose
 
-Define ownership and lifetime of unsaved Public and Admin editor state, including picker-only Android recovery and removal of legacy local drafts.
+Define ownership and lifetime of unsaved Public and Admin editor state, including Android recovery after image picking or opening legal links and removal of legacy local drafts.
 
 ## ADDED Requirements
 
@@ -20,7 +20,7 @@ Editor fields, selection state, receipts and submission identities SHALL live in
 
 ### Requirement: The Public editing session belongs to its form route
 
-Each Public form instance SHALL own one in-memory ViewModel shared with its Progress child. Clean exit or confirmed discard SHALL retire the owner. Cancellation SHALL keep it. A newly opened form SHALL have a new identity unless it consumes eligible picker restoration.
+Each Public form instance SHALL own one in-memory ViewModel shared with its Progress child. Clean exit or confirmed discard SHALL retire the owner. Cancellation SHALL keep it. A newly opened form SHALL have a new identity unless it consumes an eligible Android form snapshot.
 
 #### Scenario: Clean or confirmed exit followed by reopen
 
@@ -71,13 +71,29 @@ A valid Android snapshot with a pending picker marker SHALL restore the Public f
 - **WHEN** startup identifies a Public picker restoration but its form snapshot cannot be read
 - **THEN** the form opens fresh and the existing warning snack bar asks the user to choose photos again
 
-### Requirement: Public picker restoration survives the root Sync gate
+### Requirement: Android legal links preserve the Public form through interruption
+
+Before opening Terms or Privacy from the Public form on Android, capture that form in the same bounded restoration scope as image picking, with a legal-link marker. A qualified restore SHALL preserve the form identity, fields and available selected photos without relaunching the link. Retire the marker on live foreground return, failed launch, superseding form action, exit or owner loss.
+
+#### Scenario: Android interrupts the form while a legal document is open
+
+- **WHEN** Android recreates the Activity or ends the process after the form opens Terms or Privacy, and provides a valid snapshot
+- **THEN** the qualified form restores its earlier state without reopening the document or warning about a new photo selection
+- **AND** if an earlier photo is unavailable, the existing snack bar asks the user to select that photo again
+
+#### Scenario: A legal launch completes before the reader returns
+
+- **WHEN** the launcher accepts the handoff and the original form is still live
+- **THEN** the snapshot remains eligible during the absence and is retired when that same form regains the foreground
+- **AND** a failure clears the launch's snapshot and leaves the in-memory form usable with the existing error feedback
+
+### Requirement: Public form restoration survives the root Sync gate
 
 The bounded snapshot SHALL survive the root Sync gate within its startup restoration. After Auth qualifies the owner, an already restored matching Public form SHALL adopt it once. If that startup's Sync replaced the form and returns through validated Home, the root SHALL reopen the matching form once on settled Home. Invalid returns, other destinations, superseding navigation or owner loss SHALL expire the snapshot.
 
-#### Scenario: Cold picker restoration while Sync is due
+#### Scenario: Cold form restoration while Sync is due
 
-- **WHEN** Android restores a Public picker snapshot and startup routing replaces the pushed form with `/sync?from=/home`
+- **WHEN** Android restores a Public snapshot from image picking or a legal link and startup routing replaces the pushed form with `/sync?from=/home`
 - **THEN** the qualified snapshot survives Sync, the root opens one Public form over Home after the gate releases, and only that form adopts the original identity, fields and available previous photos
 
 #### Scenario: Sync needs a retry
@@ -103,7 +119,7 @@ The bounded snapshot SHALL survive the root Sync gate within its startup restora
 
 ### Requirement: Restored state belongs to its account
 
-Before opening the picker, the Public form SHALL record its pending marker, current account or explicit signed-out owner, and bounded snapshot in the application restoration scope. After Auth initialization, restore only for that same owner and, if already bound, the same submission account. Missing ownership SHALL reject restoration. Picking and restoring SHALL NOT create a guest account or start upload or submit.
+Before opening the picker or a legal link on Android, the Public form SHALL record its pending marker, current account or explicit signed-out owner, and bounded snapshot in the application restoration scope. After Auth initialization, restore only for that same owner and, if already bound, the same submission account. Missing ownership SHALL reject restoration. Opening either external surface and restoring SHALL NOT create a guest account or start upload or submit.
 
 #### Scenario: First picker use while signed out
 
@@ -122,11 +138,11 @@ Before opening the picker, the Public form SHALL record its pending marker, curr
 
 ### Requirement: Public restoration snapshots have a size bound
 
-Before publishing the complete encoded snapshot, the Public form SHALL enforce a 64 KiB budget. An oversized snapshot SHALL clear the older snapshot and pending marker. It SHALL preserve the live form and warn before opening the picker that an Android interruption can lose all unsaved work, including existing fields and selected images.
+Before publishing the complete encoded snapshot, the Public form SHALL enforce a 64 KiB budget. An oversized snapshot SHALL clear the older snapshot and pending marker. It SHALL preserve the live form and warn before opening the picker or legal link that an Android interruption can lose all unsaved work, including existing fields and selected images.
 
 #### Scenario: Oversized rich description
 
-- **WHEN** the current state exceeds the encoded budget at picker launch
+- **WHEN** the current state exceeds the encoded budget at an eligible launch
 - **THEN** no large or stale snapshot is published, the live form is preserved and the pre-launch warning names all unsaved work, including fields and previously selected images
 
 ### Requirement: Public image removal retains its exact target
@@ -182,7 +198,7 @@ Progress SHALL show running as soon as submit is admitted and block departure wh
 
 ### Requirement: Submission identity lasts for the open form
 
-The Public form SHALL keep one client submission identity while open and through permitted picker restoration. Success SHALL reset the form with a new identity. Opening a fresh form after an ordinary app restart SHALL use a new identity. Replay guarantees apply only to the hardened server.
+The Public form SHALL keep one client submission identity while open and through permitted Android form restoration. Success SHALL reset the form with a new identity. Opening a fresh form after an ordinary app restart SHALL use a new identity. Replay guarantees apply only to the hardened server.
 
 #### Scenario: Retry after a lost response
 

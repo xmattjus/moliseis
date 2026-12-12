@@ -1,9 +1,7 @@
-## MODIFIED Requirements
-
 ## REMOVED Requirements
 
 ### Requirement: Anonymous identities exist only for contributions
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Guest creation remains scoped to Public submit. Recovery now refers to the live or authorized Android-restored form.
 **Migration**: See `Only Public submission can create a guest identity` in this capability.
 
 ## ADDED Requirements

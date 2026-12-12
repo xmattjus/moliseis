@@ -1,7 +1,7 @@
 ## REMOVED Requirements
 
 ### Requirement: Remote work uses captured state
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Public captures its admitted form fields and image order without a durable checkpoint.
 **Migration**: See `Remote work uses the admitted snapshot` in this capability.
 
 ### Requirement: Durable submission attempt

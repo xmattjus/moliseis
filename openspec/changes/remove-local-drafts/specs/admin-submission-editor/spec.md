@@ -5,7 +5,7 @@
 **Migration**: See `Terminal Save states support return and qualified recovery` in this capability.
 
 ### Requirement: Auth revocation preempts exit decisions
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Auth revocation still withdraws the editor and its exit decision immediately. It retires live work without a checkpoint.
 **Migration**: See `Auth revocation withdraws the editor and its exit decision` in this capability.
 
 ### Requirement: Remote hydration preserves local intent

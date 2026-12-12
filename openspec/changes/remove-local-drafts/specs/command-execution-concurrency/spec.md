@@ -268,7 +268,7 @@ Editor revocation SHALL immediately stop new admission, UI forwarding and new re
 **Migration**: See `Admin Save confirms its captured work` in this capability.
 
 ### Requirement: Only authoritative completion can commit asynchronous data
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: The application keeps execution commit authority and private settlement after Admin retirement. Retirement stops creating a checkpoint.
 **Migration**: See `Asynchronous commits require live execution authority` in this capability.
 
 ## ADDED Requirements

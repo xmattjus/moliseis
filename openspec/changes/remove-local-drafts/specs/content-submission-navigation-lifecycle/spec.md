@@ -9,15 +9,15 @@
 **Migration**: See `Replaced Public form consumers revoke old callbacks` in this capability.
 
 ### Requirement: Form presentation follows session identity without creating edits
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Presentation now follows route-owned state or qualified Android restoration after durable drafts are retired.
 **Migration**: See `The Public form presents its authoritative session` in this capability.
 
 ### Requirement: Form-owned boundaries and form removal are mutually exclusive
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Keep exclusive transition ownership when the local checkpoint handoff is retired.
 **Migration**: See `The Public form reserves navigation transitions exclusively` in this capability.
 
 ### Requirement: Dirty state is visible without changing AppBar geometry
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: The Public AppBar now reflects unsaved fields and images in the live form.
 **Migration**: See `The Public AppBar indicates live unsaved changes` in this capability.
 
 ### Requirement: Removing a dirty form route requires one explicit exit decision

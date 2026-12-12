@@ -53,7 +53,7 @@ Application logging SHALL be best effort and SHALL NOT change business return va
 ## REMOVED Requirements
 
 ### Requirement: Handled upload and association connectivity failures preserve diagnostics without initiating exception capture
-**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Reason**: Admin associations now use receipts owned by the live editor. Existing reporting boundaries apply to the same connectivity failures.
 **Migration**: See `Handled upload and association connectivity failures retain diagnostics without exception capture` in this capability.
 
 ## ADDED Requirements

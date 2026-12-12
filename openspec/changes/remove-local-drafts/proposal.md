@@ -7,7 +7,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 ## What Changes
 
 - **BREAKING** The public form and the Admin editor keep their work only in memory. Closing the editor or the app discards unsaved work; an exit decision with «Esci senza salvare» and «Annulla» protects it. «Salva ed esci» disappears.
-- On Android, a snapshot can restore the Public form with its fields and available images already selected before the picker opened. A qualified startup restoration can return to Public once after Sync. The restored form asks the user to select any new photos again. The snapshot belongs to its recorded owner, including a form opened while signed out. Restoration starts no remote work.
+- On Android, a snapshot can restore the Public form's identity, fields and available photos already selected when it opened the image picker or a Terms or Privacy Policy link. A qualified startup restoration can return to Public once after Sync. After interrupted picking, the form asks the user to select any new photos again. After following a legal link, the form resumes without launching the document again. The snapshot belongs to its recorded owner. Restoration starts no remote work.
 - **BREAKING** The Admin editor is not restored after activity recreation or process death: the app returns to the Dashboard and unsaved Admin work and picked images are lost. Admin never reads the picker's lost data.
 - Picked images are no longer copied into durable private staging. The Admin Create UUID, Save intent, Update version token and receipts live in memory, so a retry in the same editor neither duplicates a Create nor repeats confirmed work.
 - The Public form keeps one client submission identity bound in memory to its account. The hardened server deduplicates otherwise-valid requests with the same key. An ambiguous response still offers return to the form without immediate retry.
@@ -18,7 +18,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 
 ### New Capabilities
 
-- `editor-session-state`: in-memory editor work, the exit decision, Android restoration of the public form around image picking, Admin Save outcomes within the open editor, and legacy draft cleanup.
+- `editor-session-state`: in-memory editor work, the exit decision, Android restoration of the public form around image picking and legal links, Admin Save outcomes within the open editor, and legacy draft cleanup.
 
 - `submission-image-upload`: shared Public and Admin image intake, Cloudinary preparation and direct upload.
 
