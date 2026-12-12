@@ -119,12 +119,26 @@ The Public form SHALL record the current account or an explicit signed-out owner
 
 ### Requirement: Public restoration snapshots have a size bound
 
-Before publishing the complete encoded snapshot, the Public form SHALL enforce a 64 KiB budget. An oversized snapshot SHALL clear the older snapshot and pending marker. It SHALL preserve live fields and warn before opening the picker that the selection cannot survive interruption.
+Before publishing the complete encoded snapshot, the Public form SHALL enforce a 64 KiB budget. An oversized snapshot SHALL clear the older snapshot and pending marker. It SHALL preserve the live form and warn before opening the picker that an Android interruption can lose all unsaved work, including existing fields and selected images.
 
 #### Scenario: Oversized rich description
 
 - **WHEN** the current state exceeds the encoded budget at picker launch
-- **THEN** no large or stale snapshot is published, the live form is preserved and the warning is shown before the picker opens
+- **THEN** no large or stale snapshot is published, the live form is preserved and the pre-launch warning names all unsaved work, including fields and previously selected images
+
+### Requirement: Public image removal retains its exact target
+
+A rendered remove callback SHALL validate its mounted consumer, captured ViewModel, form identity, original index and digest before admission. Deferred removal SHALL act only on the captured digest in the captured live form. A target that disappears or retires after valid admission SHALL be a no-op. An invalid index at admission SHALL remain a failure.
+
+#### Scenario: An old remove button is invoked after a list or owner change
+
+- **WHEN** a callback rendered for image A is invoked after B occupies its slot or the original owner or form is obsolete
+- **THEN** no removal is admitted and the callback publishes no feedback
+
+#### Scenario: Images shift after removal is admitted
+
+- **WHEN** a valid removal of A is deferred and the selection order changes before execution
+- **THEN** the execution removes A only if it still belongs to the captured live form and leaves the new occupant of the original index intact
 
 ### Requirement: The Admin editor is not restored after activity recreation
 

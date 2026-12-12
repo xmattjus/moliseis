@@ -54,11 +54,11 @@
 
 ### Requirement: Asset requests retain their admission target
 **Reason**: Picked images are no longer copied into durable private staging; they stay referenced in memory for the editor's lifetime.
-**Migration**: Images returned after an Android activity recreation are recovered through `editor-session-state`; legacy staged files are removed at upgrade.
+**Migration**: The exact live form and image digest remain bound to an admitted removal under `Public image removal retains its exact target` in `editor-session-state`.
 
 ### Requirement: Rendered removal callbacks validate before admission
 **Reason**: Picked images are no longer copied into durable private staging; they stay referenced in memory for the editor's lifetime.
-**Migration**: Images returned after an Android activity recreation are recovered through `editor-session-state`; legacy staged files are removed at upgrade.
+**Migration**: The mounted consumer, ViewModel, form identity, rendered index and digest checks migrate to `Public image removal retains its exact target` in `editor-session-state`.
 
 ### Requirement: Loading requests bind one initialization outcome
 **Reason**: Picked images are no longer copied into durable private staging; they stay referenced in memory for the editor's lifetime.
