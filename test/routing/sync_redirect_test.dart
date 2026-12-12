@@ -82,6 +82,30 @@ void main() {
       },
     );
 
+    testOwnerUI('cold start enters Sync after a settled fatal failure', (
+      tester,
+    ) async {
+      final harness = SyncHarness(
+        autoSync: true,
+        gated: false,
+        cityResult: Result.error(TestException('offline at startup')),
+      );
+      await tester.pumpAndSettle();
+      expect(harness.viewModel.sync.isRunningSync.value, isFalse);
+      expect(harness.viewModel.sync.results.value.hasFailure, isTrue);
+      expect(harness.viewModel.fatalError, isTrue);
+
+      final fixture = buildSyncRouterApp(harness);
+      await tester.pumpWidget(fixture.app);
+      await tester.pumpAndSettle();
+
+      final uri = fixture.router.state.uri;
+      expect(uri.path, RoutePaths.sync);
+      expect(uri.queryParameters['from'], RoutePaths.home);
+      expect(find.text('Riprova'), findsOneWidget);
+      expect(find.byType(ExploreScreen), findsNothing);
+    });
+
     testOwnerUI('unknown route renders the route error screen', (tester) async {
       final harness = SyncHarness();
       final router = buildSyncRouterApp(harness);

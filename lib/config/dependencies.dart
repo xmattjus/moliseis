@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:cached_network_image_ce/cached_network_image.dart'
     show CacheManager;
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -9,12 +7,8 @@ import 'package:moliseis/config/env/env.dart';
 import 'package:moliseis/data/core/objectbox_sync_transaction_coordinator.dart';
 import 'package:moliseis/data/core/supabase_sync_cursor_source.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_repository_impl.dart';
-import 'package:moliseis/data/repositories/admin_submission_draft_repository_impl.dart';
-import 'package:moliseis/data/repositories/admin_submission_staged_asset_repository_impl.dart';
 import 'package:moliseis/data/repositories/city_repository_impl.dart';
-import 'package:moliseis/data/repositories/content_submission_draft_repository_impl.dart';
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
-import 'package:moliseis/data/repositories/content_submission_staged_asset_repository_impl.dart';
 import 'package:moliseis/data/repositories/event_repository_impl.dart';
 import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
 import 'package:moliseis/data/repositories/media_repository_impl.dart';
@@ -31,12 +25,8 @@ import 'package:moliseis/data/services/objectbox.dart';
 import 'package:moliseis/data/services/services.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
-import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
-import 'package:moliseis/domain/repositories/admin_submission_staged_asset_repository.dart';
 import 'package:moliseis/domain/repositories/city_repository.dart';
-import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
-import 'package:moliseis/domain/repositories/content_submission_staged_asset_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/repositories/media_repository.dart';
@@ -49,7 +39,6 @@ import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
-import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
 import 'package:moliseis/ui/settings/view_models/settings_view_model.dart';
 import 'package:moliseis/ui/settings/view_models/theme_view_model.dart';
@@ -154,26 +143,6 @@ List<SingleChildWidget> providers(
             )
             as AdminContentSubmissionRepository,
   ),
-  Provider<AdminSubmissionDraftRepository>(
-    create: (context) => AdminSubmissionDraftRepositoryImpl(
-      objectBoxI: objectBox,
-      logger: context.read(),
-    ),
-  ),
-  Provider<AdminSubmissionStagedAssetRepository>(
-    create: (context) => AdminSubmissionStagedAssetRepositoryImpl(
-      objectBoxI: objectBox,
-      logger: context.read(),
-      draftRepository: context.read(),
-    ),
-  ),
-  Provider<AdminDraftSession>(
-    create: (context) => AdminDraftSession(
-      draftRepository: context.read(),
-      stagedAssetRepository: context.read(),
-    ),
-    dispose: (_, session) => session.revoke(),
-  ),
   Provider<PlaceRepository>(
     create: (context) =>
         PlaceRepositoryImpl(
@@ -235,18 +204,6 @@ List<SingleChildWidget> providers(
     },
     dispose: (_, repository) => repository.dispose(),
   ),
-  Provider<ContentSubmissionDraftRepository>(
-    create: (context) => ContentSubmissionDraftRepositoryImpl(
-      logger: context.read(),
-      objectBoxI: objectBox,
-    ),
-  ),
-  Provider<ContentSubmissionStagedAssetRepository>(
-    create: (context) => ContentSubmissionStagedAssetRepositoryImpl(
-      logger: context.read(),
-      objectBoxI: objectBox,
-    ),
-  ),
   //#endregion
 
   //#region ViewModels (sorted by use!)
@@ -254,7 +211,7 @@ List<SingleChildWidget> providers(
     create: (context) => AdminSubmissionEditorViewModel(
       repository: context.read(),
       contentSubmissionRepository: context.read(),
-      draftSession: context.read(),
+      draftSession: AdminDraftSession(),
     )..bindAuth(context.read<AdminAuthViewModel>()),
   ),
   ChangeNotifierProvider<ThemeViewModel>(
@@ -294,21 +251,6 @@ List<SingleChildWidget> providers(
           placeRepository: context.read(),
         ),
       );
-    },
-  ),
-  ChangeNotifierProvider(
-    create: (context) {
-      final viewModel = ContentSubmissionViewModel(
-        logger: context.read<Logger>(),
-        contentSubmissionRepository: context
-            .read<ContentSubmissionRepository>(),
-        draftRepository: context.read<ContentSubmissionDraftRepository>(),
-        stagedAssetRepository: context
-            .read<ContentSubmissionStagedAssetRepository>(),
-        guestIdentityRepository: context.read<GuestIdentityRepository>(),
-      );
-      unawaited(viewModel.initialize());
-      return viewModel;
     },
   ),
   //#endregion

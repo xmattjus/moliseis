@@ -17,7 +17,7 @@ Rows intentionally cover the existing persistence boundaries:
   `Fixture public draft`, all-day.
 - Public staged descriptor: that UUID, forty `a` digest, canonical relative path.
 
-The repeatable upgrade regression decompresses a copy into a fresh temporary
-store, opens it with current bindings, verifies these rows and relationships,
-and then exercises the additive Admin entities. The descriptor is intentionally
-not reconciled against a filesystem: this fixture verifies schema/data survival.
+The upgrade regression decompresses a copy into a fresh temporary store and
+checks the surviving settings, content and relationships with current bindings.
+The legacy Public rows were also used to produce the populated fixture in
+`../pre_remove_local_drafts`, which retains the model with the Admin entities.

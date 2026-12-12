@@ -116,7 +116,7 @@ void main() {
     );
   }
 
-  test('legacy model UIDs survive except retired consent', () {
+  test('legacy model UIDs survive except retired consent and drafts', () {
     final previous =
         jsonDecode(
               File(
@@ -133,10 +133,18 @@ void main() {
         .cast<Map<String, dynamic>>();
     final newEntities = (current['entities'] as List)
         .cast<Map<String, dynamic>>();
-    // Later additive capabilities may introduce entities; this regression
-    // protects the identities and properties of every pre-cursor entity.
-    expect(newEntities.length, greaterThanOrEqualTo(oldEntities.length));
+
     for (final oldEntity in oldEntities) {
+      if (const {
+        'ContentSubmissionDraftEntity',
+        'ContentSubmissionStagedAssetEntity',
+      }.contains(oldEntity['name'])) {
+        expect(
+          (current['retiredEntityUids'] as List).map((uid) => uid.toString()),
+          contains((oldEntity['id'] as String).split(':').last),
+        );
+        continue;
+      }
       final newEntity = newEntities.singleWhere(
         (value) => value['id'] == oldEntity['id'],
       );
@@ -165,16 +173,10 @@ void main() {
           property,
         );
       }
-      // Later additive properties: diagnostics consent and the draft binding.
+      // Settings gains the cursor in addition to the replacement consent.
       expect(
         newProperties.length,
-        oldProperties.length +
-            (const {
-                  'AppSettings',
-                  'ContentSubmissionDraftEntity',
-                }.contains(oldEntity['name'])
-                ? 1
-                : 0),
+        oldProperties.length + (oldEntity['name'] == 'AppSettings' ? 1 : 0),
       );
     }
     final settings = newEntities.singleWhere(

@@ -242,7 +242,7 @@ Each admitted Cloudinary upload operation SHALL distinguish recoverable attempts
 
 ### Requirement: Post-upload association diagnostics require authoritative confirmation
 
-Post-upload diagnostics SHALL distinguish a valid backend acknowledgement from an explicit rejection or unconfirmed request outcome at both public submission and Admin staged-association boundaries. An upload success SHALL NOT be logged as database persistence, and diagnostic ambiguity SHALL NOT change retry or receipt rules.
+Post-upload diagnostics SHALL distinguish a valid backend acknowledgement from an explicit rejection or unconfirmed request outcome at both public submission and Admin image association boundaries. An upload success SHALL NOT be logged as database persistence, and diagnostic ambiguity SHALL NOT change retry or receipt rules.
 
 #### Scenario: Public submission acknowledges associated assets
 
@@ -258,15 +258,15 @@ Post-upload diagnostics SHALL distinguish a valid backend acknowledgement from a
 
 #### Scenario: Admin association is confirmed or replayed
 
-- **WHEN** an Admin staged asset's exact-receipt association returns a valid confirmed or replayed asset response
+- **WHEN** an Admin image's exact-receipt association returns a valid confirmed or replayed asset response
 - **THEN** the association is reported as confirmed separately from the preceding Cloudinary upload
-- **AND** existing receipt persistence and exact-replay behavior are unchanged
+- **AND** the in-memory receipt and exact-replay rules remain governed by the open editor
 
 #### Scenario: Admin association response fails or is ambiguous
 
 - **WHEN** an Admin association is explicitly rejected or its response cannot prove whether a write committed
 - **THEN** the diagnostic distinguishes a confirmed rejection from an unconfirmed remote outcome without announcing association success
-- **AND** the existing receipt and staged work remain available under current recovery contracts
+- **AND** the in-memory receipt and selected image remain subject to the open editor’s recovery rules
 
 ### Requirement: Cloudinary-related diagnostics are privacy-safe and non-duplicative
 
@@ -325,7 +325,7 @@ Application logging SHALL be best effort and SHALL NOT change business return va
 
 #### Scenario: Diagnostic construction before persistence fails
 
-- **WHEN** an optional diagnostic argument or rendering operation fails before a draft persistence write
+- **WHEN** an optional diagnostic argument or rendering operation fails before a remote editor Save
 - **THEN** the diagnostic failure does not prevent the business write from executing or replace its original result
 - **AND** the implementation does not blanket-catch business failures merely to conceal logging errors
 
@@ -511,9 +511,9 @@ Active SDK breadcrumbs and spans SHALL retain reviewed useful diagnostics under 
 - **THEN** evidence identifies the actual app client, Supabase wrapper, SDK transport and native instrumentation separately
 - **AND** an unused general HTTP wrapper's private query capability is not represented as demonstrated application exposure
 
-### Requirement: Handled upload and association connectivity failures preserve diagnostics without initiating exception capture
+### Requirement: Handled upload and association connectivity failures retain diagnostics without exception capture
 
-For terminal Cloudinary upload, public submission and Admin staged asset association failures, the application SHALL initiate zero Sentry exception captures for a handled cause recognized as connectivity. The existing owner SHALL preserve the business result, original available local cause and stack in Debug, and the consent- and level-eligible sanitized breadcrumb. Eligibility for other failures SHALL remain governed by their existing ownership and field policies.
+For terminal Cloudinary upload, public submission and Admin image association failures, the application SHALL initiate zero Sentry exception captures for a handled cause recognized as connectivity. The existing owner SHALL preserve the business result, original available local cause and stack in Debug, and the consent- and level-eligible sanitized breadcrumb. Eligibility for other failures SHALL remain governed by their existing ownership and field policies.
 
 #### Scenario: Terminal socket failure or exhausted upload timeout
 
@@ -529,9 +529,9 @@ For terminal Cloudinary upload, public submission and Admin staged asset associa
 - **THEN** the repository returns the same recovered exception, the outcome remains unconfirmed and the owner initiates zero application exception captures
 - **AND** consent permits the existing bounded outcome breadcrumb without initiating another request.
 
-#### Scenario: Admin staged association loses its acknowledgement
+#### Scenario: Admin image association loses its acknowledgement
 
-- **GIVEN** a staged upload receipt and active reporting consent
+- **GIVEN** an in-memory upload receipt and active reporting consent
 - **WHEN** its association request encounters a handled typed connectivity failure
 - **THEN** the error result retains the cause, the existing receipt recovery and exact-replay rules apply, and the owner initiates zero application exception captures
 - **AND** the approved breadcrumb identifies the operation and unconfirmed outcome.

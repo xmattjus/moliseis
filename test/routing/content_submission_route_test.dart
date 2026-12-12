@@ -11,7 +11,9 @@ import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/repositories/place_repository.dart';
 import 'package:moliseis/domain/repositories/search_repository.dart';
 import 'package:moliseis/domain/use-cases/sync_use_case.dart';
@@ -22,8 +24,10 @@ import 'package:moliseis/ui/content_submission/view_models/content_submission_vi
 import 'package:moliseis/ui/content_submission/widgets/checkbox_form_field.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_progress_screen.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_screen.dart';
+import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/sync/view_models/sync_view_model.dart';
+import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
@@ -33,7 +37,6 @@ import '../support/content_submission_command_harness.dart';
 import '../support/fake_external_url_service.dart';
 import '../support/fake_image_picker.dart';
 import '../support/fake_repositories.dart';
-import '../support/mock_gotrue_client.dart';
 import '../support/mock_logger.dart';
 import '../support/predictive_back.dart';
 
@@ -41,17 +44,11 @@ void main() {
   final ownerDisposals = <void Function()>[];
   setUp(ownerDisposals.clear);
   _ContentSubmissionRouteHarness createHarness({
-    FakeContentSubmissionDraftRepository? draftRepository,
-    FakeContentSubmissionStagedAssetRepository? stagedAssetRepository,
     FakeImagePicker? imagePicker,
     ControllableSubmissionRepository? submissionRepository,
     FakeExternalUrlService? externalUrlService,
   }) {
     final harness = _ContentSubmissionRouteHarness(
-      draftRepository:
-          draftRepository ?? FakeContentSubmissionDraftRepository(),
-      stagedAssetRepository:
-          stagedAssetRepository ?? FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),
       submissionRepository:
           submissionRepository ?? ControllableSubmissionRepository(),
@@ -113,267 +110,181 @@ void main() {
     await scrollToAndTap(tester, termsCheckbox);
   }
 
-  for (final choice in ['Salva ed esci', 'Esci senza salvare']) {
-    testOwnerUI(
-      'B4 pending dialog $choice cannot target replacement Provider',
-      (tester) async {
-        final a = createHarness();
-        final b = createHarness();
-        await b.viewModel.initialize();
-        await a.pumpForm(tester, withGallerySentinel: true);
-        a.viewModel.setCity('A dirty');
-        await tester.pump(Duration.zero);
-        final exit = tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(find.text('Salvare le modifiche?'), findsOneWidget);
-        await a.pumpForm(
-          tester,
-          providedOwner: b.viewModel,
-          preserveLocation: true,
-        );
-        final stateB = b.viewModel.state;
-        await tester.tap(find.text(choice));
-        await tester.pumpAndSettle();
-        await exit;
-        expect(a.draftRepository.saveDraftCallCount, 0);
-        expect(a.viewModel.restoreCallCount, 0);
-        expect(b.draftRepository.saveDraftCallCount, 0);
-        expect(b.viewModel.restoreCallCount, 0);
-        expect(b.viewModel.state, same(stateB));
-        expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-        expect(find.byType(SnackBar), findsNothing);
-        // The revoked transition releases its token; clean B can exit normally.
-        expect(await tester.binding.handlePopRoute(), isTrue);
-        await tester.pumpAndSettle();
-        expect(find.byType(ContentSubmissionScreen), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
-  }
+  testOwnerUI('discard retires the route owner and a new push starts empty', (
+    tester,
+  ) async {
+    final harness = createHarness();
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    ContentSubmissionViewModel visibleOwner() => tester
+        .widget<ContentSubmissionScreen>(find.byType(ContentSubmissionScreen))
+        .viewModel;
+    final first = visibleOwner();
+    final identity = first.state.clientSubmissionId;
+    first.setCity('Campobasso');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Salva ed esci'), findsNothing);
+    await tester.tap(find.text('Annulla'));
+    await tester.pumpAndSettle();
+    expect(visibleOwner(), same(first));
+    expect(visibleOwner().state.clientSubmissionId, identity);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Esci senza salvare'));
+    await tester.pumpAndSettle();
+    unawaited(harness.router.pushNamed(RouteNames.contentSubmission));
+    await tester.pumpAndSettle();
+    expect(visibleOwner(), isNot(same(first)));
+    expect(visibleOwner().state.clientSubmissionId, isNot(identity));
+    expect(visibleOwner().state.city, isNull);
+    expect(visibleOwner().hasUnsavedChanges, isFalse);
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-  for (final operation in ['checkpoint', 'restore']) {
-    for (final ending in ['live', 'replacement', 'unmount']) {
-      testOwnerUI(
-        'P8 route $operation raw failure after $ending reports once',
-        (tester) async {
-          final pending = Completer<Result<void>>();
-          final drafts = FakeContentSubmissionDraftRepository();
-          if (operation == 'checkpoint') {
-            drafts.pendingSaveDraft = pending;
-          }
-          final a = createHarness(draftRepository: drafts);
-          final b = createHarness();
-          await b.viewModel.initialize();
-          if (operation == 'restore') {
-            a.viewModel.restoreGate = pending;
-          }
-          await a.pumpForm(tester, withGallerySentinel: true);
-          a.viewModel.setCity('A dirty');
-          await tester.pump(Duration.zero);
-          final exit = tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
-          await tester.tap(
-            find.text(
-              operation == 'checkpoint'
-                  ? 'Salva ed esci'
-                  : 'Esci senza salvare',
-            ),
-          );
-          await pumpCommandTurns(tester);
-          expect(
-            operation == 'checkpoint'
-                ? drafts.saveDraftCallCount
-                : a.viewModel.restoreCallCount,
-            1,
-          );
-          final stateB = b.viewModel.state;
-          if (ending == 'replacement') {
-            await a.pumpForm(
-              tester,
-              providedOwner: b.viewModel,
-              preserveLocation: true,
-            );
-          } else if (ending == 'unmount') {
-            await tester.pumpWidget(const SizedBox.shrink());
-          }
-          final original = Exception('unexpected $operation');
-          final stack = StackTrace.fromString(
-            '#0 directRouteBoundary (file:///direct_route_boundary.dart:19:3)',
-          );
-          final reports = <FlutterErrorDetails>[];
-          final previous = FlutterError.onError;
-          FlutterError.onError = reports.add;
-          try {
-            pending.completeError(original, stack);
-            await tester.pumpAndSettle();
-            await exit;
-          } finally {
-            FlutterError.onError = previous;
-          }
-          expect(reports, hasLength(1));
-          expect(reports.single.exception, same(original));
-          expect(
-            reports.single.stack.toString(),
-            contains('direct_route_boundary.dart'),
-          );
-          expect(a.submissionRepository.submitCallCount, 0);
-          expect(b.submissionRepository.submitCallCount, 0);
-          expect(b.draftRepository.saveDraftCallCount, 0);
-          expect(b.viewModel.restoreCallCount, 0);
-          expect(b.viewModel.state, same(stateB));
-          expect(drafts.clearDraftCallCount, 0);
-          if (ending != 'unmount') {
-            expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-            expect(
-              find.byType(SnackBar),
-              ending == 'live' ? findsOneWidget : findsNothing,
-            );
-            // A fresh Back proves the old boundary did not retain its token.
-            final retryExit = tester.binding.handlePopRoute();
-            await tester.pumpAndSettle();
-            if (ending == 'live') {
-              expect(find.text('Salvare le modifiche?'), findsOneWidget);
-              await tester.tap(find.text('Annulla'));
-              await tester.pumpAndSettle();
-            }
-            await retryExit;
-          }
-          expect(tester.takeException(), isNull);
-        },
-        disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-      );
-    }
-  }
+  testOwnerUI('Back resolves the exact owner when two form pages are stacked', (
+    tester,
+  ) async {
+    final harness = createHarness();
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    ContentSubmissionViewModel visibleOwner() => tester
+        .widget<ContentSubmissionScreen>(find.byType(ContentSubmissionScreen))
+        .viewModel;
+    final lower = visibleOwner()..setCity('Campobasso');
+    final lowerIdentity = lower.state.clientSubmissionId;
+    unawaited(harness.router.pushNamed(RouteNames.contentSubmission));
+    await tester.pumpAndSettle();
+    final upper = visibleOwner();
+    expect(upper, isNot(same(lower)));
+    expect(upper.state.clientSubmissionId, isNot(lowerIdentity));
+    expect(upper.hasUnsavedChanges, isFalse);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Esci senza salvare'), findsNothing);
+    expect(visibleOwner(), same(lower));
+    expect(lower.state.clientSubmissionId, lowerIdentity);
+    expect(lower.state.city, 'Campobasso');
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+  testOwnerUI('the first dirty exit owns the decision', (tester) async {
+    final harness = createHarness();
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    final form = harness.viewModel..setCity('Original');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    harness.router.go(RoutePaths.logging);
+    await tester.pumpAndSettle();
+    expect(find.text('Esci senza salvare'), findsOneWidget);
+    await tester.tap(find.text('Annulla'));
+    await tester.pumpAndSettle();
+    expect(harness.viewModel, same(form));
+    expect(form.state.city, 'Original');
+    expect(find.byType(ContentSubmissionScreen), findsOneWidget);
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+  testOwnerUI('clean reopen gets a new owner and key', (tester) async {
+    final harness = createHarness();
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    final old = harness.viewModel;
+    final id = old.state.clientSubmissionId;
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Esci senza salvare'), findsNothing);
+    expect(find.byType(ContentSubmissionScreen), findsNothing);
+    unawaited(harness.router.pushNamed(RouteNames.contentSubmission));
+    await tester.pumpAndSettle();
+    expect(harness.viewModel, isNot(same(old)));
+    expect(harness.viewModel.state.clientSubmissionId, isNot(id));
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+  testOwnerUI('discard revokes the outstanding picker before reopen', (
+    tester,
+  ) async {
+    final pending = Completer<List<XFile>>();
+    final picker = FakeImagePicker(onPickMultipleMedia: () => pending.future);
+    final harness = createHarness(imagePicker: picker);
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    final old = harness.viewModel..setCity('Termoli');
+    expect(old.requestAddAsset(), isTrue);
+    await pumpCommandTurns(tester);
+    expect(picker.pickMultipleMediaLimits, [5]);
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Esci senza salvare'));
+    await tester.pumpAndSettle();
+    unawaited(harness.router.pushNamed(RouteNames.contentSubmission));
+    await tester.pumpAndSettle();
+    final fresh = harness.viewModel;
+    expect(fresh, isNot(same(old)));
+    pending.complete([
+      XFile.fromData(Uint8List.fromList([1, 2, 3])),
+    ]);
+    await pumpCommandTurns(tester);
+    expect(old.assets, isEmpty);
+    expect(fresh.assets, isEmpty);
+    expect(fresh.state.city, isNull);
+    expect(tester.takeException(), isNull);
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+  testOwnerUI('the app router restores idle Progress above a fresh form', (
+    tester,
+  ) async {
+    final harness = createHarness();
+    final repository = harness.submissionRepository;
+    await harness.pumpForm(tester, withGallerySentinel: true);
+    await fillValidForm(tester);
+    final old = harness.viewModel;
+    final id = old.state.clientSubmissionId;
+    await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
+    await pumpCommandTurns(tester);
+    expect(repository.submitCallCount, 1);
+    expect(
+      tester
+          .widget<ContentSubmissionProgressScreen>(
+            find.byType(ContentSubmissionProgressScreen),
+          )
+          .viewModel,
+      same(old),
+    );
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+
+    final fresh = tester
+        .widget<ContentSubmissionProgressScreen>(
+          find.byType(ContentSubmissionProgressScreen),
+        )
+        .viewModel;
+    expect(fresh, isNot(same(old)));
+    expect(fresh.state.clientSubmissionId, isNot(id));
+    expect(fresh.submitSnapshot.idle, isTrue);
+    expect(fresh.state.city, isNull);
+    expect(find.textContaining('un duplicato'), findsOneWidget);
+    expect(find.text('Riprova'), findsNothing);
+    expect(find.text('Torna alla home'), findsNothing);
+    repository.completeSubmission(const Result.success(null));
+    await pumpCommandTurns(tester);
+    expect(fresh.submitSnapshot.idle, isTrue);
+    await tester.tap(find.text('Torna al modulo'));
+    await tester.pumpAndSettle();
+    expect(harness.viewModel, same(fresh));
+    expect(repository.submitCallCount, 1);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(ContentSubmissionScreen), findsNothing);
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
   group('Content Submission session presentation', () {
-    for (final populated in [false, true]) {
-      testOwnerUI(
-        populated
-            ? 'mixed late recovery preserves exact draft and clean Back'
-            : 'RED 2 empty late recovery preserves exact draft and clean Back',
-        (tester) async {
-          final restored = ContentSubmissionDraft(
-            clientSubmissionId: '12345678-1234-4234-8234-123456789abc',
-            city: populated ? 'Isernia' : null,
-            userEmail: populated ? 'recovered@example.com' : null,
-          );
-          final loadGate = Completer<Result<ContentSubmissionDraft?>>();
-          final repository = FakeContentSubmissionDraftRepository()
-            ..pendingLoadDraft = loadGate;
-          final harness = createHarness(draftRepository: repository);
-
-          final constructorIdentity =
-              harness.viewModel.state.clientSubmissionId;
-          unawaited(harness.viewModel.initialize());
-          await harness.pumpForm(
-            tester,
-            withGallerySentinel: true,
-            settleAfterPush: false,
-          );
-          expect(repository.loadDraftCallCount, 1);
-          expect(constructorIdentity, isNot(restored.clientSubmissionId));
-          expect(
-            harness.viewModel.state.clientSubmissionId,
-            constructorIdentity,
-          );
-          expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-          expect(find.text('Caricamento in corso...'), findsOneWidget);
-          expect(find.byType(TextFormField), findsNothing);
-          final adopted =
-              <
-                ({ContentSubmissionDraft draft, bool dirty, StackTrace caller})
-              >[];
-          harness.viewModel.addListener(() {
-            adopted.add((
-              draft: harness.viewModel.state,
-              dirty: harness.viewModel.hasUnsavedChanges,
-              caller: StackTrace.current,
-            ));
-          });
-
-          loadGate.complete(Result.success(restored));
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
-          expect(adopted.first.draft, restored);
-          expect(adopted.first.dirty, isFalse);
-          expect(
-            harness.viewModel.state,
-            restored,
-            reason: adopted
-                .where((snapshot) => snapshot.dirty)
-                .map((snapshot) => snapshot.caller)
-                .join('\n'),
-          );
-          expect(harness.viewModel.hasUnsavedChanges, isFalse);
-          expect(find.text('Modifiche non salvate'), findsNothing);
-          expect(repository.saveDraftCallCount, 0);
-          expect(repository.clearDraftCallCount, 0);
-          final email = find.widgetWithText(TextFormField, 'E-mail');
-          await tester.scrollUntilVisible(
-            email,
-            200,
-            scrollable: mainScrollable,
-          );
-          expect(
-            tester
-                .widget<TextField>(
-                  find.descendant(of: email, matching: find.byType(TextField)),
-                )
-                .controller!
-                .text,
-            restored.userEmail ?? '',
-          );
-          expect(harness.viewModel.state, restored);
-          await tester.scrollUntilVisible(
-            find.byType(BackButton),
-            -200,
-            scrollable: mainScrollable,
-          );
-          await tester.tap(find.byType(BackButton));
-          await tester.pumpAndSettle();
-          expect(find.text('Salvare le modifiche?'), findsNothing);
-          expect(
-            harness.router.routeInformationProvider.value.uri.path,
-            RoutePaths.gallery,
-          );
-          expect(harness.viewModel.checkpointCallCount, 0);
-          expect(harness.viewModel.restoreCallCount, 0);
-          expect(repository.saveDraftCallCount, 0);
-          expect(repository.clearDraftCallCount, 0);
-          expect(tester.takeException(), isNull);
-        },
-        disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-      );
-    }
-
     for (final action in ['Torna alla home', 'Back', 'Nuovo suggerimento']) {
       testOwnerUI(
         action == 'Torna alla home'
             ? 'successful Home performs no additional lifecycle work'
-            : 'RED 3 recovered contacts stay retired through $action',
+            : 'submitted contacts stay retired through $action',
         (tester) async {
-          final recovered = ContentSubmissionDraft(
-            clientSubmissionId: '12345678-1234-4234-8234-123456789abc',
-            city: 'Campobasso',
-            name: 'Recovered place',
-            userEmail: 'original@example.com',
-            userName: 'Original Author',
-            description: 'Original description',
-            descriptionDelta: const [
-              {'insert': 'Original description\n'},
-            ],
-            acceptedTerms: true,
-          );
-          final clearGate = Completer<Result<void>>();
-          final repository = FakeContentSubmissionDraftRepository(
-            loadDraftResult: Result.success(recovered),
-          )..pendingClearDraft = clearGate;
-          final harness = createHarness(draftRepository: repository);
-
-          await harness.viewModel.initialize();
+          final harness = createHarness();
           await harness.pumpForm(tester, withGallerySentinel: true);
-          expect(harness.viewModel.state, recovered);
+          await fillValidForm(tester);
+          final recovered = harness.viewModel.state;
           final oldForms = tester
               .stateList<FormState>(find.byType(Form))
               .toList();
@@ -415,22 +326,10 @@ void main() {
           harness.submissionRepository.completeSubmission(
             const Result.success(null),
           );
-          for (var frame = 0; frame < 20; frame++) {
-            if (repository.clearDraftCallCount == 1) break;
-            await tester.pump(Duration.zero);
-          }
-          expect(repository.clearDraftCallCount, 1);
-          expect(harness.viewModel.isSubmitting, isTrue);
-          clearGate.complete(const Result.success(null));
           await tester.pumpAndSettle();
           expect(harness.viewModel.submitSnapshot.completed, isTrue);
           expect(tester.takeException(), isNull);
           final freshId = harness.viewModel.state.clientSubmissionId;
-          final checkpointCalls = harness.viewModel.checkpointCallCount;
-          final restoreCalls = harness.viewModel.restoreCallCount;
-          final saveCalls = repository.saveDraftCallCount;
-          final stagedCalls =
-              harness.stagedAssetRepository.clearedSessions.length;
           expect(nextIdentities, {freshId});
           expect(freshId, isNot(recovered.clientSubmissionId));
           if (action != 'Torna alla home') {
@@ -445,7 +344,7 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          expect(find.text('Salvare le modifiche?'), findsNothing);
+          expect(find.text('Uscire senza salvare?'), findsNothing);
           if (action == 'Torna alla home') {
             expect(
               harness.router.routeInformationProvider.value.uri.path,
@@ -520,15 +419,6 @@ void main() {
           expect(harness.viewModel.hasUnsavedChanges, isFalse);
           expect(harness.viewModel.assets, isEmpty);
           expect(nextIdentities, {freshId});
-          expect(harness.viewModel.checkpointCallCount, checkpointCalls);
-          expect(harness.viewModel.restoreCallCount, restoreCalls);
-          expect(harness.viewModel.clearSnapshot.idle, isTrue);
-          expect(repository.saveDraftCallCount, saveCalls);
-          expect(repository.clearDraftCallCount, 1);
-          expect(
-            harness.stagedAssetRepository.clearedSessions.length,
-            stagedCalls,
-          );
           expect(harness.submissionRepository.submitCallCount, 1);
           expect(tester.takeException(), isNull);
         },
@@ -541,7 +431,6 @@ void main() {
       (tester) async {
         final harness = createHarness();
 
-        await harness.viewModel.initialize();
         await harness.pumpForm(tester);
         final identity = harness.viewModel.state.clientSubmissionId;
         final form = tester.state<FormState>(find.byType(Form).first);
@@ -551,7 +440,6 @@ void main() {
         expect(harness.viewModel.state.city, 'Isernia');
         expect(harness.viewModel.hasUnsavedChanges, isTrue);
         expect(tester.state<FormState>(find.byType(Form).first), same(form));
-        expect(harness.draftRepository.saveDraftCallCount, 0);
         await tester.scrollUntilVisible(
           find.text('Suggerimento'),
           -200,
@@ -559,7 +447,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Modifiche non salvate'), findsOneWidget);
-        await harness.viewModel.checkpointDraft();
+        harness.viewModel.setCity(null);
         await tester.pump(Duration.zero);
         expect(harness.viewModel.hasUnsavedChanges, isFalse);
         expect(find.text('Modifiche non salvate'), findsNothing);
@@ -572,12 +460,8 @@ void main() {
     testOwnerUI('RED 1 retirement stays canonical beneath real progress', (
       tester,
     ) async {
-      final clearGate = Completer<Result<void>>();
-      final draftRepository = FakeContentSubmissionDraftRepository()
-        ..pendingClearDraft = clearGate;
-      final harness = createHarness(draftRepository: draftRepository);
+      final harness = createHarness();
 
-      await harness.viewModel.initialize();
       await harness.pumpForm(tester, withGallerySentinel: true);
       await fillValidForm(tester);
       final submittedIdentity = harness.viewModel.state.clientSubmissionId;
@@ -601,23 +485,20 @@ void main() {
       ]);
       expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
       expect(
+        tester
+            .widget<ContentSubmissionProgressScreen>(
+              find.byType(ContentSubmissionProgressScreen),
+            )
+            .viewModel,
+        same(harness.viewModel),
+      );
+      expect(
         find.byType(ContentSubmissionScreen, skipOffstage: false),
         findsOneWidget,
       );
       harness.submissionRepository.completeSubmission(
         const Result.success(null),
       );
-      for (var frame = 0; frame < 20; frame++) {
-        if (draftRepository.clearDraftCallCount == 1) break;
-        await tester.pump(Duration.zero);
-      }
-      expect(draftRepository.clearDraftCallCount, 1);
-      expect(harness.viewModel.isSubmitting, isTrue);
-      expect(harness.viewModel.clearSnapshot.idle, isTrue);
-      expect(find.text('Nuovo suggerimento'), findsNothing);
-      expect(harness.viewModel.state.clientSubmissionId, submittedIdentity);
-
-      clearGate.complete(const Result.success(null));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(harness.viewModel.submitSnapshot.completed, isTrue);
@@ -660,9 +541,6 @@ void main() {
       );
       expect(harness.viewModel.assets, isEmpty);
       expect(harness.viewModel.hasUnsavedChanges, isFalse);
-      expect(harness.stagedAssetRepository.clearedSessions, [
-        submittedIdentity,
-      ]);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
@@ -682,12 +560,11 @@ void main() {
         RoutePaths.gallery,
       );
       expect(find.text('Salva ed esci'), findsNothing);
-      expect(harness.draftRepository.saveDraftCallCount, 0);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI('dirty replacement shows cancelable three-choice policy', (
+    testOwnerUI('dirty replacement shows cancelable two-choice policy', (
       tester,
     ) async {
       final harness = createHarness();
@@ -699,7 +576,7 @@ void main() {
       harness.router.go(RoutePaths.gallery);
       await tester.pump(Duration.zero);
 
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       expect(find.text('Esci senza salvare'), findsOneWidget);
       expect(find.text('Annulla'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
@@ -707,80 +584,6 @@ void main() {
 
       expect(find.text('Suggerimento'), findsOneWidget);
       expect(harness.viewModel.hasUnsavedChanges, isTrue);
-      expect(harness.draftRepository.saveDraftCallCount, 0);
-      expect(tester.takeException(), isNull);
-      debugDefaultTargetPlatformOverride = null;
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
-    testOwnerUI('a gated dirty checkpoint permits only its owner to exit', (
-      tester,
-    ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository();
-      final harness = createHarness(draftRepository: draftRepository);
-
-      await harness.pumpForm(tester);
-      harness.viewModel.setCity('Campobasso');
-      await tester.pump(Duration.zero);
-
-      final checkpoint = Completer<Result<void>>();
-      draftRepository.pendingSaveDraft = checkpoint;
-      harness.router.go(RoutePaths.gallery);
-      await tester.pump(Duration.zero);
-      await tester.tap(find.text('Salva ed esci'));
-      await tester.pump(Duration.zero);
-      expect(find.text('Salva ed esci'), findsNothing);
-      expect(draftRepository.saveDraftCallCount, 1);
-      checkpoint.complete(const Result.success(null));
-      await tester.pumpAndSettle();
-
-      expect(
-        harness.router.routeInformationProvider.value.uri.path,
-        RoutePaths.gallery,
-      );
-      expect(tester.takeException(), isNull);
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
-    testOwnerUI('checkpoint failure denies exit and a later attempt succeeds', (
-      tester,
-    ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository(
-        saveDraftResult: Result.error(Exception('checkpoint failed')),
-      );
-      final harness = createHarness(draftRepository: draftRepository);
-
-      await harness.pumpForm(tester, withGallerySentinel: true);
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      harness.viewModel.setCity('Campobasso');
-      await tester.pump(Duration.zero);
-
-      await tester.tap(find.byType(BackButton));
-      await tester.pump(Duration.zero);
-      await tester.pump(Duration.zero);
-      await tester.tap(find.text('Salva ed esci'));
-      await tester.pump(Duration.zero);
-
-      expect(find.text('Suggerimento'), findsOneWidget);
-      expect(harness.viewModel.hasUnsavedChanges, isTrue);
-      expect(draftRepository.saveDraftCallCount, 1);
-      expect(
-        find.text('Si è verificato un errore, riprova più tardi'),
-        findsOneWidget,
-      );
-      expect(contentSubmissionCanPop(tester), isFalse);
-
-      draftRepository.saveDraftResult = const Result.success(null);
-      await tester.tap(find.byType(BackButton));
-      await tester.pump(Duration.zero);
-      await tester.pump(Duration.zero);
-      await tester.tap(find.text('Salva ed esci'));
-      await tester.pumpAndSettle();
-
-      expect(
-        harness.router.routeInformationProvider.value.uri.path,
-        RoutePaths.gallery,
-      );
-      expect(draftRepository.saveDraftCallCount, 2);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -796,7 +599,7 @@ void main() {
 
       await tester.tap(find.byType(BackButton));
       await tester.pump(Duration.zero);
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       expect(find.text('Esci senza salvare'), findsOneWidget);
       expect(find.text('Annulla'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
@@ -805,14 +608,13 @@ void main() {
       final systemBack = tester.binding.handlePopRoute();
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
       expect(await systemBack, isTrue);
       await tester.pumpAndSettle();
 
       expect(find.text('Suggerimento'), findsOneWidget);
       expect(harness.viewModel.hasUnsavedChanges, isTrue);
-      expect(harness.draftRepository.saveDraftCallCount, 0);
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -831,7 +633,7 @@ void main() {
         await tester.tap(find.byType(BackButton));
         await tester.pump(Duration.zero);
         await tester.pump(Duration.zero);
-        expect(find.text('Salva ed esci'), findsOneWidget);
+        expect(find.text('Esci senza salvare'), findsOneWidget);
         await tester.tap(find.text('Annulla'));
         await tester.pumpAndSettle();
 
@@ -842,7 +644,7 @@ void main() {
         await tester.tap(find.byType(BackButton));
         await tester.pump(Duration.zero);
         await tester.pump(Duration.zero);
-        expect(find.text('Salva ed esci'), findsOneWidget);
+        expect(find.text('Esci senza salvare'), findsOneWidget);
         await tester.tap(find.text('Annulla'));
         await tester.pumpAndSettle();
 
@@ -856,26 +658,21 @@ void main() {
     testOwnerUI(
       'overlapping removals have one owner and preserve the sentinel',
       (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final harness = createHarness(draftRepository: draftRepository);
+        final harness = createHarness();
 
         await harness.pumpForm(tester, withGallerySentinel: true);
         harness.viewModel.setCity('Campobasso');
-        final checkpoint = Completer<Result<void>>();
-        draftRepository.pendingSaveDraft = checkpoint;
         await tester.pump(Duration.zero);
 
         await tester.tap(find.byType(BackButton));
         await tester.pump(Duration.zero);
         harness.router.go(RoutePaths.logging);
         await tester.pump(Duration.zero);
-        expect(find.text('Salva ed esci'), findsOneWidget);
-        await tester.tap(find.text('Salva ed esci'));
+        expect(find.text('Esci senza salvare'), findsOneWidget);
+        await tester.tap(find.text('Esci senza salvare'));
         await tester.pump(Duration.zero);
-        expect(draftRepository.saveDraftCallCount, 1);
         expect(find.text('Salva ed esci'), findsNothing);
 
-        checkpoint.complete(const Result.success(null));
         await tester.pumpAndSettle();
 
         expect(
@@ -888,210 +685,97 @@ void main() {
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
     );
 
-    testOwnerUI(
-      'overlap releases after cancel and failure, then permits a reopened exit',
-      (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final harness = createHarness(draftRepository: draftRepository);
+    testOwnerUI('overlap releases after cancel, then permits a reopened exit', (
+      tester,
+    ) async {
+      final harness = createHarness();
 
-        await harness.pumpForm(tester, withGallerySentinel: true);
-        harness.viewModel.setCity('Campobasso');
-        await tester.pump(Duration.zero);
+      await harness.pumpForm(tester, withGallerySentinel: true);
+      harness.viewModel.setCity('Campobasso');
+      await tester.pump(Duration.zero);
 
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        harness.router.go(RoutePaths.logging);
-        await tester.pump(Duration.zero);
-        expect(find.text('Salva ed esci'), findsOneWidget);
-        await tester.tap(find.text('Annulla'));
-        await tester.pumpAndSettle();
-        expect(find.text('Suggerimento'), findsOneWidget);
-        expect(draftRepository.saveDraftCallCount, 0);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump(Duration.zero);
+      harness.router.go(RoutePaths.logging);
+      await tester.pump(Duration.zero);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
+      await tester.tap(find.text('Annulla'));
+      await tester.pumpAndSettle();
+      expect(find.text('Suggerimento'), findsOneWidget);
 
-        draftRepository.saveDraftResult = Result.error(Exception('failed'));
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        harness.router.go(RoutePaths.logging);
-        await tester.pump(Duration.zero);
-        await tester.tap(find.text('Salva ed esci'));
-        await tester.pump(Duration.zero);
-        expect(draftRepository.saveDraftCallCount, 1);
-        expect(find.text('Suggerimento'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump(Duration.zero);
+      await tester.tap(find.text('Esci senza salvare'));
+      await tester.pumpAndSettle();
+      expect(
+        harness.router.routeInformationProvider.value.uri.path,
+        RoutePaths.gallery,
+      );
 
-        draftRepository.saveDraftResult = const Result.success(null);
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        await tester.tap(find.text('Salva ed esci'));
-        await tester.pumpAndSettle();
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
+      unawaited(harness.router.push(RoutePaths.contentSubmission));
+      await tester.pumpAndSettle();
+      harness.viewModel.setCity('Isernia');
+      await tester.pump(Duration.zero);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump(Duration.zero);
+      await tester.tap(find.text('Esci senza salvare'));
+      await tester.pumpAndSettle();
+      expect(
+        harness.router.routeInformationProvider.value.uri.path,
+        RoutePaths.gallery,
+      );
+      expect(tester.takeException(), isNull);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-        unawaited(harness.router.push(RoutePaths.contentSubmission));
-        await tester.pumpAndSettle();
-        harness.viewModel.setCity('Isernia');
-        await tester.pump(Duration.zero);
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        await tester.tap(find.text('Salva ed esci'));
-        await tester.pumpAndSettle();
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
-        expect(draftRepository.saveDraftCallCount, 3);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+    testOwnerUI('a sole photo makes the form dirty until removed', (
+      tester,
+    ) async {
+      final harness = createHarness(
+        imagePicker: FakeImagePicker(
+          onPickMultipleMedia: () async => [
+            XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'asset.jpg'),
+          ],
+        ),
+      );
 
-    testOwnerUI(
-      'durable staged-asset mutations do not make a clean form dirty',
-      (tester) async {
-        final harness = createHarness(
-          imagePicker: FakeImagePicker(
-            onPickMultipleMedia: () async => [
-              XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'asset.jpg'),
-            ],
-          ),
-        );
+      await harness.pumpForm(tester, withGallerySentinel: true);
 
-        await harness.pumpForm(tester, withGallerySentinel: true);
+      await requestAndPump(
+        tester,
+        harness.viewModel.requestAddAsset,
+        () => harness.viewModel.isAddingAsset,
+      );
+      await tester.pump(Duration.zero);
+      expect(harness.viewModel.hasUnsavedChanges, isTrue);
+      expect(find.text('Modifiche non salvate'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Perderai le modifiche e le foto selezionate.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Annulla'));
+      await tester.pumpAndSettle();
 
-        await requestAndPump(
-          tester,
-          harness.viewModel.requestAddAsset,
-          () => harness.viewModel.isAddingAsset,
-        );
-        await tester.pump(Duration.zero);
-        expect(harness.viewModel.hasUnsavedChanges, isFalse);
-        expect(find.text('Modifiche non salvate'), findsNothing);
+      await requestAndPump(
+        tester,
+        () => harness.viewModel.requestRemoveAssetAt(0),
+        () => harness.viewModel.isRemovingAsset,
+      );
+      await tester.pump(Duration.zero);
+      expect(harness.viewModel.assets, isEmpty);
+      expect(harness.viewModel.hasUnsavedChanges, isFalse);
+      expect(find.text('Modifiche non salvate'), findsNothing);
 
-        await tester.tap(find.byType(BackButton));
-        await tester.pumpAndSettle();
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
-        expect(find.text('Salva ed esci'), findsNothing);
-
-        unawaited(harness.router.push(RoutePaths.contentSubmission));
-        await tester.pumpAndSettle();
-        await requestAndPump(
-          tester,
-          () => harness.viewModel.requestRemoveAssetAt(0),
-          () => harness.viewModel.isRemovingAsset,
-        );
-        await tester.pump(Duration.zero);
-        expect(harness.viewModel.assets, isEmpty);
-        expect(harness.viewModel.hasUnsavedChanges, isFalse);
-        expect(find.text('Modifiche non salvate'), findsNothing);
-
-        await tester.tap(find.byType(BackButton));
-        await tester.pumpAndSettle();
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
-        expect(find.text('Salva ed esci'), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
-
-    testOwnerUI(
-      'discard restores the durable draft without retiring its assets',
-      (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final stagedRepository = FakeContentSubmissionStagedAssetRepository();
-        final harness = createHarness(
-          draftRepository: draftRepository,
-          stagedAssetRepository: stagedRepository,
-          imagePicker: FakeImagePicker(
-            onPickMultipleMedia: () async => [
-              XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'asset.jpg'),
-            ],
-          ),
-        );
-
-        await harness.pumpForm(tester, withGallerySentinel: true);
-        harness.viewModel.setCity('Campobasso');
-        await harness.viewModel.checkpointDraft();
-        final identity = harness.viewModel.state.clientSubmissionId;
-        await requestAndPump(
-          tester,
-          harness.viewModel.requestAddAsset,
-          () => harness.viewModel.isAddingAsset,
-        );
-        expect(harness.viewModel.assets, hasLength(1));
-        expect(harness.viewModel.hasUnsavedChanges, isFalse);
-        harness.viewModel.setCity('Isernia');
-        await tester.pump(Duration.zero);
-
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-        await tester.tap(find.text('Esci senza salvare'));
-        await tester.pumpAndSettle();
-
-        expect(harness.viewModel.state.city, 'Campobasso');
-        expect(harness.viewModel.state.clientSubmissionId, identity);
-        expect(harness.viewModel.assets, hasLength(1));
-        expect(draftRepository.lastSavedState?.city, 'Campobasso');
-        expect(draftRepository.clearDraftCallCount, 0);
-        expect(stagedRepository.clearedSessions, isEmpty);
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
-
-        unawaited(harness.router.push(RoutePaths.contentSubmission));
-        await tester.pumpAndSettle();
-        expect(find.text('Suggerimento'), findsOneWidget);
-        expect(harness.viewModel.state.city, 'Campobasso');
-        expect(harness.viewModel.state.clientSubmissionId, identity);
-        expect(harness.viewModel.assets, hasLength(1));
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
-
-    testOwnerUI(
-      'unknown persisted ownership blocks discard and keeps the form',
-      (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.error(Exception('unknown draft ownership')),
-        );
-        final harness = createHarness(draftRepository: draftRepository);
-
-        await harness.pumpForm(tester, withGallerySentinel: true);
-        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        harness.viewModel.setCity('Campobasso');
-        await tester.pump(Duration.zero);
-        expect(contentSubmissionCanPop(tester), isFalse);
-
-        await tester.tap(find.byType(BackButton));
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-        await tester.tap(find.text('Esci senza salvare'));
-        await tester.pump(Duration.zero);
-
-        expect(find.text('Suggerimento'), findsOneWidget);
-        expect(harness.viewModel.state.city, 'Campobasso');
-        expect(harness.viewModel.hasUnsavedChanges, isTrue);
-        expect(draftRepository.clearDraftCallCount, 0);
-        expect(
-          find.text('Si è verificato un errore, riprova più tardi'),
-          findsOneWidget,
-        );
-        expect(contentSubmissionCanPop(tester), isFalse);
-        expect(tester.takeException(), isNull);
-        debugDefaultTargetPlatformOverride = null;
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(
+        harness.router.routeInformationProvider.value.uri.path,
+        RoutePaths.gallery,
+      );
+      expect(find.text('Salva ed esci'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI('clean Android predictive Back removes the form directly', (
       tester,
@@ -1110,7 +794,6 @@ void main() {
         RoutePaths.gallery,
       );
       expect(find.text('Salva ed esci'), findsNothing);
-      expect(harness.draftRepository.saveDraftCallCount, 0);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -1132,37 +815,62 @@ void main() {
 
       await startPredictiveBack(tester);
       await commitPredictiveBack(tester);
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
       await tester.pumpAndSettle();
 
       expect(find.text('Suggerimento'), findsOneWidget);
       expect(harness.viewModel.hasUnsavedChanges, isTrue);
-      expect(harness.draftRepository.saveDraftCallCount, 0);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
+
+    testOwnerUI('the outgoing dialog cannot remove a newer form', (
+      tester,
+    ) async {
+      final harness = createHarness();
+      await harness.pumpForm(tester);
+      final a = harness.viewModel..setName('Form A');
+      await tester.pump();
+      harness.router.go(RoutePaths.gallery);
+      await tester.pumpAndSettle();
+      final dialogContext = tester.element(find.byType(UnsavedChangesDialog));
+      final dialog = ModalRoute.of<UnsavedChangesDecision>(dialogContext)!;
+      final navigator = Navigator.of(dialogContext);
+
+      unawaited(harness.router.pushNamed(RouteNames.contentSubmission));
+      await tester.pumpAndSettle();
+      final b = harness.viewModel..setName('Form B');
+      final bId = b.state.clientSubmissionId;
+      expect(b, isNot(same(a)));
+      expect(dialog.isActive, isTrue);
+
+      // Complete A's original dialog from underneath B, as can happen with a
+      // delayed route result. B must keep its own identity and fields.
+      navigator.removeRoute(dialog, UnsavedChangesDecision.discardAndExit);
+      await tester.pumpAndSettle();
+      expect(find.byType(ContentSubmissionScreen), findsOneWidget);
+      expect(harness.viewModel, same(b));
+      expect(b.state.clientSubmissionId, bId);
+      expect(b.state.name, 'Form B');
+      expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI(
       'concurrent programmatic removals retain only the owner destination',
       (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final harness = createHarness(draftRepository: draftRepository);
+        final harness = createHarness();
 
         await harness.pumpForm(tester);
         harness.viewModel.setCity('Campobasso');
-        final checkpoint = Completer<Result<void>>();
-        draftRepository.pendingSaveDraft = checkpoint;
         await tester.pump(Duration.zero);
 
         harness.router.go(RoutePaths.gallery);
         await tester.pump(Duration.zero);
         harness.router.go(RoutePaths.logging);
         await tester.pump(Duration.zero);
-        await tester.tap(find.text('Salva ed esci'));
+        await tester.tap(find.text('Esci senza salvare'));
         await tester.pump(Duration.zero);
-        expect(draftRepository.saveDraftCallCount, 1);
-        checkpoint.complete(const Result.success(null));
         await tester.pumpAndSettle();
 
         expect(
@@ -1211,8 +919,6 @@ void main() {
     testOwnerUI(
       'ordinary-error Back and return-to-form each pop one progress route',
       (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final stagedRepository = FakeContentSubmissionStagedAssetRepository();
         final submissionRepository = ControllableSubmissionRepository(
           uploadImageTaskResult: FakeImageUploadTask.completed(
             const Result.success(
@@ -1225,8 +931,6 @@ void main() {
           ),
         );
         final harness = createHarness(
-          draftRepository: draftRepository,
-          stagedAssetRepository: stagedRepository,
           submissionRepository: submissionRepository,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => <XFile>[
@@ -1251,13 +955,12 @@ void main() {
         await tester.pump(Duration.zero);
         expect(submissionRepository.submitCallCount, 1);
         submissionRepository.completeSubmission(
-          Result.error(Exception('ordinary failure')),
+          Result.error(TimeoutException('response lost')),
         );
         await tester.pumpAndSettle();
 
         final failedState = harness.viewModel.state;
         final failedIdentity = failedState.clientSubmissionId;
-        final saveCount = draftRepository.saveDraftCallCount;
         expect(harness.viewModel.assets, hasLength(1));
         expect(find.text('Riprova'), findsNothing);
         expect(find.text('Torna al modulo'), findsOneWidget);
@@ -1271,9 +974,6 @@ void main() {
         expect(harness.viewModel.state.clientSubmissionId, failedIdentity);
         expect(harness.viewModel.assets, hasLength(1));
         expect(submissionRepository.submitCallCount, 1);
-        expect(draftRepository.saveDraftCallCount, saveCount);
-        expect(draftRepository.clearDraftCallCount, 0);
-        expect(stagedRepository.clearedSessions, isEmpty);
 
         unawaited(
           harness.router.pushNamed(RouteNames.contentSubmissionUploadProgress),
@@ -1294,9 +994,6 @@ void main() {
         expect(harness.viewModel.state.clientSubmissionId, failedIdentity);
         expect(harness.viewModel.assets, hasLength(1));
         expect(submissionRepository.submitCallCount, 1);
-        expect(draftRepository.saveDraftCallCount, saveCount);
-        expect(draftRepository.clearDraftCallCount, 0);
-        expect(stagedRepository.clearedSessions, isEmpty);
         expect(tester.takeException(), isNull);
       },
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
@@ -1309,65 +1006,42 @@ void main() {
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
         final repository = ControllableSubmissionRepository();
         addTearDown(
           () => repository.completeSubmission(Result.error(Exception())),
         );
-        final harness = createHarness(
-          draftRepository: draftRepository,
-          submissionRepository: repository,
-        );
+        final harness = createHarness(submissionRepository: repository);
 
         await harness.pumpForm(tester, withGallerySentinel: true);
         await fillValidForm(tester);
-        await scrollToAndTap(
-          tester,
-          find.widgetWithText(FilledButton, 'Invia'),
+        final submit = find.widgetWithText(FilledButton, 'Invia');
+        await tester.scrollUntilVisible(
+          submit,
+          200,
+          scrollable: mainScrollable,
         );
-
-        expect(draftRepository.saveDraftCallCount, 1);
-        expect(repository.submitCallCount, 0);
-        final systemBack = tester.binding.handlePopRoute();
-        await tester.pump(Duration.zero);
-        await systemBack;
+        final invoke = tester.widget<FilledButton>(submit).onPressed!;
+        invoke();
+        invoke();
+        unawaited(tester.binding.handlePopRoute());
+        await pumpCommandTurns(tester);
         await startPredictiveBack(tester);
-        await commitPredictiveBack(tester);
-        await tester.pump(Duration.zero);
+        await commitPredictiveBack(tester, settle: false);
+        await pumpCommandTurns(tester);
+        expect(find.text('Esci senza salvare'), findsNothing);
         debugDefaultTargetPlatformOverride = null;
-
-        expect(find.text('Salva ed esci'), findsNothing);
-        expect(draftRepository.saveDraftCallCount, 1);
-        expect(draftRepository.clearDraftCallCount, 0);
-        expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
-        expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-
-        checkpoint.complete(const Result.success(null));
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
 
         expect(repository.submitCallCount, 1);
         expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
         repository.completeSubmission(
           Result.error(Exception('remote failure')),
         );
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
+        await tester.pumpAndSettle();
         expect(await tester.binding.handlePopRoute(), isTrue);
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-        expect(await tester.binding.handlePopRoute(), isTrue);
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-
-        expect(
-          harness.router.routeInformationProvider.value.uri.path,
-          RoutePaths.gallery,
-        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
+        expect(harness.viewModel.hasUnsavedChanges, isTrue);
+        expect(repository.submitCallCount, 1);
         expect(tester.takeException(), isNull);
       },
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
@@ -1382,18 +1056,16 @@ void main() {
         (tester) async {
           debugDefaultTargetPlatformOverride = TargetPlatform.android;
           addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final harness = createHarness();
           final checkpoint = Completer<Result<void>>();
-          final draftRepository = FakeContentSubmissionDraftRepository()
-            ..pendingSaveDraft = checkpoint;
-          final harness = createHarness(draftRepository: draftRepository);
+          harness.externalUrlService.pendingLaunch = checkpoint;
 
           await harness.pumpForm(tester, withGallerySentinel: true);
           harness.viewModel.setCity('Campobasso');
           await tester.pump(Duration.zero);
           await scrollToAndTap(tester, find.text(legalLink));
 
-          expect(draftRepository.saveDraftCallCount, 1);
-          expect(harness.externalUrlService.launchedUrls, isEmpty);
+          expect(harness.externalUrlService.launchedUrls, hasLength(1));
           final systemBack = tester.binding.handlePopRoute();
           await tester.pump(Duration.zero);
           await systemBack;
@@ -1403,15 +1075,16 @@ void main() {
           debugDefaultTargetPlatformOverride = null;
 
           expect(find.text('Salva ed esci'), findsNothing);
-          expect(draftRepository.saveDraftCallCount, 1);
-          expect(draftRepository.clearDraftCallCount, 0);
           expect(find.byType(ContentSubmissionScreen), findsOneWidget);
+
+          await tester.pumpAndSettle();
 
           checkpoint.complete(const Result.success(null));
           await tester.pumpAndSettle();
-
           expect(harness.externalUrlService.launchedUrls, hasLength(1));
           expect(await tester.binding.handlePopRoute(), isTrue);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Esci senza salvare'));
           await tester.pumpAndSettle();
           expect(
             harness.router.routeInformationProvider.value.uri.path,
@@ -1426,25 +1099,24 @@ void main() {
     testOwnerUI('failed Terms boundary releases ownership for normal Back', (
       tester,
     ) async {
+      final harness = createHarness();
       final checkpoint = Completer<Result<void>>();
-      final draftRepository = FakeContentSubmissionDraftRepository()
-        ..pendingSaveDraft = checkpoint;
-      final harness = createHarness(draftRepository: draftRepository);
+      harness.externalUrlService.pendingLaunch = checkpoint;
 
       await harness.pumpForm(tester, withGallerySentinel: true);
       harness.viewModel.setCity('Campobasso');
       await tester.pump(Duration.zero);
       await scrollToAndTap(tester, find.text('Termini e condizioni'));
 
-      checkpoint.complete(Result.error(Exception('checkpoint failed')));
+      checkpoint.complete(Result.error(Exception('launch failed')));
       await tester.pumpAndSettle();
 
-      expect(harness.externalUrlService.launchedUrls, isEmpty);
+      expect(harness.externalUrlService.launchedUrls, hasLength(1));
       expect(find.byType(ContentSubmissionScreen), findsOneWidget);
       final systemBack = tester.binding.handlePopRoute();
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
       expect(await systemBack, isTrue);
       await tester.pumpAndSettle();
@@ -1455,14 +1127,8 @@ void main() {
     testOwnerUI(
       'owning exit denies every form boundary before it removes the form',
       (tester) async {
-        final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
         final repository = ControllableSubmissionRepository();
-        final harness = createHarness(
-          draftRepository: draftRepository,
-          submissionRepository: repository,
-        );
+        final harness = createHarness(submissionRepository: repository);
 
         await harness.pumpForm(tester, withGallerySentinel: true);
         await fillValidForm(tester);
@@ -1490,32 +1156,29 @@ void main() {
 
         final exitAttempt = tester.binding.handlePopRoute();
         await tester.pump(Duration.zero);
-        expect(find.text('Salva ed esci'), findsOneWidget);
+        expect(find.text('Esci senza salvare'), findsOneWidget);
 
         submit.onPressed!();
         terms.onTap!();
         privacy.onTap!();
         await tester.pump(Duration.zero);
 
-        expect(draftRepository.saveDraftCallCount, 0);
         expect(repository.submitCallCount, 0);
         expect(harness.externalUrlService.launchedUrls, isEmpty);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
 
-        await tester.tap(find.text('Salva ed esci'));
+        await tester.tap(find.text('Esci senza salvare'));
+        await tester.pumpAndSettle();
         await tester.pump(Duration.zero);
-        expect(draftRepository.saveDraftCallCount, 1);
         submit.onPressed!();
         terms.onTap!();
         privacy.onTap!();
         await tester.pump(Duration.zero);
 
-        expect(draftRepository.saveDraftCallCount, 1);
         expect(repository.submitCallCount, 0);
         expect(harness.externalUrlService.launchedUrls, isEmpty);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
 
-        checkpoint.complete(const Result.success(null));
         expect(await exitAttempt, isTrue);
         await tester.pumpAndSettle();
 
@@ -1559,7 +1222,7 @@ void main() {
       final laterBack = tester.binding.handlePopRoute();
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
-      expect(find.text('Salva ed esci'), findsOneWidget);
+      expect(find.text('Esci senza salvare'), findsOneWidget);
       await tester.tap(find.text('Annulla'));
       expect(await laterBack, isTrue);
       await tester.pumpAndSettle();
@@ -1567,38 +1230,31 @@ void main() {
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI('failed exit releases a later submit boundary', (tester) async {
-      final draftRepository = FakeContentSubmissionDraftRepository(
-        saveDraftResult: Result.error(Exception('exit checkpoint failed')),
-      );
+    testOwnerUI('cancelled exit releases a later submit boundary', (
+      tester,
+    ) async {
       final repository = ControllableSubmissionRepository();
       addTearDown(
         () => repository.completeSubmission(Result.error(Exception())),
       );
-      final harness = createHarness(
-        draftRepository: draftRepository,
-        submissionRepository: repository,
-      );
+      final harness = createHarness(submissionRepository: repository);
 
       await harness.pumpForm(tester, withGallerySentinel: true);
       await fillValidForm(tester);
 
       final exitAttempt = tester.binding.handlePopRoute();
       await tester.pump(Duration.zero);
-      await tester.tap(find.text('Salva ed esci'));
+      await tester.tap(find.text('Annulla'));
       expect(await exitAttempt, isTrue);
       await tester.pumpAndSettle();
       expect(find.byType(ContentSubmissionScreen), findsOneWidget);
 
-      draftRepository.saveDraftResult = const Result.success(null);
       tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Invia'))
           .onPressed!();
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
 
-      // Failed exit, attempt checkpoint, identity-binding checkpoint.
-      expect(draftRepository.saveDraftCallCount, 3);
       expect(repository.submitCallCount, 1);
       expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1608,12 +1264,8 @@ void main() {
       'failed progress Home uses the parent exit policy and releases the '
       'form handoff',
       (tester) async {
-        final draftRepository = FakeContentSubmissionDraftRepository();
         final repository = ControllableSubmissionRepository();
-        final harness = createHarness(
-          draftRepository: draftRepository,
-          submissionRepository: repository,
-        );
+        final harness = createHarness(submissionRepository: repository);
 
         await harness.pumpForm(tester, withGallerySentinel: true);
         await fillValidForm(tester);
@@ -1637,8 +1289,7 @@ void main() {
         await tester.tap(find.text('Torna alla home'));
         await tester.pump(Duration.zero);
 
-        expect(find.text('Salva ed esci'), findsOneWidget);
-        expect(draftRepository.clearDraftCallCount, 0);
+        expect(find.text('Esci senza salvare'), findsOneWidget);
         expect(repository.submitCallCount, 1);
 
         await tester.tap(find.text('Esci senza salvare'));
@@ -1648,7 +1299,6 @@ void main() {
           harness.router.routeInformationProvider.value.uri.path,
           RoutePaths.home,
         );
-        expect(draftRepository.clearDraftCallCount, 0);
         expect(harness.viewModel.state.clientSubmissionId, submittedIdentity);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
 
@@ -1670,8 +1320,6 @@ void main() {
 
 final class _ContentSubmissionRouteHarness {
   _ContentSubmissionRouteHarness({
-    required this.draftRepository,
-    required this.stagedAssetRepository,
     required this.imagePicker,
     required this.submissionRepository,
     required this.externalUrlService,
@@ -1690,15 +1338,6 @@ final class _ContentSubmissionRouteHarness {
       transactionCoordinator: FakeTransactionCoordinator(),
     );
     syncViewModel = SyncViewModel(syncUseCase: syncUseCase);
-    auth = ControllableAdminAuth();
-    viewModel = _RecordingContentSubmissionViewModel(
-      logger: MockLogger(),
-      contentSubmissionRepository: submissionRepository,
-      draftRepository: draftRepository,
-      guestIdentityRepository: FakeGuestIdentityRepository(),
-      stagedAssetRepository: stagedAssetRepository,
-      imagePicker: imagePicker,
-    );
     urlLaunchService = UrlLaunchService(
       logger: MockLogger(),
       externalUrlService: externalUrlService,
@@ -1706,42 +1345,50 @@ final class _ContentSubmissionRouteHarness {
     router = buildAppRouter(syncViewModel: syncViewModel);
   }
 
-  final FakeContentSubmissionDraftRepository draftRepository;
-  final FakeContentSubmissionStagedAssetRepository stagedAssetRepository;
   final FakeImagePicker imagePicker;
   final ControllableSubmissionRepository submissionRepository;
   final FakeExternalUrlService externalUrlService;
-  late final ControllableAdminAuth auth;
   late final GoRouter router;
   late final SyncViewModel syncViewModel;
-  late final _RecordingContentSubmissionViewModel viewModel;
+  late ContentSubmissionViewModel _lastViewModel;
+  ContentSubmissionViewModel get viewModel {
+    final visible = find.byType(ContentSubmissionScreen).evaluate();
+    if (visible.length == 1) {
+      _lastViewModel =
+          (visible.single.widget as ContentSubmissionScreen).viewModel;
+    }
+    return _lastViewModel;
+  }
+
   late final UrlLaunchService urlLaunchService;
 
   Future<void> pumpForm(
     WidgetTester tester, {
     bool withGallerySentinel = false,
     bool settleAfterPush = true,
-    ContentSubmissionViewModel? providedOwner,
-    bool preserveLocation = false,
   }) async {
-    if (!preserveLocation) {
-      router.go(
-        withGallerySentinel ? RoutePaths.gallery : RoutePaths.contentSubmission,
-      );
-    }
+    router.go(
+      withGallerySentinel ? RoutePaths.gallery : RoutePaths.contentSubmission,
+    );
     await tester.pumpWidget(
       MultiProvider(
         providers: [
           Provider<EventRepository>.value(value: FakeEventRepository()),
           Provider<PlaceRepository>.value(value: FakePlaceRepository()),
           Provider<SearchRepository>.value(value: FakeSearchRepository()),
-          ChangeNotifierProvider<ContentSubmissionViewModel>.value(
-            value: providedOwner ?? viewModel,
+          Provider<Logger>.value(value: MockLogger()),
+          Provider<ContentSubmissionRepository>.value(
+            value: submissionRepository,
           ),
+          Provider<GuestIdentityRepository>.value(
+            value: FakeGuestIdentityRepository(),
+          ),
+          Provider<ImagePicker>.value(value: imagePicker),
           ChangeNotifierProvider<SyncViewModel>.value(value: syncViewModel),
           Provider<UrlLaunchService>.value(value: urlLaunchService),
         ],
         child: MaterialApp.router(
+          restorationScopeId: 'app',
           scaffoldMessengerKey: $scaffoldMessengerKey,
           routerConfig: router,
           localizationsDelegates: const [
@@ -1754,7 +1401,7 @@ final class _ContentSubmissionRouteHarness {
     );
     await tester.pump(Duration.zero);
     await tester.pump(Duration.zero);
-    if (withGallerySentinel && !preserveLocation) {
+    if (withGallerySentinel) {
       unawaited(router.push(RoutePaths.contentSubmission));
       if (settleAfterPush) {
         await tester.pumpAndSettle();
@@ -1763,44 +1410,11 @@ final class _ContentSubmissionRouteHarness {
         await tester.pump(Duration.zero);
       }
     }
+    _lastViewModel = viewModel;
   }
 
   void dispose() {
     router.dispose();
-    auth.dispose();
     syncViewModel.dispose();
-    viewModel.dispose();
-  }
-}
-
-/// Counts public lifecycle calls while executing the real ViewModel behavior.
-final class _RecordingContentSubmissionViewModel
-    extends ContentSubmissionViewModel {
-  _RecordingContentSubmissionViewModel({
-    required super.logger,
-    required super.contentSubmissionRepository,
-    required super.draftRepository,
-    required super.stagedAssetRepository,
-    required super.guestIdentityRepository,
-    super.imagePicker,
-  });
-
-  int checkpointCallCount = 0;
-  int restoreCallCount = 0;
-  Completer<Result<void>>? restoreGate;
-
-  @override
-  Future<Result<void>> checkpointDraft() {
-    checkpointCallCount++;
-    return super.checkpointDraft();
-  }
-
-  @override
-  Future<Result<void>> restoreCheckpointDraft() {
-    restoreCallCount++;
-    final pending = restoreGate;
-    restoreGate = null;
-    if (pending != null) return pending.future;
-    return super.restoreCheckpointDraft();
   }
 }

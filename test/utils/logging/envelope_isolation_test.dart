@@ -120,7 +120,7 @@ void main() {
         }),
       );
       logger.log(
-        const ContentSubmissionDraftLoadFailed(),
+        const LocalPersistenceSettingsInitFailed(),
         error: StateError(canary),
       );
       await transport.settleCaptures();
@@ -150,7 +150,7 @@ void main() {
     );
     expect(observer.users.single?.id, canary);
     logger.log(
-      const ContentSubmissionDraftLoadFailed(),
+      const LocalPersistenceSettingsInitFailed(),
       error: StateError(canary),
     );
     await transport.settleCaptures();
@@ -285,7 +285,7 @@ void main() {
         }),
       );
       logger.log(
-        const ContentSubmissionDraftLoadFailed(),
+        const LocalPersistenceSettingsInitFailed(),
         error: StateError(canary),
       );
       await entered.future.timeout(const Duration(seconds: 5));
@@ -306,7 +306,7 @@ void main() {
       await transport.settleCaptures();
       expect(transport.envelopes, hasLength(1));
       logger.log(
-        const ContentSubmissionDraftLoadFailed(),
+        const LocalPersistenceSettingsInitFailed(),
         error: StateError('post-shutdown'),
       );
       await Sentry.captureException(StateError('post-shutdown'));
@@ -361,7 +361,7 @@ void main() {
       await Sentry.startSpan(canary, (span) async {
         traceId = span.traceId;
         logger.log(
-          const ContentSubmissionDraftLoadFailed(),
+          const LocalPersistenceSettingsInitFailed(),
           error: StateError('app'),
         );
         await transport.settleCaptures();

@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, TimeoutException, unawaited;
+import 'dart:async' show TimeoutException, unawaited;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/foundation.dart'
@@ -10,7 +10,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
-import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
@@ -32,8 +31,7 @@ void main() {
   setUp(ownerDisposals.clear);
   ContentSubmissionViewModel buildViewModel({
     required ContentSubmissionRepository submissionRepository,
-    ContentSubmissionDraftRepository? draftRepository,
-    FakeContentSubmissionStagedAssetRepository? stagedAssetRepository,
+    ContentSubmissionDraft? restoredFields,
     ImagePicker? imagePicker,
   }) {
     // _submit null-checks these fields; populate them so the Command can run.
@@ -41,12 +39,8 @@ void main() {
         ContentSubmissionViewModel(
             logger: MockLogger(),
             contentSubmissionRepository: submissionRepository,
-            draftRepository:
-                draftRepository ?? FakeContentSubmissionDraftRepository(),
             guestIdentityRepository: FakeGuestIdentityRepository(),
-            stagedAssetRepository:
-                stagedAssetRepository ??
-                FakeContentSubmissionStagedAssetRepository(),
+            restoredFields: restoredFields,
             imagePicker: imagePicker ?? FakeImagePicker(),
           )
           ..setCity('Campobasso')
@@ -183,83 +177,25 @@ void main() {
     expect(logger.eventsOfType<CommandExecutionFailed>(), hasLength(1));
   }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-  testOwnerUI('P2 P3 post-ack runtime retry performs only local retirement', (
-    tester,
-  ) async {
-    final logger = MockLogger();
-    addTearDown(installCommandTestReporting(logger));
-    final pending = Completer<Result<void>>();
-    final drafts = FakeContentSubmissionDraftRepository()
-      ..pendingClearDraft = pending;
-    final repository = FakeContentSubmissionRepository();
-    final vm = buildViewModel(
-      submissionRepository: repository,
-      draftRepository: drafts,
-    );
-    await tester.pumpWidget(buildProgressFirstApp(vm));
-    expect(vm.requestSubmit(), isTrue);
-    await pumpCommandTurns(tester);
-    expect(drafts.clearDraftCallCount, 1);
-    expect(vm.submissionFinalizationPending, isTrue);
-    final original = Exception('local retirement runtime');
-    pending.completeError(original, StackTrace.current);
-    await tester.pumpAndSettle();
-    expect(vm.submitSnapshot.unexpectedError, same(original));
-    expect(find.text('Riprova'), findsOneWidget);
-    expect(find.byType(BackButton), findsNothing);
-    expect(find.text('Torna alla home'), findsNothing);
-    expect(find.text('Nuovo suggerimento'), findsNothing);
-    final retryPending = Completer<Result<void>>();
-    drafts.pendingClearDraft = retryPending;
-    final retry = tester
-        .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Riprova'))
-        .onPressed!;
-    retry();
-    retry();
-    expect(vm.isSubmitting, isTrue);
-    expect(vm.canRetrySubmissionImmediately, isFalse);
-    await pumpCommandTurns(tester);
-    expect(find.text('Invio in corso...'), findsOneWidget);
-    expect(find.text('Riprova'), findsNothing);
-    expect(drafts.clearDraftCallCount, 2);
-    expect(repository.submitCallCount, 1);
-    expect(repository.uploadedImages, isEmpty);
-    // Attempt checkpoint plus the identity-binding checkpoint.
-    expect(drafts.saveDraftCallCount, 2);
-    retryPending.complete(const Result.success(null));
-    await tester.pumpAndSettle();
-    expect(vm.submitSnapshot.completed, isTrue);
-    expect(vm.submissionFinalizationPending, isFalse);
-    expect(find.text('Nuovo suggerimento'), findsOneWidget);
-    expect(repository.submitCallCount, 1);
-    expect(drafts.clearDraftCallCount, 2);
-    expect(drafts.saveDraftCallCount, 2);
-    expect(logger.eventsOfType<CommandExecutionFailed>(), hasLength(1));
-  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
   testOwnerUI(
     'B1 progress rebind ignores retained exit of equal-ID old owner',
     (tester) async {
       final a = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
       );
-      await a.initialize();
+
       final repository = ControllableSubmissionRepository();
       final b = buildViewModel(
         submissionRepository: repository,
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            ContentSubmissionDraft(
-              clientSubmissionId: a.state.clientSubmissionId,
-              city: 'B city',
-              name: 'B name',
-              userEmail: 'b@example.test',
-              userName: 'B',
-            ),
-          ),
+        restoredFields: ContentSubmissionDraft(
+          clientSubmissionId: a.state.clientSubmissionId,
+          city: 'B city',
+          name: 'B name',
+          userEmail: 'b@example.test',
+          userName: 'B',
         ),
       );
-      await b.initialize();
+
       final current = ValueNotifier(a);
       addTearDown(current.dispose);
       await tester.pumpWidget(
@@ -305,7 +241,9 @@ void main() {
 
       expect(find.byIcon(Symbols.upload), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.textContaining("L'invio è stato interrotto"), findsOneWidget);
+      expect(find.textContaining('potrebbe essere arrivato'), findsOneWidget);
+      expect(find.textContaining('un duplicato'), findsOneWidget);
+      expect(repo.submitCallCount, 0);
       expect(find.byType(BackButton), findsOneWidget);
       expect(find.text('Torna al modulo'), findsOneWidget);
       expect(find.text('Torna alla home'), findsNothing);
@@ -316,11 +254,7 @@ void main() {
 
     testOwnerUI('running: shows spinner and no action buttons', (tester) async {
       final repo = ControllableSubmissionRepository();
-      final draftRepository = FakeContentSubmissionDraftRepository();
-      final vm = buildViewModel(
-        submissionRepository: repo,
-        draftRepository: draftRepository,
-      );
+      final vm = buildViewModel(submissionRepository: repo);
 
       await tester.pumpWidget(buildProgressFirstApp(vm));
 
@@ -336,7 +270,6 @@ void main() {
       expect(find.byType(BackButton), findsNothing);
       expect(vm.isSubmitting, isTrue);
       expect(repo.submitCallCount, 1);
-      expect(draftRepository.clearDraftCallCount, 0);
 
       addTearDown(() => repo.completeSubmission(const Result.success(null)));
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -363,42 +296,6 @@ void main() {
       expect(vm.submitSnapshot.completed, isTrue);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI('success UI waits for ViewModel-owned local finalization', (
-      tester,
-    ) async {
-      final clearGate = Completer<Result<void>>();
-      final repository = ControllableSubmissionRepository();
-      final draftRepository = FakeContentSubmissionDraftRepository()
-        ..pendingClearDraft = clearGate;
-      final vm = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      final submittedIdentity = vm.state.clientSubmissionId;
-
-      await tester.pumpWidget(buildProgressFirstApp(vm));
-      vm.requestSubmit();
-      await tester.pump(Duration.zero);
-      repository.completeSubmission(const Result.success(null));
-      await tester.pump(Duration.zero);
-      await tester.pump(Duration.zero);
-
-      expect(vm.isSubmitting, isTrue);
-      expect(vm.submissionFinalizationPending, isTrue);
-      expect(draftRepository.clearDraftCallCount, 1);
-      expect(vm.state.clientSubmissionId, submittedIdentity);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.text('Nuovo suggerimento'), findsNothing);
-
-      clearGate.complete(const Result.success(null));
-      await tester.pumpAndSettle();
-
-      expect(vm.submitSnapshot.completed, isTrue);
-      expect(vm.submissionFinalizationPending, isFalse);
-      expect(vm.state.clientSubmissionId, isNot(submittedIdentity));
-      expect(find.text('Nuovo suggerimento'), findsOneWidget);
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
     for (final failure in <({String name, Exception error})>[
       (name: 'validation', error: TestException('VALIDATION_ERROR')),
       (name: 'authentication', error: TestException('UNAUTHORIZED')),
@@ -422,7 +319,6 @@ void main() {
         name: 'direct-upload terminal',
         error: TestException('direct upload exhausted'),
       ),
-      (name: 'local', error: TestException('checkpoint failed')),
       (name: 'unknown', error: TestException('unknown failure')),
     ]) {
       testOwnerUI('${failure.name} error has safe recovery and no retry', (
@@ -452,134 +348,14 @@ void main() {
         expect(find.text('Torna al modulo'), findsOneWidget);
         expect(find.byType(BackButton), findsOneWidget);
         expect(viewModel.submitSnapshot.hasFailure, isTrue);
-        expect(viewModel.canRetrySubmissionImmediately, isFalse);
         expect(repository.submitCallCount, 1);
       }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
     }
-
-    testOwnerUI(
-      'finalization failure retries local retirement until it succeeds',
-      (tester) async {
-        final imagePicker = FakeImagePicker(
-          onPickMultipleMedia: () async => <XFile>[
-            XFile.fromData(Uint8List.fromList(<int>[1, 2, 3]), name: 'a.jpg'),
-          ],
-        );
-        final repository = FakeContentSubmissionRepository(
-          uploadImageTaskResult: FakeImageUploadTask.completed(
-            const Result.success(
-              SubmissionAsset(
-                secureUrl: 'https://assets.example/a.jpg',
-                width: 1,
-                height: 1,
-              ),
-            ),
-          ),
-        );
-        final draftRepository = FakeContentSubmissionDraftRepository(
-          clearDraftResult: Result.error(Exception('local clear failed')),
-        );
-        final stagedRepository = FakeContentSubmissionStagedAssetRepository();
-        final viewModel = buildViewModel(
-          submissionRepository: repository,
-          draftRepository: draftRepository,
-          stagedAssetRepository: stagedRepository,
-          imagePicker: imagePicker,
-        );
-        await requestAndPump(
-          tester,
-          viewModel.requestAddAsset,
-          () => viewModel.isAddingAsset,
-        );
-        final pendingIdentity = viewModel.state.clientSubmissionId;
-        // The first attempt persists the guest identity binding.
-        final pendingState = viewModel.state.copyWith(
-          boundIdentity: 'test-guest',
-        );
-        await tester.pumpWidget(buildProgressFirstApp(viewModel));
-
-        viewModel.requestSubmit();
-        await tester.pumpAndSettle();
-
-        expect(viewModel.submissionFinalizationPending, isTrue);
-        expect(viewModel.canRetrySubmissionImmediately, isTrue);
-        expect(find.textContaining('senza inviare di nuovo'), findsOneWidget);
-        expect(find.text('Riprova'), findsOneWidget);
-        expect(find.byType(OutlinedButton), findsOneWidget);
-        expect(find.byType(TextButton), findsNothing);
-        expect(find.byType(BackButton), findsNothing);
-        expect(find.text('Torna alla home'), findsNothing);
-        expect(find.text('Nuovo suggerimento'), findsNothing);
-        expect(repository.submitCallCount, 1);
-        expect(repository.uploadedImages, hasLength(1));
-        expect(draftRepository.clearDraftCallCount, 1);
-        expect(viewModel.state, pendingState);
-        expect(viewModel.assets, hasLength(1));
-        expect(stagedRepository.clearedSessions, isEmpty);
-        expect(await tester.binding.handlePopRoute(), isTrue);
-        await tester.pump(Duration.zero);
-        expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        await startPredictiveBack(tester);
-        await commitPredictiveBack(tester, settle: false);
-        expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
-        debugDefaultTargetPlatformOverride = null;
-
-        draftRepository.clearDraftResult = Result.error(
-          Exception('second local clear failed'),
-        );
-        final retryClear = Completer<Result<void>>();
-        draftRepository.pendingClearDraft = retryClear;
-        await tester.tap(find.text('Riprova'));
-        await tester.pump(Duration.zero);
-
-        expect(viewModel.isSubmitting, isTrue);
-        expect(viewModel.canRetrySubmissionImmediately, isFalse);
-        expect(find.text('Riprova'), findsNothing);
-        expect(find.text('Torna alla home'), findsNothing);
-        expect(find.byType(BackButton), findsNothing);
-        expect(viewModel.state, pendingState);
-        expect(viewModel.state.clientSubmissionId, pendingIdentity);
-        expect(viewModel.assets, hasLength(1));
-
-        retryClear.complete(draftRepository.clearDraftResult);
-        await tester.pumpAndSettle();
-
-        expect(repository.submitCallCount, 1);
-        expect(repository.uploadedImages, hasLength(1));
-        expect(draftRepository.clearDraftCallCount, 2);
-        expect(viewModel.submissionFinalizationPending, isTrue);
-        expect(viewModel.canRetrySubmissionImmediately, isTrue);
-        expect(viewModel.state, pendingState);
-        expect(viewModel.state.clientSubmissionId, pendingIdentity);
-        expect(viewModel.assets, hasLength(1));
-        expect(find.text('Riprova'), findsOneWidget);
-        expect(stagedRepository.clearedSessions, isEmpty);
-
-        draftRepository.clearDraftResult = const Result.success(null);
-        await tester.tap(find.text('Riprova'));
-        await tester.pumpAndSettle();
-
-        expect(repository.submitCallCount, 1);
-        expect(repository.uploadedImages, hasLength(1));
-        expect(draftRepository.clearDraftCallCount, 3);
-        expect(viewModel.submitSnapshot.completed, isTrue);
-        expect(viewModel.submissionFinalizationPending, isFalse);
-        expect(viewModel.canRetrySubmissionImmediately, isFalse);
-        expect(viewModel.state.clientSubmissionId, isNot(pendingIdentity));
-        expect(viewModel.assets, isEmpty);
-        expect(stagedRepository.clearedSessions, <String>[pendingIdentity]);
-        expect(find.text('Nuovo suggerimento'), findsOneWidget);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
   });
 
   group('ContentSubmissionProgressScreen navigation-only actions', () {
     testOwnerUI(
-      'BackButton when completed reveals the already-finalized fresh form',
+      'BackButton when completed reveals the already-reset fresh form',
       (tester) async {
         final repo = ControllableSubmissionRepository(
           uploadImageTaskResult: FakeImageUploadTask.completed(
@@ -592,12 +368,8 @@ void main() {
             ),
           ),
         );
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final stagedRepo = FakeContentSubmissionStagedAssetRepository();
         final vm = buildViewModel(
           submissionRepository: repo,
-          draftRepository: draftRepo,
-          stagedAssetRepository: stagedRepo,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => <XFile>[
               XFile.fromData(Uint8List.fromList(<int>[1, 2, 3]), name: 'a.jpg'),
@@ -629,14 +401,10 @@ void main() {
         await tester.pumpAndSettle();
 
         final finalizedIdentity = vm.state.clientSubmissionId;
-        expect(draftRepo.clearDraftCallCount, 1);
-        expect(stagedRepo.clearedSessions, [completedIdentity]);
 
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCallCount, 1);
-        expect(stagedRepo.clearedSessions, [completedIdentity]);
         expect(vm.state.clientSubmissionId, finalizedIdentity);
         expect(vm.state.clientSubmissionId, isNot(completedIdentity));
         expect(vm.state.city, isNull);
@@ -650,8 +418,7 @@ void main() {
     );
 
     testOwnerUI(
-      'BackButton after remote failure preserves the same draft and staged '
-      'session',
+      'BackButton after remote failure preserves the same form and photos',
       (tester) async {
         final repo = ControllableSubmissionRepository(
           uploadImageTaskResult: FakeImageUploadTask.completed(
@@ -664,12 +431,8 @@ void main() {
             ),
           ),
         );
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final stagedRepo = FakeContentSubmissionStagedAssetRepository();
         final vm = buildViewModel(
           submissionRepository: repo,
-          draftRepository: draftRepo,
-          stagedAssetRepository: stagedRepo,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => <XFile>[
               XFile.fromData(Uint8List.fromList(<int>[1, 2, 3]), name: 'a.jpg'),
@@ -700,8 +463,6 @@ void main() {
         // (the form) WITHOUT clearing state, so the user can edit and
         // retry. With the production-shaped harness the previous screen is
         // `_FormMarker`, not home.
-        expect(draftRepo.clearDraftCalled, isFalse);
-        expect(stagedRepo.clearedSessions, isEmpty);
         expect(vm.state, failedState);
         expect(vm.state.clientSubmissionId, failedIdentity);
         expect(vm.assets, hasLength(1));
@@ -711,17 +472,11 @@ void main() {
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
     );
 
-    testOwnerUI('Nuovo suggerimento reveals the already-finalized fresh form', (
+    testOwnerUI('Nuovo suggerimento reveals the already-reset fresh form', (
       tester,
     ) async {
       final repo = ControllableSubmissionRepository();
-      final draftRepo = FakeContentSubmissionDraftRepository();
-      final stagedRepo = FakeContentSubmissionStagedAssetRepository();
-      final vm = buildViewModel(
-        submissionRepository: repo,
-        draftRepository: draftRepo,
-        stagedAssetRepository: stagedRepo,
-      );
+      final vm = buildViewModel(submissionRepository: repo);
       final completedIdentity = vm.state.clientSubmissionId;
 
       final (router, app) = buildHomeFirstApp(vm);
@@ -733,14 +488,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final finalizedIdentity = vm.state.clientSubmissionId;
-      expect(draftRepo.clearDraftCallCount, 1);
-      expect(stagedRepo.clearedSessions, [completedIdentity]);
 
       await tester.tap(find.text('Nuovo suggerimento'));
       await tester.pumpAndSettle();
 
-      expect(draftRepo.clearDraftCallCount, 1);
-      expect(stagedRepo.clearedSessions, [completedIdentity]);
       expect(vm.state.clientSubmissionId, finalizedIdentity);
       expect(vm.state.clientSubmissionId, isNot(completedIdentity));
       expect(vm.state.city, isNull);
@@ -750,57 +501,41 @@ void main() {
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'OS back when completed reveals the already-finalized fresh form',
-      (tester) async {
-        final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final stagedRepo = FakeContentSubmissionStagedAssetRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-          stagedAssetRepository: stagedRepo,
-        );
+    testOwnerUI('OS back when completed reveals the already-reset fresh form', (
+      tester,
+    ) async {
+      final repo = ControllableSubmissionRepository();
+      final vm = buildViewModel(submissionRepository: repo);
 
-        final (router, app) = buildHomeFirstApp(vm);
-        await tester.pumpWidget(app);
-        await pushProgress(tester, router);
-        vm.requestSubmit();
-        await tester.pump(Duration.zero);
-        repo.completeSubmission(const Result.success(null));
-        await tester.pumpAndSettle();
+      final (router, app) = buildHomeFirstApp(vm);
+      await tester.pumpWidget(app);
+      await pushProgress(tester, router);
+      vm.requestSubmit();
+      await tester.pump(Duration.zero);
+      repo.completeSubmission(const Result.success(null));
+      await tester.pumpAndSettle();
 
-        final finalizedIdentity = vm.state.clientSubmissionId;
-        expect(draftRepo.clearDraftCallCount, 1);
+      final finalizedIdentity = vm.state.clientSubmissionId;
 
-        // Simulate the OS back gesture by dispatching it at the binding level,
-        // which routes through `PopScope.onPopInvokedWithResult` rather than
-        // the explicit AppBar chevron tap path.
-        final handled = await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
+      // Simulate the OS back gesture by dispatching it at the binding level,
+      // which routes through `PopScope.onPopInvokedWithResult` rather than
+      // the explicit AppBar chevron tap path.
+      final handled = await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
 
-        expect(handled, isTrue);
-        expect(draftRepo.clearDraftCallCount, 1);
-        expect(vm.state.clientSubmissionId, finalizedIdentity);
-        expect(find.byType(_FormMarker), findsOneWidget);
-        expect(find.byType(_HomeMarker), findsNothing);
-        expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      expect(handled, isTrue);
+      expect(vm.state.clientSubmissionId, finalizedIdentity);
+      expect(find.byType(_FormMarker), findsOneWidget);
+      expect(find.byType(_HomeMarker), findsNothing);
+      expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI('OS back when error does not clear and pops to the form', (
       tester,
     ) async {
       final repo = ControllableSubmissionRepository();
-      final draftRepo = FakeContentSubmissionDraftRepository();
-      final stagedRepo = FakeContentSubmissionStagedAssetRepository();
-      final vm = buildViewModel(
-        submissionRepository: repo,
-        draftRepository: draftRepo,
-        stagedAssetRepository: stagedRepo,
-      );
+      final vm = buildViewModel(submissionRepository: repo);
 
       final (router, app) = buildHomeFirstApp(vm);
       await tester.pumpWidget(app);
@@ -814,8 +549,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(handled, isTrue);
-      expect(draftRepo.clearDraftCalled, isFalse);
-      expect(stagedRepo.clearedSessions, isEmpty);
       expect(find.byType(_FormMarker), findsOneWidget);
       expect(find.byType(_HomeMarker), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -824,13 +557,7 @@ void main() {
       'BackButton while idle pops to form without clearing or retrying',
       (tester) async {
         final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final stagedRepo = FakeContentSubmissionStagedAssetRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-          stagedAssetRepository: stagedRepo,
-        );
+        final vm = buildViewModel(submissionRepository: repo);
 
         final (router, app) = buildHomeFirstApp(vm);
         await tester.pumpWidget(app);
@@ -839,8 +566,6 @@ void main() {
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCalled, isFalse);
-        expect(stagedRepo.clearedSessions, isEmpty);
         expect(repo.submitCallCount, 0);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
         expect(find.byType(_FormMarker), findsOneWidget);
@@ -853,11 +578,7 @@ void main() {
       'Torna al modulo while idle pops to form without clearing or retrying',
       (tester) async {
         final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-        );
+        final vm = buildViewModel(submissionRepository: repo);
 
         final (router, app) = buildHomeFirstApp(vm);
         await tester.pumpWidget(app);
@@ -866,7 +587,6 @@ void main() {
         await tester.tap(find.text('Torna al modulo'));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCalled, isFalse);
         expect(repo.submitCallCount, 0);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
         expect(find.byType(_FormMarker), findsOneWidget);
@@ -879,11 +599,7 @@ void main() {
       'OS back while idle pops to form without clearing or retrying',
       (tester) async {
         final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-        );
+        final vm = buildViewModel(submissionRepository: repo);
 
         final (router, app) = buildHomeFirstApp(vm);
         await tester.pumpWidget(app);
@@ -893,7 +609,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(handled, isTrue);
-        expect(draftRepo.clearDraftCalled, isFalse);
         expect(repo.submitCallCount, 0);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
         expect(find.byType(_FormMarker), findsOneWidget);
@@ -932,11 +647,7 @@ void main() {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         try {
           final repo = ControllableSubmissionRepository();
-          final draftRepo = FakeContentSubmissionDraftRepository();
-          final vm = buildViewModel(
-            submissionRepository: repo,
-            draftRepository: draftRepo,
-          );
+          final vm = buildViewModel(submissionRepository: repo);
 
           final (router, app) = buildHomeFirstApp(vm);
           await tester.pumpWidget(app);
@@ -947,7 +658,6 @@ void main() {
 
           await commitPredictiveBack(tester);
 
-          expect(draftRepo.clearDraftCalled, isFalse);
           expect(repo.submitCallCount, 0);
           expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
           expect(find.byType(_FormMarker), findsOneWidget);
@@ -1009,12 +719,8 @@ void main() {
             ),
           ),
         );
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final stagedRepo = FakeContentSubmissionStagedAssetRepository();
         final vm = buildViewModel(
           submissionRepository: repo,
-          draftRepository: draftRepo,
-          stagedAssetRepository: stagedRepo,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => <XFile>[
               XFile.fromData(Uint8List.fromList(<int>[1, 2, 3]), name: 'a.jpg'),
@@ -1037,7 +743,6 @@ void main() {
         expect(repo.uploadedImages, hasLength(1));
         final failedIdentity = vm.state.clientSubmissionId;
         final failedState = vm.state;
-        final saveCount = draftRepo.saveDraftCallCount;
         expect(vm.assets, hasLength(1));
         expect(find.text('Riprova'), findsNothing);
         expect(find.text('Torna al modulo'), findsOneWidget);
@@ -1045,9 +750,6 @@ void main() {
         await tester.tap(find.text('Torna al modulo'));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCalled, isFalse);
-        expect(draftRepo.saveDraftCallCount, saveCount);
-        expect(stagedRepo.clearedSessions, isEmpty);
         expect(repo.submitCallCount, 1);
         expect(repo.uploadedImages, hasLength(1));
         expect(vm.state, failedState);
@@ -1060,17 +762,11 @@ void main() {
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
     );
 
-    testOwnerUI('Torna alla home navigates without another finalization', (
+    testOwnerUI('Torna alla home navigates without another reset', (
       tester,
     ) async {
       final repo = ControllableSubmissionRepository();
-      final draftRepo = FakeContentSubmissionDraftRepository();
-      final stagedRepo = FakeContentSubmissionStagedAssetRepository();
-      final vm = buildViewModel(
-        submissionRepository: repo,
-        draftRepository: draftRepo,
-        stagedAssetRepository: stagedRepo,
-      );
+      final vm = buildViewModel(submissionRepository: repo);
       final completedIdentity = vm.state.clientSubmissionId;
 
       await tester.pumpWidget(buildProgressFirstApp(vm));
@@ -1080,14 +776,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final finalizedIdentity = vm.state.clientSubmissionId;
-      expect(draftRepo.clearDraftCallCount, 1);
-      expect(stagedRepo.clearedSessions, [completedIdentity]);
 
       await tester.tap(find.text('Torna alla home'));
       await tester.pumpAndSettle();
 
-      expect(draftRepo.clearDraftCallCount, 1);
-      expect(stagedRepo.clearedSessions, [completedIdentity]);
       expect(vm.state.clientSubmissionId, finalizedIdentity);
       expect(vm.state.clientSubmissionId, isNot(completedIdentity));
       expect(find.byType(_HomeMarker), findsOneWidget);
@@ -1099,11 +791,7 @@ void main() {
       'repeated completed Home actions cannot retire the fresh session',
       (tester) async {
         final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-        );
+        final vm = buildViewModel(submissionRepository: repo);
         await tester.pumpWidget(buildProgressFirstApp(vm));
         vm.requestSubmit();
         await tester.pump(Duration.zero);
@@ -1111,7 +799,6 @@ void main() {
         await tester.pumpAndSettle();
 
         final finalizedIdentity = vm.state.clientSubmissionId;
-        expect(draftRepo.clearDraftCallCount, 1);
         final home = tester.widget<TextButton>(
           find.widgetWithText(TextButton, 'Torna alla home'),
         );
@@ -1120,7 +807,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(_HomeMarker), findsOneWidget);
-        expect(draftRepo.clearDraftCallCount, 1);
         expect(vm.state.clientSubmissionId, finalizedIdentity);
         expect(tester.takeException(), isNull);
       },
@@ -1128,14 +814,10 @@ void main() {
     );
 
     testOwnerUI(
-      'completed navigation does not rotate or clear the fresh session twice',
+      'completed navigation does not rotate the fresh session twice',
       (tester) async {
         final repo = ControllableSubmissionRepository();
-        final draftRepo = FakeContentSubmissionDraftRepository();
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-        );
+        final vm = buildViewModel(submissionRepository: repo);
 
         final (router, app) = buildHomeFirstApp(vm);
         await tester.pumpWidget(app);
@@ -1146,12 +828,10 @@ void main() {
         await tester.pumpAndSettle();
 
         final firstFinalizedIdentity = vm.state.clientSubmissionId;
-        expect(draftRepo.clearDraftCallCount, 1);
 
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCallCount, 1);
         expect(vm.state.clientSubmissionId, firstFinalizedIdentity);
         expect(find.byType(_FormMarker), findsOneWidget);
 
@@ -1172,12 +852,10 @@ void main() {
         await tester.pumpAndSettle();
 
         final secondFinalizedIdentity = vm.state.clientSubmissionId;
-        expect(draftRepo.clearDraftCallCount, 2);
 
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        expect(draftRepo.clearDraftCallCount, 2);
         expect(vm.state.clientSubmissionId, secondFinalizedIdentity);
         expect(find.byType(_FormMarker), findsOneWidget);
         expect(tester.takeException(), isNull);

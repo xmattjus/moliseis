@@ -7,34 +7,26 @@ void main() {
     accountId: '10000000-0000-4000-8000-000000000001',
   );
   final digest = 'a' * 40;
-  test('canonical descriptor equality includes exact owner', () {
-    final path = '${owner.accountId}/${owner.sessionId}/$digest';
-    final first = AdminSubmissionStagedAsset(
-      owner: owner,
-      digest: digest,
-      relativePath: path,
-    );
-    final same = AdminSubmissionStagedAsset(
-      owner: owner,
-      digest: digest,
-      relativePath: path,
-    );
+  test('image descriptor equality includes exact owner and digest', () {
+    final first = AdminSubmissionStagedAsset(owner: owner, digest: digest);
+    final same = AdminSubmissionStagedAsset(owner: owner, digest: digest);
     expect(first, same);
     expect(first.hashCode, same.hashCode);
     expect(
-      () => AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: digest,
-        relativePath: '../$digest',
+      first,
+      isNot(
+        AdminSubmissionStagedAsset(
+          owner: AdminDraftOwner(accountId: owner.accountId),
+          digest: digest,
+        ),
       ),
-      throwsArgumentError,
     );
     expect(
-      () => AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: 'A' * 40,
-        relativePath: path,
-      ),
+      first,
+      isNot(AdminSubmissionStagedAsset(owner: owner, digest: 'b' * 40)),
+    );
+    expect(
+      () => AdminSubmissionStagedAsset(owner: owner, digest: 'A' * 40),
       throwsArgumentError,
     );
   });

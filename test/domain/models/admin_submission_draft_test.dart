@@ -8,28 +8,15 @@ void main() {
   const account = '11111111-1111-4111-8111-111111111111';
   const session = '22222222-2222-4222-8222-222222222222';
 
-  test(
-    'fresh ownership is secure UUID-v4 and remains stable in checkpoints',
-    () {
-      final owner = AdminDraftOwner(accountId: account);
-      expect(AdminDraftOwner.isValidSessionId(owner.sessionId), isTrue);
-      expect(
-        AdminDraftOwner(accountId: account).sessionId,
-        isNot(owner.sessionId),
-      );
-      final a = AdminSubmissionDraft(
-        owner: owner,
-        snapshot: AdminDraftSnapshot(),
-      );
-      final b = AdminSubmissionDraft(
-        owner: owner,
-        snapshot: a.snapshot.copyWith(name: 'B'),
-      );
-      expect(a.owner, b.owner);
-      expect(a.owner.submissionId, isNull);
-      expect(a.owner.lookupKey, '$account/new');
-    },
-  );
+  test('fresh ownership is a distinct UUID-v4 for each editor', () {
+    final owner = AdminDraftOwner(accountId: account);
+    expect(AdminDraftOwner.isValidSessionId(owner.sessionId), isTrue);
+    expect(
+      AdminDraftOwner(accountId: account).sessionId,
+      isNot(owner.sessionId),
+    );
+    expect(owner.submissionId, isNull);
+  });
 
   test('account session and target each participate in owner equality', () {
     final owner = AdminDraftOwner(accountId: account, sessionId: session);
@@ -55,7 +42,7 @@ void main() {
     );
   });
 
-  test('invalid ownership is rejected before filesystem use', () {
+  test('invalid editor ownership is rejected', () {
     expect(
       () => AdminDraftOwner(accountId: '../elsewhere'),
       throwsArgumentError,
@@ -215,46 +202,25 @@ void main() {
     );
   });
 
-  test(
-    'checkpoint equality includes owner fields and historical remote data',
-    () {
-      final owner = AdminDraftOwner(
-        accountId: account,
-        sessionId: session,
-        submissionId: 1,
-      );
-      final snapshot = AdminDraftSnapshot(name: 'A');
-      final baseline = AdminRemoteBaseline(
-        snapshot: snapshot,
-        status: AdminSubmissionStatus.pending,
-        modifiedAt: DateTime.utc(2026, 10, 27),
-      );
-      final draft = AdminSubmissionDraft(
-        owner: owner,
-        snapshot: snapshot,
-        remoteBaseline: baseline,
-      );
-      final equal = AdminSubmissionDraft(
-        owner: owner,
-        snapshot: snapshot,
-        remoteBaseline: baseline,
-      );
-      expect(draft, equal);
-      expect(draft.hashCode, equal.hashCode);
-      expect(
-        draft,
-        isNot(AdminSubmissionDraft(owner: owner, snapshot: snapshot)),
-      );
-      expect(
-        baseline,
-        isNot(
-          AdminRemoteBaseline(
-            snapshot: snapshot,
-            status: AdminSubmissionStatus.accepted,
-            modifiedAt: baseline.modifiedAt,
-          ),
-        ),
-      );
-    },
-  );
+  test('baseline equality includes the exact remote version token', () {
+    final snapshot = AdminDraftSnapshot(name: 'A');
+    final time = DateTime.utc(2026, 10, 27);
+    AdminRemoteBaseline baseline(String token, AdminSubmissionStatus status) =>
+        AdminRemoteBaseline(
+          snapshot: snapshot,
+          status: status,
+          modifiedAt: time,
+          modifiedAtToken: token,
+        );
+    const token = '2026-10-27T00:00:00.000000Z';
+    final pending = baseline(token, AdminSubmissionStatus.pending);
+    final equal = baseline(token, AdminSubmissionStatus.pending);
+    expect(pending, equal);
+    expect(pending.hashCode, equal.hashCode);
+    expect(pending, isNot(baseline(token, AdminSubmissionStatus.accepted)));
+    expect(
+      pending,
+      isNot(baseline('2026-10-27T00:00:00Z', AdminSubmissionStatus.pending)),
+    );
+  });
 }

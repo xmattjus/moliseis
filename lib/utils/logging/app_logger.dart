@@ -259,6 +259,8 @@ class AppLogger implements Logger {
         hasReportableCause &&
         !(error is AuthRetryableFetchException && error.statusCode == null);
     switch (event) {
+      case LegacySubmissionStagingCleanupFailed():
+        return null;
       case SyncFailure():
         return (
           report:
@@ -413,9 +415,6 @@ class AppLogger implements Logger {
           ReverseGeocodingFetchFailed() ||
           LocalPersistenceInitFailed() ||
           LocalPersistenceSettingsInitFailed() ||
-          ContentSubmissionDraftLoadFailed() ||
-          ContentSubmissionDraftSaveFailed() ||
-          ContentSubmissionDraftClearFailed() ||
           ContentSubmissionAssetAddFailed() ||
           ContentSubmissionAssetRemovalFailed() ||
           AdminAuthLoginFailed() ||
@@ -432,14 +431,7 @@ class AppLogger implements Logger {
           AdminAuthLoginRejected() ||
           ContentSubmissionAssetSkippedTooLarge() ||
           ContentSubmissionAssetRetrievalFailed() ||
-          ContentSubmissionAssetRetrievalStarted() ||
-          ContentSubmissionDraftLoadStarted() ||
-          ContentSubmissionDraftLoadSuccess() ||
-          ContentSubmissionDraftSaveStarted() ||
-          ContentSubmissionDraftSaveSuccess() ||
-          ContentSubmissionDraftClearStarted() ||
-          ContentSubmissionDraftClearSuccess() ||
-          AdminLocalStorageFailed():
+          ContentSubmissionAssetRetrievalStarted():
         return (report: false, data: {});
       default:
         return null;

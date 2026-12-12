@@ -25,6 +25,7 @@ class UnsavedChangesDialog extends StatelessWidget {
   const UnsavedChangesDialog({
     this.title = 'Salvare le modifiche?',
     this.supportingText,
+    this.allowSave = true,
     super.key,
   });
 
@@ -33,6 +34,9 @@ class UnsavedChangesDialog extends StatelessWidget {
 
   /// Caller-owned explanation of what saving and discarding actually affect.
   final String? supportingText;
+
+  /// Whether this caller has a save action available at exit.
+  final bool allowSave;
 
   @override
   Widget build(BuildContext context) {
@@ -98,11 +102,12 @@ class UnsavedChangesDialog extends StatelessWidget {
                           decide(UnsavedChangesDecision.discardAndExit),
                       child: const Text('Esci senza salvare'),
                     ),
-                    FilledButton(
-                      onPressed: () =>
-                          decide(UnsavedChangesDecision.saveAndExit),
-                      child: const Text('Salva ed esci'),
-                    ),
+                    if (allowSave)
+                      FilledButton(
+                        onPressed: () =>
+                            decide(UnsavedChangesDecision.saveAndExit),
+                        child: const Text('Salva ed esci'),
+                      ),
                   ],
                 ),
               ],

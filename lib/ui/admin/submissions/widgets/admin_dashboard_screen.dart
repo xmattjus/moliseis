@@ -2,9 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submissions_view_model.dart';
@@ -15,7 +13,6 @@ import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
-import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
 /// Moderation dashboard for loading, filtering, and opening submissions.
@@ -30,7 +27,6 @@ class AdminDashboardScreen extends StatefulWidget {
     required this.authority,
     required this.editorViewModel,
     required this.onBack,
-    this.draftRepository,
     this.workspaceActive,
     super.key,
   });
@@ -50,9 +46,6 @@ class AdminDashboardScreen extends StatefulWidget {
   /// Delegates explicit landing Back to the enclosing Workspace page.
   final VoidCallback onBack;
 
-  /// Account-checked recovery lookup for the inline recovery card.
-  final AdminSubmissionDraftRepository? draftRepository;
-
   /// Qualifies the enclosing Workspace Page even during its reverse transition.
   final bool Function()? workspaceActive;
 
@@ -68,7 +61,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     AdminSubmissionStatus.rejected,
   ];
 
-  int _lookup = 0;
   (bool, AdminSubmissionStatus?)? _selection;
   Object? _manualRefresh;
   // Dismissed reads retain their prior placeholders until safe settlement.
@@ -78,9 +70,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   final _scrollKey = GlobalKey<NestedScrollViewState>();
   // One synchronous Editor selection across every opening path.
   Object? _opening;
-  _RecoveryIdentity? _candidate;
   ModalRoute<dynamic>? _route;
-  final _suppressed = <_RecoveryIdentity>{};
 
   @override
   void initState() {
@@ -94,13 +84,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     super.didChangeDependencies();
     if (_route != null) return;
     _route = ModalRoute.of(context);
-    unawaited(_lookupRecovery());
   }
 
   @override
   void dispose() {
     widget.viewModel.removeListener(_onSelection);
-    _lookup++;
     _opening = null;
     super.dispose();
   }
@@ -131,86 +119,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (_live()) widget.onBack();
   }
 
-  Future<void> _lookupRecovery({bool explicit = false}) async {
-    final drafts = widget.draftRepository;
-    if (drafts == null) return;
-    final account = widget.authority.accountId;
-    final revision = ++_lookup;
-    final result = await drafts.loadNavigationDraft(accountId: account);
-    if (!mounted || !_active() || revision != _lookup) return;
-    final draft = result is Success<AdminSubmissionDraft?>
-        ? result.value
-        : null;
-    final nonce = draft?.navigationIntent?.requestNonce;
-    final identity =
-        draft != null && draft.owner.accountId == account && nonce != null
-        ? (owner: draft.owner, nonce: nonce)
-        : null;
-    setState(() => _candidate = _eligibleRecovery(identity));
-    if (explicit && result is Error<AdminSubmissionDraft?> && _live()) {
-      showSnackBarGenericError(context: context);
-    }
-  }
-
-  _RecoveryIdentity? _eligibleRecovery(_RecoveryIdentity? identity) {
-    if (identity == null) return null;
-    return _suppressed.any(
-          (handled) =>
-              handled.nonce == identity.nonce &&
-              handled.owner.accountId == identity.owner.accountId &&
-              handled.owner.sessionId == identity.owner.sessionId &&
-              (handled.owner.submissionId == null ||
-                  identity.owner.submissionId == null ||
-                  handled.owner.submissionId == identity.owner.submissionId),
-        )
-        ? null
-        : identity;
-  }
-
-  void _dismissRecovery(_RecoveryIdentity identity) {
-    if (!_live() || _candidate != identity) return;
-    setState(() {
-      _suppressed.add(identity);
-      _candidate = null;
-    });
-  }
-
-  Future<void> _resumeRecovery(_RecoveryIdentity identity) async {
-    if (!_live() ||
-        _candidate != identity ||
-        _eligibleRecovery(identity) == null ||
-        _opening != null) {
-      return;
-    }
-    final reservation = Object();
-    _opening = reservation;
-    await _presentEditor(
-      reservation,
-      submissionId: identity.owner.submissionId,
-      sessionId: identity.owner.sessionId,
-      recovery: identity,
-    );
-  }
-
-  /// Reopens an app-owned session following ordinary replacement refusal.
-  Future<void> _resumeActive() async {
-    final active = widget.editorViewModel.activation;
-    if (!_live() ||
-        _opening != null ||
-        active == null ||
-        active.owner.accountId != widget.authority.accountId ||
-        !widget.editorViewModel.isActivationCurrent(active)) {
-      return;
-    }
-    final reservation = Object();
-    _opening = reservation;
-    await _presentEditor(
-      reservation,
-      submissionId: active.owner.submissionId,
-      sessionId: active.owner.sessionId,
-    );
-  }
-
   Future<void> _openEditor(
     AdminSubmissionsViewModel owner, {
     int? submissionId,
@@ -230,41 +138,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   /// Pushes one local Editor and handles its normal return.
-  Future<void> _presentEditor(
-    Object reservation, {
-    int? submissionId,
-    String? sessionId,
-    _RecoveryIdentity? recovery,
-  }) async {
+  Future<void> _presentEditor(Object reservation, {int? submissionId}) async {
     if (!_live() || !identical(_opening, reservation)) return;
     final editor = widget.editorViewModel;
     final auth = widget.authViewModel;
     final authority = widget.authority;
     final workspaceActive = widget.workspaceActive;
-    final result = await Navigator.of(context).push<Object?>(
+    await Navigator.of(context).push<Object?>(
       AdminWorkspacePageRoute(
         builder: (_) => AdminSubmissionEditorRoute(
           viewModel: editor,
           auth: auth,
           authority: authority,
           submissionId: submissionId,
-          sessionId: sessionId,
-          navigationNonce: recovery?.nonce,
           workspaceActive: workspaceActive,
-          onRecoveryAttempt: recovery == null
-              ? null
-              : (initialized) {
-                  if (!mounted ||
-                      !_active() ||
-                      !identical(_opening, reservation)) {
-                    return;
-                  }
-                  setState(() {
-                    if (initialized) _suppressed.add(recovery);
-                    if (_candidate == recovery) _candidate = null;
-                    _candidate = _eligibleRecovery(_candidate);
-                  });
-                },
         ),
       ),
     );
@@ -273,10 +160,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     // Retirement never refreshes; only a normal return under live ownership.
     if (!_live()) return;
     unawaited(widget.viewModel.refreshAfterEditorChange());
-    unawaited(_lookupRecovery());
-    if (identical(result, adminEditorResumeActive)) {
-      unawaited(_resumeActive());
-    }
   }
 
   Future<void> _refreshSubmissions(AdminSubmissionsViewModel owner) {
@@ -299,7 +182,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final hadError = owner.showIgnored
         ? owner.loadIgnoredSnapshot.hasFailure
         : owner.error;
-    unawaited(_lookupRecovery(explicit: true));
     final operation = owner.startSelectedLaneRefresh();
     if (operation == null) return;
     final progress = Object();
@@ -334,39 +216,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (!_live() || !identical(widget.authViewModel, auth)) return;
     // Logout ends the interval; the Workspace entry shows Login in place.
     auth.requestLogout();
-  }
-
-  Widget _recoveryCard() {
-    final identity = _eligibleRecovery(_candidate);
-    if (identity == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      child: Card(
-        key: const ValueKey('admin_recovery_card'),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Hai una modifica interrotta da recuperare.'),
-              OverflowBar(
-                alignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => _dismissRecovery(identity),
-                    child: const Text('Ignora'),
-                  ),
-                  TextButton(
-                    onPressed: () => unawaited(_resumeRecovery(identity)),
-                    child: const Text('Riprendi'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _actions(
@@ -563,8 +412,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 body: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
-                    // Independent of remote list loading, empty or error state.
-                    SliverToBoxAdapter(child: _recoveryCard()),
                     ListenableBuilder(
                       listenable: viewModel,
                       builder: (context, _) {
@@ -800,5 +647,3 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 }
-
-typedef _RecoveryIdentity = ({AdminDraftOwner owner, String nonce});

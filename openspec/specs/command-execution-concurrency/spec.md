@@ -69,61 +69,6 @@ Superseding or disposing a restartable owner SHALL stop public forwarding immedi
 - **WHEN** an execution encounters an assertion failure with upstream assertions enabled
 - **THEN** the assertion reaches the upstream development error path, is not normalized to Result.error or not-found feedback and its settled private resources are still cleaned once
 
-### Requirement: Only authoritative completion can commit asynchronous data
-
-For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits.
-
-#### Scenario: Commit authority across asynchronous work and disposal
-- **WHEN** a ViewModel owns an asynchronous operation or its work remains in flight after disposal
-- **THEN** A synchronous completion observer owned by the live ViewModel SHALL perform commits only for authoritative completions. Superseded, invalidated or disposed executions SHALL NOT commit data or presentation state, including when their physical work continues. These guarantees SHALL continue to apply to the existing Search and Map selection lanes.
-- **AND** For ordinary single-flight operations, the feature SHALL be allowed to retain its intended optimistic updates, progressive publication and presentation rollback within its asynchronous continuations. Every local commit SHALL require a live ViewModel and an execution that still holds the authority required for that state. This allowance SHALL NOT permit obsolete restartable work to commit, introduce latest-intent semantics into ordinary operations, or force terminal-only staging on features with observable intermediate publication.
-- **AND** Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback or ViewModel notifications. New repository phases SHALL remain prohibited except for separately authorized application-owned persistence under the narrow exceptions below. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
-- **AND** Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
-- **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
-
-#### Scenario: Admitted Admin retirement preservation crosses disposal
-- **WHEN** the responsible application owner qualifies a stable dirty installed context and reserves its checkpoint during Auth-driven retirement before destroying the required runtime evidence
-- **THEN** the reserved checkpoint may enter its ordinary local phase after presentation or editing-context retirement or subsequent disposal only while its ownership and required resources remain valid under `admin-draft-persistence`
-- **AND** obsolete or disposed continuations cannot accept new preservation, publish state or effects, or start privileged work
-- **AND** this exception changes no disposal or settlement guarantee for Search, Map, Settings or other features
-
-#### Scenario: Superseded retrieval returns data
-- **WHEN** obsolete retrieval returns content after a newer request
-- **THEN** no synchronous application commit occurs for obsolete content
-
-#### Scenario: Ordinary optimism and rollback
-- **WHEN** an ordinary preference or favourite write updates presentation optimistically and later returns an application failure while its owner and execution remain authoritative
-- **THEN** the feature retains its intended optimistic notification and exact presentation rollback without requiring a terminal completion observer
-
-#### Scenario: Progressive favourite publication
-- **WHEN** favourite place retrieval completes while event retrieval remains pending
-- **THEN** the live authoritative ordinary load can publish its place collection and membership IDs before event retrieval settles, and a later event failure does not undo that successful side
-
-#### Scenario: Disposal before asynchronous completion
-- **WHEN** an ordinary or restartable owner is disposed before pending work returns success or application failure
-- **THEN** the late continuation performs no local commit, presentation rollback or notification and starts no subsequent repository phase
-
-#### Scenario: Disposal from an optimistic notification
-- **WHEN** a synchronous observer disposes an ordinary owner during an optimistic notification before persistence starts
-- **THEN** the continuation starts no persistence phase and emits no further presentation update
-
-#### Scenario: Obsolete restartable success cannot use ordinary permissions
-- **WHEN** superseded Search or Map selection retrieval completes after a newer intent was accepted
-- **THEN** only the live authoritative completion observer can commit and the obsolete result cannot use the ordinary-operation allowance to publish state
-
-#### Scenario: Persisted consent outlives the presentation owner
-- **WHEN** a consent write already started by a disposed Settings owner settles
-- **THEN** shared runtime consent is reconciled from the repository’s confirmed value without local presentation commits, notifications or new repository I/O; application-owned telemetry shutdown remains eligible
-
-#### Scenario: Consent commits and completion delivery have different orders
-- **WHEN** old and replacement Settings owners share the repository and consent flag, and commit order differs from delivery of their Results
-- **THEN** each reconciliation uses the current committed repository value rather than either request’s captured value, without promising serialization or request-order persistence
-
-#### Scenario: Replacement intent precedes stale consent delivery
-- **WHEN** an old opt-out Result arrives after replacement-owner opt-in has committed and shutdown has not begun
-- **THEN** that stale request cannot initiate shutdown using its captured false value
-- **AND** once shutdown was validly initiated under committed opt-out, later opt-in never reverses it in the same process
-
 ### Requirement: Map selection has one cross-type latest-intent domain
 
 Map event selection, place selection and default-map/clear invalidation SHALL share one authoritative restartable selection domain. Current route/query encoding, restoration, Map owner retention and default-sheet behavior SHALL be preserved. Stale selections and failures SHALL NOT restore cleared selection or trigger current not-found feedback. Current malformed repository identity SHALL be rejected before ViewModel content commit, leave selectedContent null and terminate with existing not-found feedback exactly once without retry. Equal route identity and equal selection owner across unrelated widget/router refreshes SHALL NOT admit a new selection intent, reset selection or refetch content. A changed route identity or selection owner SHALL resolve anew.
@@ -1210,22 +1155,6 @@ Public detail loading SHALL be exclusive with other operations and SHALL refuse 
 - **WHEN** local fields change after a detail request was admitted but before its response
 - **THEN** the response cannot replace the newer draft or publish a current hydration success
 
-### Requirement: Admin editor Save success identifies the persisted draft
-
-Save SHALL capture the immutable field snapshot and exact account, session, target and replay identity at admission. A successful response SHALL confirm only that execution's captured work. It SHALL keep the Editor open and preserve later edits. Confirmed Create identity SHALL be adopted by its original session under the existing durable adoption contract, without automatic follow-up Save.
-
-#### Scenario: Newer draft while Save is pending
-
-- **WHEN** Save persists revision A while newer revision B exists locally
-- **THEN** B remains unconfirmed and visible and the Editor stays open
-- **AND** no automatic later Save can persist B
-
-#### Scenario: Snapshot and original identity
-
-- **WHEN** accepted Save inputs or nested description data are changed before deferred entry
-- **THEN** the accepted immutable snapshot and its captured owner and replay identity determine the request
-- **AND** confirmed adoption makes a later explicit Save of that same session target the adopted remote record
-
 ### Requirement: Admin editor explicit reads publish only current context
 
 Candidate input editing SHALL invalidate prior result authority without starting or queueing I/O. Explicit single-flight search SHALL capture current desired input only after admission. Refusal SHALL change no input, receipt or snapshot. Input, draft, target or source changes SHALL revoke obsolete read data and feedback; physical completion SHALL NOT restore candidates, incompatible preview or Apply readiness.
@@ -1299,7 +1228,7 @@ Each accepted attempt SHALL have a distinct logical attempt identity even for eq
 
 ### Requirement: Admin editor revocation preserves private physical settlement
 
-Editor revocation SHALL stop ordinary admission, UI forwarding and new ordinary phases immediately. The application owner may separately admit qualified local preservation during qualifying Auth-driven retirement under `admin-draft-persistence`.
+Editor revocation SHALL immediately stop new admission, UI forwarding and new repository phases. Authority loss SHALL discard unsaved Admin edits without creating a local copy. Already-entered work SHALL retain its original private settlement.
 
 #### Scenario: Admin Editor admission and settlement across revocation
 - **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
@@ -1389,7 +1318,7 @@ Established Admin authority SHALL have a distinct identity per continuous interv
 
 #### Scenario: Retryable failure during established authority
 - **WHEN** a retryable transport or service failure arrives without a live contradiction
-- **THEN** the exact interval, Workspace and active Editor stay current, including uncheckpointed fields and current local work
+- **THEN** the exact interval, Workspace and active Editor stay current, including unsaved fields and selected images
 - **AND** a subsequent qualifying same-session refresh keeps that interval. Dispatch still requires usable credentials
 
 #### Scenario: Unexpected stream error without contradiction
@@ -1414,7 +1343,7 @@ A privileged phase SHALL enter at the guarded SDK invocation carrying the captur
 
 ### Requirement: Current server denial revokes Admin authority
 
-A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL apply the denial and its retry requirement only to the originating current interval and live authentication session, including if that session has just become non-qualifying. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or durable draft ownership.
+A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the existing authority owner with the authority and credential captured at entry. The owner SHALL apply the denial and its retry requirement only to the originating current interval and live authentication session, including if that session has just become non-qualifying. No other response SHALL revoke authority by this rule. The repository SHALL NOT manipulate presentation or editor ownership.
 
 #### Scenario: Current server denial of Admin authority
 - **WHEN** a current-interval request receives `403 ADMIN_REQUIRED`, including before the SDK emits a changed Auth event
@@ -1428,7 +1357,7 @@ A `403 ADMIN_REQUIRED` response from `admin-content-submissions` SHALL reach the
 
 ### Requirement: Admin authority binds its authentication session
 
-Each interval SHALL bind its account and the authentication session named by the access token `session_id` claim. Session replacement SHALL end the interval even for the same Admin account. A same-session, same-account refresh with Admin metadata exactly `true` SHALL preserve it. Token equality, object identity or account equality alone SHALL NOT decide continuity. Session evidence correlates but never authorizes, and is not persisted in drafts.
+Each interval SHALL bind its account and the authentication session named by the access token `session_id` claim. Session replacement SHALL end the interval even for the same Admin account. A same-session, same-account refresh with Admin metadata exactly `true` SHALL preserve it. Token equality, object identity or account equality alone SHALL NOT decide continuity. Session evidence is held in memory for correlation and grants no authorization by itself.
 
 #### Scenario: Authentication session replaced for the same account
 - **WHEN** session S2 directly replaces S1 for the same Admin account, including before the SDK delivers the event
@@ -1475,8 +1404,8 @@ Admin access SHALL require a current non-anonymous SDK session with valid accoun
 
 #### Scenario: Cold start with cached or unavailable evidence
 - **WHEN** Workspace finds only a cached session, including while offline or following failed validation
-- **THEN** it shows safe state and retry without exposing local drafts or admitting private requests
-- **AND** only fresh qualifying evidence permits entry. Cached metadata, a returned session or refresh result, account equality alone and obsolete evidence confer no authority. Stored work is preserved.
+- **THEN** it shows safe state and retry without exposing private editor state or admitting private requests
+- **AND** only fresh qualifying evidence permits entry. Cached metadata, a returned session or refresh result, account equality alone and obsolete evidence confer no authority. Previously saved remote work remains intact.
 
 #### Scenario: Cold-start credential refresh and retry
 - **WHEN** validation needs a fresh online user lookup for an unverified session, including while SDK session recovery is in flight
@@ -1624,7 +1553,7 @@ Dashboard SHALL load submissions once on authorized entry. Manual refresh and re
 - **AND** the original read remains admitted and pending without another repository request, fabricated cancellation or completion; a pull callback still awaits that exact execution's safe settlement
 - **AND** the independent lane remains available through normal authorized admission while the original lane retains its single-flight restriction, and ordinary Back/navigation behavior remains available
 - **AND** eventual results follow existing ViewModel publication and safe-settlement rules, but dismissed or obsolete presentation callbacks cannot recreate loading, show stale feedback, dismiss a newer presentation or change current selection
-- **AND** route authority and independently owned recovery card state are unchanged
+- **AND** route authority stays current under the same ownership rules
 
 #### Scenario: REF-12 Other reads retain ordinary presentation
 - **WHEN** initial, retry, filter-triggered, Editor-return or reactivation reads start
@@ -1643,3 +1572,74 @@ Ordinary Editor return SHALL request one best-effort submissions refresh on its 
 - **WHEN** Progress returns to its Editor or a retired presentation completes
 - **THEN** no Dashboard Editor-return refresh is requested
 - **AND** a previously accepted read still settles through its original owner without an obsolete follow-up
+
+### Requirement: Admin Save confirms its captured work
+
+Save SHALL capture the immutable field snapshot and exact account, session, target and replay identity at admission. A successful response SHALL confirm only that execution's captured work. It SHALL keep the Editor open and preserve later edits. Confirmed Create identity SHALL be adopted by its original session in the same open editor, without automatic follow-up Save.
+
+#### Scenario: Newer fields while Save is pending
+
+- **WHEN** Save persists revision A while newer revision B exists locally
+- **THEN** B remains unconfirmed and visible and the Editor stays open
+- **AND** no automatic later Save can persist B
+
+#### Scenario: Snapshot and original identity
+
+- **WHEN** accepted Save inputs or nested description data are changed before deferred entry
+- **THEN** the accepted immutable snapshot and its captured owner and replay identity determine the request
+- **AND** confirmed adoption makes a later explicit Save of that same session target the adopted remote record
+
+### Requirement: Asynchronous commits require live execution authority
+
+For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits.
+
+#### Scenario: Commit authority across asynchronous work and disposal
+- **WHEN** a ViewModel owns an asynchronous operation or its work remains in flight after disposal
+- **THEN** A synchronous completion observer owned by the live ViewModel SHALL perform commits only for authoritative completions. Superseded, invalidated or disposed executions SHALL NOT commit data or presentation state, including when their physical work continues. These guarantees SHALL continue to apply to the existing Search and Map selection lanes.
+- **AND** For ordinary single-flight operations, the feature SHALL be allowed to retain its intended optimistic updates, progressive publication and presentation rollback within its asynchronous continuations. Every local commit SHALL require a live ViewModel and an execution that still holds the authority required for that state. This allowance SHALL NOT permit obsolete restartable work to commit, introduce latest-intent semantics into ordinary operations, or force terminal-only staging on features with observable intermediate publication.
+- **AND** Disposal SHALL revoke presentation commit authority for both kinds of operation. After disposal, no continuation SHALL perform new presentation commits, presentation rollback or ViewModel notifications. New repository phases SHALL remain prohibited except for separately authorized application-owned persistence under the consent and Search-history exceptions below. Already started external persistence SHALL NOT be represented as cancelled or remotely rolled back solely because its owner was disposed. ViewModels SHALL remove completion and public forwarding observers before disposing execution owners and before disposing their notifier. Existing unrelated lifecycle defenses SHALL remain until equivalent regressions prove their removal safe. Private execution cleanup and unexpected-error reporting SHALL retain the capability’s existing settlement and reporting guarantees.
+- **AND** Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
+- **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
+
+#### Scenario: Admin retirement discards edits and lets entered work settle
+- **WHEN** Auth-driven retirement revokes an Admin editor with unsaved work
+- **THEN** the editor discards unsaved work and starts no local preservation phase, including from delayed or disposed callbacks
+- **AND** already-entered work retains private settlement and existing error reporting without new repository work or presentation effects
+- **AND** Search, Map, Settings and other features retain their own disposal and settlement guarantees
+
+#### Scenario: Superseded retrieval returns data
+- **WHEN** obsolete retrieval returns content after a newer request
+- **THEN** no synchronous application commit occurs for obsolete content
+
+#### Scenario: Ordinary optimism and rollback
+- **WHEN** an ordinary preference or favourite write updates presentation optimistically and later returns an application failure while its owner and execution remain authoritative
+- **THEN** the feature retains its intended optimistic notification and exact presentation rollback without requiring a terminal completion observer
+
+#### Scenario: Progressive favourite publication
+- **WHEN** favourite place retrieval completes while event retrieval remains pending
+- **THEN** the live authoritative ordinary load can publish its place collection and membership IDs before event retrieval settles, and a later event failure does not undo that successful side
+
+#### Scenario: Disposal before asynchronous completion
+- **WHEN** an ordinary or restartable owner is disposed before pending work returns success or application failure
+- **THEN** the late continuation performs no local commit, presentation rollback or notification and starts no subsequent repository phase
+
+#### Scenario: Disposal from an optimistic notification
+- **WHEN** a synchronous observer disposes an ordinary owner during an optimistic notification before persistence starts
+- **THEN** the continuation starts no persistence phase and emits no further presentation update
+
+#### Scenario: Obsolete restartable success cannot use ordinary permissions
+- **WHEN** superseded Search or Map selection retrieval completes after a newer intent was accepted
+- **THEN** only the live authoritative completion observer can commit and the obsolete result cannot use the ordinary-operation allowance to publish state
+
+#### Scenario: Persisted consent outlives the presentation owner
+- **WHEN** a consent write already started by a disposed Settings owner settles
+- **THEN** shared runtime consent is reconciled from the repository’s confirmed value without local presentation commits, notifications or new repository I/O; application-owned telemetry shutdown remains eligible
+
+#### Scenario: Consent commits and completion delivery have different orders
+- **WHEN** old and replacement Settings owners share the repository and consent flag, and commit order differs from delivery of their Results
+- **THEN** each reconciliation uses the current committed repository value rather than either request’s captured value, without promising serialization or request-order persistence
+
+#### Scenario: Replacement intent precedes stale consent delivery
+- **WHEN** an old opt-out Result arrives after replacement-owner opt-in has committed and shutdown has not begun
+- **THEN** that stale request cannot initiate shutdown using its captured false value
+- **AND** once shutdown was validly initiated under committed opt-out, later opt-in never reverses it in the same process

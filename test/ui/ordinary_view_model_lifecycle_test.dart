@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:command_it/command_it.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
@@ -321,7 +319,7 @@ void main() {
               expect(harness.request(), isTrue);
               await pumpCommandTurns(tester);
               expect(harness.entered, 1);
-              expect(harness.resultNotifiers, hasLength(5));
+              expect(harness.resultNotifiers, hasLength(3));
               final activeNotifier = harness.resultNotifiers.singleWhere(
                 (notifier) => identical(notifier.value, harness.snapshot),
               );
@@ -383,7 +381,7 @@ void main() {
               operationZone.run(harness.request);
               await pumpCommandTurns(tester);
               expect(harness.entered, 1);
-              expect(harness.resultNotifiers, hasLength(5));
+              expect(harness.resultNotifiers, hasLength(3));
               final activeNotifier = harness.resultNotifiers.singleWhere(
                 (notifier) => identical(notifier.value, harness.snapshot),
               );
@@ -605,13 +603,13 @@ void main() {
 
         for (final runFirst in [false, true]) {
           testSubmissionOwnerLifecycle(
-            'D3 ${runFirst ? 'idle' : 'never-run'} all five result notifiers '
+            'D3 ${runFirst ? 'idle' : 'never-run'} all three result notifiers '
             'release once',
             (tester) async {
               final harness = SubmissionOwnerHarness(lane, probe: disposals)
                 ..returnCandidate = false;
               final resultNotifiers = harness.resultNotifiers;
-              expect(resultNotifiers, hasLength(5));
+              expect(resultNotifiers, hasLength(3));
               await harness.initialize();
               if (runFirst) {
                 expect(harness.request(), isTrue);
@@ -673,8 +671,6 @@ void main() {
         await pumpPhysicalCommandDisposal(tester);
         expect(f.repository.uploadedImages, hasLength(1));
         expect(f.repository.submitCallCount, 0);
-        expect(f.drafts.clearDraftCallCount, 0);
-        expect(f.staged.clearedSessions, isEmpty);
         expect(f.vm.state, same(state));
         expect(f.vm.assets, assets);
         expect(f.vm.submitSnapshot, same(snapshot));
@@ -684,163 +680,11 @@ void main() {
       },
     );
 
-    testSubmissionOwnerLifecycle(
-      'D1 post-ack staged cleanup settles without rotation or pending reset',
-      (tester) async {
-        final f = await ContentSubmissionCommandFixture.ready(
-          remoteResult: const Result.success(null),
-        );
-        final pending = Completer<Result<void>>();
-        f.staged.pendingClearSession = pending;
-        var notifications = 0;
-        f.vm.addListener(() => notifications++);
-        expect(f.vm.requestSubmit(), isTrue);
-        await pumpCommandTurns(tester);
-        expect(f.repository.uploadedImages, hasLength(2));
-        expect(f.repository.submitCallCount, 1);
-        expect(f.drafts.clearDraftCallCount, 1);
-        expect(f.staged.clearedSessions, [
-          ContentSubmissionCommandFixture.identity,
-        ]);
-        expect(f.vm.submissionFinalizationPending, isTrue);
-        final state = f.vm.state;
-        final assets = f.vm.assets.toList();
-        final snapshot = f.vm.submitSnapshot;
-        final atRevocation = notifications;
-        f.vm.dispose();
-        await pumpPhysicalCommandDisposal(tester);
-        pending.complete(const Result.success(null));
-        await pumpPhysicalCommandDisposal(tester);
-        expect(f.vm.state, same(state));
-        expect(f.vm.assets, assets);
-        expect(f.vm.submissionFinalizationPending, isTrue);
-        expect(f.vm.submitSnapshot, same(snapshot));
-        expect(notifications, atRevocation);
-        expect(f.repository.uploadedImages, hasLength(2));
-        expect(f.repository.submitCallCount, 1);
-        expect(f.drafts.clearDraftCallCount, 1);
-        expect(f.staged.clearedSessions, hasLength(1));
-        expect(f.vm.canRetrySubmissionImmediately, isFalse);
-        expect(f.vm.isAddingAsset, isFalse);
-        expect(f.vm.isRemovingAsset, isFalse);
-        expect(f.vm.isSubmitting, isFalse);
-        expect(f.vm.isClearing, isFalse);
-        expect(f.vm.isRetrievingLostAssets, isFalse);
-        expect(f.vm.requestAddAsset(), isFalse);
-        expect(f.vm.requestRemoveAssetAt(0), isFalse);
-        expect(f.vm.requestSubmit(), isFalse);
-        expect(f.vm.requestClear(), isFalse);
-        expect(f.vm.requestRetrieveLostAssets(), isFalse);
-        expect(reports, isEmpty);
-        expect(tester.takeException(), isNull);
-      },
-    );
-
-    for (final resolvePending in [false, true]) {
-      testSubmissionOwnerLifecycle(
-        'D1 bootstrap ${resolvePending ? 'resolve' : 'reconcile'} pending '
-        'starts no next resolution or publication',
-        (tester) async {
-          final h = SubmissionOwnerHarness(
-            SubmissionOwnerLane.add,
-            probe: disposals,
-          );
-          final descriptors = [
-            for (final digest in [
-              ContentSubmissionCommandFixture.firstDigest,
-              ContentSubmissionCommandFixture.secondDigest,
-            ])
-              ContentSubmissionStagedAsset(
-                clientSubmissionId: ContentSubmissionCommandFixture.identity,
-                digest: digest,
-                relativePath:
-                    '${ContentSubmissionCommandFixture.identity}/$digest',
-              ),
-          ];
-          final reconcile =
-              Completer<Result<List<ContentSubmissionStagedAsset>>>();
-          final resolve = Completer<Result<File>>();
-          h.staged.reconcileResult = Result.success(descriptors);
-          if (resolvePending) {
-            h.staged.pendingResolve = resolve;
-          } else {
-            h.staged.pendingReconcile = reconcile;
-          }
-          final initialization = h.owner.initialize();
-          await pumpCommandTurns(tester);
-          expect(h.staged.reconcileCallCount, 1);
-          expect(h.staged.resolveCallCount, resolvePending ? 1 : 0);
-          final state = h.state();
-          final calls = h.calls;
-          final notifications = h.notifications;
-          h.owner.dispose();
-          await pumpPhysicalCommandDisposal(tester);
-          if (resolvePending) {
-            resolve.complete(Result.success(File('/staged/first.jpg')));
-          } else {
-            reconcile.complete(Result.success(descriptors));
-          }
-          await initialization;
-          await pumpPhysicalCommandDisposal(tester);
-          expect(h.calls, calls);
-          expect(h.state(), state);
-          expect(h.owner.assets, isEmpty);
-          expect(h.notifications, notifications);
-          expect(h.staged.resolveCallCount, resolvePending ? 1 : 0);
-          expect(h.picker.pickMultipleMediaLimits, isEmpty);
-          expect(h.staged.acquired, isEmpty);
-          expect(reports, isEmpty);
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-
-    for (final lane in [
-      SubmissionOwnerLane.add,
-      SubmissionOwnerLane.recovery,
-    ]) {
-      testSubmissionOwnerLifecycle(
-        'D1 ${lane.name} candidate resolve settles without publishing asset',
-        (tester) async {
-          final h = SubmissionOwnerHarness(lane, probe: disposals);
-          await h.initialize();
-          final pending = Completer<Result<File>>();
-          h.staged.pendingResolve = pending;
-          final resolvesBefore = h.staged.resolveCallCount;
-          expect(h.request(), isTrue);
-          await pumpCommandTurns(tester);
-          h.gate.complete();
-          await pumpCommandTurns(tester);
-          expect(h.staged.acquired, hasLength(1));
-          expect(h.staged.resolveCallCount, resolvesBefore + 1);
-          final state = h.state();
-          final calls = h.calls;
-          final notifications = h.notifications;
-          h.owner.dispose();
-          await pumpPhysicalCommandDisposal(tester);
-          pending.complete(Result.success(File('/staged/new-candidate.jpg')));
-          await pumpPhysicalCommandDisposal(tester);
-          expect(h.owner.assets, hasLength(1));
-          expect(h.state(), state);
-          expect(h.calls, calls);
-          expect(h.notifications, notifications);
-          for (final notifier in h.resultNotifiers) {
-            expect(disposals.count(notifier), 1);
-          }
-          expect(reports, isEmpty);
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-
-    for (final lane in [
-      SubmissionOwnerLane.add,
-      SubmissionOwnerLane.recovery,
-    ]) {
+    for (final lane in [SubmissionOwnerLane.add]) {
       for (final lengthPending in [true, false]) {
         testSubmissionOwnerLifecycle(
           'D1 ${lane.name} direct ${lengthPending ? 'length' : 'hash'} '
-          'settlement starts no next file read or staging',
+          'settlement starts no next file read or publication',
           (tester) async {
             final file = GatedSubmissionFile(gateLength: lengthPending);
             final h = SubmissionOwnerHarness(
@@ -868,7 +712,6 @@ void main() {
             await pumpPhysicalCommandDisposal(tester);
             expect(file.lengthCalls, 1);
             expect(file.openReadCalls, lengthPending ? 0 : 1);
-            expect(h.staged.acquired, isEmpty);
             expect(h.calls, calls);
             expect(h.state(), state);
             expect(h.notifications, notifications);

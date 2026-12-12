@@ -1,0 +1,91 @@
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moliseis/data/data-sources/admin_submission_draft_entity.dart';
+import 'package:moliseis/data/data-sources/admin_submission_staged_asset_entity.dart';
+import 'package:moliseis/data/data-sources/app_settings.dart';
+import 'package:moliseis/data/data-sources/city_entity.dart';
+import 'package:moliseis/data/data-sources/content_submission_draft_entry.dart';
+import 'package:moliseis/data/data-sources/content_submission_staged_asset_entity.dart';
+import 'package:moliseis/data/data-sources/event_entity.dart';
+import 'package:moliseis/data/data-sources/place_entity.dart';
+import 'package:moliseis/data/mappers/admin_submission_draft_mapper.dart';
+import 'package:moliseis/domain/models/admin_submission_draft.dart';
+
+import '../support/objectbox_test_store.dart';
+import '../support/test_image_files.dart';
+
+void main() {
+  test('write previous schema and verify populated store before removal', () async {
+    final fixture = Platform.environment['MOLISE_PR67_FIXTURE']!;
+    final env = await TestObjectBoxEnvironment.create(
+      previousStoreGzipPath: 'test/fixtures/objectbox/pre_admin_draft/data.mdb.gz',
+    );
+    addTearDown(env.dispose);
+    final files = TestImageFiles.create();
+    addTearDown(files.dispose);
+    final publicDraft = env.store.box<ContentSubmissionDraftEntity>().get(1)!;
+    final publicBox = env.store.box<ContentSubmissionStagedAssetEntity>();
+    final adminBox = env.store.box<AdminSubmissionDraftEntity>();
+    final adminPhotos = env.store.box<AdminSubmissionStagedAssetEntity>();
+    final publicFile = files.createPng();
+    final adminFile = files.createPng();
+    final publicDigest = sha1.convert(await publicFile.readAsBytes()).toString();
+    final adminDigest = sha1.convert(await adminFile.readAsBytes()).toString();
+    final publicPath = '${publicDraft.clientSubmissionId}/$publicDigest';
+    final owner = AdminDraftOwner(
+      accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    );
+    final adminPath = '${owner.accountId}/${owner.sessionId}/$adminDigest';
+    publicBox.put(ContentSubmissionStagedAssetEntity(
+      id: publicBox.getAll().single.id,
+      clientSubmissionId: publicDraft.clientSubmissionId!,
+      digest: publicDigest,
+      relativePath: publicPath,
+    ));
+    final admin = AdminSubmissionDraft(owner: owner, snapshot: AdminDraftSnapshot(name: 'Fixture Admin draft'));
+    final adminId = adminBox.put(admin.toEntity());
+    adminPhotos.put(AdminSubmissionStagedAssetEntity(
+      accountId: owner.accountId,
+      sessionId: owner.sessionId,
+      submissionId: null,
+      digest: adminDigest,
+      relativePath: adminPath,
+    ));
+    for (final (name, path, source) in [
+      ('content_submission', publicPath, publicFile),
+      ('admin_submission', adminPath, adminFile),
+    ]) {
+      final image = File('$fixture/application-support/$name/staged/$path');
+      image.parent.createSync(recursive: true);
+      image.writeAsBytesSync(await source.readAsBytes());
+    }
+    expect(env.store.box<ContentSubmissionDraftEntity>().getAll().single.name, 'Fixture public draft');
+    expect(publicBox.getAll().single.relativePath, publicPath);
+    expect(adminBox.get(adminId)!.toModel(), admin);
+    expect(adminPhotos.getAll().single.relativePath, adminPath);
+    expect(env.store.box<AppSettings>().get(1)!.lastSyncedAt?.toUtc(), DateTime.utc(2026, 10, 21));
+    expect(env.store.box<CityEntity>().getAll().single.remoteId, 71);
+    expect(env.store.box<EventEntity>().getAll().single.remoteId, 72);
+    expect(env.store.box<PlaceEntity>().getAll().single.remoteId, 73);
+    env.close();
+    File('$fixture/data.mdb.gz').writeAsBytesSync(gzip.encode(
+      File('${env.directory.path}/data.mdb').readAsBytesSync(),
+    ));
+    final reopened = await TestObjectBoxEnvironment.create(
+      previousStoreGzipPath: '$fixture/data.mdb.gz',
+    );
+    addTearDown(reopened.dispose);
+    expect(reopened.store.box<ContentSubmissionDraftEntity>().count(), 1);
+    expect(reopened.store.box<ContentSubmissionStagedAssetEntity>().count(), 1);
+    expect(reopened.store.box<AdminSubmissionDraftEntity>().count(), 1);
+    expect(reopened.store.box<AdminSubmissionStagedAssetEntity>().count(), 1);
+    expect(reopened.store.box<AppSettings>().count(), 1);
+    expect(reopened.store.box<CityEntity>().getAll().single.name, 'Fixture city');
+    expect(reopened.store.box<EventEntity>().getAll().single.name, 'Fixture event');
+    expect(reopened.store.box<PlaceEntity>().getAll().single.name, 'Fixture place');
+
+  });
+}

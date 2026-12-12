@@ -26,10 +26,15 @@ import 'package:provider/provider.dart';
 /// surface here as a warning snack bar.
 class ContentSubmissionAssetList extends StatefulWidget {
   /// Creates an asset list for a content submission.
-  const ContentSubmissionAssetList({required this.viewModel, super.key});
+  const ContentSubmissionAssetList({
+    required this.viewModel,
+    this.canInteract,
+    super.key,
+  });
 
   /// ViewModel that manages the submission's asset state and operations.
   final ContentSubmissionViewModel viewModel;
+  final bool Function()? canInteract;
 
   @override
   State<ContentSubmissionAssetList> createState() =>
@@ -39,13 +44,10 @@ class ContentSubmissionAssetList extends StatefulWidget {
 /// Feedback belongs only to the execution admitted by this consumer.
 class _SelectionFeedback {
   _SelectionFeedback(this.owner)
-    : clientSubmissionId = owner.state.clientSubmissionId,
-      awaitingInitialization =
-          owner.loadState == ContentSubmissionDraftLoadState.loading;
+    : clientSubmissionId = owner.state.clientSubmissionId;
 
   final ContentSubmissionViewModel owner;
-  String clientSubmissionId;
-  bool awaitingInitialization;
+  final String clientSubmissionId;
   Object? runningSnapshot;
 }
 
@@ -87,7 +89,11 @@ class _ContentSubmissionAssetListState
 
   void _requestAddAsset(ContentSubmissionViewModel owner) {
     if (!mounted) return;
-    if (!_isCurrentOwner(owner) || owner.isAddingAsset) return;
+    if (!_isCurrentOwner(owner) ||
+        owner.isAddingAsset ||
+        !(widget.canInteract?.call() ?? true)) {
+      return;
+    }
     final selection = _SelectionFeedback(owner);
     _selection = selection;
     if (!owner.requestAddAsset() && identical(_selection, selection)) {
@@ -104,14 +110,7 @@ class _ContentSubmissionAssetListState
       _selection = null;
       return;
     }
-    if (selection.awaitingInitialization &&
-        owner.loadState == ContentSubmissionDraftLoadState.ready) {
-      selection
-        ..clientSubmissionId = owner.state.clientSubmissionId
-        ..awaitingInitialization = false;
-    }
-    if (!selection.awaitingInitialization &&
-        selection.clientSubmissionId != owner.state.clientSubmissionId) {
+    if (selection.clientSubmissionId != owner.state.clientSubmissionId) {
       _selection = null;
       return;
     }
@@ -189,8 +188,7 @@ class _ContentSubmissionAssetListState
                   if (assets.length == index) {
                     // Snows a CircularProgressIndicator when the selected
                     // assets are being addeded to the content submission.
-                    if (viewModel.isAddingAsset ||
-                        viewModel.isRetrievingLostAssets) {
+                    if (viewModel.isAddingAsset) {
                       return const Padding(
                         padding: EdgeInsets.all(24),
                         child: CustomCircularProgressIndicator(size: 36),
@@ -223,7 +221,8 @@ class _ContentSubmissionAssetListState
                   return ContentSubmissionAssetListItem(
                     onRemove: () {
                       if (!mounted) return;
-                      if (!_isCurrentOwner(renderedOwner) ||
+                      if (!(widget.canInteract?.call() ?? true) ||
+                          !_isCurrentOwner(renderedOwner) ||
                           renderedOwner.state.clientSubmissionId !=
                               renderedClientSubmissionId) {
                         return;

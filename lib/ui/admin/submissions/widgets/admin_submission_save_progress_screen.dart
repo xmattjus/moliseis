@@ -93,10 +93,8 @@ class _AdminSubmissionSaveProgressScreenState
               matches &&
                       !running &&
                       viewModel.saveSnapshot.unexpectedError != null
-                  ? 'Errore imprevisto. La bozza locale è conservata.'
+                  ? 'Errore imprevisto. Le modifiche restano nell’editor.'
                   : switch (phase) {
-                      AdminSavePhase.checkpoint =>
-                        'Salvataggio della bozza locale...',
                       AdminSavePhase.fields => 'Salvataggio del contributo...',
                       AdminSavePhase.adoption =>
                         'Conferma dell’identità del contributo...',
@@ -108,16 +106,16 @@ class _AdminSubmissionSaveProgressScreenState
                             'Puoi continuare a modificarlo.',
                       AdminSavePhase.partialFailure =>
                         'Salvataggio parziale. '
-                            'Il lavoro incompleto è conservato.',
+                            'Il lavoro incompleto resta nell’editor.',
                       AdminSavePhase.unknownOutcome =>
                         'Esito remoto da verificare. '
-                            'La bozza locale è conservata.',
+                            'Le modifiche restano nell’editor.',
                       AdminSavePhase.conflict =>
                         'Il contributo remoto è cambiato. '
-                            'Le modifiche locali sono conservate.',
+                            'Le modifiche restano nell’editor.',
                       AdminSavePhase.failed =>
                         'Salvataggio non completato. '
-                            'La bozza locale è conservata.',
+                            'Le modifiche restano nell’editor.',
                       AdminSavePhase.idle =>
                         'Nessun salvataggio in corso. '
                             'Torna all’editor per continuare.',
@@ -127,19 +125,6 @@ class _AdminSubmissionSaveProgressScreenState
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (matches && viewModel.canRequestFieldSettlement)
-                        TextButton(
-                          onPressed: () {
-                            if (!ownsPresentation() ||
-                                !viewModel.requestFieldSettlement(
-                                  activation: activation,
-                                )) {
-                              return;
-                            }
-                            rebind();
-                          },
-                          child: const Text('Ripristina salvataggio locale'),
-                        ),
                       if (matches && viewModel.canRequestSaveReadBack)
                         TextButton(
                           onPressed: () {

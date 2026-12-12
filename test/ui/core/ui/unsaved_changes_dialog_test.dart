@@ -143,6 +143,39 @@ void main() {
     });
   }
 
+  testWidgets('in-memory exit offers only cancel and discard', (tester) async {
+    UnsavedChangesDecision? result;
+    await tester.pumpWidget(
+      typographyHarness(
+        child: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<UnsavedChangesDecision>(
+                  context: context,
+                  builder: (_) => const UnsavedChangesDialog(
+                    title: 'Uscire senza salvare?',
+                    supportingText: 'Le modifiche andranno perse.',
+                    allowSave: false,
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Annulla'), findsOneWidget);
+    expect(find.text('Esci senza salvare'), findsOneWidget);
+    expect(find.text('Salva ed esci'), findsNothing);
+    await tester.tap(find.text('Esci senza salvare'));
+    await tester.pumpAndSettle();
+    expect(result, UnsavedChangesDecision.discardAndExit);
+  });
+
   for (final dismissal in ['Escape', 'Back', 'barrier']) {
     testWidgets('$dismissal dismisses only the modal without affirmation', (
       tester,

@@ -34,6 +34,11 @@ class SyncViewModel extends ChangeNotifier {
   /// synchronization, meaning the app has no cached data to fall back on.
   bool get fatalError => _fatalError;
 
+  /// The root router holds the Sync route while work is running or a failed
+  /// attempt leaves the app without previously synchronized content.
+  bool get requiresSyncRoute =>
+      sync.isRunningSync.value || (fatalError && sync.results.value.hasFailure);
+
   /// Command for triggering synchronization.
   ///
   /// Pass `true` to force a sync regardless of schedule, or `false` to sync

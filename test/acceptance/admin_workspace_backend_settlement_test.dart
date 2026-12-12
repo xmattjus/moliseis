@@ -6,13 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:http/io_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/data/data-sources/admin_submission_draft_entity.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
-import 'package:moliseis/data/mappers/admin_submission_draft_mapper.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_input.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
@@ -209,7 +206,6 @@ void main() {
             'Source Editor loaded exact row',
           );
           final activation = owner.activation!;
-          final draftBox = local.store.box<AdminSubmissionDraftEntity>();
           final updated = 'Confirmed remote outcome ${original.id}';
           await tester.enterText(name, updated);
           await until(
@@ -238,11 +234,6 @@ void main() {
             principal: original.id,
             statusCode: denied ? 403 : 200,
           ));
-          final before = draftBox.getAll().single.toModel();
-          expect(before.owner, activation.owner);
-          expect(before.fieldWriteIntent?.kind, AdminFieldWriteKind.update);
-          expect(before.fieldWriteIntent?.snapshot.name, updated);
-
           bool hasDeniedUpdate() => logger.calls.any(
             (call) => switch ((call.event, call.error)) {
               (
@@ -350,11 +341,6 @@ void main() {
             'Originating Save command settled',
           );
           await tester.pump(const Duration(milliseconds: 500));
-          expect(draftBox.getAll().single.toModel().owner, before.owner);
-          expect(
-            draftBox.getAll().single.toModel().fieldWriteIntent,
-            before.fieldWriteIntent,
-          );
           expect(authOwner.authority, same(successorInterval));
           expect(tester.element(dashboard), same(successorDashboard));
           expect(successorRow, findsOneWidget);

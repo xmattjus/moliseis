@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
 import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
@@ -20,8 +19,7 @@ import '../support/mock_logger.dart';
 void main() {
   group('content submission restoration', () {
     testOwnerUI(
-      'restored idle progress returns to the recoverable form without '
-      'retrying or clearing',
+      'restored idle Progress offers one return to a fresh form without retry',
       (tester) async {
         final holder = _FixtureHolder();
 
@@ -32,7 +30,14 @@ void main() {
         unawaited(before.router.pushNamed(RouteNames.contentSubmission));
         await tester.pumpAndSettle();
 
-        // Mirror production: submit begins before the progress route is pushed.
+        before.viewModel
+          ..setCity('Campobasso')
+          ..setName('Test event')
+          ..setUserEmail('test@example.com')
+          ..setUserName('Test User');
+        final oldIdentity = before.viewModel.state.clientSubmissionId;
+
+        // Begin the submit before pushing Progress, as the form does.
         before.viewModel.requestSubmit();
         unawaited(
           before.router.pushNamed(RouteNames.contentSubmissionUploadProgress),
@@ -60,23 +65,23 @@ void main() {
         expect(after, isNot(same(before)));
         expect(after.viewModel, isNot(same(before.viewModel)));
         expect(after.viewModel.submitSnapshot.idle, isTrue);
-        expect(after.viewModel.state.city, 'Campobasso');
-        expect(after.viewModel.state.name, 'Test event');
-        expect(
-          after.viewModel.state.clientSubmissionId,
-          _FixtureHolder.persistedClientSubmissionId,
-        );
+        expect(after.viewModel.state.city, isNull);
+        expect(after.viewModel.state.name, isNull);
+        final restoredIdentity = after.viewModel.state.clientSubmissionId;
+        expect(restoredIdentity, isNot(oldIdentity));
         expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
         expect(find.byIcon(Symbols.upload), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.byType(BackButton), findsOneWidget);
         expect(find.text('Torna al modulo'), findsOneWidget);
+        expect(find.textContaining('potrebbe essere arrivato'), findsOneWidget);
+        expect(find.textContaining('un duplicato'), findsOneWidget);
+        expect(find.text('Riprova'), findsNothing);
         expect(after.submissionRepository.submitCallCount, 0);
 
         expect(await tester.binding.handlePopRoute(), isTrue);
         await tester.pumpAndSettle();
 
-        expect(holder.draftRepository.clearDraftCalled, isFalse);
         expect(after.submissionRepository.submitCallCount, 0);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
         expect(find.byType(_FormMarker), findsOneWidget);
@@ -88,12 +93,8 @@ void main() {
         await tester.tap(find.text('Torna al modulo'));
         await tester.pumpAndSettle();
 
-        expect(holder.draftRepository.clearDraftCalled, isFalse);
         expect(after.submissionRepository.submitCallCount, 0);
-        expect(
-          after.viewModel.state.clientSubmissionId,
-          _FixtureHolder.persistedClientSubmissionId,
-        );
+        expect(after.viewModel.state.clientSubmissionId, restoredIdentity);
         expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
         expect(find.byType(_FormMarker), findsOneWidget);
 
@@ -108,38 +109,18 @@ void main() {
 }
 
 final class _FixtureHolder {
-  _FixtureHolder()
-    : draftRepository = FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(
-          ContentSubmissionDraft(
-            clientSubmissionId: persistedClientSubmissionId,
-            city: 'Campobasso',
-            name: 'Test event',
-            userEmail: 'test@example.com',
-            userName: 'Test User',
-          ),
-        ),
-      );
-
-  static const persistedClientSubmissionId =
-      '00000000-0000-4000-8000-000000000001';
-
-  final FakeContentSubmissionDraftRepository draftRepository;
   _RestorationFixture? fixture;
 }
 
 final class _RestorationFixture {
-  _RestorationFixture({required this.draftRepository}) {
+  _RestorationFixture() {
     submissionRepository = ControllableSubmissionRepository();
     viewModel = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
-      draftRepository: draftRepository,
       guestIdentityRepository: FakeGuestIdentityRepository(),
-      stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
       imagePicker: FakeImagePicker(),
     );
-    unawaited(viewModel.initialize());
     router = GoRouter(
       initialLocation: RoutePaths.home,
       restorationScopeId: 'router',
@@ -166,7 +147,6 @@ final class _RestorationFixture {
     );
   }
 
-  final FakeContentSubmissionDraftRepository draftRepository;
   late final ControllableSubmissionRepository submissionRepository;
   late final ContentSubmissionViewModel viewModel;
   late final GoRouter router;
@@ -190,9 +170,7 @@ class _RestorableHarness extends StatefulWidget {
 }
 
 class _RestorableHarnessState extends State<_RestorableHarness> {
-  late final _RestorationFixture fixture = _RestorationFixture(
-    draftRepository: widget.holder.draftRepository,
-  );
+  late final _RestorationFixture fixture = _RestorationFixture();
 
   @override
   void initState() {

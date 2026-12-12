@@ -2,7 +2,6 @@ import 'dart:async' show unawaited;
 
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/routing/explicit_back.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
@@ -255,7 +254,6 @@ class _AuthorizedWorkspaceState extends State<_AuthorizedWorkspace> {
               authViewModel: widget.auth,
               authority: widget.authority,
               editorViewModel: context.read<AdminSubmissionEditorViewModel>(),
-              draftRepository: context.read<AdminSubmissionDraftRepository>(),
               onBack: widget.onBack,
               workspaceActive: _sourceActive,
             ),

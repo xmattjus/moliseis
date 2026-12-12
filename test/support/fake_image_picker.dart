@@ -12,16 +12,19 @@ import 'package:image_picker/image_picker.dart';
 final class FakeImagePicker extends ImagePicker {
   FakeImagePicker({
     this.onPickImage,
+    this.onPickMultiImage,
     this.onPickMultipleMedia,
     this.onRetrieveLostData,
   });
 
   final Future<XFile?> Function()? onPickImage;
+  final Future<List<XFile>> Function()? onPickMultiImage;
   final Future<List<XFile>> Function()? onPickMultipleMedia;
   final Future<LostDataResponse> Function()? onRetrieveLostData;
 
   /// Picker limits supplied by callers, in invocation order.
   final pickMultipleMediaLimits = <int?>[];
+  final pickMultiImageLimits = <int?>[];
 
   /// Sources supplied to [pickImage], in invocation order.
   final pickImageSources = <ImageSource>[];
@@ -37,6 +40,20 @@ final class FakeImagePicker extends ImagePicker {
   }) async {
     pickImageSources.add(source);
     return onPickImage != null ? await onPickImage!() : null;
+  }
+
+  @override
+  Future<List<XFile>> pickMultiImage({
+    double? maxWidth,
+    double? maxHeight,
+    int? imageQuality,
+    int? limit,
+    bool requestFullMetadata = true,
+  }) async {
+    pickMultiImageLimits.add(limit);
+    if (onPickMultiImage case final pick?) return await pick();
+    final selected = await onPickImage?.call();
+    return [?selected];
   }
 
   @override

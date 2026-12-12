@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/data/data-sources/content_submission_draft_entry.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
@@ -18,6 +17,7 @@ import 'package:moliseis/ui/content_submission/widgets/checkbox_form_field.dart'
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list_item.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_cta_button.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_progress_screen.dart';
+import 'package:moliseis/ui/content_submission/widgets/content_submission_screen.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_ink_well.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
@@ -88,7 +88,6 @@ void main() {
             LazyGuestNativeTransport.label(auth.currentUser?.id);
         final initial = guest ? 'A' : 'none';
         expect(currentPrincipal(), initial);
-        final drafts = local.store.box<ContentSubmissionDraftEntity>();
 
         Future<void> until(bool Function() condition, String reason) async {
           final clock = Stopwatch()..start();
@@ -218,6 +217,11 @@ void main() {
 
           final form = find.byKey(const ValueKey('content_submission_scroll'));
           await waitForRoute(form, 'Public form opened');
+          final owner = tester
+              .widget<ContentSubmissionScreen>(
+                find.byType(ContentSubmissionScreen),
+              )
+              .viewModel;
           final scroll = inPage(form, find.byType(Scrollable)).first;
           const title = 'Synthetic acceptance place';
           for (final (label, value) in [
@@ -271,7 +275,7 @@ void main() {
             expect(auth.currentSession, isNull);
             expect(admission.isAvailable, isFalse);
             expect(transport.attempts, isEmpty);
-            expect(drafts.getAll().single.boundIdentity, isNull);
+            expect(owner.state.boundIdentity, isNull);
 
             transport.releaseSignup.complete();
             await until(
@@ -281,7 +285,7 @@ void main() {
             expect(currentPrincipal(), 'A');
             expect(auth.currentUser?.isAnonymous, isTrue);
             expect(admission.isAvailable, isTrue);
-            final bound = drafts.getAll().single;
+            final bound = owner.state;
             expect(bound.boundIdentity, auth.currentUser!.id);
             expect(bound.name, title);
             expect(bound.clientSubmissionId, isNotEmpty);
@@ -291,7 +295,7 @@ void main() {
             await visible(find.text('Nuovo suggerimento'));
             expect(transport.attempts, [('prepare', 'A'), ('submit', 'A')]);
             expect(transport.submissionId, bound.clientSubmissionId);
-            expect(drafts.getAll(), isEmpty);
+            expect(owner.state.name, isNull);
 
             await tap(find.text('Torna alla home'));
             await waitForRoute(explore, 'Returned to Explore after submission');
@@ -351,7 +355,7 @@ void main() {
           }
           expect(transport.releaseLogin.isCompleted, isFalse);
           expect(currentPrincipal(), initial);
-          final before = drafts.getAll().single;
+          final before = owner.state;
           expect(LazyGuestNativeTransport.label(before.boundIdentity), initial);
           expect(before.name, title);
           expect(before.clientSubmissionId, isNotEmpty);
@@ -369,7 +373,7 @@ void main() {
           );
           expect(transport.attempts, guest ? [('prepare', 'A')] : isEmpty);
           expect(transport.anonymousSignups, 0);
-          final after = drafts.getAll().single;
+          final after = owner.state;
           expect(after.name, title);
           expect(after.clientSubmissionId, before.clientSubmissionId);
           expect(LazyGuestNativeTransport.label(after.boundIdentity), initial);
@@ -380,7 +384,7 @@ void main() {
           await tap(returnToForm);
           await until(
             () => progress.evaluate().isEmpty,
-            'Returned to the saved form',
+            'Returned to the same live form',
           );
           final submitButton = await scrollToSubmitButton(
             tester,
@@ -399,7 +403,7 @@ void main() {
             await visible(find.text('Nuovo suggerimento'));
             expect(transport.attempts, [('submit', 'B')]);
             expect(transport.submissionId, before.clientSubmissionId);
-            expect(drafts.getAll(), isEmpty);
+            expect(owner.state.name, isNull);
             expect(transport.anonymousSignups, 0);
             debugPrint(
               'GUEST_RACE initial=none draft=unbound '

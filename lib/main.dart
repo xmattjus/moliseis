@@ -14,8 +14,11 @@ import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/config/env/env.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
+import 'package:moliseis/data/services/legacy_submission_staging_cleanup.dart';
 import 'package:moliseis/data/services/objectbox.dart';
+import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
+import 'package:moliseis/routing/public_submission_restoration.dart';
 import 'package:moliseis/routing/router.dart';
 import 'package:moliseis/ui/core/app_scroll_behavior.dart';
 import 'package:moliseis/ui/core/themes/app_theme_data.dart';
@@ -64,6 +67,7 @@ Future<void> _main() async {
         SettingsLocalDataSource(objectBox.store, logger: _logger),
       );
     },
+    cleanupLegacyStaging: () => cleanupLegacySubmissionStaging(logger: _logger),
     onLocalFailure: (error, stackTrace) {
       _logger.log(
         const LocalPersistenceInitFailed(),
@@ -153,30 +157,53 @@ class MoliseIsApp extends StatefulWidget {
 
 class _MoliseIsAppState extends State<MoliseIsApp> {
   GoRouter? _router;
+  RouterConfig<RouteMatchList>? _routerConfig;
+  PublicSubmissionRestoration? _submissionRestoration;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _router ??= buildAppRouter(syncViewModel: context.read<SyncViewModel>());
+    if (_router != null) return;
+    final sync = context.read<SyncViewModel>();
+    final identity = context.read<GuestIdentityRepository?>();
+    final restoration =
+        !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            identity != null
+        ? PublicSubmissionRestoration(identity, sync)
+        : null;
+    final router = buildAppRouter(
+      syncViewModel: sync,
+      publicRestoration: restoration,
+    );
+    _submissionRestoration = restoration;
+    _router = router;
+    _routerConfig = restoration?.configFor(router) ?? router;
   }
 
   @override
   void dispose() {
+    _submissionRestoration?.dispose();
     _router?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final router = _router!;
+    final restoration = _submissionRestoration;
     return Consumer<ThemeViewModel>(
       builder: (_, viewModel, _) {
         return MaterialApp.router(
           scrollBehavior: const AppScrollBehavior(),
           scaffoldMessengerKey: $scaffoldMessengerKey,
           restorationScopeId: 'app',
-          routerConfig: router,
-          builder: (_, child) => child!,
+          routerConfig: _routerConfig,
+          builder: (_, child) => restoration == null
+              ? child!
+              : PublicSubmissionRestorationScope(
+                  restoration: restoration,
+                  child: child!,
+                ),
           title: 'Molise Is',
           localizationsDelegates: const [
             FlutterQuillLocalizations.delegate,

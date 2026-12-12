@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1955,7 +1956,10 @@ void main() {
           height: 1200,
         );
         final picker = FakeImagePicker(
-          onPickImage: () async => XFile('/tmp/new-image.webp'),
+          onPickImage: () async => XFile.fromData(
+            Uint8List.fromList([1, 2, 3]),
+            path: '/tmp/new-image.webp',
+          ),
         );
         final uploadRepository = FakeContentSubmissionRepository(
           uploadImageTaskResult: FakeImageUploadTask.completed(
@@ -2070,7 +2074,10 @@ void main() {
         repository: repository,
         contentSubmissionRepository: uploadFailureRepository,
         imagePicker: FakeImagePicker(
-          onPickImage: () async => XFile('/tmp/image.jpg'),
+          onPickImage: () async => XFile.fromData(
+            Uint8List.fromList([1, 2, 3]),
+            path: '/tmp/image.jpg',
+          ),
         ),
         submissionId: 1,
       );
@@ -2099,7 +2106,10 @@ void main() {
           ),
         ),
         imagePicker: FakeImagePicker(
-          onPickImage: () async => XFile('/tmp/image.jpg'),
+          onPickImage: () async => XFile.fromData(
+            Uint8List.fromList([1, 2, 3]),
+            path: '/tmp/image.jpg',
+          ),
         ),
         submissionId: 1,
       );
@@ -2153,7 +2163,10 @@ void main() {
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           imagePicker: FakeImagePicker(
-            onPickImage: () async => XFile('/tmp/image.jpg'),
+            onPickImage: () async => XFile.fromData(
+              Uint8List.fromList([1, 2, 3]),
+              path: '/tmp/image.jpg',
+            ),
           ),
           submissionId: id,
         );
@@ -2395,7 +2408,10 @@ void main() {
             uploadImageTaskResult: uploadTask,
           ),
           imagePicker: FakeImagePicker(
-            onPickImage: () async => XFile('/tmp/image.jpg'),
+            onPickImage: () async => XFile.fromData(
+              Uint8List.fromList([1, 2, 3]),
+              path: '/tmp/image.jpg',
+            ),
           ),
           submissionId: 1,
         );
@@ -2445,7 +2461,10 @@ void main() {
             ),
           ),
           imagePicker: FakeImagePicker(
-            onPickImage: () async => XFile('/tmp/image.jpg'),
+            onPickImage: () async => XFile.fromData(
+              Uint8List.fromList([1, 2, 3]),
+              path: '/tmp/image.jpg',
+            ),
           ),
           submissionId: 1,
         );

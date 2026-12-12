@@ -79,10 +79,11 @@ The workspace SHALL render semantic comparisons and target identities from exist
 - **AND** keyboard disappearance/reappearance does not unexpectedly close or reopen a deliberately selected surface
 
 #### Scenario: Staged thumbnail rebuilds or changes owner
-- **WHEN** ordinary edits, notifications or upload receipts rebuild a staged thumbnail
-- **THEN** the existing resolution Future is retained without repeated file integrity I/O, and the DPR-adjusted thumbnail size supplies the decode target
-- **AND** staging, validation and upload behavior remain unchanged
-- **AND** file/owner/activation replacement or removal retires that resolution; explicit retry after resolution failure retains the original verification and private-media access boundaries and obsolete completion cannot expose another owner's media
+- **WHEN** ordinary edits, notifications or upload receipts rebuild the same selected-photo thumbnail
+- **THEN** the rebuild performs no repeated file integrity I/O and retains the decode target adjusted to the device pixel ratio
+- **AND** live selection, validation and upload behavior remain unchanged
+- **AND** replacing the file, changing the owner or activation, or removing the photo invalidates the pending preview. An obsolete completion cannot expose another owner's media, and existing verification and private-media access boundaries continue to apply
+- **AND** if the selected file is unavailable, the editor shows the error state and lets the operator replace the photo by picking again, as specified by `image-presentation`
 
 #### Scenario: Finalized external update is reviewed
 - **WHEN** an accepted or rejected external update has a missing start or comparison target

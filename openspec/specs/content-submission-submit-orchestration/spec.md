@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define one durable, immutable, and retry-safe public Content Submission attempt from local checkpoint through asset upload, Edge acknowledgement, and successful local session retirement.
+Define how a Public submit uses an immutable snapshot captured from the open form, uploads its images in order, and validates the server acknowledgement.
 
 ## Requirements
 
@@ -70,170 +70,6 @@ Each final-submission call SHALL make exactly one `submit-content` request and S
 #### Scenario: Generic transport failure is not retried
 - **WHEN** a non-Function client or transport exception occurs
 - **THEN** that exception is logged and returned as an error after one invocation attempt
-
-### Requirement: Durable submission attempt
-Before any remote side effect begins, the system SHALL establish one submission attempt from an immutable draft and stable client identity bound at request admission, together with ordered staged-asset membership captured at the local arbitration position registered by that admission. The membership capture SHALL include mutations registered in the existing arbitration before admission and exclude registrations after it; it SHALL NOT create another queue or start persistence, claim ownership or wait for deferred command entry. Loading requests SHALL instead use their identified initialization outcome, since local mutation phases await initialization before entering arbitration. The exact captured draft SHALL be durably checkpointed before the first asset upload or final backend request. Remote work SHALL be authorized only after submission eligibility and durable ownership are established and that checkpoint succeeds. A snapshot already known to be durable SHALL not require a redundant save. This guarantee SHALL apply to direct submission as well as the existing UI transition, whose separate pre-submit checkpoint remains in force. Existing submission eligibility and feedback rules SHALL be preserved without adding accepted-terms, form, category, geolocation, description-length, or email-policy validation.
-
-#### Scenario: Dirty direct submission checkpoints before the first asset
-- **WHEN** a dirty valid draft with staged assets is submitted directly
-- **THEN** the exact captured draft is durably saved before the first asset upload begins
-
-#### Scenario: No-asset submission checkpoints before final request
-- **WHEN** a dirty valid draft with no staged assets is submitted directly
-- **THEN** the exact captured draft is durably saved before final submission is invoked
-
-#### Scenario: Known durable snapshot avoids a redundant save
-- **WHEN** the captured draft structurally equals the known durable checkpoint baseline
-- **THEN** preparation succeeds without another draft save and may proceed to remote work
-
-#### Scenario: Failed checkpoint prevents all remote work
-- **WHEN** persistence of the captured submission snapshot fails
-- **THEN** submission reports that error without starting an asset upload or final backend request, and the current identity and dirty-state relationship remain unchanged
-
-#### Scenario: Unknown persisted ownership prevents submission
-- **WHEN** durable draft ownership cannot be established during preparation
-- **THEN** submission returns the retained persistence error without checkpointing a fresh identity or beginning remote work
-
-#### Scenario: Edit before deferred entry
-- **WHEN** submission is admitted for draft A with its ordered membership capture registered, and the same session is edited before action entry
-- **THEN** preparation checkpoints captured A and remote work uses only that draft and the membership sealed at the admission-bound arbitration position, while a captured temporal failure does not overwrite the presentation issue of a later valid edit in the same session
-
-#### Scenario: Initialization-bound submission
-- **WHEN** submission is requested before initialization completes
-- **THEN** the request uses only its bound initialization outcome, retains its admission-time provisional draft on authoritative absence, and performs no remote work for an unknown or subsequently replaced session
-
-#### Scenario: Session rotates before preparation
-- **WHEN** a request bound to A reaches preparation after clear has created B
-- **THEN** it terminates as an application failure without checkpointing A, uploading assets, submitting B or reporting success
-
-#### Scenario: Earlier staging commits before membership capture
-- **GIVEN** P is the current ordered asset list and staging X has already registered its commit in local arbitration
-- **WHEN** submission for draft D and identity A is admitted while X remains pending, and X then commits successfully
-- **THEN** the captured list is P followed by X, uploads occur once in that order and one final request uses only D and A while the owner remains live
-
-#### Scenario: Later staging is excluded despite deferred submission entry
-- **WHEN** submission for draft D and identity A is admitted before the commit phase for Y is registered, and Y completes before preparation enters
-- **THEN** the payload uses the membership sealed before Y, never includes Y, and sends D and A without recapturing current fields or assets
-
-#### Scenario: Earlier acquisition fails before commit
-- **WHEN** acquisition X registered before submission returns an application error without changing the available staged membership P
-- **THEN** X is excluded, the add operation retains its own failure and submission can independently upload P and submit its admission-bound draft and identity
-
-#### Scenario: Earlier staged path resolution fails
-- **WHEN** earlier acquisition commits X but path resolution fails and leaves staged state unavailable
-- **THEN** submission fails before checkpoint, Cloudinary upload or final request and does not invent a complete asset list
-
-#### Scenario: Rotation between membership capture and preparation
-- **WHEN** clear retires A after membership was captured but before submission preparation claims ownership
-- **THEN** the old submission fails without checkpoint, upload or final request and the replacement session remains untouched
-
-#### Scenario: Disposal while predecessor staging remains pending
-- **WHEN** submission is admitted behind staging X and the owner disposes before X settles
-- **THEN** only already-started I/O can settle, the private capture is drained without new preparation or remote work and no later public asset or submission state is published
-
-#### Scenario: Earlier removal defines the captured list
-- **WHEN** removal of P is registered before submission while Q remains and persistent removal succeeds
-- **THEN** the captured list contains only Q, its upload order is preserved and no removed P entry is reintroduced into the payload
-
-#### Scenario: Loading submission uses its initialization list
-- **WHEN** submission is admitted during initialization and later mutations complete after the identified initialization outcome is sealed
-- **THEN** membership remains that initialization list, draft selection follows the bound restored-or-absent rule and no later session state is adopted
-
-#### Scenario: Earlier failed batch retains its committed prefix
-- **WHEN** a batch registered before submission publishes X and then fails to acquire Z while the staged list remains available
-- **THEN** captured membership includes the successfully published X in order but excludes Z, and the independent submission does not roll back X or fabricate add success
-
-### Requirement: Remote work uses captured state
-Every remote operation for a submission attempt SHALL use only its captured draft, stable client identity, and ordered asset membership, even if current local state changes afterward. Asset uploads SHALL occur one at a time in captured order, successful asset metadata SHALL retain that order, and the first asset-upload failure SHALL stop the attempt before the final backend request. Later local asset changes SHALL not add or remove entries from the in-flight attempt. Remote failure handling SHALL not delete or roll back assets already uploaded to Cloudinary.
-
-#### Scenario: Draft changes while checkpoint is pending
-- **WHEN** draft A is captured and its save remains pending, live draft B replaces it, persistence of A succeeds, and the later remote attempt fails
-- **THEN** remote work uses A and A's client identity while B remains current and dirty relative to durable baseline A and the failed attempt relinquishes ownership of that logical session
-
-#### Scenario: Draft changes during Cloudinary upload
-- **WHEN** an asset upload for a prepared attempt remains pending and the live form is edited
-- **THEN** the final submission content is still built from the draft captured before remote work
-
-#### Scenario: Asset membership changes during remote work
-- **WHEN** the live staged-asset list changes after preparation
-- **THEN** the in-flight attempt neither adds nor removes payload entries based on that later membership and processes only its captured assets in captured order, reporting the ordinary first-upload error if a captured source independently becomes unavailable
-
-#### Scenario: First asset failure stops final submission
-- **WHEN** any sequential Cloudinary upload returns an error
-- **THEN** submission returns that error, sends no final request, preserves local staged sources, and retains the same client identity for retry
-
-#### Scenario: Final request failure preserves retryable session
-- **WHEN** every asset upload succeeds but final submission returns an error
-- **THEN** local finalization does not begin, staged sources and live session remain available, and a later attempt uses the same client identity
-
-### Requirement: Submission attempt owns its session
-Once an exact captured session has been durably checkpointed and authorized for remote work, that submission attempt SHALL exclusively own the logical session until either an unconfirmed remote outcome releases ownership or valid acknowledgement is followed by successful local retirement. While ownership exists, an external explicit clear or discard SHALL fail before clearing persisted draft state, deleting staged-session state, rotating identity, or creating a replacement session; the same rule SHALL apply when the clear request was already waiting behind successful attempt preparation. Every returned failure, malformed acknowledgement, transport failure, or unexpected exception before valid acknowledgement SHALL release ownership while preserving the same logical session for edit, retry, or later explicit discard. Valid acknowledgement SHALL retain ownership through local finalization. Later mutations carrying the owned identity SHALL remain part of that same logical session: they SHALL survive and remain dirty if remote work fails, but SHALL be intentionally retired without cloning or transfer when the captured attempt succeeds.
-
-#### Scenario: Clear is rejected during asset upload
-- **WHEN** an external clear or discard is requested while an owned submission attempt is waiting for an asset-upload outcome
-- **THEN** the request reports failure before draft clear, staged-session cleanup, identity rotation, or replacement-session creation and the owned identity remains current
-
-#### Scenario: Clear is rejected during final request
-- **WHEN** an external clear or discard is requested while an owned submission attempt is waiting for final backend acknowledgement
-- **THEN** the request reports failure before draft clear, staged-session cleanup, identity rotation, or replacement-session creation and the owned identity remains current
-
-#### Scenario: Queued clear cannot overtake claimed ownership
-- **WHEN** a clear request waits behind preparation and that preparation successfully checkpoints and claims the session before releasing local arbitration
-- **THEN** the clear request fails without retiring or rotating the session and remote work proceeds for the captured attempt
-
-#### Scenario: Unconfirmed failure releases ownership
-- **WHEN** an owned attempt receives an asset-upload error, final-submission error, transport failure, malformed acknowledgement, or other failure before valid acknowledgement
-- **THEN** ownership is released, the same logical session and identity remain available, and a later explicit clear or discard is allowed through the normal persistence-first policy
-
-#### Scenario: Unexpected pre-acknowledgement failure cannot strand ownership
-- **WHEN** an unexpected exception interrupts an owned attempt before valid acknowledgement
-- **THEN** submission reports an error and relinquishes ownership so the unchanged logical session is not permanently blocked from retry or explicit discard
-
-#### Scenario: Late same-session mutation survives failure
-- **WHEN** captured draft A owns the attempt, live draft B is created with the same client identity, and the attempt fails before valid acknowledgement
-- **THEN** B remains current and dirty relative to checkpoint A, ownership is released, and no replacement identity is synthesized
-
-#### Scenario: Late same-session mutation retires after success
-- **WHEN** captured draft A owns the attempt, live draft B is created with the same client identity, and A receives valid acknowledgement followed by successful local retirement
-- **THEN** A is the submitted payload, B is intentionally retired with that completed logical session, and one fresh empty session with a different identity is created without cloning B or transferring it to another session
-
-### Requirement: Finalization-only retry after success
-After valid final acknowledgement while its owner remains live, the system SHALL record confirmed remote success and retain ownership of the acknowledged client identity before attempting persistence-first local retirement. Successful finalization SHALL verify that both the submission owner and the current logical session still match that acknowledged identity before any destructive work; an identity mismatch SHALL fail closed without draft clear, staged cleanup, replacement-session mutation, or additional identity rotation. A failed local retirement SHALL keep the completed session's identity owned and current and its finalization recoverable, and external clear or discard SHALL remain forbidden. Every later retry for that confirmed submission SHALL target only the same acknowledged session and perform only local finalization: it SHALL perform no new attempt preparation, draft checkpoint, asset upload, or final backend request. One successful finalization under a live owner SHALL retire that matching session exactly once, create exactly one different valid fresh client identity, clear pending finalization, and release ownership.
-
-Disposal SHALL revoke permission to start local finalization or its next repository phase, including when acknowledgement arrives late. An already-started clear or cleanup SHALL settle without cancellation claims, later presentation commits or identity rotation. Pending acknowledgement and finalization state SHALL remain runtime-only; this capability SHALL NOT introduce background continuation or cross-owner persistence serialization.
-
-#### Scenario: Local finalization failure does not resend
-- **WHEN** final submission succeeds and one or more local clear attempts fail
-- **THEN** exactly one final backend request has been sent, finalization remains recoverable, the acknowledged identity remains owned and current, and external clear or discard remains blocked
-
-#### Scenario: Finalization-only retry rotates once
-- **WHEN** a later finalization-only retry succeeds
-- **THEN** no remote work is repeated, only the matching acknowledged persisted/staged session is retired through the existing policy, exactly one fresh identity becomes current, and submission ownership is released
-
-#### Scenario: Final request failure does not enter finalization
-- **WHEN** final submission returns an error or malformed acknowledgement
-- **THEN** successful local session retirement does not start, submission ownership is released, and the same logical session remains retryable or explicitly discardable
-
-#### Scenario: Identity mismatch fails closed
-- **GIVEN** valid acknowledgement belongs to client identity A
-- **WHEN** successful finalization observes that either the submission owner or current logical session no longer represents A
-- **THEN** finalization reports failure before draft clear or staged cleanup, leaves the different current session untouched, performs no identity rotation, and does not mark acknowledged-session finalization complete
-
-#### Scenario: Concurrent clear cannot cause a second rotation
-- **WHEN** external clear is rejected while attempt A owns the session and A later completes remote acknowledgement and local finalization successfully
-- **THEN** the acknowledged A session is retired once and exactly one fresh identity is created without an intermediate or second rotation
-
-#### Scenario: Acknowledgement arrives after disposal
-- **WHEN** a final request already started, the owner disposes and a valid acknowledgement arrives
-- **THEN** it is retained only for private settlement, no new draft clear or staged cleanup starts, and no normal success is published
-
-#### Scenario: Disposal during local clear
-- **WHEN** local finalization already started draft clear and its owner disposes before settlement
-- **THEN** that clear can settle but no subsequent staged-cleanup phase, identity rotation or ViewModel notification starts
-
-#### Scenario: Runtime finalization failure on a live owner
-- **WHEN** acknowledgement is confirmed and local finalization throws unexpectedly
-- **THEN** the original runtime failure is reported, acknowledged identity remains owned and pending, and the next explicit retry performs local finalization only
 
 ### Requirement: Client identity is authoritative server idempotency
 The deployed `submit-content` boundary SHALL require the existing canonical UUID-v4-compatible `client_submission_id`, persist it under the authenticated user's ownership, and use it to identify one logical backend submission. The first committed request SHALL own the remote payload and asset set. A later or concurrent otherwise-valid authenticated request from the same user with the same identity SHALL return the original positive `submission_id` without duplicate rows, asset associations, or quota consumption. Reuse by a different authenticated user SHALL be independent. Sending this field SHALL NOT bypass request validation, alter the existing local session identity lifecycle, or expose the backend identifier through the domain result.
@@ -316,7 +152,7 @@ Cloudinary preparation, direct binary upload, and final `submit-content` transpo
 
 Every current `prepare-cloudinary-upload` failure SHALL be non-retryable for the immediate submission action. This includes validation, authentication, method, request-size, configuration, unknown/mismatched failures, and `CLOUDINARY_PREPARATION_ERROR`/502. The 502 pair SHALL NOT be treated as transient evidence because the current server maps both operational failures and deterministic invalid prepared fields to it.
 
-The shared direct Cloudinary client's existing bounded internal retry, content-addressed reuse, progress, and cancellation contracts SHALL remain unchanged. A terminal direct-upload failure SHALL fail closed for the progress-screen retry decision because the public task result does not expose a simple Content Submission-owned discriminator proving safe immediate replay. This change SHALL NOT make shared Cloudinary exceptions implement a Content Submission-specific contract and SHALL NOT wrap or refactor `ImageUploadTask` solely to classify a terminal failure.
+The shared uploader SHALL follow `submission-image-upload`. A terminal direct-upload failure SHALL fail closed for the progress-screen retry decision because the public task result does not expose a simple Content Submission-owned discriminator proving safe immediate replay. This change SHALL NOT make shared Cloudinary exceptions implement a Content Submission-specific contract and SHALL NOT wrap or refactor `ImageUploadTask` solely to classify a terminal failure.
 
 #### Scenario: Preparation contract failures are not immediately retried
 - **WHEN** preparation returns `VALIDATION_ERROR`/400, `UNAUTHORIZED`/401, `METHOD_NOT_ALLOWED`/405, `REQUEST_TOO_LARGE`/413, or `CLOUDINARY_CONFIGURATION_ERROR`/500
@@ -332,53 +168,11 @@ The shared direct Cloudinary client's existing bounded internal retry, content-a
 
 #### Scenario: Existing direct-upload handling remains internal
 - **WHEN** the shared Cloudinary client encounters a direct-upload HTTP 5xx or streaming/body timeout
-- **THEN** only its existing bounded internal retry policy applies and this change adds no progress-screen retry classification or task-wrapper behavior
+- **THEN** the shared upload policy applies without a Public Progress retry classification or task wrapper
 
 #### Scenario: Terminal direct-upload failure is not elevated
 - **WHEN** direct upload still returns an error after its existing internal handling, or terminates with another upload, socket, filesystem, format, validation, or cancellation error
 - **THEN** the Content Submission progress flow fails closed without coupling shared Cloudinary infrastructure to feature-specific retry semantics
-
-### Requirement: Immediate retry availability is derived from authoritative submission state
-The Content Submission presentation boundary SHALL expose retry availability as a read-only value derived from the current submission execution snapshot and confirmed-success finalization state. It SHALL NOT maintain an independently mutable retry flag. The value SHALL be false while the operation is idle, running, successful, or stopped with any ordinary failure. It SHALL be true only when the current operation is stopped with an application or handled runtime failure and confirmed remote success still requires local finalization.
-
-#### Scenario: Idle, running, and success cannot retry
-- **WHEN** the submission operation is idle, currently running, or completed successfully
-- **THEN** immediate retry availability is false
-
-#### Scenario: Ordinary failures cannot retry during this rollout
-- **WHEN** the submission operation stops with any pre-acknowledgement local, upload, final-submit, malformed-response, transport, or unknown failure
-- **THEN** immediate retry availability is false directly from the current Command and finalization state
-
-#### Scenario: A new execution cannot retain stale retryability
-- **WHEN** a finalization retry starts and the submission Command clears its previous result while entering the running state
-- **THEN** immediate retry availability becomes false without synchronizing or clearing a second mutable flag
-
-#### Scenario: Failed finalization remains immediately retryable
-- **WHEN** remote success is confirmed, local finalization fails, and the submission operation is no longer running
-- **THEN** immediate retry availability is true and executing the existing action invokes only identity-bound local finalization
-
-#### Scenario: Handled runtime finalization failure permits local retry
-- **WHEN** confirmed remote success remains pending and the current stopped execution has a handled runtime failure
-- **THEN** retry availability is true without converting that failure into a domain Result or sending remote work again
-
-### Requirement: Retry and recovery preserve submission lifecycle invariants
-Classifying a failure, returning to the form, or exposing finalization retry SHALL NOT alter captured-attempt ownership, staged-asset ownership, Cloudinary reuse/deduplication, explicit clear/discard ownership, or the current submission identity lifecycle. An ordinary failure SHALL preserve the current logical session and `client_submission_id` without claiming that a later remote submission is deduplicated by every supported server. A finalization retry SHALL retain the acknowledged identity until successful local retirement and SHALL perform no checkpoint, asset upload, or remote submission.
-
-#### Scenario: Non-retryable failure preserves recoverable work
-- **WHEN** a pre-acknowledgement attempt fails and immediate retry is unavailable
-- **THEN** classification and return-to-form do not clear the draft, delete staged assets, rotate identity, or prevent the existing edit and explicit-discard paths
-
-#### Scenario: Return-to-form performs no replay
-- **WHEN** the user leaves a non-retryable failed progress state for the form
-- **THEN** the same session identity, draft fields, and staged assets remain available and no checkpoint, upload, or final-submit request is triggered by that navigation
-
-#### Scenario: Finalization retry cannot resubmit remotely
-- **WHEN** retry is available because confirmed remote success has incomplete local finalization
-- **THEN** the existing action retries only matching-session local retirement and performs no request preparation, Cloudinary upload, remote submit call, session rotation before success, or premature draft clear
-
-#### Scenario: Repeated finalization failure preserves ownership
-- **WHEN** one or more local finalization retries fail before a later retry succeeds
-- **THEN** the acknowledged identity and staged session remain owned and current until one successful retirement rotates identity exactly once
 
 ### Requirement: Final-submit retry relaxation is a separate future decision
 The client SHALL retain the fail-closed final-submit policy after the hardened server is deployed until a separate reviewed change establishes that the hardened idempotent implementation is guaranteed for all supported clients or defines another reliable capability signal. This change SHALL NOT automatically enable retry based on deployment timing or repository source state.
@@ -386,3 +180,30 @@ The client SHALL retain the fail-closed final-submit policy after the hardened s
 #### Scenario: Hardened deployment does not silently change released-client policy
 - **WHEN** the hardened idempotent server becomes deployed after client adoption
 - **THEN** this client's `INTERNAL_ERROR`/500 and ambiguous final-submit transport outcomes remain non-retryable until a separate specification and implementation deliberately relax them
+
+### Requirement: Remote work uses the admitted snapshot
+At admission, capture immutable fields and the form identity, and reserve the image-list position in the existing arbitration. Include successful image mutations registered earlier and exclude later ones. Remote work SHALL use only the captured fields, binding and ordered images. Upload one image at a time and retain successful asset metadata in that order. An upload error SHALL stop before final submit. Failure SHALL preserve the live form and perform no Cloudinary rollback.
+
+#### Scenario: Fields change after admission
+- **WHEN** the form has A when submit is admitted, then changes to B before its image snapshot settles
+- **THEN** remote work uses A and its captured identity. On failure B remains available in the live form without a checkpoint
+
+#### Scenario: Earlier and later image intake straddle admission
+- **WHEN** intake of X is registered before submit admission but finishes after it, and intake of Y is registered after admission
+- **THEN** this attempt includes X if accepted and excludes Y. Rejected candidates do not enter the captured list
+
+#### Scenario: Fields change during Cloudinary upload
+- **WHEN** an upload is pending and the live form is edited
+- **THEN** the final request still uses the fields captured at admission
+
+#### Scenario: Asset membership changes during remote work
+- **WHEN** the live image list changes after the membership snapshot is sealed
+- **THEN** the attempt keeps its captured list and order, and reports the normal upload error if a captured source becomes unavailable
+
+#### Scenario: First asset failure stops final submission
+- **WHEN** an upload fails
+- **THEN** the attempt reports the error, sends no final request and preserves the live images and identity
+
+#### Scenario: Final request failure preserves retryable session
+- **WHEN** uploads succeed but the final request fails
+- **THEN** the form keeps its live fields, images, bound account and key. Progress offers return without sending another request

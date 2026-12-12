@@ -1,20 +1,89 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_section.dart';
 import 'package:moliseis/ui/core/ui/media/bounded_cover_image.dart';
 import 'package:moliseis/ui/core/utils/content_submission_asset_size.dart';
+import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
 
-import '../../../../support/admin_editor_interactions.dart';
 import '../../../../support/admin_media_app.dart';
 import '../../../../support/admin_save_route_harness.dart';
 import '../../../../support/command_test_support.dart';
+import '../../../../support/content_submission_command_harness.dart';
+import '../../../../support/fake_image_picker.dart';
 import '../../../../support/test_image_files.dart';
+
+AdminSaveRouteHarness _previewHarness({
+  required FakeImagePicker picker,
+  required Future<Result<File>> Function(AdminSubmissionStagedAsset) resolve,
+}) => AdminSaveRouteHarness(
+  imagePicker: picker,
+  editorViewModelBuilder:
+      ({
+        required repository,
+        required contentSubmissionRepository,
+        required draftSession,
+        imagePicker,
+      }) => _PreviewingAdminEditor(
+        repository: repository,
+        contentSubmissionRepository: contentSubmissionRepository,
+        draftSession: draftSession,
+        imagePicker: imagePicker,
+        resolve: resolve,
+      ),
+);
+
+Future<void> _showNewEditorMedia(
+  WidgetTester tester,
+  AdminSaveRouteHarness harness,
+) async {
+  await tester.idle();
+  expect(
+    await harness.owner.activate(
+      accountId: harness.auth.viewModel.authority!.accountId,
+    ),
+    isA<Success<void>>(),
+  );
+  await tester.pumpWidget(adminMediaApp(harness.owner));
+  await tester.pumpAndSettle();
+}
+
+Future<AdminSubmissionStagedAsset> _pickLiveAsset(
+  WidgetTester tester,
+  AdminSaveRouteHarness harness,
+) async {
+  final owner = harness.owner;
+  await requestAndPump(
+    tester,
+    () => owner.requestAddAsset(activation: owner.activation),
+    () => owner.addAssetSnapshot.isRunning,
+  );
+  await tester.pump();
+  return owner.stagedAssets.single;
+}
+
+class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
+  _PreviewingAdminEditor({
+    required super.repository,
+    required super.contentSubmissionRepository,
+    required super.draftSession,
+    required this.resolve,
+    super.imagePicker,
+  });
+
+  final Future<Result<File>> Function(AdminSubmissionStagedAsset) resolve;
+
+  @override
+  Future<Result<File>> stagedAssetFile(AdminSubmissionStagedAsset asset) =>
+      resolve(asset);
+}
 
 void main() {
   late AdminSaveRouteHarness harness;
@@ -24,22 +93,19 @@ void main() {
 
   testOwnerUI('real editor retains resolution across edits, notifications '
       'and upload receipts', (tester) async {
-    harness = AdminSaveRouteHarness(persistedTargets: [1]);
-    final owner = harness.local.drafts.drafts.values.single.owner;
-    final asset = AdminSubmissionStagedAsset(
-      owner: owner,
-      digest: 'a' * 40,
-      relativePath: '${owner.accountId}/${owner.sessionId}/${'a' * 40}',
-    );
-    harness.local.staged.assets[owner] = [asset];
-    final file = File(files.createPng().path);
+    final selected = files.createPng();
+    final file = File(selected.path);
     var resolutions = 0;
-    harness.local.staged.onResolve = (_) async {
-      resolutions++;
-      return Result.success(file);
-    };
-    await harness.openEditor(tester, target: 1);
-    await revealAdminEditorWidget(tester, find.text('Foto'));
+    harness = _previewHarness(
+      picker: FakeImagePicker(onPickImage: () async => selected),
+      resolve: (_) async {
+        resolutions++;
+        return Result.success(file);
+      },
+    );
+    await _showNewEditorMedia(tester, harness);
+    final asset = await _pickLiveAsset(tester, harness);
+    await tester.pump();
     expect(resolutions, 1);
     final image = find.descendant(
       of: find.byType(AdminSubmissionMediaSection),
@@ -87,20 +153,16 @@ void main() {
     testOwnerUI('staged thumbnail requests physical decode size at DPR $dpr', (
       tester,
     ) async {
-      harness = AdminSaveRouteHarness(persistedTargets: [1]);
-      final owner = harness.local.drafts.drafts.values.single.owner;
-      final asset = AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: 'a' * 40,
-        relativePath: '${owner.accountId}/${owner.sessionId}/${'a' * 40}',
+      final selected = files.createPng();
+      final file = File(selected.path);
+      harness = _previewHarness(
+        picker: FakeImagePicker(onPickImage: () async => selected),
+        resolve: (_) async => Result.success(file),
       );
-      harness.local.staged.assets[owner] = [asset];
-      harness.local.staged.onResolve = (_) async =>
-          Result.success(File(files.createPng().path));
-      await harness.openEditor(tester, target: 1);
+      await _showNewEditorMedia(tester, harness);
+      await _pickLiveAsset(tester, harness);
       tester.view.devicePixelRatio = dpr;
       addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(adminMediaApp(harness.owner));
       await tester.pumpAndSettle();
       final image = tester.widget<Image>(find.byType(Image));
       final resize = image.image as BoundedCoverImage;
@@ -114,114 +176,138 @@ void main() {
     }, disposeOwners: () => harness.dispose());
   }
 
-  testOwnerUI('failed preview retries only explicitly and removal evicts it', (
-    tester,
-  ) async {
-    harness = AdminSaveRouteHarness(persistedTargets: [1]);
-    final owner = harness.local.drafts.drafts.values.single.owner;
-    final asset = AdminSubmissionStagedAsset(
-      owner: owner,
-      digest: 'a' * 40,
-      relativePath: '${owner.accountId}/${owner.sessionId}/${'a' * 40}',
-    );
-    harness.local.staged.assets[owner] = [asset];
-    var resolutions = 0;
-    final file = File(files.createPng().path);
-    harness.local.staged.onResolve = (_) async {
-      resolutions++;
-      return resolutions == 1
-          ? Result.error(Exception('Recoverable preview failure'))
-          : Result.success(file);
-    };
-    await harness.openEditor(tester, target: 1);
-    await revealAdminEditorWidget(tester, find.text('Foto'));
-    final retry = find.byTooltip('Riprova anteprima foto');
-    await revealAdminEditorWidget(tester, retry);
-    expect(retry.hitTestable(), findsOneWidget);
-    expect(find.byIcon(Icons.image), findsOneWidget);
-    final removeTarget = find.byWidgetPredicate(
-      (widget) => widget is Tooltip && widget.message == 'Rimuovi foto',
-    );
-    expect(
-      tester.getRect(retry).overlaps(tester.getRect(removeTarget)),
-      isFalse,
-    );
+  testOwnerUI(
+    'unavailable preview can be replaced through the picker at full capacity',
+    (tester) async {
+      final selected = List.generate(
+        kMaximumSubmissionAssetCount,
+        (_) => files.createPng(),
+      );
+      final replacement = files.createPng();
+      final filesByDigest = {
+        for (final image in [...selected, replacement])
+          sha1.convert(File(image.path).readAsBytesSync()).toString(): File(
+            image.path,
+          ),
+      };
+      final digests = filesByDigest.keys.toList();
+      final unavailableDigest = digests.first;
+      var unavailableResolutions = 0;
+      final pickerBatches = [
+        selected,
+        [replacement],
+      ];
+      final picker = FakeImagePicker(
+        onPickMultiImage: () async => pickerBatches.removeAt(0),
+      );
+      harness = _previewHarness(
+        picker: picker,
+        resolve: (asset) async {
+          if (asset.digest == unavailableDigest) {
+            unavailableResolutions++;
+            return Result.error(Exception('Missing selected file'));
+          }
+          return Result.success(filesByDigest[asset.digest]!);
+        },
+      );
+      await _showNewEditorMedia(tester, harness);
+      final add = find.byTooltip('Inserisci una foto');
+      await tester.tap(add);
+      await pumpCommandTurns(tester);
+      await tester.pumpAndSettle();
+      expect(
+        harness.owner.stagedAssets.map((asset) => asset.digest),
+        digests.take(kMaximumSubmissionAssetCount),
+      );
+      expect(add, findsNothing);
+      final unavailable = find.bySemanticsLabel('Immagine non disponibile');
+      expect(unavailable, findsOneWidget);
+      expect(find.byTooltip('Riprova anteprima foto'), findsNothing);
 
-    expect(
-      tester.getSize(find.widgetWithIcon(IconButton, Icons.refresh)).height,
-      greaterThanOrEqualTo(48),
-    );
-    harness.owner.setCandidateSearch(
-      'Unrelated',
-      activation: harness.owner.activation,
-    );
-    await tester.pump();
-    expect(resolutions, 1);
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-    expect(resolutions, 2);
-    expect(retry, findsNothing);
-    final remove = find.byWidgetPredicate(
-      (widget) => widget is Tooltip && widget.message == 'Rimuovi foto',
-    );
-    await revealAdminEditorWidget(tester, remove);
-    await tester.tap(remove);
-    await tester.pumpAndSettle();
-    expect(harness.owner.stagedAssets, isEmpty);
-    expect(harness.local.staged.removals.single.digest, asset.digest);
-    expect(find.byType(Image), findsNothing);
-    expect(resolutions, 2);
-  }, disposeOwners: () => harness.dispose());
+      harness.owner.setCandidateSearch(
+        'Unrelated',
+        activation: harness.owner.activation,
+      );
+      await tester.pump();
+      expect(unavailableResolutions, 1);
+      final unavailableItem = find.byKey(
+        ValueKey('admin_staged_$unavailableDigest'),
+      );
+      final remove = find.descendant(
+        of: unavailableItem,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Tooltip && widget.message == 'Rimuovi foto',
+        ),
+      );
+      await tester.tap(remove);
+      await pumpCommandTurns(tester);
+      await tester.pumpAndSettle();
+      expect(unavailable, findsNothing);
+      expect(add.hitTestable(), findsOneWidget);
+
+      await tester.tap(add);
+      await pumpCommandTurns(tester);
+      await tester.pumpAndSettle();
+      expect(picker.pickMultiImageLimits, hasLength(2));
+      expect(
+        harness.owner.stagedAssets.map((asset) => asset.digest),
+        digests.skip(1),
+      );
+      expect(find.byType(Image), findsNWidgets(kMaximumSubmissionAssetCount));
+      expect(unavailableResolutions, 1);
+      expect(harness.content.uploadedImages, isEmpty);
+      expect(harness.repository.addAssetCalls, isEmpty);
+      expect(harness.repository.deleteAssetCalls, isEmpty);
+      expect(harness.repository.createInputs, isEmpty);
+      expect(harness.repository.updateInputs, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 
   testOwnerUI(
     'replacement file resolves independently and ignores obsolete completion',
     (tester) async {
-      harness = AdminSaveRouteHarness(persistedTargets: [1]);
-      final owner = harness.local.drafts.drafts.values.single.owner;
-      final asset = AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: 'a' * 40,
-        relativePath: '${owner.accountId}/${owner.sessionId}/${'a' * 40}',
-      );
-      harness.local.staged.assets[owner] = [asset];
       final old = Completer<Result<File>>();
       final resolved = <String>[];
+      final selectedFiles = [files.createPng(), files.createPng()];
       final replacementFile = File(files.createPng().path);
-      harness.local.staged.onResolve = (asset) {
-        resolved.add(asset.digest);
-        return asset.digest == 'a' * 40
-            ? old.future
-            : Future.value(Result.success(replacementFile));
-      };
-      await harness.openEditor(tester, target: 1);
-      await revealAdminEditorWidget(tester, find.text('Foto'));
-      await tester.pumpWidget(adminMediaApp(harness.owner));
-      await tester.pump();
-      expect(await harness.local.session.remove(asset), isA<Success<void>>());
-      final replacement = AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: 'b' * 40,
-        relativePath: '${owner.accountId}/${owner.sessionId}/${'b' * 40}',
-      );
-      harness.local.staged.onAcquire = (_, _) async =>
-          Result.success(replacement);
-      expect(
-        await harness.local.session.acquire(
-          replacementFile,
-          capacity: harness.local.session.capacityContext,
+      harness = _previewHarness(
+        picker: FakeImagePicker(
+          onPickMultiImage: () async => [selectedFiles.removeAt(0)],
         ),
-        isA<Success<AdminSubmissionStagedAsset>>(),
+        resolve: (asset) {
+          resolved.add(asset.digest);
+          return resolved.length == 1
+              ? old.future
+              : Future.value(Result.success(replacementFile));
+        },
       );
+      await _showNewEditorMedia(tester, harness);
+      final asset = await _pickLiveAsset(tester, harness);
+      await tester.pump();
+      expect(
+        harness.owner.requestRemoveStagedAsset(
+          asset,
+          activation: harness.owner.activation,
+        ),
+        isTrue,
+      );
+      await pumpCommandTurns(tester);
+      expect(
+        harness.owner.requestAddAsset(activation: harness.owner.activation),
+        isTrue,
+      );
+      await pumpCommandTurns(tester);
+      await tester.pumpAndSettle();
+      final replacement = harness.owner.stagedAssets.single;
       harness.owner.setCandidateSearch(
         'Replacement',
         activation: harness.owner.activation,
       );
       await tester.pumpAndSettle();
       expect(resolved.last, replacement.digest);
-      expect(
-        resolved.where((digest) => digest == replacement.digest),
-        hasLength(1),
-      );
+      expect(resolved, [asset.digest, replacement.digest]);
       final oldFile = File(files.createPng().path);
       old.complete(Result.success(oldFile));
       await tester.pumpAndSettle();
@@ -239,49 +325,42 @@ void main() {
   testOwnerUI(
     'same file re-resolves after activation replacement without stale pixels',
     (tester) async {
-      harness = AdminSaveRouteHarness(persistedTargets: [1]);
-      final owner = harness.local.drafts.drafts.values.single.owner;
-      final asset = AdminSubmissionStagedAsset(
-        owner: owner,
-        digest: 'a' * 40,
-        relativePath: '${owner.accountId}/${owner.sessionId}/${'a' * 40}',
-      );
-      harness.local.staged.assets[owner] = [asset];
+      final selected = files.createPng();
       final old = Completer<Result<File>>();
       final current = Completer<Result<File>>();
       var resolutions = 0;
-      harness.local.staged.onResolve = (_) {
-        resolutions++;
-        return resolutions == 1 ? old.future : current.future;
-      };
-      await harness.openEditor(tester, target: 1);
-      await revealAdminEditorWidget(tester, find.text('Foto'));
-      await tester.pumpWidget(adminMediaApp(harness.owner));
+      harness = _previewHarness(
+        picker: FakeImagePicker(onPickImage: () async => selected),
+        resolve: (_) {
+          resolutions++;
+          return resolutions == 1 ? old.future : current.future;
+        },
+      );
+      await _showNewEditorMedia(tester, harness);
+      final first = await _pickLiveAsset(tester, harness);
       await tester.pump();
       final previous = harness.owner.activation!;
       harness.owner.revoke();
       expect(
-        await harness.owner.activate(
-          accountId: owner.accountId,
-          submissionId: owner.submissionId,
-          sessionId: owner.sessionId,
-        ),
+        await harness.owner.activate(accountId: previous.owner.accountId),
         isA<Success<void>>(),
       );
       await tester.pump();
       expect(harness.owner.activation!.generation, isNot(previous.generation));
-      final beforeCurrent = resolutions;
-      expect(beforeCurrent, greaterThan(1));
+      final second = await _pickLiveAsset(tester, harness);
+      await tester.pump();
+      expect(second.digest, first.digest);
+      expect(resolutions, 2);
       old.complete(Result.success(File(files.createPng().path)));
       await tester.pump();
       expect(find.byType(Image), findsNothing);
-      final file = File(files.createPng().path);
-      current.complete(Result.success(file));
+      final newestFile = File(files.createPng().path);
+      current.complete(Result.success(newestFile));
       await tester.pumpAndSettle();
       final resize =
           tester.widget<Image>(find.byType(Image)).image as BoundedCoverImage;
-      expect((resize.imageProvider as FileImage).file.path, file.path);
-      expect(resolutions, beforeCurrent);
+      expect((resize.imageProvider as FileImage).file.path, newestFile.path);
+      expect(resolutions, 2);
       expect(tester.takeException(), isNull);
     },
     disposeOwners: () => harness.dispose(),
@@ -291,49 +370,37 @@ void main() {
     testOwnerUI(
       'different editor owner rejects previous preview (completed: $completed)',
       (tester) async {
-        harness = AdminSaveRouteHarness(persistedTargets: [1]);
-        final replacement = AdminSaveRouteHarness(persistedTargets: [1]);
-        final originalOwner = harness.local.drafts.drafts.values.single.owner;
-        final replacementOwner =
-            replacement.local.drafts.drafts.values.single.owner;
-        for (final entry in [
-          (harness, originalOwner),
-          (replacement, replacementOwner),
-        ]) {
-          entry.$1.local.staged.assets[entry.$2] = [
-            AdminSubmissionStagedAsset(
-              owner: entry.$2,
-              digest: 'a' * 40,
-              relativePath:
-                  '${entry.$2.accountId}/${entry.$2.sessionId}/${'a' * 40}',
-            ),
-          ];
-        }
-        final firstFile = File(files.createPng().path);
+        final firstXFile = files.createPng();
+        final firstFile = File(firstXFile.path);
         final previous = Completer<Result<File>>();
-        harness.local.staged.onResolve = (_) => completed
-            ? Future.value(Result.success(firstFile))
-            : previous.future;
         final next = Completer<Result<File>>();
         var replacementResolutions = 0;
-        replacement.local.staged.onResolve = (_) {
-          replacementResolutions++;
-          return next.future;
-        };
+        harness = _previewHarness(
+          picker: FakeImagePicker(onPickImage: () async => firstXFile),
+          resolve: (_) => completed
+              ? Future.value(Result.success(firstFile))
+              : previous.future,
+        );
+        final replacement = _previewHarness(
+          picker: FakeImagePicker(onPickImage: () async => firstXFile),
+          resolve: (_) {
+            replacementResolutions++;
+            return next.future;
+          },
+        );
         try {
-          await harness.openEditor(tester, target: 1);
-          await tester.pumpWidget(adminMediaApp(harness.owner));
+          await _showNewEditorMedia(tester, harness);
+          await _pickLiveAsset(tester, harness);
           await tester.pumpAndSettle();
           expect(find.byType(Image), completed ? findsOneWidget : findsNothing);
           expect(
             await replacement.owner.activate(
-              accountId: replacementOwner.accountId,
-              submissionId: replacementOwner.submissionId,
-              sessionId: replacementOwner.sessionId,
+              accountId: replacement.auth.viewModel.authority!.accountId,
             ),
             isA<Success<void>>(),
           );
           await tester.pumpWidget(adminMediaApp(replacement.owner));
+          await _pickLiveAsset(tester, replacement);
           await tester.pump();
           expect(replacementResolutions, 1);
           expect(find.byType(Image), findsNothing);

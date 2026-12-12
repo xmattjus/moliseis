@@ -431,7 +431,7 @@ void main() {
           final logger = AppLogger(mockTalker, sentryFlag: sentryFlag);
 
           logger.log(
-            const ContentSubmissionDraftLoadFailed(),
+            const LocalPersistenceSettingsInitFailed(),
             error: Exception('captured'),
           );
 
