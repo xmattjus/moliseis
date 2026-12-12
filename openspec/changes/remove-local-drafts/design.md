@@ -12,8 +12,8 @@
 
 **Goals.**
 - No local persistence of editor work, in either editor.
-- The public form interrupted by the Android picker comes back with its work and the picked images.
-- Picked images are imported only by the form that launched the picker.
+- Restore the interrupted Public form with its fields and available images selected before opening the Android picker.
+- Keep ordinary picker results scoped to the live form that launched the picker.
 - Fewer states for the privacy changes to handle.
 
 **Non-Goals.**
@@ -36,15 +36,17 @@ The existing application layer owns Auth, picker, navigation and Save. The open 
 
 ### Android restoration of the public form only
 
-Keep the one pending Public Android picker snapshot in the application restoration scope above the root Navigator. It carries fields, image paths, form and picker ownership, and the bound account when present. Keep the existing root GoRouter Sync gate: it may redirect startup to `/sync?from=…` before the form exists. The qualified form route consumes the snapshot once, after Sync admits the target and Auth initialization can establish ownership. While Sync runs or requires retry, the snapshot stays available. A startup lost-data read can finish before Sync or Auth, but no editor or media intake starts while the gate is active. Scope eligibility to this startup restoration. Once startup routing settles outside Sync, including when Sync is skipped, only the matching restored Public form may claim the snapshot while it waits for Auth or lost data. Any other settled destination, such as Home after an invalid `from`, clears the snapshot and marker and discards the associated lost-data response even if it arrives later. Leaving the matching route before adoption also discards both. Ordinary picker completion and successful adoption clear the pending state.
+Keep one bounded snapshot in the application's Flutter restoration bucket above the root Navigator. Before launching the picker, record the form identity, fields, accepted picker file references in order, and any bound account. Include `pickerPending` and the current account or explicit signed-out owner. Wait for the end of the frame before launching. The live form clears the snapshot when its picker completes or the form leaves. If the live request survives, its result follows normal owner-checked intake.
 
-Before launching a recoverable pick, the form records `pickerPending` and the current account ID or an explicit signed-out owner in the same snapshot. It waits for the end of the frame before launching and clears the marker on normal completion. Picker ownership does not create an account or bind the submission identity. At Android startup, including recreation of the Flutter root, acquire `retrieveLostData` once before a new picker launch can replace the prior result. Keep an eligible response in memory only until the restored Public destination can validate its marker and owner. If restoration has no valid marker or points elsewhere, discard the files. A qualified form uses the same intake rules as ordinary selection in `submission-image-upload`.
+On startup, hold an eligible snapshot through the existing root Sync gate, including a blocking failure and `Riprova`. The current Public CTA uses `pushNamed` from Home. Cold restoration with a due Sync can enter `/sync?from=/home` and discard the pushed route. Keep ordinary navigation and the Sync redirect contract. When the same startup restoration passes through that gate with a validated Home return, the root navigation owner pushes Public once from settled Home, after Auth qualifies the snapshot owner. Reserve that return before pushing. If the matching Public form is already restored, give it the snapshot directly. Never push a duplicate.
 
-After Auth initialization, restoration compares the current account or signed-out state with the picker owner and, when present, the submission's bound account. An absent owner record is distinct from an explicitly signed-out owner. A mismatch discards state and returned files. Restoration only rebuilds the form and never admits upload or submit. If the bucket is missing or unreadable, the form opens empty, discards any returned files and shows a warning through the project's custom snack bar (`showSnackBar` with `SnackBarType.warning`), the same path the form already uses for oversized photos, asking the user to pick the images again.
+Home alone gives no restoration authority. The return is limited to the snapshot for that startup restoration and its qualified Sync path. An invalid or missing `from` falling back to Home, other destinations, ordinary navigation superseding restoration, a different account, or departure before adoption expire the snapshot and any pending return. Recheck ownership and navigation before pushing and before adoption. Clear the snapshot when adopted or expired. A fresh form opens with its own identity and no restored fields.
 
-The Android saved-state limit covers more than the form. Give the complete encoded Public snapshot a 64 KiB budget, including ownership, marker, fields and paths. Check the encoded size before writing it to the bucket. If it exceeds the budget, clear any stale snapshot and picker marker, keep the current editor in memory and warn before opening the picker that an Android interruption can lose all unsaved form work, including current fields and already selected images. The picker may still be used. The budget applies only to restoration. The device acceptance test must exercise cold restoration through the real root Sync redirect with a due sync, in addition to the direct restoration path.
+On adoption, preserve the identity, fields, and available previously selected file references. Leave unavailable files out of the selection. Show the existing warning snack bar with copy such as «Se avevi scelto nuove foto, selezionale di nuovo». If the Public route is restored with an interruption marker but its form payload is unreadable, open it empty and show the warning. An ordinary form open with no restoration context shows no recovery warning. Retire the Public `retrieveLostData` path. Cached results from an interrupted picker do not enter either editor, regardless of when they become available. An ordinary new pick uses the existing plugin callback.
 
-*Alternative considered:* a temporary file holding the editor state during picking. It survives larger states but reintroduces local persistence and its cleanup.
+The Android saved-state limit covers more than the form. Give the complete encoded Public snapshot a 64 KiB budget, including ownership, marker, fields and paths. If it exceeds the budget, clear any stale snapshot and picker marker, keep the current editor in memory and warn before opening the picker that an Android interruption can lose all unsaved form work, including current fields and already selected images. The picker may still be used.
+
+The API 37 process-death probe restored the Flutter bucket and returned once after Sync retry. Its diagnostic read was initially empty, and the result appeared after `resumed`. The probe detected it through a private plugin cache key. The released flow uses the snapshot and a request to choose the new photos again.
 
 ### Admin is not restored
 
@@ -76,7 +78,7 @@ At startup remove only `content_submission/staged` and `admin_submission/staged`
 
 - **Lost work when the app is closed.** → Exit decision inside the app.
 - **Lost Admin work when Android kills the app during picking.** → Accepted for a few operators; the operator repeats the edit. Saving before adding images avoids it.
-- **Marker not saved before the picker covers the app.** → The form waits for the end of the frame before launching; device verification covers it. Without the marker the images are discarded, never misattributed.
+- **Marker not saved before the picker covers the app.** → The form waits for the end of the frame before launching; device verification covers it. Without the marker the form starts with fresh state.
 - **Duplicate after a lost response.** → The same key protects an otherwise-valid attempt only on the hardened server. Progress keeps the existing fail-closed policy. Restarting outside picker restoration starts a new key.
 - **Restoration size limit.** → Check the encoded snapshot against the form's budget and warn before launching an unrecoverable selection.
 - **Interrupted legacy file cleanup.** → Remaining work is retried on a subsequent startup; the editors never load legacy files.

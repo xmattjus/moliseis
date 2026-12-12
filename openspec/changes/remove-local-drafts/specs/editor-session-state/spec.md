@@ -41,66 +41,63 @@ Removing an editor route with unsaved work SHALL present exactly «Esci senza sa
 - **WHEN** nothing changed since the editor opened or since the last successful Save
 - **THEN** back exits without a dialog
 
-### Requirement: Android activity recreation while picking images preserves the public form
+### Requirement: Android picker interruption can restore the Public form
 
-On Android, when the system recreates the activity, or ends the process, while the Public picker is open, a valid, owned and size-bounded snapshot SHALL reopen the form with its fields and available images. Returned images SHALL pass the same intake rules as a live picker result.
+A valid Android snapshot with a pending picker marker SHALL restore the Public form's identity, fields and available photos already selected when the picker opened. Preserve their order. Invite the user to select any new photos again. Results from the interrupted request SHALL never populate either editor. A result from a still-live picker request SHALL follow its original editor and form.
 
 #### Scenario: Activity recreated during public picking
 
-- **WHEN** «Non conservare attività» is enabled, the user fills the public form, opens the picker and selects two images
-- **THEN** the form reopens with the earlier fields and images plus the two new ones
+- **WHEN** Android recreates the Activity while the Public picker is open and restores a valid snapshot
+- **THEN** the form returns with its previous fields and available photos and asks the user to choose any new photos again
 
-#### Scenario: Process ended by the system during public picking
+#### Scenario: Process death followed by late picker data
 
-- **WHEN** the system ends the process while the picker launched by the public form is open and the user then selects an image
-- **THEN** the form reopens with its unsaved fields and the selected image added
+- **WHEN** Android kills the process while the Public picker is open and the plugin subsequently caches a result
+- **THEN** the qualified form retains only its previous available photos and the late result never appears in it or in a later form
+
+#### Scenario: Public or Admin opens normally
+
+- **WHEN** either editor opens normally after an interrupted picker, including opening Public after an Admin pick
+- **THEN** the fresh editor starts without lost picker images or a restoration warning
+
+#### Scenario: A restored Public form has unreadable state or a missing file
+
+- **WHEN** startup identifies a Public picker restoration but its form snapshot cannot be read or an earlier picker file is no longer available
+- **THEN** unreadable state opens a fresh form, a missing file leaves other restored fields and photos intact, and the form offers the applicable warning to choose photos again
 
 ### Requirement: Public picker restoration survives the root Sync gate
 
-The pending snapshot SHALL survive the root Sync gate for one startup restoration. Retain it only if the first settled destination outside Sync is the matching restored Public form. Otherwise discard the snapshot and lost picker result. Only that form SHALL consume them once after Auth qualifies the owner. If it leaves before adoption, discard both. Lost data may arrive early but SHALL NOT initialize an editor while Sync is active.
+The bounded snapshot SHALL survive the root Sync gate within its startup restoration. After Auth qualifies the owner, an already restored matching Public form SHALL adopt it once. If that startup's Sync replaced the form and returns through validated Home, the root SHALL reopen the matching form once on settled Home. Invalid returns, other destinations, superseding navigation or owner loss SHALL expire the snapshot.
 
 #### Scenario: Cold picker restoration while Sync is due
 
-- **WHEN** Android restores a Public picker launch and the root router first directs the app to Sync
-- **THEN** the snapshot survives Sync and the qualified form opens with its original identity, fields and eligible picker result exactly once
+- **WHEN** Android restores a Public picker snapshot and startup routing replaces the pushed form with `/sync?from=/home`
+- **THEN** the qualified snapshot survives Sync, the root opens one Public form over Home after the gate releases, and only that form adopts the original identity, fields and available previous photos
 
 #### Scenario: Sync needs a retry
 
-- **WHEN** startup Sync blocks the restored form until a retry succeeds
-- **THEN** the early lost-data response remains in memory without initializing or mutating an editor, and the matching form can consume it with the pending snapshot after Sync releases
+- **WHEN** the gate from that startup restoration blocks on a failed Sync
+- **THEN** the snapshot waits without opening the form until `Riprova` releases the gate
+- **AND** repeated router notifications cannot reopen Public or consume the snapshot again
+
+#### Scenario: Sync is fresh and the native stack restores Public directly
+
+- **WHEN** the matching Public route is restored without a Sync replacement
+- **THEN** it adopts the qualified snapshot without pushing a second form
 
 #### Scenario: Startup routing settles somewhere else
 
-- **WHEN** the first settled startup destination is not the matching restored Public form, for example Sync falls back to Home after an invalid `from`
-- **THEN** clear the snapshot and marker, discard any lost picker data including a late result, and open any later Public form with a new identity and no restored fields or files
+- **WHEN** startup resolves to an unrelated destination or an invalid `from` falls back to Home
+- **THEN** clear the snapshot and marker. Home remains free of any automatic form opening, and a later Public form has a fresh identity and state
 
-#### Scenario: The restored form leaves while Auth is pending
+#### Scenario: Navigation supersedes restoration while Auth is pending
 
-- **WHEN** startup first settles on the matching restored form but it leaves before Auth qualifies ownership and restoration is consumed
-- **THEN** discard the snapshot and the associated picker result. Later Auth or picker completions cannot restore them into a newly opened form
-
-### Requirement: Returned images belong to the form that recorded the picker launch
-
-The Public form SHALL restore fields and selection only from a snapshot with a pending picker marker. For a recoverable pick, record the marker and picker owner and hand the snapshot to the platform before launching. Acquire Android lost data once at startup, before another pick. The matching Public form SHALL import it only with a valid marker and matching owner. Any other lost result SHALL be discarded.
-
-#### Scenario: Images picked by the Admin editor
-
-- **WHEN** the process ends while the Admin editor's picker is open, the operator selects an image, and the public form is opened later
-- **THEN** startup discards the returned file and a subsequently opened Public form adds nothing
-
-#### Scenario: Startup lost-data read fails
-
-- **WHEN** Android reports an error reading the picker result
-- **THEN** recovery retains any authorized fields and available images from the snapshot, logs a best-effort diagnostic and admits no additional images
-
-#### Scenario: Restoration state missing
-
-- **WHEN** the public form returns after process death without its restoration state while the picker returned two images
-- **THEN** the form opens empty, imports no image and shows a warning in the project's custom snack bar asking the user to pick the images again
+- **WHEN** the matching restored form leaves or ordinary navigation supersedes the pending Home return before ownership is qualified
+- **THEN** the snapshot and reopening authority expire, and later Auth completion cannot affect a new form
 
 ### Requirement: Restored state belongs to its account
 
-The Public form SHALL record the current account or an explicit signed-out owner at picker launch. After Auth initialization, restore only for that same owner and, if already bound, the same submission account. Missing ownership SHALL reject restoration. Picking and restoring SHALL NOT create a guest account or start upload or submit.
+Before opening the picker, the Public form SHALL record its pending marker, current account or explicit signed-out owner, and bounded snapshot in the application restoration scope. After Auth initialization, restore only for that same owner and, if already bound, the same submission account. Missing ownership SHALL reject restoration. Picking and restoring SHALL NOT create a guest account or start upload or submit.
 
 #### Scenario: First picker use while signed out
 
@@ -110,12 +107,12 @@ The Public form SHALL record the current account or an explicit signed-out owner
 #### Scenario: A session appeared after signed-out picking
 
 - **WHEN** a form launched the picker while signed out and an account is current at restoration
-- **THEN** the earlier fields and picker result are discarded without remote work
+- **THEN** the earlier snapshot is discarded without remote work
 
 #### Scenario: Account changed before restoration
 
 - **WHEN** the guest identity was replaced while the picker was open and the app restarts with another account
-- **THEN** the restored state and the returned images are discarded and nothing is uploaded
+- **THEN** the snapshot is discarded and nothing is uploaded
 
 ### Requirement: Public restoration snapshots have a size bound
 

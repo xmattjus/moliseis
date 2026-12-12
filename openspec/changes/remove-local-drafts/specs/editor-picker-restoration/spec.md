@@ -2,7 +2,7 @@
 
 ### Requirement: Public remains an unchanged dependency
 **Reason**: The public form changes: its drafts and staging are removed and its picker recovery is redefined.
-**Migration**: Public restoration and attribution of returned images are defined in `editor-session-state`.
+**Migration**: Public form restoration and the handling of interrupted picker results are defined in `editor-session-state`.
 
 ### Requirement: Admin navigation intent is independent of media provenance
 **Reason**: Admin picker recovery relied on a persisted request nonce, durable staging and a Dashboard recovery card, all removed with local drafts.
