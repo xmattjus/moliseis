@@ -1,5 +1,13 @@
 ## REMOVED Requirements
 
+### Requirement: Form transition runtime failures stop their boundary
+**Reason**: Checkpoint and draft restore are retired. Live transitions still need the same failure and reporting protections.
+**Migration**: See `Unexpected failures stop the owning form transition` in this capability.
+
+### Requirement: Replaced Content Submission consumers revoke old callbacks
+**Reason**: The remaining transitions use live form state and still need revocation after an asynchronous wait.
+**Migration**: See `Replaced Public form consumers revoke old callbacks` in this capability.
+
 ### Requirement: Form presentation follows session identity without creating edits
 **Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
 **Migration**: See `The Public form presents its authoritative session` in this capability.
@@ -45,6 +53,36 @@
 **Migration**: The open form ends an acknowledged attempt with an in-memory reset. Progress observes the live attempt without owning form changes or offering an immediate retry.
 
 ## ADDED Requirements
+
+### Requirement: Unexpected failures stop the owning form transition
+An unexpected failure in an awaited form transition before handoff SHALL stop further effects and release its reservation. The owning boundary SHALL report the original error and stack once. Obsolete consumers SHALL show no feedback. Assertion failures SHALL remain fail-loud.
+
+#### Scenario: Unexpected failure before submit handoff
+- **WHEN** preparation for submit throws before handing off to Progress
+- **THEN** the transition starts neither further submission work nor Progress navigation, settles any admitted execution through its owner and releases its reservation without fabricated success
+
+#### Scenario: Unexpected failure during exit or external launch
+- **WHEN** the exit confirmation or external-link transition throws before its handoff
+- **THEN** there is no further route removal or external launch, the owner reports the original error and stack once, and any obsolete consumer shows no feedback
+
+### Requirement: Replaced Public form consumers revoke old callbacks
+Retained form, asset-list and progress consumers SHALL detach the previous owner and observe the replacement. Pending callbacks SHALL require a mounted consumer, the captured owner and the captured current session or transition before feedback, external launch or navigation. Owner replacement SHALL reset owner-bound form presentation even for equal session identifiers without replaying old edits.
+
+#### Scenario: Same State receives a replacement owner
+- **WHEN** the form and list receive B while retaining their State objects from A
+- **THEN** B notifications update the UI, A notifications do not, forms reflect B and no old listener remains attached at disposal
+
+#### Scenario: Selection warning arrives from old owner
+- **WHEN** an asset selection admitted by A finishes after the consumer rebinds to B
+- **THEN** no warning, success feedback or asset mutation is attributed to B
+
+#### Scenario: Deferred bootstrap is obsolete
+- **WHEN** owner replacement or unmount precedes the form's recovery callback
+- **THEN** the obsolete callback starts no recovery and the current owner receives at most one valid bootstrap request
+
+#### Scenario: Transition resumes after owner replacement
+- **WHEN** an exit decision or another awaited transition step completes after its captured owner or session becomes obsolete
+- **THEN** it starts no further submit work, external launch, route removal or Progress navigation, and releases only its own transition token
 
 ### Requirement: The Public form presents its authoritative session
 On a logical submission identity change, the form SHALL rebuild its controls from its authoritative in-memory snapshot or authorized Android restoration. Presentation SHALL preserve exact values, including nullable and temporal fields, without replaying old edits. Dirty state SHALL reflect the open form's fields and selected images.

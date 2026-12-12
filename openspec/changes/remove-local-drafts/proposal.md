@@ -7,7 +7,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 ## What Changes
 
 - **BREAKING** The public form and the Admin editor keep their work only in memory. Closing the editor or the app discards unsaved work; an exit decision with «Esci senza salvare» and «Annulla» protects it. «Salva ed esci» disappears.
-- On Android, the public form is restored with its fields and selected images after the system recreates the activity or ends the process while its image picker is open. The returned images are added only if the form recorded, before launching the picker, that it was the one picking. A picker snapshot can cross the root Sync gate and is consumed by the new form instance only for its recorded owner, including a form opened while signed out. Restoration starts no remote work.
+- On Android, the public form is restored with its fields and selected images after the system recreates the activity or ends the process while its image picker is open. The returned images are added only if the form recorded, before launching the picker, that it was the one picking. A picker snapshot can cross the root Sync gate. Only the matching Public form in the same startup restoration can consume it, for its recorded owner, including a form opened while signed out. Restoration starts no remote work.
 - **BREAKING** The Admin editor is not restored after activity recreation or process death: the app returns to the Dashboard and unsaved Admin work and picked images are lost. Admin never reads the picker's lost data.
 - Picked images are no longer copied into durable private staging. The Admin Create UUID, Save intent, Update version token and receipts live in memory, so a retry in the same editor neither duplicates a Create nor repeats confirmed work.
 - The Public form keeps one client submission identity bound in memory to its account. The hardened server deduplicates otherwise-valid requests with the same key. An ambiguous response still offers return to the form without immediate retry.
@@ -37,7 +37,6 @@ Local draft persistence for the public form and the Admin editor drives most of 
 - `guest-identity-lifecycle`: retain account binding with in-memory and picker-restored forms.
 - `image-presentation`: apply local preview failure handling to live picker files, with reselection for unavailable files.
 - `application-observability`: retain diagnostic isolation and connectivity handling on the surviving write and association paths.
-- `session-replay-privacy`: retain the existing protection for private fields rendered by the picker-restored Public form.
 
 ## Impact
 

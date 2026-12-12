@@ -57,7 +57,7 @@ On Android, when the system recreates the activity, or ends the process, while t
 
 ### Requirement: Public picker restoration survives the root Sync gate
 
-The pending Android snapshot SHALL outlive replacement of routed pages by the existing root Sync gate. The matching Public form SHALL consume it once after the gate admits the destination and Auth confirms its owner. While the gate is active, lost data MAY be acquired at startup but SHALL NOT initialize an editor or enter its selection.
+The pending snapshot SHALL survive the root Sync gate for one startup restoration. Retain it only if the first settled destination outside Sync is the matching restored Public form. Otherwise discard the snapshot and lost picker result. Only that form SHALL consume them once after Auth qualifies the owner. If it leaves before adoption, discard both. Lost data may arrive early but SHALL NOT initialize an editor while Sync is active.
 
 #### Scenario: Cold picker restoration while Sync is due
 
@@ -68,6 +68,16 @@ The pending Android snapshot SHALL outlive replacement of routed pages by the ex
 
 - **WHEN** startup Sync blocks the restored form until a retry succeeds
 - **THEN** the early lost-data response remains in memory without initializing or mutating an editor, and the matching form can consume it with the pending snapshot after Sync releases
+
+#### Scenario: Startup routing settles somewhere else
+
+- **WHEN** the first settled startup destination is not the matching restored Public form, for example Sync falls back to Home after an invalid `from`
+- **THEN** clear the snapshot and marker, discard any lost picker data including a late result, and open any later Public form with a new identity and no restored fields or files
+
+#### Scenario: The restored form leaves while Auth is pending
+
+- **WHEN** startup first settles on the matching restored form but it leaves before Auth qualifies ownership and restoration is consumed
+- **THEN** discard the snapshot and the associated picker result. Later Auth or picker completions cannot restore them into a newly opened form
 
 ### Requirement: Returned images belong to the form that recorded the picker launch
 

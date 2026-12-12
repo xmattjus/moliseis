@@ -1,5 +1,9 @@
 ## REMOVED Requirements
 
+### Requirement: Terminal Save states remain usable and honest
+**Reason**: The terminal-state contract now applies to in-memory Save and receipt state.
+**Migration**: See `Terminal Save states support return and qualified recovery` in this capability.
+
 ### Requirement: Auth revocation preempts exit decisions
 **Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
 **Migration**: See `Auth revocation withdraws the editor and its exit decision` in this capability.
@@ -79,18 +83,6 @@ New submissions SHALL permit local selection, preview and exact-identity removal
 - **WHEN** a normal live picker returns for an already-persisted pending submission
 - **THEN** its existing immediate upload/association behavior remains available with existing size/status/capacity protections
 - **AND** media lost with an Android activity is never imported or uploaded
-
-### Requirement: Terminal Save states remain usable and honest
-Progress SHALL distinguish completed, partial, recoverable failure, unknown remote outcome and unexpected failure. Every terminal state SHALL allow return to the same editor. Retry SHALL require matching presentation authority and a safe phase policy; ambiguous Update SHALL use explicit read-back rather than blind resend.
-
-#### Scenario: Unknown Update
-- **WHEN** Update response is lost
-- **THEN** the editor retains local fields and progress offers return/read-back without claiming failure or success
-- **AND** equality confirms only the observed row and token, and further writes remain conditional on the exact server token and the eligibility defined in `Admin Save outcomes are resolved within the open editor`
-
-#### Scenario: Local adoption or receipt persistence fails
-- **WHEN** remote work is confirmed but the editor is closed before it records the outcome in memory
-- **THEN** no local repair is attempted, reopening the submission starts from the server's current row and confirmed remote work is not repeated solely to clean up
 
 ### Requirement: Unavailable recovery outcomes are explicit and settled
 Existing protected failures SHALL additionally distinguish retryable reads, incompatible detail, finalized targets, missing targets and denied authority. Each attempt SHALL stop loading and retain local work. Explicit retry or recheck SHALL use new read authority without remote replay. Final/missing/denied state SHALL not authorize remote mutations or silently become Create.
@@ -196,6 +188,18 @@ Voluntary Editor departures SHALL share one current dirty decision. Only its ori
 
 
 ## ADDED Requirements
+
+### Requirement: Terminal Save states support return and qualified recovery
+Progress SHALL distinguish completed, partial, recoverable failure, unknown remote outcome and unexpected failure. Every terminal state SHALL allow return to the same editor. Retry SHALL require matching presentation authority and a safe phase policy; ambiguous Update SHALL use explicit read-back rather than blind resend.
+
+#### Scenario: Unknown Update
+- **WHEN** Update response is lost
+- **THEN** the editor retains local fields and progress offers return/read-back without claiming failure or success
+- **AND** equality confirms only the observed row and token, and further writes remain conditional on the exact server token and the eligibility defined in `Admin Save outcomes are resolved within the open editor`
+
+#### Scenario: The editor closes before it observes remote success
+- **WHEN** remote work is confirmed but the editor is closed before it records the outcome in memory
+- **THEN** no local repair is attempted, reopening the submission starts from the server's current row and confirmed remote work is not repeated solely to clean up
 
 ### Requirement: Auth revocation withdraws the editor and its exit decision
 
