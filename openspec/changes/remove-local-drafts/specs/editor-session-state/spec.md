@@ -60,10 +60,16 @@ A valid Android snapshot with a pending picker marker SHALL restore the Public f
 - **WHEN** either editor opens normally after an interrupted picker, including opening Public after an Admin pick
 - **THEN** the fresh editor starts without lost picker images or a restoration warning
 
-#### Scenario: A restored Public form has unreadable state or a missing file
+#### Scenario: A previously selected photo is unavailable
 
-- **WHEN** startup identifies a Public picker restoration but its form snapshot cannot be read or an earlier picker file is no longer available
-- **THEN** unreadable state opens a fresh form, a missing file leaves other restored fields and photos intact, and the form offers the applicable warning to choose photos again
+- **WHEN** a valid Public snapshot contains a reference to a previously selected photo that is no longer available
+- **THEN** the form retains the other fields and available photos and displays one warning in the existing snack bar
+- **AND** the warning identifies the loss of previously selected photos and asks the user to select them again along with any new photos from the interrupted pick
+
+#### Scenario: A restored Public form has unreadable state
+
+- **WHEN** startup identifies a Public picker restoration but its form snapshot cannot be read
+- **THEN** the form opens fresh and the existing warning snack bar asks the user to choose photos again
 
 ### Requirement: Public picker restoration survives the root Sync gate
 
