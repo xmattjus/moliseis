@@ -10,7 +10,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 - On Android, the public form is restored with its fields and selected images after the system recreates the activity or ends the process while its image picker is open. The returned images are added only if the form recorded, before launching the picker, that it was the one picking. Restored state applies only for the recorded picker owner, including a form opened while signed out, and never starts remote work.
 - **BREAKING** The Admin editor is not restored after activity recreation or process death: the app returns to the Dashboard and unsaved Admin work and picked images are lost. Admin never reads the picker's lost data.
 - Picked images are no longer copied into durable private staging. The Admin Create UUID, Save intent, Update version token and receipts live in memory, so a retry in the same editor neither duplicates a Create nor repeats confirmed work.
-- The public form keeps one client submission identity, bound in memory to its account, while open, so a retry after a lost response stays deduplicated; after a restart a new identity is used.
+- The Public form keeps one client submission identity bound in memory to its account. The hardened server deduplicates otherwise-valid requests with the same key. An ambiguous response still offers return to the form without immediate retry.
 - The Admin Dashboard recovery card and the persisted picker request disappear.
 - **BREAKING** Drafts left by earlier versions are dropped with the ObjectBox model change and never submitted. Their staged files are left on disk unread; operators clear the app's data by hand after updating.
 
@@ -31,6 +31,7 @@ Local draft persistence for the public form and the Admin editor drives most of 
 - `unsaved-changes-dialog`: the two editors share Discard and Exit and Cancel with copy for in-memory work.
 - `content-submission-submit-orchestration`: durable attempt and finalization retry removed.
 - `admin-submission-editor`: local hydration, Save and Exit, local discard boundaries, local preservation on Auth loss and durable Update recovery removed; Save progress, recovery and editor ownership rewritten for the life of the open editor.
+- `command-execution-concurrency`: remove the Admin retirement checkpoint allowance while preserving private settlement of entered work.
 
 ## Impact
 

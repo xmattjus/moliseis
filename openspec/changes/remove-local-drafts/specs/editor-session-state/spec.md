@@ -127,12 +127,17 @@ Progress SHALL show running as soon as submit is admitted and block departure wh
 
 ### Requirement: Submission identity lasts for the open form
 
-The public form SHALL keep one client submission identity while it stays open, so that a retry after a lost response is deduplicated by the server. A successful submit SHALL reset the form in memory with a new identity. After the app restarts, a retry SHALL use a new identity.
+The Public form SHALL keep one client submission identity while open and through permitted picker restoration. Success SHALL reset the form with a new identity. Opening a fresh form after an ordinary app restart SHALL use a new identity. Replay guarantees apply only to the hardened server.
 
 #### Scenario: Retry after a lost response
 
-- **WHEN** a submit's response is lost and the user retries from the same open form with the same account
-- **THEN** the server returns the original submission and creates no duplicate
+- **WHEN** the hardened server committed a submit whose response was lost and the user later explicitly submits a valid request from the same open form and account
+- **THEN** the request reuses the same key and the hardened server returns the original submission
+
+#### Scenario: Serving server generation is unknown
+
+- **WHEN** the final request has an ambiguous outcome and the serving generation is unknown
+- **THEN** Progress offers return to the same form and key without immediate retry, automatic replay or a guarantee of deduplication
 
 #### Scenario: Restart after a lost response
 
@@ -151,7 +156,7 @@ Before upload preparation or final submit, the Public form SHALL bind its client
 #### Scenario: Retry after a refresh of the same account
 
 - **WHEN** a submit's response is lost, the same account refreshes its session and the user retries
-- **THEN** the retry is sent with the same identity and the server returns the original submission
+- **THEN** a later explicit submission keeps the same account and key. Replay of a prior commit is guaranteed only by the hardened server
 
 #### Scenario: Retry after an account change
 
@@ -193,12 +198,23 @@ For the life of the open editor, the Admin editor SHALL keep in memory the Creat
 
 ### Requirement: Admin hydration preserves newer live edits
 
-A successful remote read SHALL update its qualifying observation without overwriting fields edited after that read began. Existing failed-read and Create-adoption guarantees remain in force.
+A successful Admin read SHALL update the qualifying observation while preserving all unconfirmed live edits, including edits made before the read and through failure or retry. Existing failed-read and Create-adoption guarantees remain in force.
 
 #### Scenario: Typing outlives a read started in the same editor
 
 - **WHEN** the operator edits a field after a remote read begins and that read succeeds under the same activation
 - **THEN** the newer field remains in the editor and is not reported as saved by the response
+
+#### Scenario: A successful retry follows an earlier unsaved edit
+
+- **WHEN** the operator edits a field, the next read fails and a retry subsequently succeeds
+- **THEN** the unsaved value remains in the same editor and is not reported as saved
+
+#### Scenario: Fresh detail conflicts with unsaved edits
+
+- **WHEN** a fresh detail read finds remote editable fields incompatible with the accepted baseline while local edits remain
+- **THEN** the editor keeps local fields and images, reports the conflict and blocks ordinary Save against that observation
+- **AND** deliberate recheck and normal exit remain available. No side-by-side comparison, accept-remote or keep-local choice is shown. The existing recovery choice for a previously admitted ambiguous Update remains separate.
 
 ### Requirement: Admin recovery choices retain their observation authority
 

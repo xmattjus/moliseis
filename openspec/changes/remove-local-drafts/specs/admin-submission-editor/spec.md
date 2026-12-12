@@ -20,17 +20,13 @@
 **Reason**: These requirements refer to local Admin drafts, checkpoints and the preservation contract of `admin-draft-persistence`, which is removed.
 **Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
 
-### Requirement: Auth revocation preempts exit decisions
-**Reason**: These requirements refer to local Admin drafts, checkpoints and the preservation contract of `admin-draft-persistence`, which is removed.
-**Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
-
 ### Requirement: Admin operation assumes sequential trusted-device use
 **Reason**: These requirements refer to local Admin drafts, checkpoints and the preservation contract of `admin-draft-persistence`, which is removed.
 **Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
 
 ### Requirement: Editor offers explicit choices for incompatible remote fields
-**Reason**: These requirements refer to local Admin drafts, checkpoints and the preservation contract of `admin-draft-persistence`, which is removed.
-**Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
+**Reason**: The plan removes the incompatible-detail comparison and its Accept and Keep Local choices along with the local checkpoint.
+**Migration**: `Admin hydration preserves newer live edits` in `editor-session-state` defines conflict feedback, retention of unsaved fields and explicit recheck or exit. Recovery choices for an already admitted ambiguous Update remain under `Admin Save outcomes are resolved within the open editor`.
 
 ### Requirement: Unresolved Update recovery distinguishes version and projection
 **Reason**: Unresolved Update recovery was defined against durable intents, checkpoints and process death, which no longer exist.
@@ -193,3 +189,20 @@ Voluntary Editor departures SHALL share one current dirty decision. Only its ori
 - **WHEN** another Back request overlaps a dirty decision or the source loses authority while the dialog is pending
 - **THEN** at most one eligible request removes the originating Editor
 - **AND** no obsolete completion can discard newer edits, show stale feedback or remove another presentation
+
+### Requirement: Auth revocation preempts exit decisions
+
+Authority loss SHALL immediately revoke private effects. The authorized subtree and its private surfaces SHALL retire together on reconciliation or mandatory removal. Withdrawal SHALL never wait for consent, persistence or physical work. The retired editor SHALL discard unsaved state without saving a local copy.
+
+#### Scenario: Private Flutter surface belongs to its originating presentation
+- **WHEN** a private Admin presentation opens a Flutter modal route, dialog, picker, popup, menu or overlay
+- **THEN** it belongs to the appropriate private presentation owner and retires with that owner without exposing content, input, focus, semantics or obsolete effects
+- **AND** route-backed surfaces dismiss through their actual owning route or dialog context, and other surfaces dismiss through their presentation owner
+- **AND** this includes location/coordinate, Material and Cupertino date/time pickers, and moderation, photo removal and dirty-exit dialogs
+- **AND** shared public callers retain their presentation and Navigator ownership, and the external native image picker retains its separate request and settlement contract
+
+#### Scenario: Logout with open dialog or checkpoint
+- **WHEN** retirement overtakes an open modal, pending exit decision, gesture or admitted operation
+- **THEN** old callbacks have no authority and outgoing layers expose no retired content, controls or feedback after reconciliation
+- **AND** already-entered work follows its original settlement contract. Removal of only a child surface keeps the live editor and its work under the existing rules
+- **AND** recapturing Admin authority opens a fresh editor from remote state without restoring discarded local work
