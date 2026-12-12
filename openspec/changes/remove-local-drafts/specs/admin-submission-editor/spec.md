@@ -1,5 +1,9 @@
 ## REMOVED Requirements
 
+### Requirement: Auth revocation preempts exit decisions
+**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Migration**: See `Auth revocation withdraws the editor and its exit decision` in this capability.
+
 ### Requirement: Remote hydration preserves local intent
 **Reason**: These requirements refer to local Admin drafts, checkpoints and the preservation contract of `admin-draft-persistence`, which is removed.
 **Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
@@ -25,8 +29,8 @@
 **Migration**: Admin Save capture, exit confirmation and Auth-driven retirement without local preservation are defined in `editor-session-state`.
 
 ### Requirement: Editor offers explicit choices for incompatible remote fields
-**Reason**: The plan removes the incompatible-detail comparison and its Accept and Keep Local choices along with the local checkpoint.
-**Migration**: `Admin hydration preserves newer live edits` in `editor-session-state` defines conflict feedback, retention of unsaved fields and explicit recheck or exit. Recovery choices for an already admitted ambiguous Update remain under `Admin Save outcomes are resolved within the open editor`.
+**Reason**: Retire comparison outcomes that accept or replace a local checkpoint.
+**Migration**: `Admin conflict comparison allows a later versioned Save` preserves the grouped comparison and Keep Local with in-memory fields and a separately admitted conditional Save.
 
 ### Requirement: Unresolved Update recovery distinguishes version and projection
 **Reason**: Unresolved Update recovery was defined against durable intents, checkpoints and process death, which no longer exist.
@@ -55,7 +59,7 @@ Editor effects SHALL require the originating live presentation, reconciled conti
 - **THEN** equal account, session or target identifiers do not restore its authority
 
 ### Requirement: Staged Save preserves monotonic confirmed progress
-New submissions SHALL permit local selection, preview and exact-identity removal before Create. Save SHALL keep in memory, for the open editor, the selected picker files and the confirmed upload and association facts. Retry SHALL skip confirmed work and retain failed/unstarted files. Moderation SHALL remain unavailable while fields, staged work or remote outcomes remain unconfirmed.
+New submissions SHALL permit local selection, preview and exact-identity removal before Create. Intake and direct upload SHALL follow `submission-image-upload`. Save SHALL keep in memory, for the open editor, the selected picker files and the confirmed upload and association facts. Retry SHALL skip confirmed work and retain failed/unstarted files. Moderation SHALL remain unavailable while fields, selected image work or remote outcomes remain unconfirmed.
 
 #### Scenario: Second image upload fails
 - **WHEN** the first association is confirmed and the second image upload fails
@@ -98,7 +102,7 @@ Existing protected failures SHALL additionally distinguish retryable reads, inco
 
 #### Scenario: Pending becomes final
 - **WHEN** a fresh observation reports accepted or rejected status while local work remains
-- **THEN** remote final status is shown separately from preserved local fields and Save, remote asset changes and moderation are unavailable
+- **THEN** remote final status is shown separately from preserved local fields and Save, remote asset changes and moderation are unavailable. Final status alone does not clear an unresolved intent
 - **AND** return and deliberate recheck remain available
 
 #### Scenario: Initial or later record is missing
@@ -190,7 +194,10 @@ Voluntary Editor departures SHALL share one current dirty decision. Only its ori
 - **THEN** at most one eligible request removes the originating Editor
 - **AND** no obsolete completion can discard newer edits, show stale feedback or remove another presentation
 
-### Requirement: Auth revocation preempts exit decisions
+
+## ADDED Requirements
+
+### Requirement: Auth revocation withdraws the editor and its exit decision
 
 Authority loss SHALL immediately revoke private effects. The authorized subtree and its private surfaces SHALL retire together on reconciliation or mandatory removal. Withdrawal SHALL never wait for consent, persistence or physical work. The retired editor SHALL discard unsaved state without saving a local copy.
 
@@ -201,8 +208,29 @@ Authority loss SHALL immediately revoke private effects. The authorized subtree 
 - **AND** this includes location/coordinate, Material and Cupertino date/time pickers, and moderation, photo removal and dirty-exit dialogs
 - **AND** shared public callers retain their presentation and Navigator ownership, and the external native image picker retains its separate request and settlement contract
 
-#### Scenario: Logout with open dialog or checkpoint
+#### Scenario: Logout with an open exit dialog or entered work
 - **WHEN** retirement overtakes an open modal, pending exit decision, gesture or admitted operation
 - **THEN** old callbacks have no authority and outgoing layers expose no retired content, controls or feedback after reconciliation
 - **AND** already-entered work follows its original settlement contract. Removal of only a child surface keeps the live editor and its work under the existing rules
 - **AND** recapturing Admin authority opens a fresh editor from remote state without restoring discarded local work
+
+### Requirement: Admin conflict comparison allows a later versioned Save
+A fresh incompatible pending observation SHALL preserve local work and show the existing grouped local and remote comparison. It SHALL offer in-memory adoption of the observed fields or «Mantieni i miei campi», with notice that a later Save can replace the shown remote fields. Keep Local accepts only the examined version for a separate validated Save.
+
+#### Scenario: A fresh incompatible observation leaves a way to save
+- **WHEN** an authorized editor with unsaved fields reads incompatible pending remote fields
+- **THEN** the editor shows the grouped comparison and keeps live fields and images. Ordinary Save cannot use the observation until the operator explicitly chooses to keep the local fields
+- **AND** description, schedule and city/coordinates remain coherent comparison groups
+- **AND** that choice sends nothing. A separate Save uses the exact examined version and rejects a further version change without overwrite
+
+#### Scenario: Operator adopts the pending remote fields
+- **WHEN** the operator explicitly adopts the shown remote fields for the current authorized observation and no unresolved intent blocks the choice
+- **THEN** the editor updates its live fields and accepted baseline without changing selected images, remote state or previously confirmed progress
+
+#### Scenario: Comparison cannot replace unresolved write authority
+- **WHEN** an earlier Update remains unresolved
+- **THEN** the existing exact-intent recovery must settle or fence it before the comparison can authorize another Save
+
+#### Scenario: Review becomes stale
+- **WHEN** typing, a newer read or revocation invalidates the shown comparison
+- **THEN** its older choice changes neither local fields nor write authority

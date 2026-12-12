@@ -1,6 +1,51 @@
 ## MODIFIED Requirements
 
+
+### Requirement: Admin editor revocation preserves private physical settlement
+
+Editor revocation SHALL immediately stop new admission, UI forwarding and new repository phases. Authority loss SHALL discard unsaved Admin edits without creating a local copy. Already-entered work SHALL retain its original private settlement.
+
+#### Scenario: Admin Editor admission and settlement across revocation
+- **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
+- **THEN** Started work SHALL retain safe original runtime reporting and exactly one effective resource release after settlement, outside active dispatch. Converging owner, skipped-admission, late-completion and reentrant cleanup SHALL NOT repeat release or listener teardown. Application revocation SHALL remain distinct from physical completion and resource release. While owner authority remains live, accepted requests SHALL execute once and normal retries SHALL remain usable. Revocation before action entry SHALL skip I/O without public success. Physical command identity, observer counts and receipt topology SHALL NOT be application contracts.
+
+#### Scenario: Failed execution then successful retry reuses its lane
+- **WHEN** a request returns expected error and an explicit retry is accepted after completion
+- **THEN** the retry executes once with its own visible running/outcome; no physical identity or observer-count assertion is required
+
+#### Scenario: Revoke during second execution
+- **WHEN** owner revocation occurs during a second accepted request
+- **THEN** no late UI outcome appears; original handled runtime error/stack reports once without disposed-notifier error and settled resources release safely
+
+#### Scenario: Dispose before deferred action
+- **WHEN** owner revocation precedes admitted action entry
+- **THEN** no picker or repository phase starts; resources release without public success
+
+#### Scenario: Reentrant terminal admission
+- **WHEN** a terminal observer requests another operation
+- **THEN** the request follows current reservation admission; after a terminal outcome is publicly released it may be admitted, executes once and cannot have its busy state cleared by the previous operation
+
+#### Scenario: Revocation between private phases
+- **WHEN** owner revokes after one private phase or from a state notification
+- **THEN** no subsequent repository phase, presentation commit or navigation starts
+
+#### Scenario: Nonterminating work and assertion
+- **WHEN** physical work stays pending or an assertion bypasses normal terminal routing
+- **THEN** pending work is not declared cancelled; assertion remains fail-loud, causes no fabricated normal outcome, eligible resources release safely and further owner work may stop instead of automatic assertion recovery
+
+#### Scenario: Overlapping cleanup of a never-started command
+- **WHEN** an admission observer revokes the editor before action entry and owner cleanup, skipped-admission cleanup and queued callbacks converge
+- **THEN** no picker/repository phase, fabricated success or late ViewModel notification occurs; each private command has one effective release and all later release attempts are no-ops without secondary disposal/listener errors or loss of an original runtime error
+
+## REMOVED Requirements
+
 ### Requirement: Only authoritative completion can commit asynchronous data
+**Reason**: Editor state now follows the live session. Replace the legacy scenario titles alongside the updated behavior.
+**Migration**: See `Asynchronous commits require live execution authority` in this capability.
+
+## ADDED Requirements
+
+### Requirement: Asynchronous commits require live execution authority
 
 For restartable or latest-intent operations, migrated asynchronous actions SHALL retrieve/compute and return application Results without mutating ViewModel state after awaits.
 
@@ -12,7 +57,7 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **AND** Reconciling shared application consent after already-started persistence SHALL use the repository’s currently committed value, even when the initiating presentation owner has been disposed. The captured request and the owner’s optimistic state SHALL NOT be authoritative for that reconciliation. After presentation-owner disposal, consent reconciliation SHALL initiate no new external I/O other than application-owned SDK shutdown required by currently committed consent. It SHALL start no new repository phase, restore no presentation publication authority, reinitialize no telemetry, introduce no preference-persistence serialization and promise no request-order persistence. It SHALL relax none of the restartable Search or Map guarantees. Previously started persistence, separately accepted Search history work, private cleanup and unexpected-error reporting SHALL retain their existing ownership and settlement guarantees.
 - **AND** Already-accepted Search history writes whose persistence ownership was transferred before presentation disposal SHALL remain eligible under Accepted history persistence survives presentation disposal. This narrow exception SHALL allow neither new acceptance nor presentation access after disposal and SHALL NOT authorize new phases for any other feature. Separate persistence ownership SHALL NOT depend on a particular helper-class topology.
 
-#### Scenario: Admitted Admin retirement preservation crosses disposal
+#### Scenario: Admin retirement discards edits and lets entered work settle
 - **WHEN** Auth-driven retirement revokes an Admin editor with unsaved work
 - **THEN** the editor discards unsaved work and starts no local preservation phase, including from delayed or disposed callbacks
 - **AND** already-entered work retains private settlement and existing error reporting without new repository work or presentation effects
@@ -54,39 +99,3 @@ For restartable or latest-intent operations, migrated asynchronous actions SHALL
 - **WHEN** an old opt-out Result arrives after replacement-owner opt-in has committed and shutdown has not begun
 - **THEN** that stale request cannot initiate shutdown using its captured false value
 - **AND** once shutdown was validly initiated under committed opt-out, later opt-in never reverses it in the same process
-
-### Requirement: Admin editor revocation preserves private physical settlement
-
-Editor revocation SHALL immediately stop new admission, UI forwarding and new repository phases. Authority loss SHALL discard unsaved Admin edits without creating a local copy. Already-entered work SHALL retain its original private settlement.
-
-#### Scenario: Admin Editor admission and settlement across revocation
-- **WHEN** the Admin Editor admits or settles work, or its execution owner is revoked
-- **THEN** Started work SHALL retain safe original runtime reporting and exactly one effective resource release after settlement, outside active dispatch. Converging owner, skipped-admission, late-completion and reentrant cleanup SHALL NOT repeat release or listener teardown. Application revocation SHALL remain distinct from physical completion and resource release. While owner authority remains live, accepted requests SHALL execute once and normal retries SHALL remain usable. Revocation before action entry SHALL skip I/O without public success. Physical command identity, observer counts and receipt topology SHALL NOT be application contracts.
-
-#### Scenario: Failed execution then successful retry reuses its lane
-- **WHEN** a request returns expected error and an explicit retry is accepted after completion
-- **THEN** the retry executes once with its own visible running/outcome; no physical identity or observer-count assertion is required
-
-#### Scenario: Revoke during second execution
-- **WHEN** owner revocation occurs during a second accepted request
-- **THEN** no late UI outcome appears; original handled runtime error/stack reports once without disposed-notifier error and settled resources release safely
-
-#### Scenario: Dispose before deferred action
-- **WHEN** owner revocation precedes admitted action entry
-- **THEN** no picker or repository phase starts; resources release without public success
-
-#### Scenario: Reentrant terminal admission
-- **WHEN** a terminal observer requests another operation
-- **THEN** the request follows current reservation admission; after a terminal outcome is publicly released it may be admitted, executes once and cannot have its busy state cleared by the previous operation
-
-#### Scenario: Revocation between private phases
-- **WHEN** owner revokes after one private phase or from a state notification
-- **THEN** no subsequent repository phase, presentation commit or navigation starts
-
-#### Scenario: Nonterminating work and assertion
-- **WHEN** physical work stays pending or an assertion bypasses normal terminal routing
-- **THEN** pending work is not declared cancelled; assertion remains fail-loud, causes no fabricated normal outcome, eligible resources release safely and further owner work may stop instead of automatic assertion recovery
-
-#### Scenario: Overlapping cleanup of a never-started command
-- **WHEN** an admission observer revokes the editor before action entry and owner cleanup, skipped-admission cleanup and queued callbacks converge
-- **THEN** no picker/repository phase, fabricated success or late ViewModel notification occurs; each private command has one effective release and all later release attempts are no-ops without secondary disposal/listener errors or loss of an original runtime error

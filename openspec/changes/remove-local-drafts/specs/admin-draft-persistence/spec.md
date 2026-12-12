@@ -1,9 +1,5 @@
 ## REMOVED Requirements
 
-### Requirement: Local persistence remains separate from editor integrations
-**Reason**: The delivery boundary describes the retired local draft store and its durable owners.
-**Migration**: The application still owns Auth, picker, navigation and Save. The live Editor retains its operation authority, and `admin-submission-save-idempotency` still defines replay and conditional Update.
-
 ### Requirement: Local identity binds exact account session and target
 **Reason**: The Admin editor no longer persists drafts locally; remote Save is its only persistence.
 **Migration**: Unsaved Admin work is protected only by the exit confirmation (`editor-session-state`); it is not restored after activity recreation or process death.

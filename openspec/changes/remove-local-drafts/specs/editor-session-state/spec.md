@@ -1,3 +1,7 @@
+## Purpose
+
+Define ownership and lifetime of unsaved Public and Admin editor state, including picker-only Android recovery and removal of legacy local drafts.
+
 ## ADDED Requirements
 
 ### Requirement: Editor work lives only in memory
@@ -13,6 +17,15 @@ Editor fields, selection state, receipts and submission identities SHALL live in
 
 - **WHEN** an operator saves an Admin submission, edits a field and leaves through «Esci senza salvare»
 - **THEN** reopening the submission shows the saved remote values only
+
+### Requirement: The Public editing session belongs to its form route
+
+Each Public form instance SHALL own one in-memory ViewModel shared with its Progress child. Clean exit or confirmed discard SHALL retire the owner. Cancellation SHALL keep it. A newly opened form SHALL have a new identity unless it consumes eligible picker restoration.
+
+#### Scenario: Clean or confirmed exit followed by reopen
+
+- **WHEN** a clean form leaves, or a dirty form confirms discard, and the user opens a new form
+- **THEN** it has a new owner and identity, with no fields or files from the previous form
 
 ### Requirement: Unsaved work requires an exit decision
 
@@ -42,14 +55,33 @@ On Android, when the system recreates the activity, or ends the process, while t
 - **WHEN** the system ends the process while the picker launched by the public form is open and the user then selects an image
 - **THEN** the form reopens with its unsaved fields and the selected image added
 
+### Requirement: Public picker restoration survives the root Sync gate
+
+The pending Android snapshot SHALL outlive replacement of routed pages by the existing root Sync gate. The matching Public form SHALL consume it once after the gate admits the destination and Auth confirms its owner. While the gate is active, lost data MAY be acquired at startup but SHALL NOT initialize an editor or enter its selection.
+
+#### Scenario: Cold picker restoration while Sync is due
+
+- **WHEN** Android restores a Public picker launch and the root router first directs the app to Sync
+- **THEN** the snapshot survives Sync and the qualified form opens with its original identity, fields and eligible picker result exactly once
+
+#### Scenario: Sync needs a retry
+
+- **WHEN** startup Sync blocks the restored form until a retry succeeds
+- **THEN** the early lost-data response remains in memory without initializing or mutating an editor, and the matching form can consume it with the pending snapshot after Sync releases
+
 ### Requirement: Returned images belong to the form that recorded the picker launch
 
-The Public form SHALL restore fields and selection only from a snapshot with a pending picker marker. For a recoverable pick, record the marker and picker owner and hand the snapshot to the platform before launching. The form SHALL read lost data once and import it only with a valid marker and matching owner. Any other lost result SHALL be discarded.
+The Public form SHALL restore fields and selection only from a snapshot with a pending picker marker. For a recoverable pick, record the marker and picker owner and hand the snapshot to the platform before launching. Acquire Android lost data once at startup, before another pick. The matching Public form SHALL import it only with a valid marker and matching owner. Any other lost result SHALL be discarded.
 
 #### Scenario: Images picked by the Admin editor
 
 - **WHEN** the process ends while the Admin editor's picker is open, the operator selects an image, and the public form is opened later
-- **THEN** the public form reads and discards the returned image and adds nothing
+- **THEN** startup discards the returned file and a subsequently opened Public form adds nothing
+
+#### Scenario: Startup lost-data read fails
+
+- **WHEN** Android reports an error reading the picker result
+- **THEN** recovery retains any authorized fields and available images from the snapshot, logs a best-effort diagnostic and admits no additional images
 
 #### Scenario: Restoration state missing
 
@@ -84,15 +116,6 @@ Before publishing the complete encoded snapshot, the Public form SHALL enforce a
 - **WHEN** the current state exceeds the encoded budget at picker launch
 - **THEN** no large or stale snapshot is published, the live form is preserved and the warning is shown before the picker opens
 
-### Requirement: Public image selection preserves capacity and deduplication
-
-The Public form SHALL keep at most five selected images and reject duplicates using the existing SHA-1 content digest. Live and recovered results SHALL share the same size checks, ordered intake and capacity. Rejecting one candidate SHALL NOT discard other eligible images.
-
-#### Scenario: Recovered images compete for the last slot
-
-- **WHEN** four images were restored and lost data returns a duplicate and two distinct valid images
-- **THEN** the duplicate is refused and only the first eligible image is added
-
 ### Requirement: The Admin editor is not restored after activity recreation
 
 The Admin editor SHALL NOT be restored after the system recreates the activity or ends the process, and SHALL NOT read the picker's lost data. The app SHALL return to the Admin entry, verify authority again and show the Dashboard without any recovery offer. Unsaved Admin fields and picked images SHALL be lost.
@@ -113,7 +136,7 @@ A validated Public submit SHALL reserve the form's transition before deferred ex
 
 ### Requirement: Public Progress observes one live attempt
 
-Progress SHALL show running as soon as submit is admitted and block departure while it runs. A valid acknowledgement SHALL reset the live form once before success navigation. Failure SHALL preserve the form and use Back, Home or `Torna al modulo` without immediate retry. Restored idle Progress SHALL offer return without sending anything.
+Progress SHALL show running as soon as submit is admitted and block departure while it runs. A valid acknowledgement SHALL reset the live form once before success navigation. Failure SHALL preserve the form and use Back, Home or `Torna al modulo` without immediate retry. Restored idle Progress SHALL warn that the previous send may have arrived and another send may duplicate it, then offer return without sending anything.
 
 #### Scenario: Ordinary or runtime failure
 
@@ -124,6 +147,11 @@ Progress SHALL show running as soon as submit is admitted and block departure wh
 
 - **WHEN** the current submission was acknowledged and the form reset
 - **THEN** Back or `Nuovo suggerimento` reveals the clean form and Home leaves it without another reset
+
+#### Scenario: Progress restores after an interrupted send
+
+- **WHEN** Progress is restored without a live attempt after process death
+- **THEN** it reports that the earlier outcome is unknown, warns against a duplicate and can return to a fresh form without replay
 
 ### Requirement: Submission identity lasts for the open form
 
@@ -163,9 +191,29 @@ Before upload preparation or final submit, the Public form SHALL bind its client
 - **WHEN** a submit's response is lost, the account changes and the user retries from the same open form
 - **THEN** upload and submit are refused before any request and no submission is created under the new account
 
+### Requirement: Admin image intake uses current capacity
+
+Admin SHALL apply the shared intake rules in `submission-image-upload` using the combined count of local selections and already-associated images. Count an associated image once. A genuine new target starts with zero remote associations. An existing target requires a complete current count qualified by account, activation, target and observation. Unknown capacity blocks intake without removing accepted work.
+
+#### Scenario: Capacity follows the current Admin target
+
+- **WHEN** a new editor opens after an existing target that was already full
+- **THEN** the new target starts at zero associations and only its own selections count
+- **AND** an existing target with four confirmed associations can admit just one more image under the shared intake rules
+
+#### Scenario: Existing association count is unknown or stale
+
+- **WHEN** there is no complete count from the current target's qualifying observation
+- **THEN** intake is unavailable and existing selections and receipts remain available
+
 ### Requirement: Admin Save retries skip confirmed work within the open editor
 
-An Admin Save SHALL capture fields and selected images at admission. Uploads and associations confirmed earlier in the same open editor SHALL NOT be repeated by a retry. A definitive rejection identifying an unusable upload receipt SHALL invalidate that receipt in memory, so the next Save prepares the selected file again. Closing the editor SHALL discard unsaved images and receipts; images already uploaded but not associated SHALL be left to orphan image cleanup.
+An Admin Save SHALL capture fields and ordered image identities. Settle the field phase and adopt the Create target before attaching captured images in order. Skip a no-op field Update and confirmed uploads or associations. On definitive rejection identifying an unusable receipt, drop it so the next Save prepares the file again. Closing the editor discards unsaved files and receipts. Uploaded, unassociated images remain subject to orphan cleanup.
+
+#### Scenario: Save completes after the editor changes
+
+- **WHEN** a Save of fields A and its selected images completes while the live editor contains newer work B
+- **THEN** only captured, confirmed work becomes saved and B stays live and unsaved
 
 #### Scenario: Association response is lost
 
@@ -191,10 +239,15 @@ For the life of the open editor, the Admin editor SHALL keep in memory the Creat
 - **WHEN** an Update's response is lost and read-back finds the row still at the captured version
 - **THEN** the read confirms only the observed row and token, even if its fields equal the intent. The outcome stays unknown and only an explicit retry of the original intent at the captured version is eligible for a write
 
+#### Scenario: Original retry meets a concurrent write
+
+- **WHEN** the operator explicitly retries the captured Update and the server rejects its exact version
+- **THEN** no newer version is substituted and no success is inferred. A new qualifying read is required
+
 #### Scenario: Ambiguous Update followed by a different version
 
 - **WHEN** an Update's response is lost and read-back finds the row at another version with different fields
-- **THEN** local fields are kept, no Save is sent automatically, the editor reports neither success nor failure, and a new Save is admitted only after the operator explicitly chooses to save against the observed version
+- **THEN** local fields are kept, no Save is sent automatically, the editor reports an unconfirmed outcome, and a new Save uses the exact observed version only after the operator explicitly accepts that baseline and separately invokes Save
 
 ### Requirement: Admin hydration preserves newer live edits
 
@@ -213,8 +266,8 @@ A successful Admin read SHALL update the qualifying observation while preserving
 #### Scenario: Fresh detail conflicts with unsaved edits
 
 - **WHEN** a fresh detail read finds remote editable fields incompatible with the accepted baseline while local edits remain
-- **THEN** the editor keeps local fields and images, reports the conflict and blocks ordinary Save against that observation
-- **AND** deliberate recheck and normal exit remain available. No side-by-side comparison, accept-remote or keep-local choice is shown. The existing recovery choice for a previously admitted ambiguous Update remains separate.
+- **THEN** local fields and images remain in the editor and ordinary Save stays blocked until a valid comparison choice or a new compatible observation
+- **AND** comparison and Keep Local are defined in the Admin editor capability. An already admitted ambiguous Update keeps its own recovery rules.
 
 ### Requirement: Admin recovery choices retain their observation authority
 
@@ -239,11 +292,16 @@ When Admin authority is lost, the Admin editor and its private surfaces SHALL cl
 - **WHEN** the operator is logged out while the Admin editor holds unsaved fields
 - **THEN** the editor closes, the unsaved fields are discarded and the Dashboard offers no recovery
 
-### Requirement: Legacy local drafts are abandoned at upgrade
+### Requirement: Legacy drafts and staged files are removed at upgrade
 
-The version that removes local drafts SHALL drop the four draft and staged-asset entities from its local store model. It SHALL NOT read, upload, submit or delete the public and Admin staging directories left by earlier versions; operators clear the app's data by hand after updating.
+The upgrade SHALL open the existing store with the four draft and staging entities removed from the model. Startup SHALL remove only the two legacy staging trees without following links outside them. Missing trees count as clean. An interrupted or failed cleanup SHALL be retried on a later startup without blocking normal use.
 
 #### Scenario: Store from an earlier version
 
-- **WHEN** a user upgrades with an unsent public draft and staged images
-- **THEN** the form opens empty, nothing is submitted and the old staged files are not read
+- **WHEN** a user upgrades with earlier Public and Admin drafts, staged files, favourites and settings
+- **THEN** the four retired entities and the two staging trees are removed, surviving data remain usable, editors open fresh and nothing is uploaded or submitted
+
+#### Scenario: Startup cleanup encounters a failure or link
+
+- **WHEN** a staging tree remains after an interrupted cleanup or a path segment is linked outside its owned root
+- **THEN** the app remains usable, never traverses the link and retries remaining eligible cleanup on a later startup
