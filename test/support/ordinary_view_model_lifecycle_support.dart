@@ -9,9 +9,10 @@ import 'package:latlong2/latlong.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_sort.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
-import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/event.dart';
+import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/place.dart';
+import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/models/theme_brightness.dart';
 import 'package:moliseis/domain/models/theme_type.dart';
 import 'package:moliseis/domain/use-cases/category_use_case.dart';
@@ -352,14 +353,10 @@ Future<void> pumpPhysicalCommandDisposal(WidgetTester tester) async {
   await pumpCommandTurns(tester);
 }
 
-/// The five private ordinary lanes exposed only through request/snapshot APIs.
-enum SubmissionOwnerLane { add, remove, submit, clear, recovery }
+/// Operations that can remain pending across Public owner retirement.
+enum SubmissionOwnerLane { add, submit }
 
-/// Gates feature boundaries without exposing executable private commands.
-///
-/// Add/recovery pause at the plugin; remove at persistence; submit at its dirty
-/// draft checkpoint; clear at draft retirement. Completing a gate after revoke
-/// must never start the next phase, even when the result contains a candidate.
+/// Gates the real picker callback or first upload without exposing Commands.
 final class SubmissionOwnerHarness {
   SubmissionOwnerHarness(
     this.lane, {
@@ -370,28 +367,6 @@ final class SubmissionOwnerHarness {
         pickedCandidate ??
         XFile.fromData(Uint8List.fromList([3]), name: 'X.jpg');
     final creationStart = probe.creations.length;
-    const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
-    const digest = '1111111111111111111111111111111111111111';
-    drafts = FakeContentSubmissionDraftRepository(
-      loadDraftResult: Result.success(
-        ContentSubmissionDraft(
-          clientSubmissionId: identity,
-          city: 'Rome',
-          name: 'D0',
-          userEmail: 'anna@example.test',
-          userName: 'Anna',
-        ),
-      ),
-    );
-    staged = FakeContentSubmissionStagedAssetRepository(
-      reconcileResult: Result.success([
-        ContentSubmissionStagedAsset(
-          clientSubmissionId: identity,
-          digest: digest,
-          relativePath: '$identity/$digest',
-        ),
-      ]),
-    );
     repository = FakeContentSubmissionRepository();
     picker = FakeImagePicker(
       onPickMultipleMedia: () async {
@@ -403,24 +378,18 @@ final class SubmissionOwnerHarness {
         }
         return returnCandidate ? [candidate] : [];
       },
-      onRetrieveLostData: () async {
-        boundaryCalls++;
-        final selectedGate = boundaryCalls == 1 ? gate : nextGate ?? gate;
-        await selectedGate.future;
-        if (expectedError != null) {
-          throw PlatformException(code: 'expected-recovery-failure');
-        }
-        return returnCandidate
-            ? LostDataResponse(file: candidate, type: RetrieveType.image)
-            : LostDataResponse.empty();
-      },
     );
     owner = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: repository,
-      draftRepository: drafts,
       guestIdentityRepository: FakeGuestIdentityRepository(),
-      stagedAssetRepository: staged,
+      restoredFields: ContentSubmissionDraft(
+        city: 'Rome',
+        name: 'D0',
+        userEmail: 'anna@example.test',
+        userName: 'Anna',
+      ),
+      restoredAssets: [(file: XFile('/picker/first.jpg'), digest: 'first')],
       imagePicker: picker,
     );
     owner.addListener(() => notifications++);
@@ -446,8 +415,6 @@ final class SubmissionOwnerHarness {
   Completer<void>? nextGate;
   late final XFile candidate;
   late final ContentSubmissionViewModel owner;
-  late final FakeContentSubmissionDraftRepository drafts;
-  late final FakeContentSubmissionStagedAssetRepository staged;
   late final FakeContentSubmissionRepository repository;
   late final FakeImagePicker picker;
   Exception? expectedError;
@@ -455,14 +422,11 @@ final class SubmissionOwnerHarness {
   int boundaryCalls = 0;
   int notifications = 0;
 
-  /// Resolves bootstrap, then installs exactly one gate for this request.
   Future<void> initialize() async {
-    await owner.initialize();
     if (lane == SubmissionOwnerLane.submit) owner.setName('D1');
     _installRepositoryGate(gate);
   }
 
-  /// Gates a second real request admitted by a synchronous idle observer.
   Completer<void> armNextExecution() {
     final next = Completer<void>();
     nextGate = next;
@@ -471,86 +435,64 @@ final class SubmissionOwnerHarness {
   }
 
   void _installRepositoryGate(Completer<void> source) {
-    final pending = Completer<Result<void>>();
-    if (lane == SubmissionOwnerLane.remove) staged.pendingRemove = pending;
-    if (lane == SubmissionOwnerLane.clear) drafts.pendingClearDraft = pending;
-    if (lane == SubmissionOwnerLane.submit) drafts.pendingSaveDraft = pending;
-    if ([
-      SubmissionOwnerLane.remove,
-      SubmissionOwnerLane.clear,
-      SubmissionOwnerLane.submit,
-    ].contains(lane)) {
-      unawaited(
-        source.future.then<void>(
-          (_) {
-            pending.complete(
-              expectedError == null
-                  ? const Result.success(null)
-                  : Result.error(expectedError!),
-            );
-          },
-          onError: (Object error, StackTrace stack) {
-            pending.completeError(error, stack);
-          },
-        ),
-      );
-    }
+    if (lane != SubmissionOwnerLane.submit) return;
+    repository.uploadImageTaskResult = _LifecycleImageUploadTask(() async {
+      await source.future;
+      final failure = expectedError;
+      return failure == null
+          ? const Result.success(
+              SubmissionAsset(secureUrl: 'fixture', width: 1, height: 1),
+            )
+          : Result.error(failure);
+    });
   }
 
   bool request() => switch (lane) {
     SubmissionOwnerLane.add => owner.requestAddAsset(),
-    SubmissionOwnerLane.remove => owner.requestRemoveAssetAt(0),
     SubmissionOwnerLane.submit => owner.requestSubmit(),
-    SubmissionOwnerLane.clear => owner.requestClear(),
-    SubmissionOwnerLane.recovery => owner.requestRetrieveLostAssets(),
   };
 
   bool get running => switch (lane) {
     SubmissionOwnerLane.add => owner.isAddingAsset,
-    SubmissionOwnerLane.remove => owner.isRemovingAsset,
     SubmissionOwnerLane.submit => owner.isSubmitting,
-    SubmissionOwnerLane.clear => owner.isClearing,
-    SubmissionOwnerLane.recovery => owner.isRetrievingLostAssets,
   };
 
   CommandResult<void, Result<dynamic>?> get snapshot => switch (lane) {
     SubmissionOwnerLane.add => owner.addAssetSnapshot,
-    SubmissionOwnerLane.remove => owner.removeAssetAtSnapshot,
     SubmissionOwnerLane.submit => owner.submitSnapshot,
-    SubmissionOwnerLane.clear => owner.clearSnapshot,
-    SubmissionOwnerLane.recovery => owner.retrieveLostAssetsSnapshot,
   };
 
   List<Object?> state() => [
     owner.state,
     owner.assets.toList(),
-    owner.submissionFinalizationPending,
     owner.addAssetSnapshot,
     owner.removeAssetAtSnapshot,
     owner.submitSnapshot,
-    owner.clearSnapshot,
-    owner.retrieveLostAssetsSnapshot,
   ];
 
   int get calls =>
-      drafts.loadDraftCallCount +
-      drafts.saveDraftCallCount +
-      drafts.clearDraftCallCount +
-      staged.reconcileCallCount +
-      staged.resolveCallCount +
-      staged.acquired.length +
-      staged.removed.length +
-      staged.clearedSessions.length +
       repository.uploadedImages.length +
       repository.submitCallCount +
       boundaryCalls;
 
   int get entered => switch (lane) {
-    SubmissionOwnerLane.add || SubmissionOwnerLane.recovery => boundaryCalls,
-    SubmissionOwnerLane.remove => staged.removed.length,
-    SubmissionOwnerLane.submit => drafts.saveDraftCallCount,
-    SubmissionOwnerLane.clear => drafts.clearDraftCallCount,
+    SubmissionOwnerLane.add => boundaryCalls,
+    SubmissionOwnerLane.submit => repository.uploadedImages.length,
   };
+}
+
+final class _LifecycleImageUploadTask implements ImageUploadTask {
+  _LifecycleImageUploadTask(this._run);
+  final Future<Result<SubmissionAsset>> Function() _run;
+
+  @override
+  Future<Result<SubmissionAsset>> get result => _run();
+
+  @override
+  Stream<double> get progress => const Stream.empty();
+
+  @override
+  void cancel() {}
 }
 
 /// Restores the platform before Flutter verifies per-test debug invariants.

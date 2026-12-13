@@ -57,9 +57,7 @@ void main() {
           final vm = ContentSubmissionViewModel(
             logger: MockLogger(),
             contentSubmissionRepository: repository,
-            draftRepository: FakeContentSubmissionDraftRepository(),
             guestIdentityRepository: FakeGuestIdentityRepository(),
-            stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
             imagePicker: FakeImagePicker(),
           );
           addTearDown(vm.dispose);

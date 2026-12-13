@@ -13,9 +13,8 @@ import 'package:provider/provider.dart';
 ///
 /// Displays an animated status icon and message reflecting the current state
 /// of the current submission snapshot (running, idle, error, or completed).
-/// While an
-/// upload or local finalization runs, navigation is blocked. Session retirement
-/// remains owned by the submission lifecycle in the ViewModel.
+/// Navigation is blocked while the submission runs. The form ViewModel owns
+/// the reset after an acknowledged send.
 class ContentSubmissionProgressScreen extends StatefulWidget {
   /// Creates the submission progress screen.
   ///
@@ -47,14 +46,12 @@ class _ContentSubmissionProgressScreenState
         final snapshot = viewModel.submitSnapshot;
         final clientSubmissionId = viewModel.state.clientSubmissionId;
         final running = viewModel.isSubmitting || snapshot.isRunning;
-        final finalizationPending = viewModel.submissionFinalizationPending;
-        final canRetryImmediately = viewModel.canRetrySubmissionImmediately;
         final color = snapshot.hasFailure
             ? colorScheme.error
             : snapshot.completed
             ? colorScheme.primary
             : colorScheme.onSurfaceVariant;
-        final canPop = !running && !finalizationPending;
+        final canPop = !running;
         void exit({bool home = false}) => _exitPresentation(
           viewModel,
           clientSubmissionId,
@@ -90,7 +87,6 @@ class _ContentSubmissionProgressScreenState
                           idle: snapshot.idle,
                           failed: snapshot.hasFailure,
                           unexpected: snapshot.unexpectedError != null,
-                          finalizationPending: finalizationPending,
                         ),
                         textAlign: TextAlign.center,
                       ),
@@ -108,24 +104,6 @@ class _ContentSubmissionProgressScreenState
                             onPressed: exit,
                             child: const Text('Torna al modulo'),
                           )
-                        : canRetryImmediately
-                        ? _primaryActionButton(
-                            colorScheme: colorScheme,
-                            onPressed: () {
-                              if (!_isCurrentPresentation(
-                                    viewModel,
-                                    clientSubmissionId,
-                                    snapshot,
-                                  ) ||
-                                  !viewModel.canRetrySubmissionImmediately) {
-                                return;
-                              }
-                              viewModel.requestSubmit();
-                            },
-                            child: const Text('Riprova'),
-                          )
-                        : finalizationPending
-                        ? null
                         : Wrap(
                             spacing: 4,
                             runSpacing: 4,
@@ -165,8 +143,7 @@ class _ContentSubmissionProgressScreenState
     required bool home,
   }) {
     if (!mounted) return;
-    if (!_isCurrentPresentation(owner, clientSubmissionId, snapshot) ||
-        owner.submissionFinalizationPending) {
+    if (!_isCurrentPresentation(owner, clientSubmissionId, snapshot)) {
       return;
     }
     if (home) {
@@ -199,15 +176,11 @@ class _ContentSubmissionProgressScreenState
     required bool idle,
     required bool failed,
     required bool unexpected,
-    required bool finalizationPending,
   }) => running
       ? 'Invio in corso...'
       : idle
-      ? "L'invio è stato interrotto. Torna al modulo per controllare i dati "
-            'prima di riprovare.'
-      : failed && finalizationPending
-      ? 'Il suggerimento è stato inviato, ma non è stato possibile '
-            'completare il salvataggio locale. Riprova senza inviare di nuovo.'
+      ? 'Il suggerimento precedente potrebbe essere arrivato. '
+            'Un nuovo invio potrebbe creare un duplicato.'
       : unexpected
       ? "Si è verificato un problema imprevisto durante l'invio"
       : failed

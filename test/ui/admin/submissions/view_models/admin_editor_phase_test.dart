@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -170,7 +171,9 @@ void main() {
           expect(harness.owner.requestAddAsset(), isTrue);
           await pumpEventQueue(times: 4);
           if (phase != 'picker') {
-            harness.pickerGate.complete(XFile('/controlled/image.jpg'));
+            harness.pickerGate.complete(
+              XFile.fromData(Uint8List(1), path: '/controlled/image.jpg'),
+            );
             await pumpEventQueue(times: 4);
             expect(harness.content.uploadedImages, hasLength(1));
           }
@@ -184,7 +187,9 @@ void main() {
           await pumpEventQueue(times: 4);
           expect(upload.cancelCallCount, phase == 'picker' ? 0 : 1);
           if (phase == 'picker') {
-            harness.pickerGate.complete(XFile('/controlled/image.jpg'));
+            harness.pickerGate.complete(
+              XFile.fromData(Uint8List(1), path: '/controlled/image.jpg'),
+            );
           } else if (phase == 'upload') {
             // cancel() deliberately did not complete this physical Future.
             upload.complete(const Result.success(asset));

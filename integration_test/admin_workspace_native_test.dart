@@ -10,8 +10,6 @@ import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/data/data-sources/admin_submission_draft_entity.dart';
-import 'package:moliseis/data/data-sources/admin_submission_staged_asset_entity.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
@@ -51,10 +49,10 @@ import '../test/support/test_image_files.dart';
 /// Production routing, Auth, repositories, Sync and native ObjectBox with
 /// controlled Supabase responses and telemetry disabled.
 ///
-/// Run without defines for the routing and checkpoint flow. On a disposable
+/// Run without defines for the routing and discard flow. On a disposable
 /// emulator, `ADMIN_ANDROID_OS` asks an ADB driver to background or resume the
 /// app at the `ADMIN_OS` markers. For `ADMIN_RESTART_PHASE=prepare`, preserve
-/// installation data, force-stop the app after `ADMIN_OS_CHECKPOINT_READY`,
+/// installation data, force-stop the app after `ADMIN_OS_PICKER_RESTART_READY`,
 /// verify its PID is gone, then run `ADMIN_RESTART_PHASE=resume` on that same
 /// installation. The restart phases use a controlled image source.
 void main() {
@@ -85,7 +83,7 @@ void main() {
           throw StateError('Unexpected picker invocation after relaunch');
         }
         if (pickCount++ == 0) return Future.value(controlledImage);
-        debugPrint('ADMIN_OS_CHECKPOINT_READY');
+        debugPrint('ADMIN_OS_PICKER_RESTART_READY');
         return Completer<XFile?>().future;
       },
     );
@@ -320,8 +318,6 @@ void main() {
       }
 
       if (restartPhase.isNotEmpty) {
-        final drafts = store.box<AdminSubmissionDraftEntity>();
-        final staged = store.box<AdminSubmissionStagedAssetEntity>();
         if (restartPhase == 'prepare') {
           await tap(find.text('Nuovo contributo'));
           await visible(name);
@@ -339,78 +335,38 @@ void main() {
               .first;
           await tester.scrollUntilVisible(asset, 250, scrollable: scrollable);
           await tap(asset);
-          await until(() => staged.count() == 1, 'controlled photo staged');
           final owner = tester
               .widget<AdminSubmissionEditorRoute>(editor)
               .viewModel;
-          await until(() => owner.canRequestExit, 'staging operation settled');
-          await tester.scrollUntilVisible(asset, 250, scrollable: scrollable);
-          final draft = drafts.getAll().single;
-          final descriptor = staged.getAll().single;
-          expect(draft.accountId, descriptor.accountId);
-          expect(draft.sessionId, descriptor.sessionId);
-          expect(draft.payload, contains('Restarted local fields'));
-          final file = File(
-            '${support.path}/admin_submission/staged/${descriptor.relativePath}',
+          await until(
+            () => owner.stagedAssets.length == 1 && owner.canRequestExit,
+            'controlled photo admitted in the live editor',
           );
-          expect(
-            sha1.convert(await file.readAsBytes()).toString(),
-            pickerDigest,
-          );
+          expect(owner.stagedAssets.single.digest, pickerDigest);
+          expect(owner.name, 'Restarted local fields');
+          expect(owner.sessionId, isNotNull);
           await processMarker.writeAsString('$pid', flush: true);
           await File(
             '${restartDirectory.path}/draft-session',
-          ).writeAsString(draft.sessionId, flush: true);
+          ).writeAsString(owner.sessionId!, flush: true);
           await tap(asset);
           await Completer<void>().future.timeout(const Duration(seconds: 45));
         }
-        await tap(find.text('Riprendi'));
+        expect(find.byKey(const ValueKey('admin_recovery_card')), findsNothing);
+        expect(editor, findsNothing);
+        await tap(find.text('Nuovo contributo'));
         await visible(name);
+        final owner = tester
+            .widget<AdminSubmissionEditorRoute>(editor)
+            .viewModel;
+        expect(tester.widget<TextField>(name).controller?.text, isEmpty);
+        expect(owner.stagedAssets, isEmpty);
         expect(
-          tester.widget<TextField>(name).controller?.text,
-          'Restarted local fields',
+          owner.sessionId,
+          isNot(
+            await File('${restartDirectory.path}/draft-session').readAsString(),
+          ),
         );
-        final draft = drafts.getAll().single;
-        expect(draft.accountId, AdminNativeTransport.original);
-        expect(
-          draft.sessionId,
-          await File('${restartDirectory.path}/draft-session').readAsString(),
-        );
-        final descriptor = staged.getAll().single;
-        expect(descriptor.accountId, draft.accountId);
-        expect(descriptor.sessionId, draft.sessionId);
-        final file = File(
-          '${support.path}/admin_submission/staged/${descriptor.relativePath}',
-        );
-        expect(sha1.convert(await file.readAsBytes()).toString(), pickerDigest);
-        expect(
-          transport.requests,
-          everyElement(('list', AdminNativeTransport.original)),
-        );
-        await supabase.client.auth.recoverSession(
-          transport.sessionJson(AdminNativeTransport.successor),
-        );
-        await until(() => editor.evaluate().isEmpty, 'original Editor retired');
-        router.go(RoutePaths.settings);
-        await openWorkspace();
-        await visible(target);
-        expect(find.text('Riprendi'), findsNothing);
-        expect(drafts.getAll().single.sessionId, draft.sessionId);
-        expect(staged.getAll().single.id, descriptor.id);
-        await supabase.client.auth.recoverSession(
-          transport.sessionJson(AdminNativeTransport.original),
-        );
-        router.go(RoutePaths.settings);
-        await openWorkspace();
-        await tap(find.text('Riprendi'));
-        await visible(name);
-        expect(
-          tester.widget<TextField>(name).controller?.text,
-          'Restarted local fields',
-        );
-        expect(drafts.getAll().single.sessionId, draft.sessionId);
-        expect(staged.getAll().single.id, descriptor.id);
-        expect(sha1.convert(await file.readAsBytes()).toString(), pickerDigest);
         expect(
           transport.requests.where((request) => request.$1 != 'list'),
           isEmpty,
@@ -455,32 +411,33 @@ void main() {
       );
       await tap(updated);
       await visible(name);
-      await editName('Native checkpoint');
+      await editName('Unsaved native fields');
       await tap(editorBack);
       final dirty = find.byType(UnsavedChangesDialog);
-      await visible(find.text('Salva ed esci'));
+      await visible(find.text('Annulla'));
       expect(Navigator.of(tester.element(dirty)), same(privateNavigator));
-      await tap(find.text('Salva ed esci'));
-      await waitForEditorDeparture();
-      await visible(updated);
-      final draftBox = store.box<AdminSubmissionDraftEntity>();
-      final draft = draftBox.getAll().single;
-      expect(draft.accountId, AdminNativeTransport.original);
-      expect(draft.submissionId, 42);
-      expect(draft.payload, contains('Native checkpoint'));
-      await tap(updated);
+      await tap(find.text('Annulla'));
       await visible(name);
       expect(
         tester.widget<TextField>(name).controller?.text,
-        'Native checkpoint',
+        'Unsaved native fields',
       );
-      await editName('Discard this change');
       await tap(editorBack);
       await tap(find.text('Esci senza salvare'));
       await waitForEditorDeparture();
       await visible(updated);
-      expect(draftBox.getAll().single.sessionId, draft.sessionId);
-      expect(draftBox.getAll().single.payload, draft.payload);
+      await tap(updated);
+      await visible(name);
+      final reopened = tester
+          .widget<AdminSubmissionEditorRoute>(editor)
+          .viewModel;
+      await until(
+        () => reopened.hasLoadedDetail,
+        'Reopened remote fields loaded',
+      );
+      expect(tester.widget<TextField>(name).controller?.text, 'Native update');
+      await tap(editorBack);
+      await waitForEditorDeparture();
       await tap(dashboardBack);
       await visible(find.text('Impostazioni'));
       expect(tester.element(settingsPage), same(retainedSettings));
@@ -545,10 +502,6 @@ void main() {
           await until(() => editor.evaluate().isEmpty, 'resume retired Editor');
           expect(dashboard, findsNothing);
           expect(transport.requests, hasLength(requests));
-          expect(
-            draftBox.getAll().single.accountId,
-            AdminNativeTransport.original,
-          );
           await supabase.client.auth.recoverSession(
             transport.sessionJson(AdminNativeTransport.original),
           );
@@ -623,7 +576,6 @@ void main() {
       await tap(updated);
       await visible(name);
       expect(tester.widget<TextField>(name).controller?.text, 'Native update');
-      expect(draftBox.get(draft.id)?.payload, draft.payload);
       expect(
         transport.requests.skip(beforeSwitch),
         everyElement(
@@ -641,12 +593,7 @@ void main() {
       await openWorkspace();
       await tap(updated);
       await visible(name);
-      expect(
-        tester.widget<TextField>(name).controller?.text,
-        'Native checkpoint',
-      );
-      expect(draftBox.get(draft.id)?.sessionId, draft.sessionId);
-      expect(draftBox.get(draft.id)?.payload, draft.payload);
+      expect(tester.widget<TextField>(name).controller?.text, 'Native update');
       await tap(editorBack);
       await waitForEditorDeparture();
       await visible(updated);

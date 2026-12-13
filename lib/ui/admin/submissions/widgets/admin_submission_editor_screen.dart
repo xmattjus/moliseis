@@ -703,20 +703,6 @@ class _AdminSubmissionEditorScreenState
     );
   }
 
-  Future<void> _checkpoint(
-    AdminSubmissionEditorViewModel owner,
-    AdminDraftActivation? activation,
-  ) async {
-    if (!mounted) return;
-    if (!_owns(owner) || !owner.isActivationCurrent(activation)) return;
-    final result = await owner.checkpointLocal();
-    if (!mounted) return;
-    if (!_owns(owner) || !owner.isActivationCurrent(activation)) return;
-    if (result is Error<void> && _hasRouteEffectAuthority(owner)) {
-      showSnackBarGenericError(context: context);
-    }
-  }
-
   void _clearValidation() {
     _validationMessage = null;
     _validationReveal = null;
@@ -865,15 +851,16 @@ class _AdminSubmissionEditorScreenState
       'Il contributo remoto è cambiato. Le modifiche locali sono conservate. '
           'Confronta le versioni prima di proseguire.',
     AdminEditorRecoveryState.finalized =>
-      'Il contributo non è più in attesa. Il lavoro locale è conservato; '
-          'puoi salvare la bozza locale e tornare alla lista.',
+      'Il contributo non è più in attesa. '
+          'Puoi consultarlo o tornare alla lista.',
     AdminEditorRecoveryState.missing =>
-      'Il contributo remoto non è disponibile. Il lavoro locale è conservato. '
+      'Il contributo remoto non è disponibile. '
+          'I campi restano disponibili nell’editor. '
           'Puoi verificarne di nuovo lo stato o tornare alla lista.',
     AdminEditorRecoveryState.denied =>
       'Accesso al contributo non autorizzato. Il salvataggio remoto è sospeso. '
           'Verifica l’accesso prima di riprovare; '
-          'il lavoro locale è conservato.',
+          'i campi restano disponibili nell’editor.',
     AdminEditorRecoveryState.incompatible =>
       'La versione remota non è utilizzabile. '
           'Nessun campo locale è stato sostituito. '
@@ -883,7 +870,8 @@ class _AdminSubmissionEditorScreenState
           'Le modifiche locali sono conservate: verifica l’esito remoto '
           'prima di un nuovo salvataggio.',
     AdminEditorRecoveryState.none || AdminEditorRecoveryState.retryable =>
-      'Impossibile caricare il contributo. Il lavoro locale è conservato. '
+      'Impossibile caricare il contributo. '
+          'I campi restano disponibili nell’editor. '
           'Puoi riprovare o tornare alla lista.',
   };
 
@@ -944,13 +932,10 @@ class _AdminSubmissionEditorScreenState
         viewModel.loadSnapshot.hasFailure ||
         viewModel.canResumeCapturedSave ||
         viewModel.canRequestSaveReadBack ||
-        viewModel.canRequestFieldSettlement ||
         viewModel.canRefreshSaveAuthority;
     final recoverySummary = viewModel.canResumeCapturedSave
         ? 'Puoi riprendere il salvataggio acquisito. '
               'Le modifiche successive restano conservate.'
-        : viewModel.canRequestFieldSettlement
-        ? 'Completa il ripristino locale prima di proseguire.'
         : viewModel.canRefreshSaveAuthority
         ? 'Ricarica lo stato remoto prima di proseguire.'
         : _recoveryMessage(viewModel.recoveryState);
@@ -1024,16 +1009,6 @@ class _AdminSubmissionEditorScreenState
       child: const Text('Applica aggiornamento'),
     );
     final recoveryActions = <Widget>[
-      if (viewModel.canRequestFieldSettlement)
-        TextButton(
-          onPressed: () {
-            if (_owns(viewModel) &&
-                viewModel.requestFieldSettlement(activation: activation)) {
-              _openSaveProgress(viewModel, activation);
-            }
-          },
-          child: const Text('Ripristina salvataggio locale'),
-        ),
       if (viewModel.canResumeCapturedSave)
         TextButton(
           onPressed: () => _save(viewModel, activation, validate: false),
@@ -1073,13 +1048,6 @@ class _AdminSubmissionEditorScreenState
                   ),
                 ),
           child: const Text('Riprova'),
-        ),
-      if (viewModel.canCheckpoint)
-        TextButton(
-          onPressed: () {
-            unawaited(_checkpoint(viewModel, activation));
-          },
-          child: const Text('Salva bozza locale'),
         ),
       if (viewModel.recoveryState != AdminEditorRecoveryState.none ||
           viewModel.loadSnapshot.hasFailure)

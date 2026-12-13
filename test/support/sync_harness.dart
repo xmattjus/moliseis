@@ -15,7 +15,6 @@ import 'package:moliseis/data/services/api/weather/model/hourly_forecast/hourly_
 import 'package:moliseis/data/services/api/weather/model/weather_forecast_data_cache_entry.dart';
 import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
-import 'package:moliseis/domain/repositories/admin_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/city_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
@@ -225,7 +224,6 @@ List<SingleChildWidget> buildSyncProviders(
     Provider<ContentSubmissionRepository>.value(
       value: FakeContentSubmissionRepository(),
     ),
-    Provider<AdminSubmissionDraftRepository>.value(value: adminLocal.drafts),
     ChangeNotifierProvider<AdminSubmissionEditorViewModel>(
       create: (context) => AdminSubmissionEditorViewModel(
         repository: context.read<AdminContentSubmissionRepository>(),

@@ -162,7 +162,7 @@ void main() {
         editor.setName('Captured A', activation: editor.activation);
         expect(editor.requestSave(activation: editor.activation), isTrue);
         await refreshEntered.future;
-        final captured = local.drafts.drafts.values.single.fieldWriteIntent!;
+        final captured = local.session.state!.fieldWriteIntent!;
         expect(captured.snapshot.name, 'Captured A');
         editor.setName('Newer B', activation: editor.activation);
         if (retireDuringRefresh) {
@@ -180,7 +180,7 @@ void main() {
           reason: 'Only initial detail entered the endpoint',
         );
         if (retireDuringRefresh) {
-          expect(local.drafts.drafts.values.single.fieldWriteIntent, captured);
+          expect(local.session.state, isNull);
           return;
         }
         expect(editor.savePhase, AdminSavePhase.failed);
@@ -197,8 +197,8 @@ void main() {
             ),
           ),
         );
-        expect(local.drafts.drafts.values.single.fieldWriteIntent, isNull);
-        expect(local.drafts.drafts.values.single.snapshot.name, 'Captured A');
+        expect(local.session.state!.fieldWriteIntent, isNull);
+        expect(local.session.state!.current.name, 'Newer B');
         expect(editor.name, 'Newer B');
         expect(editor.canRequestSave, isFalse);
         expect(editor.canRequestSaveReadBack, isFalse);
@@ -209,19 +209,7 @@ void main() {
         expect(editor.requestLoad(activation: editor.activation), isTrue);
         await untilSettled(() => editor.loading);
         expect(editor.name, 'Newer B');
-        // Newer typing is uncheckpointed, so the existing comparison gate
-        // requires an explicit Keep Local before a renewed conditional Save.
-        final comparison = editor.recoveryObservation!;
-        expect(
-          editor.requestReconcile(
-            comparison,
-            acceptRemote: false,
-            activation: editor.activation,
-          ),
-          isTrue,
-        );
-        await untilSettled(() => editor.operationRunning);
-        expect(editor.name, 'Newer B');
+        expect(editor.recoveryObservation, isNull);
         expect(editor.canRequestSave, isTrue);
         final updatedDetail = {
           ...submission,

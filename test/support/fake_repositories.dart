@@ -1,5 +1,5 @@
 import 'dart:async' show Completer, StreamController;
-import 'dart:io' show Directory, File;
+import 'dart:io' show File;
 
 import 'package:http/http.dart' as http;
 import 'package:moliseis/data/dtos/city_dto.dart';
@@ -21,8 +21,6 @@ import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_sort.dart';
 import 'package:moliseis/domain/models/content_submission.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
-import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/media.dart';
@@ -32,9 +30,7 @@ import 'package:moliseis/domain/models/theme_brightness.dart';
 import 'package:moliseis/domain/models/theme_type.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/city_repository.dart';
-import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
-import 'package:moliseis/domain/repositories/content_submission_staged_asset_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/domain/repositories/media_repository.dart';
@@ -1371,184 +1367,6 @@ final class ControllableSubmissionRepository
 
   @override
   void dispose() {}
-}
-
-// ---------------------------------------------------------------------------
-// FakeContentSubmissionDraftRepository
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// FakeContentSubmissionStagedAssetRepository
-// ---------------------------------------------------------------------------
-
-/// Configurable local staged-asset repository fake for ViewModel tests.
-final class FakeContentSubmissionStagedAssetRepository
-    implements ContentSubmissionStagedAssetRepository {
-  FakeContentSubmissionStagedAssetRepository({
-    this.reconcileResult = const Result.success([]),
-    this.removeResult = const Result.success(null),
-    this.clearSessionResult = const Result.success(null),
-    this.resolveResult,
-    this.stagingDirectory,
-  });
-
-  Result<List<ContentSubmissionStagedAsset>> reconcileResult;
-  Result<void> removeResult;
-  Result<void> clearSessionResult;
-  Result<File>? resolveResult;
-  final Directory? stagingDirectory;
-  Completer<Result<List<ContentSubmissionStagedAsset>>>? pendingReconcile;
-  Completer<Result<ContentSubmissionStagedAsset>>? pendingAcquire;
-  Completer<Result<void>>? pendingRemove;
-  Completer<Result<void>>? pendingClearSession;
-  Completer<Result<File>>? pendingResolve;
-  int resolveCallCount = 0;
-  final acquired =
-      <({String clientSubmissionId, String digest, File source})>[];
-  int reconcileCallCount = 0;
-  final removed = <({String clientSubmissionId, String digest})>[];
-  final clearedSessions = <String>[];
-
-  @override
-  Future<Result<ContentSubmissionStagedAsset>> acquire({
-    required String clientSubmissionId,
-    required String digest,
-    required File source,
-  }) async {
-    acquired.add((
-      clientSubmissionId: clientSubmissionId,
-      digest: digest,
-      source: source,
-    ));
-    final pending = pendingAcquire;
-    pendingAcquire = null;
-    if (pending != null) return await pending.future;
-    final relativePath = '$clientSubmissionId/$digest';
-    final root = stagingDirectory;
-    if (root != null) {
-      final staged = File('${root.path}/$relativePath');
-      staged.parent.createSync(recursive: true);
-      source.copySync(staged.path);
-    }
-    return Result.success(
-      ContentSubmissionStagedAsset(
-        clientSubmissionId: clientSubmissionId,
-        digest: digest,
-        relativePath: relativePath,
-      ),
-    );
-  }
-
-  @override
-  Future<Result<void>> clearSession(String clientSubmissionId) async {
-    clearedSessions.add(clientSubmissionId);
-    final pending = pendingClearSession;
-    pendingClearSession = null;
-    if (pending != null) return await pending.future;
-    return clearSessionResult;
-  }
-
-  @override
-  Future<Result<List<ContentSubmissionStagedAsset>>> reconcileAndLoad(
-    String? activeClientSubmissionId,
-  ) async {
-    reconcileCallCount++;
-    final pending = pendingReconcile;
-    pendingReconcile = null;
-    if (pending != null) return await pending.future;
-    return reconcileResult;
-  }
-
-  @override
-  Future<Result<void>> remove({
-    required String clientSubmissionId,
-    required String digest,
-  }) async {
-    removed.add((clientSubmissionId: clientSubmissionId, digest: digest));
-    final pending = pendingRemove;
-    pendingRemove = null;
-    if (pending != null) return await pending.future;
-    return removeResult;
-  }
-
-  @override
-  Future<Result<File>> resolveAbsolutePath(
-    ContentSubmissionStagedAsset asset,
-  ) async {
-    resolveCallCount++;
-    final pending = pendingResolve;
-    pendingResolve = null;
-    if (pending != null) return await pending.future;
-    return resolveResult ??
-        Result.success(
-          File('${stagingDirectory?.path ?? '/staged'}/${asset.relativePath}'),
-        );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// FakeContentSubmissionDraftRepository
-// ---------------------------------------------------------------------------
-
-/// Create a fresh instance per test to avoid state bleed between tests.
-final class FakeContentSubmissionDraftRepository
-    implements ContentSubmissionDraftRepository {
-  FakeContentSubmissionDraftRepository({
-    this.loadDraftResult = const Result.success(null),
-    this.saveDraftResult = const Result.success(null),
-    this.clearDraftResult = const Result.success(null),
-  });
-
-  Result<ContentSubmissionDraft?> loadDraftResult;
-  Result<void> saveDraftResult;
-  Result<void> clearDraftResult;
-
-  bool saveDraftCalled = false;
-  int loadDraftCallCount = 0;
-  int saveDraftCallCount = 0;
-  bool clearDraftCalled = false;
-  int clearDraftCallCount = 0;
-  ContentSubmissionDraft? lastSavedState;
-
-  /// When non-null, holds the next draft load open until the test completes it.
-  Completer<Result<ContentSubmissionDraft?>>? pendingLoadDraft;
-
-  /// When non-null, holds the next draft save open until the test completes it.
-  Completer<Result<void>>? pendingSaveDraft;
-
-  /// When non-null, holds the next draft clear open until the test completes
-  /// it.
-  Completer<Result<void>>? pendingClearDraft;
-
-  @override
-  Future<Result<ContentSubmissionDraft?>> loadDraft() async {
-    loadDraftCallCount++;
-    final pending = pendingLoadDraft;
-    pendingLoadDraft = null;
-    if (pending != null) return await pending.future;
-    return loadDraftResult;
-  }
-
-  @override
-  Future<Result<void>> saveDraft(ContentSubmissionDraft state) async {
-    saveDraftCalled = true;
-    saveDraftCallCount++;
-    lastSavedState = state;
-    final pending = pendingSaveDraft;
-    pendingSaveDraft = null;
-    if (pending != null) return await pending.future;
-    return saveDraftResult;
-  }
-
-  @override
-  Future<Result<void>> clearDraft() async {
-    clearDraftCalled = true;
-    clearDraftCallCount++;
-    final pending = pendingClearDraft;
-    pendingClearDraft = null;
-    if (pending != null) return await pending.future;
-    return clearDraftResult;
-  }
 }
 
 // ---------------------------------------------------------------------------

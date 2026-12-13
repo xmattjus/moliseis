@@ -19,7 +19,6 @@ import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_recovery_panel.dart';
@@ -127,7 +126,6 @@ void main() {
   group('AdminSubmissionEditorScreen', () {
     late FakeAdminContentSubmissionRepository repository;
     late FakeContentSubmissionRepository contentSubmissionRepository;
-    late FakeContentSubmissionDraftRepository draftRepository;
     late AdminSubmissionEditorViewModel viewModel;
     late GoRouter router;
     late Widget app;
@@ -136,7 +134,6 @@ void main() {
     setUp(() {
       repository = FakeAdminContentSubmissionRepository();
       contentSubmissionRepository = FakeContentSubmissionRepository();
-      draftRepository = FakeContentSubmissionDraftRepository();
       router = GoRouter(
         initialLocation: '/shell',
         routes: <RouteBase>[
@@ -159,9 +156,6 @@ void main() {
         providers: <SingleChildWidget>[
           Provider<CacheManager>.value(value: FakeCacheManager()),
           Provider<http.Client>.value(value: RecordingTileHttpClient()),
-          Provider<ContentSubmissionDraftRepository>.value(
-            value: draftRepository,
-          ),
         ],
         child: MaterialApp.router(
           routerConfig: router,
@@ -1133,38 +1127,6 @@ void main() {
           tester.widget<EditableText>(cityEditable).focusNode..requestFocus();
       await tester.pump();
       expect(FocusManager.instance.primaryFocus, same(restoredFocusNode));
-    }, disposeOwners: () => viewModel.dispose());
-
-    testOwnerUI('never loads or saves the public draft after field edits', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1600));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
-        repository: repository,
-        contentSubmissionRepository: contentSubmissionRepository,
-        submissionId: 1,
-      );
-      expect(viewModel.requestLoad(), isTrue);
-      await pumpCommandTurns(tester);
-      await tester.pumpWidget(app);
-      await tester.pumpAndSettle();
-      unawaited(router.push('/editor'));
-      await tester.pumpAndSettle();
-      await showAdminEditorActions(tester);
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Città'),
-        'Isernia',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Luogo o evento'),
-        'Museo del Tartufo',
-      );
-      await tester.pump(const Duration(seconds: 3, milliseconds: 100));
-
-      expect(draftRepository.loadDraftCallCount, 0);
-      expect(draftRepository.saveDraftCallCount, 0);
     }, disposeOwners: () => viewModel.dispose());
 
     testOwnerUI('shows an empty pending photo section with an add control', (

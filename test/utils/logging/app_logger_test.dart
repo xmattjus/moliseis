@@ -431,7 +431,7 @@ void main() {
           final logger = AppLogger(mockTalker, sentryFlag: sentryFlag);
 
           logger.log(
-            const ContentSubmissionDraftLoadFailed(),
+            const LocalPersistenceSettingsInitFailed(),
             error: Exception('captured'),
           );
 
@@ -880,8 +880,8 @@ void main() {
       test('valid multi-segment name passes assertion', () {
         final logger = AppLogger(mockTalker, sentryFlag: sentryFlag);
 
-        // 'content_submission_asset_removal_failed' has 5 segments.
-        logger.log(const ContentSubmissionAssetRemovalFailed());
+        // 'content_submission_asset_add_failed' has 5 segments.
+        logger.log(const ContentSubmissionAssetAddFailed());
       });
     });
   });

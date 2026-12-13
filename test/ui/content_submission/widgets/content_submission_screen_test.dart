@@ -1,4 +1,6 @@
 import 'dart:async' show Completer, unawaited;
+import 'dart:core' as core;
+import 'dart:core';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show RenderSliver;
@@ -12,7 +14,6 @@ import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
-import 'package:moliseis/domain/repositories/content_submission_draft_repository.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/routing/route_names.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
@@ -23,7 +24,6 @@ import 'package:moliseis/ui/content_submission/widgets/content_submission_screen
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthResponse;
 
 import '../../../support/command_test_support.dart';
 import '../../../support/content_submission_command_harness.dart';
@@ -32,7 +32,6 @@ import '../../../support/fake_external_url_service.dart';
 import '../../../support/fake_image_picker.dart';
 import '../../../support/fake_repositories.dart';
 import '../../../support/fixtures.dart';
-import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
 
 void main() {
@@ -40,18 +39,16 @@ void main() {
   setUp(ownerDisposals.clear);
   ContentSubmissionViewModel buildViewModel({
     required ControllableSubmissionRepository submissionRepository,
-    ContentSubmissionDraftRepository? draftRepository,
+    ContentSubmissionDraft? restoredFields,
     FakeImagePicker? imagePicker,
     GuestIdentityRepository? guestIdentityRepository,
   }) {
     final owner = ContentSubmissionViewModel(
       logger: MockLogger(),
       contentSubmissionRepository: submissionRepository,
-      draftRepository:
-          draftRepository ?? FakeContentSubmissionDraftRepository(),
+      restoredFields: restoredFields,
       guestIdentityRepository:
           guestIdentityRepository ?? FakeGuestIdentityRepository(),
-      stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
       imagePicker: imagePicker ?? FakeImagePicker(),
     );
     ownerDisposals.add(owner.dispose);
@@ -201,133 +198,25 @@ void main() {
     await scrollToAndTap(tester, termsCheckbox);
   }
 
-  for (final unmount in [false, true]) {
-    testOwnerUI(
-      'B3 obsolete recovery post-frame ${unmount ? 'unmount' : 'replacement'}',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        try {
-          var retrievalA = 0;
-          var retrievalB = 0;
-          final a = buildViewModel(
-            submissionRepository: ControllableSubmissionRepository(),
-            imagePicker: FakeImagePicker(
-              onRetrieveLostData: () async {
-                retrievalA++;
-                return LostDataResponse.empty();
-              },
-            ),
-          );
-          final b = buildViewModel(
-            submissionRepository: ControllableSubmissionRepository(),
-            imagePicker: FakeImagePicker(
-              onRetrieveLostData: () async {
-                retrievalB++;
-                return LostDataResponse.empty();
-              },
-            ),
-          );
-          await a.initialize();
-          await b.initialize();
-          final current = ValueNotifier<ContentSubmissionViewModel?>(null);
-          addTearDown(current.dispose);
-          final binding = tester.binding;
-          await tester.pumpWidget(
-            MaterialApp(
-              localizationsDelegates: const [
-                FlutterQuillLocalizations.delegate,
-                ...GlobalMaterialLocalizations.delegates,
-              ],
-              supportedLocales: const [Locale('en'), Locale('it')],
-              home: ValueListenableBuilder<ContentSubmissionViewModel?>(
-                valueListenable: current,
-                builder: (_, owner, _) => owner == null
-                    ? const SizedBox.shrink()
-                    : ContentSubmissionScreen(
-                        viewModel: owner,
-                        acquireTransition: Object.new,
-                        releaseTransition: (_) {},
-                      ),
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final presentation = tester.element(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is ValueListenableBuilder<ContentSubmissionViewModel?>,
-            ),
-          );
-          current.value = a;
-          binding.buildOwner!.buildScope(
-            presentation,
-            () => presentation.rebuild(force: true),
-          );
-          expect(
-            find
-                .byType(ContentSubmissionScreen, skipOffstage: false)
-                .evaluate()
-                .length,
-            1,
-          );
-          expect(retrievalA, 0);
-          current.value = unmount ? null : b;
-          binding.buildOwner!.buildScope(
-            presentation,
-            () => presentation.rebuild(force: true),
-          );
-          if (unmount) {
-            binding.buildOwner!.finalizeTree();
-          } else {
-            expect(
-              tester
-                  .widget<ContentSubmissionScreen>(
-                    find.byType(ContentSubmissionScreen, skipOffstage: false),
-                  )
-                  .viewModel,
-              same(b),
-            );
-          }
-          await tester.pump(Duration.zero);
-          await pumpCommandTurns(tester);
-          expect(retrievalA, 0);
-          expect(retrievalB, unmount ? 0 : 1);
-          expect(a.retrieveLostAssetsSnapshot.idle, isTrue);
-          expect(tester.takeException(), isNull);
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
-  }
-
   for (final sameIdentity in [false, true]) {
     testOwnerUI('B1 form owner replacement resets keys same ID $sameIdentity', (
       tester,
     ) async {
-      final a = buildViewModel(
-        submissionRepository: ControllableSubmissionRepository(),
-      );
-      await a.initialize();
-      a
-        ..setCity('A city')
-        ..setName('A name');
+      final a =
+          buildViewModel(
+              submissionRepository: ControllableSubmissionRepository(),
+            )
+            ..setCity('A city')
+            ..setName('A name');
       final b = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            ContentSubmissionDraft(
-              clientSubmissionId: sameIdentity
-                  ? a.state.clientSubmissionId
-                  : null,
-              city: 'B city',
-              name: 'B name',
-            ),
-          ),
+        restoredFields: ContentSubmissionDraft(
+          clientSubmissionId: sameIdentity ? a.state.clientSubmissionId : null,
+          city: 'B city',
+          name: 'B name',
         ),
       );
-      await b.initialize();
+
       final current = ValueNotifier(a);
       addTearDown(current.dispose);
       await tester.pumpWidget(
@@ -367,22 +256,17 @@ void main() {
     'B4 Provider replacement revokes old boundary before State rebind',
     (tester) async {
       final pending = Completer<Result<void>>();
-      final drafts = FakeContentSubmissionDraftRepository()
-        ..pendingSaveDraft = pending;
       final repository = ControllableSubmissionRepository();
-      final a = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: drafts,
-      );
+      final a = buildViewModel(submissionRepository: repository);
       final b = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
       );
-      await a.initialize();
-      await b.initialize();
+
       a.setCity('A dirty');
       final current = ValueNotifier(a);
       addTearDown(current.dispose);
-      final links = FakeExternalUrlService(logger: MockLogger());
+      final links = FakeExternalUrlService(logger: MockLogger())
+        ..pendingLaunch = pending;
       final released = <Object>[];
       await tester.pumpWidget(
         buildApp(
@@ -397,7 +281,6 @@ void main() {
         ),
       );
       await tapLegalLink(tester, 'Termini e condizioni');
-      expect(drafts.saveDraftCallCount, 1);
       current.value = b;
       await tester.pump(Duration.zero);
       expect(
@@ -409,9 +292,9 @@ void main() {
         same(a),
       );
       final stateB = b.state;
-      pending.complete(const Result.success(null));
+      pending.complete(Result.error(Exception('old launch failed')));
       await tester.pumpAndSettle();
-      expect(links.launchedUrls, isEmpty);
+      expect(links.launchedUrls, hasLength(1));
       expect(repository.submitCallCount, 0);
       expect(b.state, same(stateB));
       expect(released, hasLength(1));
@@ -426,25 +309,19 @@ void main() {
   ) async {
     final pendingA = Completer<Result<void>>();
     final pendingB = Completer<Result<void>>();
-    final draftsA = FakeContentSubmissionDraftRepository()
-      ..pendingSaveDraft = pendingA;
-    final draftsB = FakeContentSubmissionDraftRepository()
-      ..pendingSaveDraft = pendingB;
     final a = buildViewModel(
       submissionRepository: ControllableSubmissionRepository(),
-      draftRepository: draftsA,
     );
     final b = buildViewModel(
       submissionRepository: ControllableSubmissionRepository(),
-      draftRepository: draftsB,
     );
-    await a.initialize();
-    await b.initialize();
+
     a.setCity('A dirty');
     b.setCity('B dirty');
     final current = ValueNotifier(a);
     addTearDown(current.dispose);
-    final links = FakeExternalUrlService(logger: MockLogger());
+    final links = FakeExternalUrlService(logger: MockLogger())
+      ..pendingLaunch = pendingA;
     final released = <Object>[];
     await tester.pumpWidget(
       buildApp(
@@ -460,11 +337,10 @@ void main() {
       ),
     );
     await tapLegalLink(tester, 'Termini e condizioni');
-    expect(draftsA.saveDraftCallCount, 1);
     current.value = b;
     await tester.pumpAndSettle();
+    links.pendingLaunch = pendingB;
     await tapLegalLink(tester, 'Informativa sulla privacy');
-    expect(draftsB.saveDraftCallCount, 1);
     pendingA.complete(const Result.success(null));
     await tester.pumpAndSettle();
     expect(
@@ -472,7 +348,7 @@ void main() {
       isTrue,
     );
     expect(released, hasLength(1));
-    expect(links.launchedUrls, isEmpty);
+    expect(links.launchedUrls, hasLength(2));
     pendingB.complete(const Result.success(null));
     await tester.pumpAndSettle();
     expect(
@@ -480,83 +356,58 @@ void main() {
       isFalse,
     );
     expect(released, hasLength(2));
-    expect(links.launchedUrls, hasLength(1));
+    expect(links.launchedUrls, hasLength(2));
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-  for (final action in [
-    'submit',
-    'Termini e condizioni',
-    'Informativa sulla privacy',
-  ]) {
-    testOwnerUI('P8 raw checkpoint in $action reports once and stops', (
+  testOwnerUI('raw submit reservation failure releases without a send', (
+    tester,
+  ) async {
+    final repo = ControllableSubmissionRepository();
+    final vm = buildViewModel(submissionRepository: repo);
+    final error = StateError('transition reservation failed');
+    final stack = StackTrace.fromString(
+      '#0 submitTransition (file:///submit_transition.dart:2:1)',
+    );
+    var count = 0;
+    final released = <Object>[];
+    await tester.pumpWidget(
+      buildApp(
+        vm,
+        acquireTransition: () {
+          count++;
+          if (count == 1) core.Error.throwWithStackTrace(error, stack);
+          return Object();
+        },
+        releaseTransition: released.add,
+      ),
+    );
+    await fillValidForm(tester);
+    final submit = await scrollToSubmitButton(
       tester,
-    ) async {
-      final pending = Completer<Result<void>>();
-      final drafts = FakeContentSubmissionDraftRepository()
-        ..pendingSaveDraft = pending;
-      final repository = ControllableSubmissionRepository();
-      final vm = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: drafts,
-      );
-      await vm.initialize();
-      final links = FakeExternalUrlService(logger: MockLogger());
-      final released = <Object>[];
-      await tester.pumpWidget(
-        buildApp(
-          vm,
-          urlLaunchService: UrlLaunchService(
-            logger: MockLogger(),
-            externalUrlService: links,
-          ),
-          acquireTransition: Object.new,
-          releaseTransition: released.add,
-        ),
-      );
-      if (action == 'submit') {
-        await fillValidForm(tester);
-        await scrollToAndTap(
-          tester,
-          find.widgetWithText(FilledButton, 'Invia'),
-        );
-      } else {
-        vm.setCity('dirty checkpoint');
-        await tapLegalLink(tester, action);
-      }
-      expect(drafts.saveDraftCallCount, 1);
-      final reports = <FlutterErrorDetails>[];
-      final previous = FlutterError.onError;
-      FlutterError.onError = reports.add;
-      final original = Exception('unexpected checkpoint');
-      final stack = StackTrace.fromString(
-        '#0 directCheckpoint (file:///direct_checkpoint.dart:12:3)',
-      );
-      try {
-        pending.completeError(original, stack);
-        await tester.pumpAndSettle();
-      } finally {
-        FlutterError.onError = previous;
-      }
-      expect(reports, hasLength(1));
-      expect(reports.single.exception, same(original));
-      expect(
-        reports.single.stack.toString(),
-        contains('direct_checkpoint.dart'),
-      );
-      expect(repository.submitCallCount, 0);
-      expect(vm.submitSnapshot.idle, isTrue);
-      expect(links.launchedUrls, isEmpty);
-      expect(released, hasLength(1));
-      expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
-      expect(find.byType(SnackBar), findsOneWidget);
-      expect(
-        tester.widget<AbsorbPointer>(formBoundaryAbsorber()).absorbing,
-        isFalse,
-      );
-      expect(tester.takeException(), isNull);
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-  }
+      scrollable: mainScrollable,
+    );
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    try {
+      submit.onPressed!();
+      await tester.pumpAndSettle();
+    } finally {
+      FlutterError.onError = previous;
+    }
+    expect(errors.single.exception, same(error));
+    expect(errors.single.stack.toString(), contains('submit_transition.dart'));
+    expect(repo.submitCallCount, 0);
+    expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
+    expect(vm.submitSnapshot.idle, isTrue);
+    submit.onPressed!();
+    await pumpCommandTurns(tester);
+    expect(repo.submitCallCount, 1);
+    expect(released, hasLength(1));
+    repo.completeSubmission(Result.error(Exception('rejected')));
+    await tester.pumpAndSettle();
+  }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
   group('ContentSubmissionScreen unavailable identity', () {
     const notice = 'La sessione originale non è disponibile';
@@ -566,16 +417,15 @@ void main() {
     ) async {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
-          ),
+        restoredFields: makeSubmittableDraft(
+          acceptedTerms: true,
+          boundIdentity: 'guest-a',
         ),
         guestIdentityRepository: FakeGuestIdentityRepository(
           currentIdentity: 'guest-a',
         ),
       );
-      await vm.initialize();
+
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
 
@@ -594,17 +444,16 @@ void main() {
     ) async {
       final repo = ControllableSubmissionRepository();
       final guest = FakeGuestIdentityRepository();
-      final drafts = FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(
-          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
-        ),
+      final drafts = makeSubmittableDraft(
+        acceptedTerms: true,
+        boundIdentity: 'guest-a',
       );
       final vm = buildViewModel(
         submissionRepository: repo,
-        draftRepository: drafts,
+        restoredFields: drafts,
         guestIdentityRepository: guest,
       );
-      await vm.initialize();
+
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
 
@@ -622,7 +471,6 @@ void main() {
       await scrollToAndTap(tester, find.text(discard));
       await tester.pumpAndSettle();
 
-      expect(drafts.clearDraftCallCount, 1);
       expect(vm.state.clientSubmissionId, isNot(oldId));
       expect(vm.state.boundIdentity, isNull);
       expect(
@@ -643,14 +491,13 @@ void main() {
       final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
-          ),
+        restoredFields: makeSubmittableDraft(
+          acceptedTerms: true,
+          boundIdentity: 'guest-a',
         ),
         guestIdentityRepository: guest,
       );
-      await vm.initialize();
+
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
       expect(
@@ -701,14 +548,13 @@ void main() {
       final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-b');
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
-          ),
+        restoredFields: makeSubmittableDraft(
+          acceptedTerms: true,
+          boundIdentity: 'guest-a',
         ),
         guestIdentityRepository: guest,
       );
-      await vm.initialize();
+
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
       expect(
@@ -731,93 +577,35 @@ void main() {
       );
       expect(find.text(notice), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
-    testOwnerUI('keeps the draft and says so when discard fails', (
-      tester,
-    ) async {
-      final drafts = FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(
-          makeSubmittableDraft(acceptedTerms: true, boundIdentity: 'guest-a'),
-        ),
-        clearDraftResult: Result.error(Exception('disk')),
-      );
-      final vm = buildViewModel(
-        submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: drafts,
-      );
-      await vm.initialize();
-      await tester.pumpWidget(buildApp(vm));
-      await tester.pump(Duration.zero);
-      final oldId = vm.state.clientSubmissionId;
-
-      await scrollToAndTap(tester, find.text(discard));
-      await tester.pumpAndSettle();
-
-      expect(vm.state.clientSubmissionId, oldId);
-      expect(find.text(notice), findsOneWidget);
-      expect(vm.clearSnapshot.hasFailure, isTrue);
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
   group('ContentSubmissionScreen Invia button', () {
     for (final startingGuest in [false, true]) {
       testOwnerUI(
-        'an Admin login completing during the form checkpoint is never '
-        'adopted (starting guest: $startingGuest)',
+        'a changed account before handoff is never adopted ($startingGuest)',
         (tester) async {
-          final auth = startControllableAdminAuth(
-            initialUser: startingGuest ? makeAuthUser(isAnonymous: true) : null,
+          final guest = FakeGuestIdentityRepository(
+            currentIdentity: startingGuest ? 'original' : null,
           );
-          if (!startingGuest) auth.setUser(null);
-          final admitted = auth.client.currentUser?.id;
-          final password = Completer<AuthResponse>();
-          auth.onPassword = () => password.future;
-          expect(
-            auth.viewModel.requestLogin((
-              email: 'editor@example.com',
-              password: 'secret',
-            )),
-            isTrue,
-          );
-          await tester.pump(Duration.zero);
-
           final repo = ControllableSubmissionRepository();
-          final drafts = FakeContentSubmissionDraftRepository();
           final vm = buildViewModel(
             submissionRepository: repo,
-            draftRepository: drafts,
-            guestIdentityRepository: auth.guestIdentityRepository,
+            guestIdentityRepository: guest,
           );
-          await vm.initialize();
           await tester.pumpWidget(buildApp(vm));
           await fillValidForm(tester);
-          final checkpoint = Completer<Result<void>>();
-          drafts.pendingSaveDraft = checkpoint;
-          final saves = drafts.saveDraftCallCount;
-
-          await scrollToAndTap(
+          final submit = await scrollToSubmitButton(
             tester,
-            find.widgetWithText(FilledButton, 'Invia'),
+            scrollable: mainScrollable,
           );
-          expect(drafts.saveDraftCallCount, saves + 1);
-          expect(vm.isSubmitting, isFalse);
-
-          final admin = makeAuthUser(isAdmin: true);
-          auth.setUser(admin);
-          password.complete(
-            AuthResponse(user: admin, session: auth.client.currentSession),
-          );
-          await tester.pump(Duration.zero);
-          expect(auth.client.currentUser?.id, isNot(admitted));
-
-          checkpoint.complete(const Result.success(null));
+          submit.onPressed!();
+          guest.currentIdentity = 'successor';
           await tester.pumpAndSettle();
-
-          expect(vm.submitSnapshot.hasFailure, isTrue);
-          expect(repo.submitCallCount, 0);
-          expect(auth.anonymousCalls, 0);
-          expect(drafts.lastSavedState?.boundIdentity, isNull);
           expect(vm.state.boundIdentity, isNull);
+          expect(guest.signInCalls, 0);
+          expect(repo.submitCallCount, 0);
+          expect(vm.submitSnapshot.hasFailure, isTrue);
+          expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
         },
         disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
       );
@@ -828,7 +616,6 @@ void main() {
     ) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
 
@@ -846,7 +633,6 @@ void main() {
     ) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await fillValidForm(tester);
@@ -874,8 +660,6 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final repo = ControllableSubmissionRepository();
         final vm = buildViewModel(submissionRepository: repo);
-
-        await vm.initialize();
 
         await tester.pumpWidget(buildApp(vm));
         await fillValidForm(tester);
@@ -909,7 +693,6 @@ void main() {
     testOwnerUI('completes the upload pipeline on success', (tester) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await fillValidForm(tester);
@@ -928,7 +711,6 @@ void main() {
     testOwnerUI('renders the error path on upload failure', (tester) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await fillValidForm(tester);
@@ -945,57 +727,49 @@ void main() {
       expect(find.text('Nuovo suggerimento'), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'unmounting during a submit checkpoint releases without continuing',
-      (tester) async {
-        final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
-        final repository = ControllableSubmissionRepository();
-        final viewModel = buildViewModel(
-          submissionRepository: repository,
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        final token = Object();
-        final released = <Object>[];
-
-        await tester.pumpWidget(
-          buildApp(
-            viewModel,
-            acquireTransition: () => token,
-            releaseTransition: released.add,
-          ),
-        );
-        await fillValidForm(tester);
-        await scrollToAndTap(
-          tester,
-          find.widgetWithText(FilledButton, 'Invia'),
-        );
-        expect(draftRepository.saveDraftCallCount, 1);
-
-        await tester.pumpWidget(const SizedBox());
-        checkpoint.complete(const Result.success(null));
-        await tester.pumpAndSettle();
-
-        expect(released, [token]);
-        expect(repository.submitCallCount, 0);
-        expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+    testOwnerUI('a replacement consumer before handoff starts no work', (
+      tester,
+    ) async {
+      final repo = ControllableSubmissionRepository();
+      final a = buildViewModel(submissionRepository: repo);
+      final b = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+      );
+      final current = ValueNotifier(a);
+      addTearDown(current.dispose);
+      final released = <Object>[];
+      await tester.pumpWidget(
+        buildApp(
+          a,
+          providedOwner: current,
+          bindPresentation: true,
+          acquireTransition: Object.new,
+          releaseTransition: released.add,
+        ),
+      );
+      await fillValidForm(tester);
+      final submit = await scrollToSubmitButton(
+        tester,
+        scrollable: mainScrollable,
+      );
+      final stateB = b.state;
+      submit.onPressed!();
+      current.value = b;
+      await tester.pumpAndSettle();
+      expect(repo.submitCallCount, 0);
+      expect(a.isSubmitting, isFalse);
+      expect(b.submitSnapshot.idle, isTrue);
+      expect(b.state, same(stateB));
+      expect(released, hasLength(1));
+      expect(tester.takeException(), isNull);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI('invalid first form acquires no submit transition work', (
       tester,
     ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository();
       final repository = ControllableSubmissionRepository();
-      final viewModel = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
+      final viewModel = buildViewModel(submissionRepository: repository);
+
       var acquisitions = 0;
 
       await tester.pumpWidget(
@@ -1010,7 +784,6 @@ void main() {
       await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
 
       expect(acquisitions, 0);
-      expect(draftRepository.saveDraftCallCount, 0);
       expect(repository.submitCallCount, 0);
       expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -1018,13 +791,9 @@ void main() {
     testOwnerUI('invalid second form acquires no submit transition work', (
       tester,
     ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository();
       final repository = ControllableSubmissionRepository();
-      final viewModel = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
+      final viewModel = buildViewModel(submissionRepository: repository);
+
       var acquisitions = 0;
 
       await tester.pumpWidget(
@@ -1045,7 +814,6 @@ void main() {
       await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
 
       expect(acquisitions, 0);
-      expect(draftRepository.saveDraftCallCount, 0);
       expect(repository.submitCallCount, 0);
       expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -1053,13 +821,9 @@ void main() {
     testOwnerUI('invalid event time acquires no submit transition work', (
       tester,
     ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository();
       final repository = ControllableSubmissionRepository();
-      final viewModel = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
+      final viewModel = buildViewModel(submissionRepository: repository);
+
       var acquisitions = 0;
 
       await tester.pumpWidget(
@@ -1077,7 +841,6 @@ void main() {
       await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
 
       expect(acquisitions, 0);
-      expect(draftRepository.saveDraftCallCount, 0);
       expect(repository.submitCallCount, 0);
       expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -1085,13 +848,8 @@ void main() {
     testOwnerUI('denied submit ownership starts no lifecycle work', (
       tester,
     ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository();
       final repository = ControllableSubmissionRepository();
-      final viewModel = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
+      final viewModel = buildViewModel(submissionRepository: repository);
 
       await tester.pumpWidget(
         buildApp(viewModel, acquireTransition: () => null),
@@ -1099,127 +857,43 @@ void main() {
       await fillValidForm(tester);
       await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
 
-      expect(draftRepository.saveDraftCallCount, 0);
       expect(repository.submitCallCount, 0);
       expect(viewModel.submitSnapshot.data, isNull);
       expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'submit checkpoint is single-flight through the synchronous push handoff',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 3000));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
-        final repository = ControllableSubmissionRepository();
-        addTearDown(
-          () => repository.completeSubmission(Result.error(Exception())),
-        );
-        final viewModel = buildViewModel(
-          submissionRepository: repository,
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        var acquisitions = 0;
-        final token = Object();
-        final released = <Object>[];
-        bool? absorbedWhenReleased;
-
-        await tester.pumpWidget(
-          buildApp(
-            viewModel,
-            acquireTransition: () => ++acquisitions == 1 ? token : null,
-            releaseTransition: (releasedToken) {
-              absorbedWhenReleased = tester
-                  .widget<AbsorbPointer>(formBoundaryAbsorber())
-                  .absorbing;
-              released.add(releasedToken);
-            },
-          ),
-        );
-        await fillValidForm(tester);
-        final submit = find.widgetWithText(FilledButton, 'Invia');
-        await tester.tap(submit);
-        await tester.pump(Duration.zero);
-
-        expect(acquisitions, 1);
-        expect(draftRepository.saveDraftCallCount, 1);
-        expect(repository.submitCallCount, 0);
-        expect(
-          tester.widget<AbsorbPointer>(formBoundaryAbsorber()).absorbing,
-          isTrue,
-        );
-
-        final city = find.widgetWithText(TextFormField, 'Campobasso');
-        await tester.tap(city, warnIfMissed: false);
-        tester.testTextInput.enterText('Isernia');
-        await tester.tap(submit, warnIfMissed: false);
-        await tester.pump(Duration.zero);
-
-        expect(viewModel.state.city, 'Campobasso');
-        expect(acquisitions, 1);
-        expect(draftRepository.saveDraftCallCount, 1);
-
-        checkpoint.complete(const Result.success(null));
-        await tester.pump(Duration.zero);
-        await tester.pump(Duration.zero);
-
-        expect(repository.submitCallCount, 1);
-        expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
-        expect(released, [token]);
-        expect(absorbedWhenReleased, isTrue);
-        expect(
-          tester.widget<AbsorbPointer>(formBoundaryAbsorber()).absorbing,
-          isFalse,
-        );
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
-
-    testOwnerUI('submit checkpoint failure preserves editable work', (
-      tester,
-    ) async {
-      final draftRepository = FakeContentSubmissionDraftRepository(
-        saveDraftResult: Result.error(Exception('checkpoint failed')),
-      );
-      final repository = ControllableSubmissionRepository();
-      final viewModel = buildViewModel(
-        submissionRepository: repository,
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
-      final token = Object();
+    testOwnerUI('submit is single-flight through its handoff', (tester) async {
+      final repo = ControllableSubmissionRepository();
+      final vm = buildViewModel(submissionRepository: repo);
       final released = <Object>[];
-
+      final acquired = <Object>[];
       await tester.pumpWidget(
         buildApp(
-          viewModel,
-          acquireTransition: () => token,
+          vm,
+          acquireTransition: () {
+            final token = Object();
+            acquired.add(token);
+            return token;
+          },
           releaseTransition: released.add,
         ),
       );
       await fillValidForm(tester);
-      await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
-      await tester.pump(Duration.zero);
-
-      expect(draftRepository.saveDraftCallCount, 1);
-      expect(repository.submitCallCount, 0);
-      expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
-      expect(released, [token]);
-      expect(
-        find.text('Si è verificato un errore, riprova più tardi'),
-        findsOneWidget,
+      final button = await scrollToSubmitButton(
+        tester,
+        scrollable: mainScrollable,
       );
-
-      await enterLabeledField(tester, 'Città', 'Isernia');
-      expect(viewModel.state.city, 'Isernia');
-      expect(
-        tester.widget<AbsorbPointer>(formBoundaryAbsorber()).absorbing,
-        isFalse,
-      );
+      button.onPressed!();
+      button.onPressed!();
+      expect(vm.isSubmitting, isTrue);
+      expect(repo.submitCallCount, 0);
+      await pumpCommandTurns(tester);
+      expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
+      expect(repo.submitCallCount, 1);
+      expect(acquired, hasLength(1));
+      expect(released, acquired);
+      repo.completeSubmission(const Result.success(null));
+      await tester.pumpAndSettle();
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
@@ -1231,7 +905,6 @@ void main() {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
       );
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await tester.pump(Duration.zero);
@@ -1294,7 +967,7 @@ void main() {
         cleanExtent,
       );
 
-      await vm.checkpointDraft();
+      vm.setCity(null);
       await tester.pump(Duration.zero);
 
       expect(find.text('Modifiche non salvate'), findsNothing);
@@ -1321,75 +994,69 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'blocks native pop while a checkpointed external boundary is pending',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-        await tester.binding.setSurfaceSize(const Size(800, 1600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        final draftRepository = FakeContentSubmissionDraftRepository();
-        final launchGate = Completer<Result<void>>();
-        final externalUrlService = FakeExternalUrlService(logger: MockLogger())
-          ..pendingLaunch = launchGate;
-        final viewModel = buildViewModel(
-          submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
+    testOwnerUI('blocks native pop while an external boundary is pending', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await tester.binding.setSurfaceSize(const Size(800, 1600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final launchGate = Completer<Result<void>>();
+      final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+        ..pendingLaunch = launchGate;
+      final viewModel = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+      );
 
-        await tester.pumpWidget(
-          buildApp(
-            viewModel,
-            urlLaunchService: UrlLaunchService(
-              logger: MockLogger(),
-              externalUrlService: externalUrlService,
-            ),
+      await tester.pumpWidget(
+        buildApp(
+          viewModel,
+          urlLaunchService: UrlLaunchService(
+            logger: MockLogger(),
+            externalUrlService: externalUrlService,
           ),
-        );
-        await tester.scrollUntilVisible(
-          find.text('Termini e condizioni'),
-          200,
-          scrollable: mainScrollable,
-        );
-        final terms = find.text('Termini e condizioni');
-        await tester.ensureVisible(terms);
-        await tester.tap(terms);
-        await tester.pump(Duration.zero);
+        ),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Termini e condizioni'),
+        200,
+        scrollable: mainScrollable,
+      );
+      final terms = find.text('Termini e condizioni');
+      await tester.ensureVisible(terms);
+      await tester.tap(terms);
+      await tester.pump(Duration.zero);
 
-        expect(viewModel.hasUnsavedChanges, isFalse);
-        expect(externalUrlService.launchedUrls, hasLength(1));
-        expect(
-          tester
-              .widget<PopScope<dynamic>>(
-                find.byWidgetPredicate(
-                  (widget) => widget is PopScope,
-                  skipOffstage: false,
-                ),
-              )
-              .canPop,
-          isFalse,
-        );
+      expect(viewModel.hasUnsavedChanges, isFalse);
+      expect(externalUrlService.launchedUrls, hasLength(1));
+      expect(
+        tester
+            .widget<PopScope<dynamic>>(
+              find.byWidgetPredicate(
+                (widget) => widget is PopScope,
+                skipOffstage: false,
+              ),
+            )
+            .canPop,
+        isFalse,
+      );
 
-        launchGate.complete(const Result.success(null));
-        await tester.pumpAndSettle();
+      launchGate.complete(const Result.success(null));
+      await tester.pumpAndSettle();
 
-        expect(
-          tester
-              .widget<PopScope<dynamic>>(
-                find.byWidgetPredicate(
-                  (widget) => widget is PopScope,
-                  skipOffstage: false,
-                ),
-              )
-              .canPop,
-          isTrue,
-        );
-        expect(tester.takeException(), isNull);
-        debugDefaultTargetPlatformOverride = null;
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      expect(
+        tester
+            .widget<PopScope<dynamic>>(
+              find.byWidgetPredicate(
+                (widget) => widget is PopScope,
+                skipOffstage: false,
+              ),
+            )
+            .canPop,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
   group('ContentSubmissionScreen external boundaries', () {
@@ -1400,22 +1067,17 @@ void main() {
 
     for (final label in legalLinks) {
       testOwnerUI(
-        '$label checkpoints dirty work before launching and releases ownership',
+        '$label preserves dirty work while launching and releases ownership',
         (tester) async {
           await tester.binding.setSurfaceSize(const Size(800, 1600));
           addTearDown(() => tester.binding.setSurfaceSize(null));
           final checkpoint = Completer<Result<void>>();
-          final draftRepository = FakeContentSubmissionDraftRepository()
-            ..pendingSaveDraft = checkpoint;
           final externalUrlService = FakeExternalUrlService(
             logger: MockLogger(),
-          );
+          )..pendingLaunch = checkpoint;
           final viewModel = buildViewModel(
             submissionRepository: ControllableSubmissionRepository(),
-            draftRepository: draftRepository,
-          );
-          await viewModel.initialize();
-          viewModel.setCity('Campobasso');
+          )..setCity('Campobasso');
           Object? owner;
           final released = <Object>[];
 
@@ -1442,71 +1104,16 @@ void main() {
           expect(find.byType(CheckboxFormField), findsOneWidget);
           expect(find.text('Accetto i '), findsOneWidget);
           expect(find.text(" e dichiaro di aver letto l'"), findsOneWidget);
-          expect(draftRepository.saveDraftCallCount, 1);
-          expect(externalUrlService.launchedUrls, isEmpty);
+          expect(externalUrlService.launchedUrls, hasLength(1));
           expect(owner, isNotNull);
 
           checkpoint.complete(const Result.success(null));
           await tester.pumpAndSettle();
 
           expect(externalUrlService.launchedUrls, hasLength(1));
-          expect(viewModel.hasUnsavedChanges, isFalse);
-          expect(released, hasLength(1));
-          expect(owner, isNull);
-        },
-        disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-      );
-
-      testOwnerUI(
-        '$label checkpoint failure preserves work and blocks launch',
-        (tester) async {
-          await tester.binding.setSurfaceSize(const Size(800, 1600));
-          addTearDown(() => tester.binding.setSurfaceSize(null));
-          final draftRepository = FakeContentSubmissionDraftRepository(
-            saveDraftResult: Result.error(Exception('checkpoint failed')),
-          );
-          final externalUrlService = FakeExternalUrlService(
-            logger: MockLogger(),
-          );
-          final viewModel = buildViewModel(
-            submissionRepository: ControllableSubmissionRepository(),
-            draftRepository: draftRepository,
-          );
-          await viewModel.initialize();
-          viewModel.setCity('Campobasso');
-          Object? owner;
-          final released = <Object>[];
-
-          await tester.pumpWidget(
-            buildApp(
-              viewModel,
-              acquireTransition: () {
-                if (owner != null) return null;
-                return owner = Object();
-              },
-              releaseTransition: (token) {
-                released.add(token);
-                if (identical(owner, token)) owner = null;
-              },
-              urlLaunchService: UrlLaunchService(
-                logger: MockLogger(),
-                externalUrlService: externalUrlService,
-              ),
-            ),
-          );
-
-          await tapLegalLink(tester, label);
-          await tester.pump(Duration.zero);
-
-          expect(draftRepository.saveDraftCallCount, 1);
-          expect(externalUrlService.launchedUrls, isEmpty);
           expect(viewModel.hasUnsavedChanges, isTrue);
           expect(released, hasLength(1));
           expect(owner, isNull);
-          expect(
-            find.text('Si è verificato un errore, riprova più tardi'),
-            findsOneWidget,
-          );
         },
         disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
       );
@@ -1516,16 +1123,12 @@ void main() {
         (tester) async {
           await tester.binding.setSurfaceSize(const Size(800, 1600));
           addTearDown(() => tester.binding.setSurfaceSize(null));
-          final draftRepository = FakeContentSubmissionDraftRepository();
           final externalUrlService = FakeExternalUrlService(
             logger: MockLogger(),
           )..result = Result.error(Exception('launcher failed'));
           final viewModel = buildViewModel(
             submissionRepository: ControllableSubmissionRepository(),
-            draftRepository: draftRepository,
-          );
-          await viewModel.initialize();
-          viewModel.setCity('Campobasso');
+          )..setCity('Campobasso');
           Object? owner;
           final released = <Object>[];
 
@@ -1550,7 +1153,6 @@ void main() {
           await tapLegalLink(tester, label);
           await tester.pump(Duration.zero);
 
-          expect(draftRepository.saveDraftCallCount, 1);
           expect(externalUrlService.launchedUrls, hasLength(1));
           expect(released, hasLength(1));
           expect(owner, isNull);
@@ -1564,18 +1166,16 @@ void main() {
     }
 
     for (final label in legalLinks) {
-      testOwnerUI('$label clean launch avoids an empty draft checkpoint', (
+      testOwnerUI('$label clean launch leaves an empty form clean', (
         tester,
       ) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final draftRepository = FakeContentSubmissionDraftRepository();
         final externalUrlService = FakeExternalUrlService(logger: MockLogger());
         final viewModel = buildViewModel(
           submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
         );
-        await viewModel.initialize();
+
         await tester.pumpWidget(
           buildApp(
             viewModel,
@@ -1589,23 +1189,16 @@ void main() {
         await tapLegalLink(tester, label);
         await tester.pumpAndSettle();
 
-        expect(draftRepository.saveDraftCallCount, 0);
         expect(externalUrlService.launchedUrls, hasLength(1));
       }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-      testOwnerUI('$label denied ownership starts no checkpoint or launch', (
-        tester,
-      ) async {
+      testOwnerUI('$label denied ownership starts no launch', (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final draftRepository = FakeContentSubmissionDraftRepository();
         final externalUrlService = FakeExternalUrlService(logger: MockLogger());
         final viewModel = buildViewModel(
           submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
+        )..setCity('Campobasso');
         await tester.pumpWidget(
           buildApp(
             viewModel,
@@ -1619,7 +1212,6 @@ void main() {
 
         await tapLegalLink(tester, label);
 
-        expect(draftRepository.saveDraftCallCount, 0);
         expect(externalUrlService.launchedUrls, isEmpty);
         expect(viewModel.hasUnsavedChanges, isTrue);
       }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -1631,15 +1223,11 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
-        final externalUrlService = FakeExternalUrlService(logger: MockLogger());
+        final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+          ..pendingLaunch = checkpoint;
         final viewModel = buildViewModel(
           submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
+        )..setCity('Campobasso');
         var acquireCount = 0;
         final token = Object();
 
@@ -1662,8 +1250,7 @@ void main() {
         await tester.pump(Duration.zero);
 
         expect(acquireCount, 1);
-        expect(draftRepository.saveDraftCallCount, 1);
-        expect(externalUrlService.launchedUrls, isEmpty);
+        expect(externalUrlService.launchedUrls, hasLength(1));
 
         checkpoint.complete(const Result.success(null));
         await tester.pumpAndSettle();
@@ -1679,22 +1266,23 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
+        final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+          ..pendingLaunch = checkpoint;
         final imagePicker = FakeImagePicker();
         final viewModel = buildViewModel(
           submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
           imagePicker: imagePicker,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
+        )..setCity('Campobasso');
 
         GoRouter? router;
         await tester.pumpWidget(
           buildApp(
             viewModel,
             initialLocation: '/home',
+            urlLaunchService: UrlLaunchService(
+              logger: MockLogger(),
+              externalUrlService: externalUrlService,
+            ),
             onRouterCreated: (value) => router = value,
           ),
         );
@@ -1728,7 +1316,6 @@ void main() {
         expect(find.byType(BackButton), findsOneWidget);
         await tester.tap(find.byType(BackButton), warnIfMissed: false);
         await tester.pump(Duration.zero);
-        expect(draftRepository.saveDraftCallCount, 1);
         expect(find.byType(ContentSubmissionScreen), findsOneWidget);
 
         checkpoint.complete(const Result.success(null));
@@ -1743,15 +1330,11 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final checkpoint = Completer<Result<void>>();
-      final draftRepository = FakeContentSubmissionDraftRepository()
-        ..pendingSaveDraft = checkpoint;
-      final externalUrlService = FakeExternalUrlService(logger: MockLogger());
+      final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+        ..pendingLaunch = checkpoint;
       final viewModel = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: draftRepository,
-      );
-      await viewModel.initialize();
-      viewModel.setCity('Campobasso');
+      )..setCity('Campobasso');
       var acquireCount = 0;
       final token = Object();
 
@@ -1774,8 +1357,7 @@ void main() {
       await tester.pump(Duration.zero);
 
       expect(acquireCount, 1);
-      expect(draftRepository.saveDraftCallCount, 1);
-      expect(externalUrlService.launchedUrls, isEmpty);
+      expect(externalUrlService.launchedUrls, hasLength(1));
 
       checkpoint.complete(const Result.success(null));
       await tester.pumpAndSettle();
@@ -1783,63 +1365,53 @@ void main() {
       expect(externalUrlService.launchedUrls, hasLength(1));
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'unmounting during a checkpoint releases without a late launch',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 1600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
-        final externalUrlService = FakeExternalUrlService(logger: MockLogger());
-        final viewModel = buildViewModel(
-          submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
-        final token = Object();
-        final released = <Object>[];
+    testOwnerUI('unmounting during a launch releases without a late launch', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final checkpoint = Completer<Result<void>>();
+      final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+        ..pendingLaunch = checkpoint;
+      final viewModel = buildViewModel(
+        submissionRepository: ControllableSubmissionRepository(),
+      )..setCity('Campobasso');
+      final token = Object();
+      final released = <Object>[];
 
-        await tester.pumpWidget(
-          buildApp(
-            viewModel,
-            acquireTransition: () => token,
-            releaseTransition: released.add,
-            urlLaunchService: UrlLaunchService(
-              logger: MockLogger(),
-              externalUrlService: externalUrlService,
-            ),
+      await tester.pumpWidget(
+        buildApp(
+          viewModel,
+          acquireTransition: () => token,
+          releaseTransition: released.add,
+          urlLaunchService: UrlLaunchService(
+            logger: MockLogger(),
+            externalUrlService: externalUrlService,
           ),
-        );
-        await tapLegalLink(tester, 'Termini e condizioni');
+        ),
+      );
+      await tapLegalLink(tester, 'Termini e condizioni');
 
-        await tester.pumpWidget(const SizedBox());
-        checkpoint.complete(const Result.success(null));
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      checkpoint.complete(const Result.success(null));
+      await tester.pumpAndSettle();
 
-        expect(released, [token]);
-        expect(externalUrlService.launchedUrls, isEmpty);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      expect(released, [token]);
+      expect(externalUrlService.launchedUrls, hasLength(1));
+      expect(tester.takeException(), isNull);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI(
-      'unmounting during a Privacy checkpoint releases without a late launch',
+      'unmounting during a Privacy launch releases without a late launch',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final checkpoint = Completer<Result<void>>();
-        final draftRepository = FakeContentSubmissionDraftRepository()
-          ..pendingSaveDraft = checkpoint;
-        final externalUrlService = FakeExternalUrlService(logger: MockLogger());
+        final externalUrlService = FakeExternalUrlService(logger: MockLogger())
+          ..pendingLaunch = checkpoint;
         final viewModel = buildViewModel(
           submissionRepository: ControllableSubmissionRepository(),
-          draftRepository: draftRepository,
-        );
-        await viewModel.initialize();
-        viewModel.setCity('Campobasso');
+        )..setCity('Campobasso');
         final token = Object();
         final released = <Object>[];
 
@@ -1861,7 +1433,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(released, [token]);
-        expect(externalUrlService.launchedUrls, isEmpty);
+        expect(externalUrlService.launchedUrls, hasLength(1));
         expect(tester.takeException(), isNull);
       },
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
@@ -1869,59 +1441,27 @@ void main() {
   });
 
   group('ContentSubmissionScreen asset picker boundary', () {
-    testOwnerUI('actual add-asset action uses only the ViewModel checkpoint', (
+    testOwnerUI('the add-photo button opens the live picker for its form', (
       tester,
     ) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1600));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final checkpoint = Completer<Result<void>>();
-      final draftRepository = FakeContentSubmissionDraftRepository()
-        ..pendingSaveDraft = checkpoint;
-      final imagePicker = FakeImagePicker();
-      final viewModel = buildViewModel(
+      final file = XFile.fromData(
+        Uint8List.fromList([1, 2, 3]),
+        name: 'live.jpg',
+      );
+      final picker = FakeImagePicker(onPickMultipleMedia: () async => [file]);
+      final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        draftRepository: draftRepository,
-        imagePicker: imagePicker,
+        imagePicker: picker,
       );
-      await viewModel.initialize();
-      viewModel.setCity('Campobasso');
-      var routeTokenAcquisitions = 0;
-
-      await tester.pumpWidget(
-        buildApp(
-          viewModel,
-          acquireTransition: () {
-            routeTokenAcquisitions++;
-            return Object();
-          },
-        ),
+      await tester.pumpWidget(buildApp(vm));
+      await scrollToAndTap(
+        tester,
+        find.byKey(const ValueKey('content-submission-asset-list-add-button')),
       );
-
-      final addAsset = find.byKey(
-        const ValueKey('content-submission-asset-list-add-button'),
-      );
-      await tester.scrollUntilVisible(
-        addAsset,
-        200,
-        scrollable: mainScrollable,
-      );
-      await tester.tap(addAsset);
-      await tester.pump(Duration.zero);
-
-      expect(
-        draftRepository.saveDraftCallCount,
-        1,
-        reason: 'the existing ViewModel flow owns the pre-picker checkpoint',
-      );
-      expect(imagePicker.pickMultipleMediaLimits, isEmpty);
-      expect(routeTokenAcquisitions, 0);
-
-      checkpoint.complete(const Result.success(null));
-      await tester.pumpAndSettle();
-
-      expect(imagePicker.pickMultipleMediaLimits, hasLength(1));
-      expect(viewModel.assets, isEmpty);
-      expect(routeTokenAcquisitions, 0);
+      await pumpCommandTurns(tester);
+      expect(picker.pickMultipleMediaLimits, [5]);
+      expect(vm.assets.single.file, same(file));
+      expect(vm.hasUnsavedChanges, isTrue);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
@@ -1931,19 +1471,15 @@ void main() {
     final repo = ControllableSubmissionRepository();
     final vm = buildViewModel(
       submissionRepository: repo,
-      draftRepository: FakeContentSubmissionDraftRepository(
-        loadDraftResult: Result.success(
-          ContentSubmissionDraft(
-            eventDates: EventDateDraft.unresolvedStart(
-              EventCalendarDate(2026, 8, 20),
-            ),
-          ),
+      restoredFields: ContentSubmissionDraft(
+        eventDates: EventDateDraft.unresolvedStart(
+          EventCalendarDate(2026, 8, 20),
         ),
       ),
     );
 
     await tester.pumpWidget(buildApp(vm));
-    await vm.initialize();
+
     await tester.pump(Duration.zero);
 
     expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, isTrue);
@@ -1956,7 +1492,6 @@ void main() {
     ) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await fillValidForm(tester);
@@ -1971,6 +1506,8 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Invia'));
       await tester.pump(Duration.zero);
 
+      await pumpCommandTurns(tester);
+      expect(repo.submitCallCount, 1);
       repo.completeSubmission(const Result.success(null));
       await tester.pumpAndSettle();
       expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
@@ -2031,91 +1568,68 @@ void main() {
       expect(termsCheckbox.value, isFalse);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI(
-      'completed submission blocks progress exit while local clear is pending',
-      (tester) async {
-        final repo = ControllableSubmissionRepository(
-          uploadImageTaskResult: FakeImageUploadTask.completed(
-            const Result.success(
-              SubmissionAsset(
-                secureUrl: 'https://assets.example/a.jpg',
-                width: 1,
-                height: 1,
-              ),
+    testOwnerUI('Progress blocks exit until acknowledgement', (tester) async {
+      final repo = ControllableSubmissionRepository(
+        uploadImageTaskResult: FakeImageUploadTask.completed(
+          const Result.success(
+            SubmissionAsset(
+              secureUrl: 'https://assets.example/a.jpg',
+              width: 1,
+              height: 1,
             ),
           ),
-        );
-        final clearGate = Completer<Result<void>>();
-        final asset = XFile.fromData(
-          Uint8List.fromList([1, 2, 3]),
-          name: 'a.jpg',
-        );
-        final draftRepo = FakeContentSubmissionDraftRepository()
-          ..pendingClearDraft = clearGate;
-        final vm = buildViewModel(
-          submissionRepository: repo,
-          draftRepository: draftRepo,
-          imagePicker: FakeImagePicker(
-            onPickMultipleMedia: () async => [asset],
-          ),
-        );
-        await vm.initialize();
-        await requestAndPump(
-          tester,
-          vm.requestAddAsset,
-          () => vm.isAddingAsset,
-        );
+        ),
+      );
+      final asset = XFile.fromData(
+        Uint8List.fromList([1, 2, 3]),
+        name: 'a.jpg',
+      );
+      final vm = buildViewModel(
+        submissionRepository: repo,
+        imagePicker: FakeImagePicker(onPickMultipleMedia: () async => [asset]),
+      );
 
-        await tester.pumpWidget(buildApp(vm));
-        await fillValidForm(tester);
-        await scrollToAndTap(
-          tester,
-          find.widgetWithText(FilledButton, 'Invia'),
-        );
-        await tester.pump(Duration.zero);
+      await requestAndPump(tester, vm.requestAddAsset, () => vm.isAddingAsset);
 
-        repo.completeSubmission(const Result.success(null));
-        while (draftRepo.clearDraftCallCount == 0) {
-          await tester.pump(Duration.zero);
-        }
-        expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
-        final previousState = vm.state;
-        final previousIdentity = vm.state.clientSubmissionId;
-        final previousAsset = vm.assets.single;
-        expect(vm.hasUnsavedChanges, isFalse);
+      await tester.pumpWidget(buildApp(vm));
+      await fillValidForm(tester);
+      await scrollToAndTap(tester, find.widgetWithText(FilledButton, 'Invia'));
+      await tester.pump(Duration.zero);
 
-        expect(await tester.binding.handlePopRoute(), isTrue);
-        await tester.pump(Duration.zero);
+      expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
+      final previousState = vm.state;
+      final previousIdentity = vm.state.clientSubmissionId;
+      final previousAsset = vm.assets.single;
+      expect(vm.hasUnsavedChanges, isTrue);
 
-        expect(vm.isSubmitting, isTrue);
-        expect(vm.clearSnapshot.idle, isTrue);
-        expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
-        expect(vm.state, previousState);
-        expect(vm.state.clientSubmissionId, previousIdentity);
-        expect(vm.assets, [previousAsset]);
-        expect(vm.hasUnsavedChanges, isFalse);
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pump(Duration.zero);
 
-        clearGate.complete(const Result.success(null));
-        await tester.pumpAndSettle();
+      expect(vm.isSubmitting, isTrue);
+      expect(find.byType(ContentSubmissionProgressScreen), findsOneWidget);
+      expect(vm.state, previousState);
+      expect(vm.state.clientSubmissionId, previousIdentity);
+      expect(vm.assets, [previousAsset]);
+      expect(vm.hasUnsavedChanges, isTrue);
 
-        expect(vm.submitSnapshot.completed, isTrue);
-        await tester.tap(find.byType(BackButton));
-        await tester.pumpAndSettle();
-        expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-        expect(vm.state.city, isNull);
-        expect(vm.hasUnsavedChanges, isFalse);
-        expect(vm.assets, isEmpty);
-        expect(find.text('Campobasso'), findsNothing);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      repo.completeSubmission(const Result.success(null));
+      await tester.pumpAndSettle();
+
+      expect(vm.submitSnapshot.completed, isTrue);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(ContentSubmissionScreen), findsOneWidget);
+      expect(vm.state.city, isNull);
+      expect(vm.hasUnsavedChanges, isFalse);
+      expect(vm.assets, isEmpty);
+      expect(find.text('Campobasso'), findsNothing);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI('error back pops once and preserves the form data', (
       tester,
     ) async {
       final repo = ControllableSubmissionRepository();
       final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
 
       await tester.pumpWidget(buildApp(vm));
       await fillValidForm(tester);
@@ -2150,141 +1664,118 @@ void main() {
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
   });
 
-  group('ContentSubmissionScreen persisted draft binding', () {
-    testOwnerUI(
-      'binds the loaded draft values to the form fields on first build',
-      (tester) async {
-        final draftRepo = FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            ContentSubmissionDraft(
-              city: 'Isernia',
-              name: 'Test',
-              description: 'Descrizione di test',
-              userName: 'Mario',
-              userEmail: 'm@e.com',
-              acceptedTerms: true,
-            ),
-          ),
-        );
-        final repo = ControllableSubmissionRepository();
-        final vm = ContentSubmissionViewModel(
-          logger: MockLogger(),
-          contentSubmissionRepository: repo,
-          draftRepository: draftRepo,
-          guestIdentityRepository: FakeGuestIdentityRepository(),
-          stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
-          imagePicker: FakeImagePicker(),
-        );
-        ownerDisposals.add(vm.dispose);
-        // The screen gates its body on
-        // `loadState == ContentSubmissionDraftLoadState.ready`, so the draft
-        // must be loaded before pumping or the form fields are never built.
-        await vm.initialize();
+  group('ContentSubmissionScreen qualified form presentation', () {
+    testOwnerUI('binds qualified values to the form fields on first build', (
+      tester,
+    ) async {
+      final draftRepo = ContentSubmissionDraft(
+        city: 'Isernia',
+        name: 'Test',
+        description: 'Descrizione di test',
+        userName: 'Mario',
+        userEmail: 'm@e.com',
+        acceptedTerms: true,
+      );
+      final repo = ControllableSubmissionRepository();
+      final vm = ContentSubmissionViewModel(
+        logger: MockLogger(),
+        contentSubmissionRepository: repo,
+        restoredFields: draftRepo,
+        guestIdentityRepository: FakeGuestIdentityRepository(),
+        imagePicker: FakeImagePicker(),
+      );
+      ownerDisposals.add(vm.dispose);
 
-        await tester.pumpWidget(buildApp(vm));
+      await tester.pumpWidget(buildApp(vm));
 
-        // The standard form fields retain their initial values while the
-        // description field reconstructs its owned Quill document from the
-        // loaded legacy draft text.
-        expect(
-          tester
-              .widget<TextFormField>(
-                find.widgetWithText(TextFormField, 'Città'),
-              )
-              .initialValue,
-          'Isernia',
-        );
-        expect(
-          tester
-              .widget<TextFormField>(
-                find.widgetWithText(TextFormField, 'Luogo o evento'),
-              )
-              .initialValue,
-          'Test',
-        );
-        final descriptionEditor = find.descendant(
-          of: find.byType(ContentSubmissionDescriptionFormField),
-          matching: find.byType(QuillEditor),
-        );
-        expect(
-          tester
-              .widget<QuillEditor>(descriptionEditor)
-              .controller
-              .document
-              .toPlainText(),
-          'Descrizione di test\n',
-        );
-        // E-mail, Autore, and the terms checkbox live in the second
-        // SliverList — scroll them into view so sliver children are built.
-        await tester.scrollUntilVisible(
-          find.widgetWithText(TextFormField, 'E-mail'),
-          200,
-          scrollable: mainScrollable,
-        );
-        expect(
-          tester
-              .widget<TextFormField>(
-                find.widgetWithText(TextFormField, 'E-mail'),
-              )
-              .initialValue,
-          'm@e.com',
-        );
-        expect(
-          tester
-              .widget<TextFormField>(
-                find.widgetWithText(TextFormField, 'Autore'),
-              )
-              .initialValue,
-          'Mario',
-        );
+      // The standard form fields retain their initial values while the
+      // description field reconstructs its owned Quill document from the
+      // incoming description text.
+      expect(
+        tester
+            .widget<TextFormField>(find.widgetWithText(TextFormField, 'Città'))
+            .initialValue,
+        'Isernia',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.widgetWithText(TextFormField, 'Luogo o evento'),
+            )
+            .initialValue,
+        'Test',
+      );
+      final descriptionEditor = find.descendant(
+        of: find.byType(ContentSubmissionDescriptionFormField),
+        matching: find.byType(QuillEditor),
+      );
+      expect(
+        tester
+            .widget<QuillEditor>(descriptionEditor)
+            .controller
+            .document
+            .toPlainText(),
+        'Descrizione di test\n',
+      );
+      // E-mail, Autore, and the terms checkbox live in the second
+      // SliverList — scroll them into view so sliver children are built.
+      await tester.scrollUntilVisible(
+        find.widgetWithText(TextFormField, 'E-mail'),
+        200,
+        scrollable: mainScrollable,
+      );
+      expect(
+        tester
+            .widget<TextFormField>(find.widgetWithText(TextFormField, 'E-mail'))
+            .initialValue,
+        'm@e.com',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(find.widgetWithText(TextFormField, 'Autore'))
+            .initialValue,
+        'Mario',
+      );
 
-        for (final label in ['E-mail', 'Autore']) {
-          expect(find.widgetWithText(TextFormField, label), findsOneWidget);
-        }
-        expect(
-          find.byType(ContentSubmissionDescriptionFormField),
-          findsOneWidget,
-        );
+      for (final label in ['E-mail', 'Autore']) {
+        expect(find.widgetWithText(TextFormField, label), findsOneWidget);
+      }
+      expect(
+        find.byType(ContentSubmissionDescriptionFormField),
+        findsOneWidget,
+      );
 
-        // The terms checkbox is checked from the persisted draft.
-        await tester.scrollUntilVisible(
-          find.byType(CheckboxFormField),
-          200,
-          scrollable: mainScrollable,
-        );
-        final termsCheckbox = tester.widget<Checkbox>(
-          find.descendant(
-            of: find.byType(CheckboxFormField),
-            matching: find.byType(Checkbox),
-          ),
-        );
-        expect(termsCheckbox.value, isTrue);
-      },
-      disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
-    );
+      // The terms checkbox is checked from the supplied form state.
+      await tester.scrollUntilVisible(
+        find.byType(CheckboxFormField),
+        200,
+        scrollable: mainScrollable,
+      );
+      final termsCheckbox = tester.widget<Checkbox>(
+        find.descendant(
+          of: find.byType(CheckboxFormField),
+          matching: find.byType(Checkbox),
+        ),
+      );
+      expect(termsCheckbox.value, isTrue);
+    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI(
       'tapping the terms checkbox propagates the new value to the draft',
       (tester) async {
-        final draftRepo = FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            ContentSubmissionDraft(acceptedTerms: true),
-          ),
-        );
+        final draftRepo = ContentSubmissionDraft(acceptedTerms: true);
         final repo = ControllableSubmissionRepository();
         final vm = ContentSubmissionViewModel(
           logger: MockLogger(),
           contentSubmissionRepository: repo,
-          draftRepository: draftRepo,
+          restoredFields: draftRepo,
           guestIdentityRepository: FakeGuestIdentityRepository(),
-          stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(),
           imagePicker: FakeImagePicker(),
         );
         ownerDisposals.add(vm.dispose);
-        await vm.initialize();
 
         await tester.pumpWidget(buildApp(vm));
-        // Drain the loading frame before scrolling/tapping.
+        // Settle the form before scrolling and tapping.
         await tester.pumpAndSettle();
 
         final termsCheckbox = find.descendant(
@@ -2305,7 +1796,6 @@ void main() {
         await tester.pump(Duration.zero);
 
         expect(vm.state.acceptedTerms, isFalse);
-        expect(draftRepo.lastSavedState, isNull);
       },
       disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals),
     );
@@ -2316,9 +1806,7 @@ void main() {
       tester,
     ) async {
       final repo = ControllableSubmissionRepository();
-      final vm = buildViewModel(submissionRepository: repo);
-      await vm.initialize();
-      vm
+      final vm = buildViewModel(submissionRepository: repo)
         ..setStartCalendarDate(EventCalendarDate(2026, 8, 20))
         ..setStartClockTime(EventClockTime(10, 0))
         ..setEndCalendarDate(EventCalendarDate(2026, 8, 20));

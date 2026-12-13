@@ -71,7 +71,6 @@ void main() {
       expect(vm.saveExecutionId, isNull);
       expect(vm.isSaveRunning, isFalse);
       expect(notifications, 0);
-      expect(local.drafts.saves, isEmpty);
       expect(remote.createInputs, isEmpty);
 
       tester.binding.scheduleFrame();
@@ -81,10 +80,6 @@ void main() {
       expect(vm.activation, isNull);
       expect(vm.name, isNull);
       expect(local.session.state, isNull);
-      final preserved = local.drafts.saves.single;
-      expect(preserved.owner, activation.owner);
-      expect(preserved.snapshot, before.current);
-      expect(local.drafts.drafts[activation.owner.lookupKey], preserved);
       expect(remote.createInputs, isEmpty);
     } finally {
       auth.dispose();
@@ -104,7 +99,6 @@ void main() {
       final user = makeAuthUser(id: account, isAdmin: true);
       final auth = ControllableAdminAuth(initialUser: user);
       final password = Completer<AuthResponse>();
-      final checkpoint = Completer<Result<void>>();
       try {
         await tester.idle();
         final interval = auth.viewModel.authority!;
@@ -115,7 +109,6 @@ void main() {
         expect(vm.hasUncheckpointedChanges, isTrue);
         expect(vm.canRequestExit, isTrue);
         expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
-        local.drafts.onSave = (_) => checkpoint.future;
 
         // Start password login while the original interval can still receive
         // its command notifications. Verification admission would notify
@@ -148,7 +141,6 @@ void main() {
         expect(notifiedAuthorities, isEmpty);
         expect(vm.activation, same(activation));
         expect(vm.isActivationCurrent(activation), isTrue);
-        expect(local.drafts.saves, isEmpty);
 
         password.complete(
           AuthResponse(session: auth.client.currentSession, user: user),
@@ -171,20 +163,14 @@ void main() {
         expect(local.session.state, isNull);
         expect(vm.name, isNull);
         expect(vm.requestSave(activation: activation), isFalse);
-        final preserved = local.drafts.saves.single;
-        expect(preserved.owner, activation.owner);
-        expect(preserved.snapshot.name, 'Original unsaved name');
-        expect(local.drafts.drafts[activation.owner.lookupKey], isNull);
-
-        final opening = vm.activate(accountId: account, submissionId: 8);
-        expect(local.session.state!.owner.submissionId, 8);
-        expect(local.session.state!.ready, isFalse);
-        checkpoint.complete(const Result.success(null));
-        expect(await opening, isA<Success<void>>());
+        expect(
+          await vm.activate(accountId: account, submissionId: 8),
+          isA<Success<void>>(),
+        );
         final next = vm.activation!;
         expect(next.owner, isNot(activation.owner));
         expect(vm.name, isNull);
-        expect(local.session.state!.physicalCheckpoint, isNull);
+        expect(local.session.state!.fieldWriteIntent, isNull);
         expect(local.session.state!.effective.name, isNull);
         expect(vm.saveExecutionId, isNull);
         expect(vm.operationRunning, isFalse);
@@ -202,14 +188,9 @@ void main() {
         expect(auth.viewModel.authority, same(successor));
         expect(vm.activation, same(next));
         expect(local.session.state, same(nextState));
-        expect(local.drafts.saves, [preserved]);
-        expect(local.drafts.drafts.values, [preserved]);
         expect(remote.createInputs, isEmpty);
       } finally {
         if (!password.isCompleted) password.complete(AuthResponse());
-        if (!checkpoint.isCompleted) {
-          checkpoint.complete(const Result.success(null));
-        }
         auth.dispose();
       }
     },

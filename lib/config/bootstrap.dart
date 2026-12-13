@@ -17,6 +17,7 @@ Future<void> bootstrapApplication({
     required bool reportingEnabled,
   })
   runApplication,
+  Future<void> Function()? cleanupLegacyStaging,
 }) async {
   final SettingsRepository settings;
   try {
@@ -25,6 +26,7 @@ Future<void> bootstrapApplication({
     onLocalFailure(error, stack);
     return;
   }
+  await cleanupLegacyStaging?.call();
   final result = await settings.initialize();
   onSettingsInitialized(result);
   final trustedOn = result is Success<void> && settings.crashReporting;

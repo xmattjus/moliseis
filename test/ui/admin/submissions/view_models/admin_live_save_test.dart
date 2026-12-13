@@ -1,0 +1,677 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' show AppLifecycleState;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_status.dart';
+import 'package:moliseis/domain/models/content_category.dart';
+import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
+import 'package:moliseis/utils/constants.dart';
+import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
+
+import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/command_test_support.dart';
+import '../../../../support/fake_image_picker.dart';
+import '../../../../support/fake_repositories.dart';
+import '../../../../support/mock_gotrue_client.dart';
+import '../../../../support/mock_logger.dart';
+import '../../../../support/test_image_files.dart';
+
+const String _account = AdminDraftSessionHarness.accountA;
+const _v1 = '2026-10-27T12:30:00.123456+00:00';
+const _v2 = '2026-10-27T12:30:01.123456+00:00';
+const _v3 = '2026-10-27T12:30:02.123456+00:00';
+
+void main() {
+  late FakeAdminContentSubmissionRepository remote;
+  late AdminSubmissionEditorViewModel editor;
+  late FakeContentSubmissionRepository content;
+  late FakeImagePicker picker;
+  late List<XFile> selections;
+  late TestImageFiles files;
+  late int lostDataCalls;
+
+  setUp(() {
+    addTearDown(installCommandTestReporting(MockLogger()));
+    remote = FakeAdminContentSubmissionRepository();
+    final session = AdminDraftSessionHarness().session;
+    content = FakeContentSubmissionRepository();
+    selections = [];
+    lostDataCalls = 0;
+    files = TestImageFiles.create();
+    addTearDown(files.dispose);
+    picker = FakeImagePicker(
+      onPickImage: () async =>
+          selections.isEmpty ? null : selections.removeAt(0),
+      onRetrieveLostData: () async {
+        lostDataCalls++;
+        return LostDataResponse.empty();
+      },
+    );
+    editor = AdminSubmissionEditorViewModel(
+      repository: remote,
+      contentSubmissionRepository: content,
+      imagePicker: picker,
+      draftSession: session,
+    );
+    addTearDown(editor.dispose);
+  });
+
+  Future<void> pick(XFile file) async {
+    selections.add(file);
+    await settleEditorRequest(
+      admitted: editor.requestAddAsset(activation: editor.activation),
+    );
+  }
+
+  Future<void> openExisting() async {
+    expect(
+      await editor.activate(accountId: _account, submissionId: 1),
+      isA<Success<void>>(),
+    );
+    remote.getByIdResults[1] = Result.success(
+      sampleAdminSubmission(name: 'Original', modifiedAtToken: _v1),
+    );
+    await settleEditorRequest(
+      admitted: editor.requestLoad(activation: editor.activation),
+    );
+    expect(editor.loadSnapshot.completed, isTrue);
+  }
+
+  test('activation and its target are installed in the same turn', () async {
+    await editor.activate(accountId: _account);
+    final first = editor.activation;
+    var sourceActive = true;
+    final opening = editor.activate(
+      accountId: _account,
+      submissionId: 7,
+      ownerValid: () => sourceActive,
+    );
+    expect(editor.submissionId, 7);
+    expect(editor.activation, isNot(same(first)));
+    scheduleMicrotask(() => sourceActive = false);
+    expect(await opening, isA<Success<void>>());
+    expect(editor.isActivationCurrent(first), isFalse);
+  });
+
+  for (final ambiguous in [false, true]) {
+    test(
+      'Keep Local qualifies a separate Save (ambiguous: $ambiguous)',
+      () async {
+        await openExisting();
+        editor.setName('My fields', activation: editor.activation);
+        if (ambiguous) {
+          remote.updateResult = Result.error(TimeoutException('response lost'));
+          await settleEditorRequest(
+            admitted: editor.requestSave(activation: editor.activation),
+          );
+        }
+        remote.getByIdResults[1] = Result.success(
+          sampleAdminSubmission(name: 'Other fields', modifiedAtToken: _v2),
+        );
+        await settleEditorRequest(
+          admitted: ambiguous
+              ? editor.requestSaveReadBack(activation: editor.activation)
+              : editor.requestLoad(activation: editor.activation),
+        );
+        final observation = editor.recoveryObservation!;
+        expect(editor.canRequestSave, isFalse);
+        final before = remote.updateIds.length;
+        await settleEditorRequest(
+          admitted: editor.requestReconcile(
+            observation,
+            acceptRemote: false,
+            activation: editor.activation,
+          ),
+        );
+        expect(remote.updateIds, hasLength(before));
+        expect(editor.name, 'My fields');
+        expect(editor.hasUncheckpointedChanges, isTrue);
+        remote.updateResult = Result.success(
+          sampleAdminSubmission(name: 'My fields', modifiedAtToken: _v3),
+        );
+        remote.getByIdResults[1] = remote.updateResult;
+        await settleEditorRequest(
+          admitted: editor.requestSave(activation: editor.activation),
+        );
+        expect(remote.updateExpectedModifiedAt.last, _v2);
+        expect(remote.updateInputs.last.name, 'My fields');
+        expect(editor.saveSnapshot.completed, isTrue);
+      },
+    );
+  }
+
+  test(
+    'failed refresh retires the comparison and retry preserves edits',
+    () async {
+      await openExisting();
+      editor.setName('My fields', activation: editor.activation);
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(name: 'Other fields', modifiedAtToken: _v2),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      final obsolete = editor.recoveryObservation!;
+      remote.getByIdResults[1] = Result.error(Exception('offline'));
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      expect(
+        editor.requestReconcile(
+          obsolete,
+          acceptRemote: true,
+          activation: editor.activation,
+        ),
+        isFalse,
+      );
+      expect(editor.name, 'My fields');
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(name: 'New remote', modifiedAtToken: _v3),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      expect(editor.name, 'My fields');
+      await settleEditorRequest(
+        admitted: editor.requestReconcile(
+          editor.recoveryObservation!,
+          acceptRemote: true,
+          activation: editor.activation,
+        ),
+      );
+      expect(editor.name, 'New remote');
+      expect(editor.hasUncheckpointedChanges, isFalse);
+      await settleEditorRequest(
+        admitted: editor.requestSave(activation: editor.activation),
+      );
+      expect(remote.updateIds, isEmpty);
+    },
+  );
+
+  test(
+    'lost Create replays the UUID before updating newly submitted fields',
+    () async {
+      await editor.activate(accountId: _account);
+      final activation = editor.activation;
+      final id = editor.sessionId;
+      editor
+        ..setName('Create A', activation: activation)
+        ..setCity('Campobasso', activation: activation)
+        ..setCategory(ContentCategory.history, activation: activation);
+      remote.createResult = Result.error(TimeoutException('response lost'));
+      await settleEditorRequest(
+        admitted: editor.requestSave(activation: activation),
+      );
+      editor.setName('Edited B', activation: activation);
+      remote.createResult = Result.success(
+        sampleAdminSubmission(
+          name: 'Create A',
+          description: null,
+          modifiedAtToken: _v1,
+        ),
+      );
+      final update = Result.success(
+        sampleAdminSubmission(
+          name: 'Edited B',
+          description: null,
+          modifiedAtToken: _v2,
+        ),
+      );
+      remote
+        ..updateResult = update
+        ..getByIdResults[1] = update;
+      await settleEditorRequest(
+        admitted: editor.requestSave(activation: activation),
+      );
+      expect(remote.createInputs.map((input) => input.name), [
+        'Create A',
+        'Create A',
+      ]);
+      expect(remote.createClientSubmissionIds, [id, id]);
+      expect(remote.updateExpectedModifiedAt, [_v1]);
+      expect(remote.updateInputs.single.name, 'Edited B');
+      expect(editor.saveSnapshot.completed, isTrue);
+    },
+  );
+
+  test(
+    'explicit Create retry leaves later fields and photos unsaved',
+    () async {
+      await editor.activate(accountId: _account);
+      final activation = editor.activation;
+      editor
+        ..setName('Create A', activation: activation)
+        ..setCity('Campobasso', activation: activation)
+        ..setCategory(ContentCategory.history, activation: activation);
+      final first = files.createPng();
+      await pick(first);
+      remote.createResult = Result.error(TimeoutException('response lost'));
+      await settleEditorRequest(
+        admitted: editor.requestSave(activation: activation),
+      );
+
+      editor.setName('Edited B', activation: activation);
+      final later = files.createPng();
+      await pick(later);
+      const uploaded = SubmissionAsset(
+        secureUrl: 'https://example.test/first.jpg',
+        width: 1,
+        height: 1,
+      );
+      const associated = AdminSubmissionAsset(
+        id: 1,
+        url: 'https://example.test/first.jpg',
+        width: 1,
+        height: 1,
+      );
+      content.uploadImageTaskResults.add(
+        FakeImageUploadTask.completed(const Result.success(uploaded)),
+      );
+      remote
+        ..addAssetResult = const Result.success(associated)
+        ..createResult = Result.success(
+          sampleAdminSubmission(
+            name: 'Create A',
+            description: null,
+            modifiedAtToken: _v1,
+          ),
+        );
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(
+          name: 'Create A',
+          description: null,
+          modifiedAtToken: _v1,
+          assets: const [associated],
+        ),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestSave(
+          activation: activation,
+          resumeCaptured: true,
+        ),
+      );
+      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(editor.name, 'Edited B');
+      expect(editor.hasUncheckpointedChanges, isTrue);
+      expect(content.uploadedImages.single.path, first.path);
+      expect(remote.addAssetCalls, [(1, uploaded)]);
+      expect(remote.updateIds, isEmpty);
+      final remaining = await editor.stagedAssetFile(
+        editor.stagedAssets.single,
+      );
+      expect(remaining.getOrNull()?.path, later.path);
+    },
+  );
+
+  test(
+    'equal fields at the captured version leave an ambiguous Update unresolved',
+    () async {
+      await openExisting();
+      editor.setName('Admitted', activation: editor.activation);
+      remote.updateResult = Result.error(TimeoutException('response lost'));
+      await settleEditorRequest(
+        admitted: editor.requestSave(activation: editor.activation),
+      );
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(name: 'Admitted', modifiedAtToken: _v1),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestSaveReadBack(activation: editor.activation),
+      );
+      expect(editor.savePhase, AdminSavePhase.unknownOutcome);
+      expect(editor.canRequestSave, isFalse);
+      expect(editor.canResumeCapturedSave, isTrue);
+      expect(remote.updateExpectedModifiedAt, [_v1]);
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(
+          name: 'Final',
+          modifiedAtToken: _v2,
+          status: AdminSubmissionStatus.accepted,
+        ),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestSaveReadBack(activation: editor.activation),
+      );
+      expect(editor.canRequestSave, isFalse);
+      expect(editor.canResumeCapturedSave, isFalse);
+      expect(editor.name, 'Admitted');
+      expect(editor.recoveryState, AdminEditorRecoveryState.finalized);
+      expect(remote.updateExpectedModifiedAt, [_v1]);
+    },
+  );
+
+  test(
+    'Admin accepts the fifth unique live image and the exact size boundary',
+    () async {
+      await editor.activate(accountId: _account);
+      final first = files.createPng();
+      await pick(first);
+      await pick(first);
+      expect(editor.stagedAssets, hasLength(1));
+      expect(
+        (await editor.stagedAssetFile(
+          editor.stagedAssets.single,
+        )).getOrNull()?.path,
+        first.path,
+      );
+      final exact = files.createPng();
+      await pick(
+        XFile.fromData(
+          await exact.readAsBytes(),
+          path: exact.path,
+          length: kCloudinaryMaxUploadBytes,
+        ),
+      );
+      expect(editor.stagedAssets, hasLength(2));
+      await pick(
+        XFile.fromData(Uint8List(1), length: kCloudinaryMaxUploadBytes + 1),
+      );
+      expect(editor.addAssetSnapshot.hasFailure, isTrue);
+      expect(editor.stagedAssets, hasLength(2));
+      final more = List.generate(3, (_) => files.createPng());
+      for (final image in more) {
+        await pick(image);
+      }
+      expect(editor.stagedAssets, hasLength(5));
+      final paths = [
+        for (final asset in editor.stagedAssets)
+          (await editor.stagedAssetFile(asset)).getOrNull()?.path,
+      ];
+      expect(paths, [first.path, exact.path, ...more.map((file) => file.path)]);
+      final invocations = picker.pickMultiImageLimits.length;
+      await pick(files.createPng());
+      expect(picker.pickMultiImageLimits, hasLength(invocations));
+      expect(content.uploadedImages, isEmpty);
+      expect(lostDataCalls, 0);
+    },
+  );
+
+  test(
+    'new Admin accepts the first eligible files in a picker batch',
+    () async {
+      final oversized = XFile.fromData(
+        Uint8List(1),
+        path: '/test/oversized.jpg',
+        length: kCloudinaryMaxUploadBytes + 1,
+      );
+      final accepted = List.generate(5, (_) => files.createPng());
+      final extra = files.createPng();
+      final batchPicker = FakeImagePicker(
+        onPickMultiImage: () async => [
+          oversized,
+          accepted.first,
+          accepted.first,
+          ...accepted.skip(1),
+          extra,
+        ],
+      );
+      final batchEditor = AdminSubmissionEditorViewModel(
+        repository: remote,
+        contentSubmissionRepository: content,
+        imagePicker: batchPicker,
+        draftSession: AdminDraftSessionHarness().session,
+      );
+      addTearDown(batchEditor.dispose);
+      await batchEditor.activate(accountId: _account);
+      await settleEditorRequest(
+        admitted: batchEditor.requestAddAsset(
+          activation: batchEditor.activation,
+        ),
+      );
+      final resolved = await Future.wait(
+        batchEditor.stagedAssets.map(batchEditor.stagedAssetFile),
+      );
+      expect(resolved.map((result) => result.getOrNull()?.path), [
+        for (final image in accepted) image.path,
+      ]);
+      expect(batchPicker.pickMultiImageLimits, [5]);
+      expect(content.uploadedImages, isEmpty);
+    },
+  );
+
+  test(
+    'existing capacity must be current and a new target starts at zero',
+    () async {
+      await editor.activate(accountId: _account, submissionId: 1);
+      await pick(files.createPng());
+      expect(picker.pickImageSources, isEmpty);
+      selections.clear();
+      final associated = [
+        for (var index = 1; index <= 4; index++)
+          AdminSubmissionAsset(
+            id: index,
+            url: 'https://example.test/$index.jpg',
+            width: 1,
+            height: 1,
+          ),
+      ];
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(modifiedAtToken: _v1, assets: associated),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      remote.getByIdResults[1] = Result.error(Exception('offline'));
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      await pick(files.createPng());
+      expect(picker.pickImageSources, isEmpty);
+      selections.clear();
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(modifiedAtToken: _v1, assets: associated),
+      );
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      remote.addAssetResult = const Result.success(
+        AdminSubmissionAsset(
+          id: 5,
+          url: 'https://example.test/fifth.jpg',
+          width: 1,
+          height: 1,
+        ),
+      );
+      final fifth = files.createPng();
+      await pick(fifth);
+      expect(content.uploadedImages.single.path, fifth.path);
+      expect(remote.addAssetCalls, hasLength(1));
+      expect(editor.imageCount, 5);
+      expect(editor.assets, hasLength(5));
+      expect(await editor.activate(accountId: _account), isA<Success<void>>());
+      expect(editor.imageCount, 0);
+      await pick(files.createPng());
+      expect(editor.stagedAssets, hasLength(1));
+      expect(content.uploadedImages, hasLength(1));
+      expect(lostDataCalls, 0);
+    },
+  );
+
+  for (final secondUploadFails in [false, true]) {
+    test(
+      'retry skips the first photo (upload fails: $secondUploadFails)',
+      () async {
+        await editor.activate(accountId: _account);
+        final activation = editor.activation;
+        editor
+          ..setName('Create A', activation: activation)
+          ..setCity('Campobasso', activation: activation)
+          ..setCategory(ContentCategory.history, activation: activation);
+        final first = files.createPng();
+        final second = files.createPng();
+        await pick(first);
+        await pick(second);
+        const firstUpload = SubmissionAsset(
+          secureUrl: 'https://example.test/1.jpg',
+          width: 1,
+          height: 1,
+        );
+        const secondUpload = SubmissionAsset(
+          secureUrl: 'https://example.test/2.jpg',
+          width: 1,
+          height: 1,
+        );
+        content.uploadImageTaskResults.addAll([
+          FakeImageUploadTask.completed(const Result.success(firstUpload)),
+          if (secondUploadFails)
+            FakeImageUploadTask.completed(
+              Result.error(TimeoutException('upload timed out')),
+            ),
+          FakeImageUploadTask.completed(const Result.success(secondUpload)),
+        ]);
+        const firstAssociation = AdminSubmissionAsset(
+          id: 1,
+          url: 'https://example.test/1.jpg',
+          width: 1,
+          height: 1,
+        );
+        const secondAssociation = AdminSubmissionAsset(
+          id: 2,
+          url: 'https://example.test/2.jpg',
+          width: 1,
+          height: 1,
+        );
+        final firstAck = Completer<Result<AdminSubmissionAsset>>();
+        final secondAck = Completer<Result<AdminSubmissionAsset>>();
+        remote
+          ..pendingAddAsset = firstAck
+          ..createResult = Result.success(
+            sampleAdminSubmission(
+              name: 'Create A',
+              description: null,
+              modifiedAtToken: _v1,
+            ),
+          );
+        expect(editor.requestSave(activation: activation), isTrue);
+        await _until(() => remote.addAssetCalls.length == 1);
+        expect(editor.assets, isEmpty);
+        expect(editor.stagedAssets.first.progress?.upload, firstUpload);
+        expect(editor.stagedAssets.first.progress?.associationId, isNull);
+        remote.pendingAddAsset = secondAck;
+        firstAck.complete(const Result.success(firstAssociation));
+        if (!secondUploadFails) {
+          await _until(() => remote.addAssetCalls.length == 2);
+          secondAck.complete(
+            Result.error(TimeoutException('association response lost')),
+          );
+        }
+        await _until(() => !editor.isSaveRunning);
+        expect(editor.assets.single.id, firstAssociation.id);
+        expect(
+          editor.stagedAssets.single.progress?.upload,
+          secondUploadFails ? isNull : secondUpload,
+        );
+        expect(editor.stagedAssets.single.progress?.associationId, isNull);
+
+        remote
+          ..pendingAddAsset = null
+          ..addAssetResult = const Result.success(secondAssociation)
+          ..getByIdResults[1] = Result.success(
+            sampleAdminSubmission(
+              name: 'Create A',
+              description: null,
+              modifiedAtToken: _v1,
+              assets: const [firstAssociation, secondAssociation],
+            ),
+          );
+        await settleEditorRequest(
+          admitted: editor.requestSave(activation: editor.activation),
+        );
+        expect(remote.addAssetCalls, [
+          (1, firstUpload),
+          if (!secondUploadFails) (1, secondUpload),
+          (1, secondUpload),
+        ]);
+        expect(content.uploadedImages.map((file) => file.path), [
+          first.path,
+          if (secondUploadFails) second.path,
+          second.path,
+        ]);
+        expect(remote.createInputs, hasLength(1));
+        expect(remote.updateIds, isEmpty);
+        expect(editor.stagedAssets, isEmpty);
+        expect(editor.assets.map((asset) => asset.id), [1, 2]);
+      },
+    );
+  }
+
+  for (final outcome in ['image', 'cancel', 'error']) {
+    test('resume before $outcome keeps the live picker callback', () async {
+      final reply = Completer<List<XFile>>();
+      final resumed = AdminSubmissionEditorViewModel(
+        repository: remote,
+        contentSubmissionRepository: content,
+        imagePicker: FakeImagePicker(onPickMultiImage: () => reply.future),
+        draftSession: AdminDraftSessionHarness().session,
+      );
+      addTearDown(resumed.dispose);
+      await resumed.activate(accountId: _account);
+      final activation = resumed.activation;
+      expect(resumed.requestAddAsset(activation: activation), isTrue);
+      await _until(() => resumed.pickerWaiting);
+      TestWidgetsFlutterBinding.ensureInitialized()
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(resumed.pickerWaiting, isTrue);
+      if (outcome == 'error') {
+        reply.completeError(Exception('native picker error'));
+      } else {
+        reply.complete([if (outcome == 'image') files.createPng()]);
+      }
+      await _until(() => !resumed.pickerWaiting && resumed.canRequestAddAsset);
+      expect(resumed.activation, same(activation));
+      expect(resumed.stagedAssets, hasLength(outcome == 'image' ? 1 : 0));
+      expect(resumed.addAssetSnapshot.hasFailure, outcome == 'error');
+      expect(content.uploadedImages, isEmpty);
+      expect(remote.addAssetCalls, isEmpty);
+    });
+  }
+
+  test('logout retires the editor while an entered Update settles', () async {
+    final auth = startControllableAdminAuth(
+      initialUser: makeAuthUser(id: _account, isAdmin: true),
+    );
+    await _until(() => auth.viewModel.isAdmin);
+    editor.bindAuth(auth.viewModel);
+    final account = auth.viewModel.authority!.accountId;
+    await editor.activate(accountId: account, submissionId: 1);
+    remote.getByIdResults[1] = Result.success(
+      sampleAdminSubmission(name: 'Original', modifiedAtToken: _v1),
+    );
+    await settleEditorRequest(
+      admitted: editor.requestLoad(activation: editor.activation),
+    );
+    final activation = editor.activation;
+    editor.setName('Unsaved edit', activation: activation);
+    final updating = Completer<Result<AdminSubmission>>();
+    remote.pendingUpdate = updating;
+    expect(editor.requestSave(activation: activation), isTrue);
+    await _until(() => remote.updateIds.length == 1);
+    expect(auth.viewModel.requestLogout(), isTrue);
+    await _until(() => editor.activation == null);
+    expect(editor.isActivationCurrent(activation), isFalse);
+    updating.complete(
+      Result.success(
+        sampleAdminSubmission(name: 'Unsaved edit', modifiedAtToken: _v2),
+      ),
+    );
+    await _until(() => !editor.isSaveRunning);
+    expect(editor.name, isNull);
+    expect(editor.stagedAssets, isEmpty);
+    expect(remote.updateIds, [1]);
+    expect(remote.addAssetCalls, isEmpty);
+  });
+}
+
+Future<void> _until(bool Function() condition) async {
+  for (var turn = 0; turn < 40 && !condition(); turn++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(condition(), isTrue);
+}

@@ -6,8 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/data/data-sources/admin_submission_draft_entity.dart';
-import 'package:moliseis/data/data-sources/admin_submission_staged_asset_entity.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
@@ -645,7 +643,7 @@ void main() {
           () =>
               pickerOwner.stagedAssets.length == 1 &&
               !pickerOwner.pickerWaiting,
-          'Selected media was attributed to the original draft. '
+          'Selected media was attributed to the original editor. '
           '${pickerDiagnostics(pickerOwner)}',
           timeout: const Duration(seconds: 120),
         );
@@ -659,17 +657,9 @@ void main() {
           expect(selectedDigest, expectedPickerDigest);
         }
         expect(pickerOwner.imageCount, 1);
-        final draftBox = local.store.box<AdminSubmissionDraftEntity>();
-        final stagedBox = local.store.box<AdminSubmissionStagedAssetEntity>();
-        final originalDraft = draftBox.getAll().singleWhere(
-          (draft) => draft.sessionId == originalSessionId,
-        );
-        final originalStagedAsset = stagedBox.getAll().singleWhere(
-          (asset) => asset.sessionId == originalSessionId,
-        );
-        expect(originalDraft.accountId, AdminNativeTransport.original);
-        expect(originalStagedAsset.accountId, AdminNativeTransport.original);
-        expect(originalStagedAsset.digest, selectedDigest);
+        final originalAsset = pickerOwner.stagedAssets.single;
+        expect(originalAsset.owner.accountId, AdminNativeTransport.original);
+        expect(originalAsset.owner.sessionId, originalSessionId);
 
         if (!skipPickerCancel) {
           await requestNativePick('ADMIN_ANDROID_PICKER_CANCEL_READY');
@@ -745,19 +735,8 @@ void main() {
           'Originating Editor retired after account replacement',
         );
         debugPrint('ADMIN_ANDROID_ORIGINAL_EDITOR_RETIRED');
-        expect(
-          stagedBox.getAll().where(
-            (asset) => asset.accountId == AdminNativeTransport.original,
-          ),
-          hasLength(1),
-        );
-        expect(stagedBox.get(originalStagedAsset.id)?.digest, selectedDigest);
-        expect(
-          draftBox.getAll().where(
-            (draft) => draft.sessionId == originalSessionId,
-          ),
-          hasLength(1),
-        );
+        expect(pickerOwner.activation, isNull);
+        expect(pickerOwner.stagedAssets, isEmpty);
 
         await until(
           () =>
@@ -815,17 +794,10 @@ void main() {
           timeout: const Duration(seconds: 120),
         );
         expect(successorOwner.imageCount, 1);
-        final successorDraft = draftBox.getAll().singleWhere(
-          (draft) => draft.sessionId == successorOwner.sessionId,
-        );
-        final successorStagedAsset = stagedBox.getAll().singleWhere(
-          (asset) => asset.sessionId == successorOwner.sessionId,
-        );
-        expect(successorDraft.accountId, AdminNativeTransport.successor);
-        expect(successorStagedAsset.accountId, AdminNativeTransport.successor);
-        expect(successorStagedAsset.sessionId, isNot(originalSessionId));
-        expect(successorStagedAsset.digest, selectedDigest);
-        expect(stagedBox.get(originalStagedAsset.id)?.digest, selectedDigest);
+        final successorAsset = successorOwner.stagedAssets.single;
+        expect(successorAsset.owner.accountId, AdminNativeTransport.successor);
+        expect(successorAsset.owner.sessionId, isNot(originalSessionId));
+        expect(successorAsset.digest, selectedDigest);
         expect(tester.element(editor), same(successorPickerEditor));
         expect(
           ModalRoute.of(tester.element(editor)),

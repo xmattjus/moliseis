@@ -156,7 +156,6 @@ void main() {
                 authViewModel: auth.viewModel,
                 authority: authority,
                 editorViewModel: editorOwner(),
-                draftRepository: drafts().drafts,
                 onBack: () => backs++,
               ),
             ),

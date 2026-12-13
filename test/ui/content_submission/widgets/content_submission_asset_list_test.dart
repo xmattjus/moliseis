@@ -1,5 +1,5 @@
 import 'dart:async' show Completer;
-import 'dart:io' show Directory, File;
+import 'dart:io' show File;
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart';
@@ -9,7 +9,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/domain/models/content_submission_draft.dart';
-import 'package:moliseis/domain/models/content_submission_staged_asset.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list_item.dart';
@@ -19,9 +18,7 @@ import 'package:moliseis/ui/core/ui/empty_box.dart';
 import 'package:moliseis/ui/core/ui/media/bounded_cover_image.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/logging.dart';
-import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../../support/command_test_support.dart';
@@ -54,18 +51,16 @@ void main() {
 
   ContentSubmissionViewModel buildViewModel({
     FakeImagePicker? imagePicker,
-    FakeContentSubmissionDraftRepository? draftRepository,
-    FakeContentSubmissionStagedAssetRepository? stagedAssetRepository,
+    ContentSubmissionDraft? restoredFields,
+    Iterable<Asset> restoredAssets = const [],
     MockLogger? logger,
   }) {
     final owner = ContentSubmissionViewModel(
       logger: logger ?? MockLogger(),
       contentSubmissionRepository: FakeContentSubmissionRepository(),
-      draftRepository:
-          draftRepository ?? FakeContentSubmissionDraftRepository(),
+      restoredFields: restoredFields,
       guestIdentityRepository: FakeGuestIdentityRepository(),
-      stagedAssetRepository:
-          stagedAssetRepository ?? FakeContentSubmissionStagedAssetRepository(),
+      restoredAssets: restoredAssets,
       imagePicker: imagePicker ?? FakeImagePicker(),
     );
     ownerDisposals.add(owner.dispose);
@@ -78,13 +73,7 @@ void main() {
       (tester) async {
         final files = TestImageFiles.create();
         addTearDown(files.dispose);
-        final directory = Directory.systemTemp.createTempSync();
-        addTearDown(() => directory.deleteSync(recursive: true));
-        final staged = FakeContentSubmissionStagedAssetRepository(
-          stagingDirectory: directory,
-        );
         final a = buildViewModel(
-          stagedAssetRepository: staged,
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => [files.createPng()],
           ),
@@ -120,7 +109,6 @@ void main() {
         final snapshot = a.removeAssetAtSnapshot;
         stale();
         await pumpCommandTurns(tester);
-        expect(staged.removed, isEmpty);
         expect(a.removeAssetAtSnapshot, same(snapshot));
         expect(a.assets, hasLength(1));
         expect(b.assets, isEmpty);
@@ -134,13 +122,7 @@ void main() {
     ) async {
       final files = TestImageFiles.create();
       addTearDown(files.dispose);
-      final directory = Directory.systemTemp.createTempSync();
-      addTearDown(() => directory.deleteSync(recursive: true));
-      final staged = FakeContentSubmissionStagedAssetRepository(
-        stagingDirectory: directory,
-      );
       final vm = buildViewModel(
-        stagedAssetRepository: staged,
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [files.createPng()],
         ),
@@ -156,7 +138,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       stale();
       await pumpCommandTurns(tester);
-      expect(staged.removed, isEmpty);
       expect(vm.removeAssetAtSnapshot, same(snapshot));
       expect(vm.assets, hasLength(1));
       expect(tester.takeException(), isNull);
@@ -168,35 +149,19 @@ void main() {
         (tester) async {
           final files = TestImageFiles.create();
           addTearDown(files.dispose);
-          final directory = Directory.systemTemp.createTempSync();
-          addTearDown(() => directory.deleteSync(recursive: true));
           const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
-          final stagedA = FakeContentSubmissionStagedAssetRepository(
-            stagingDirectory: directory,
-          );
-          final stagedB = FakeContentSubmissionStagedAssetRepository(
-            stagingDirectory: directory,
-          );
           final a = buildViewModel(
-            stagedAssetRepository: stagedA,
-            draftRepository: FakeContentSubmissionDraftRepository(
-              loadDraftResult: Result.success(
-                ContentSubmissionDraft(clientSubmissionId: identity),
-              ),
+            restoredFields: ContentSubmissionDraft(
+              clientSubmissionId: identity,
             ),
             imagePicker: FakeImagePicker(
               onPickMultipleMedia: () async => [files.createPng(name: 'A.png')],
             ),
           );
           final b = buildViewModel(
-            stagedAssetRepository: stagedB,
-            draftRepository: FakeContentSubmissionDraftRepository(
-              loadDraftResult: sameIdentity
-                  ? Result.success(
-                      ContentSubmissionDraft(clientSubmissionId: identity),
-                    )
-                  : const Result.success(null),
-            ),
+            restoredFields: sameIdentity
+                ? ContentSubmissionDraft(clientSubmissionId: identity)
+                : null,
             imagePicker: FakeImagePicker(
               onPickMultipleMedia: () async => [files.createPng(name: 'B.png')],
             ),
@@ -223,8 +188,6 @@ void main() {
           final digest = b.assets.single.digest;
           stale();
           await pumpCommandTurns(tester);
-          expect(stagedA.removed, isEmpty);
-          expect(stagedB.removed, isEmpty);
           expect(a.removeAssetAtSnapshot, same(aSnapshot));
           expect(b.removeAssetAtSnapshot, same(bSnapshot));
           expect(b.assets.single.digest, digest);
@@ -239,13 +202,7 @@ void main() {
     ) async {
       final files = TestImageFiles.create();
       addTearDown(files.dispose);
-      final directory = Directory.systemTemp.createTempSync();
-      addTearDown(() => directory.deleteSync(recursive: true));
-      final staged = FakeContentSubmissionStagedAssetRepository(
-        stagingDirectory: directory,
-      );
       final vm = buildViewModel(
-        stagedAssetRepository: staged,
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [files.createPng(name: 'A.png')],
         ),
@@ -257,13 +214,10 @@ void main() {
             find.byType(ContentSubmissionAssetListItem),
           )
           .onRemove!;
-      final digest = vm.assets.single.digest;
       await tester.pumpWidget(buildTestApp(vm));
       retained();
       expect(vm.isRemovingAsset, isTrue);
       await tester.pumpAndSettle();
-      expect(staged.removed, hasLength(1));
-      expect(staged.removed.single.digest, digest);
       expect(vm.assets, isEmpty);
       expect(vm.removeAssetAtSnapshot.completed, isTrue);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
@@ -273,13 +227,10 @@ void main() {
       (tester) async {
         final files = TestImageFiles.create();
         addTearDown(files.dispose);
-        final directory = Directory.systemTemp.createTempSync();
-        addTearDown(() => directory.deleteSync(recursive: true));
-        final staged = FakeContentSubmissionStagedAssetRepository(
-          stagingDirectory: directory,
-        );
         final vm = buildViewModel(
-          stagedAssetRepository: staged,
+          restoredFields: ContentSubmissionDraft(
+            boundIdentity: 'unavailable-owner',
+          ),
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => [files.createPng()],
           ),
@@ -296,7 +247,7 @@ void main() {
             )
             .onRemove!;
         final identity = vm.state.clientSubmissionId;
-        await requestAndPump(tester, vm.requestClear, () => vm.isClearing);
+        vm.discardUnavailableForm();
         await requestAndPump(
           tester,
           vm.requestAddAsset,
@@ -307,7 +258,6 @@ void main() {
         final snapshot = vm.removeAssetAtSnapshot;
         stale();
         await pumpCommandTurns(tester);
-        expect(staged.removed, isEmpty);
         expect(vm.assets.single.digest, digest);
         expect(vm.removeAssetAtSnapshot, same(snapshot));
         expect(find.byType(SnackBar), findsNothing);
@@ -351,13 +301,7 @@ void main() {
     ) async {
       final files = TestImageFiles.create();
       addTearDown(files.dispose);
-      final staging = Directory.systemTemp.createTempSync();
-      addTearDown(() => staging.deleteSync(recursive: true));
-      final staged = FakeContentSubmissionStagedAssetRepository(
-        stagingDirectory: staging,
-      );
       final vm = buildViewModel(
-        stagedAssetRepository: staged,
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [
             files.createPng(name: 'A.png'),
@@ -380,17 +324,11 @@ void main() {
         () => vm.isRemovingAsset,
       );
       final remaining = vm.assets.single.digest;
-      final calls = staged.removed.length;
       var notifications = 0;
       vm.addListener(() => notifications++);
       final removalSnapshot = vm.removeAssetAtSnapshot;
       stale();
       await tester.pumpAndSettle();
-      expect(
-        staged.removed.length,
-        calls,
-        reason: 'obsolete closure must not request removal',
-      );
       expect(vm.assets.single.digest, remaining);
       expect(notifications, 0);
       expect(vm.removeAssetAtSnapshot, same(removalSnapshot));
@@ -406,12 +344,7 @@ void main() {
       final files = TestImageFiles.create();
       addTearDown(files.dispose);
       final a = buildViewModel();
-      final staging = Directory.systemTemp.createTempSync();
-      addTearDown(() => staging.deleteSync(recursive: true));
       final b = buildViewModel(
-        stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(
-          stagingDirectory: staging,
-        ),
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [files.createPng(name: 'B.png')],
         ),
@@ -464,39 +397,6 @@ void main() {
 
       expect(find.byType(CustomCircularProgressIndicator), findsNothing);
       expect(find.byIcon(Symbols.add_a_photo), findsOneWidget);
-    }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
-
-    testOwnerUI('shows spinner while retrieveLostAssets is running', (
-      tester,
-    ) async {
-      // testWidgets calls _verifyInvariants before addTearDown fires, so the
-      // platform override must be cleared inside the test body via try/finally.
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      try {
-        final completer = Completer<LostDataResponse>();
-        final vm = buildViewModel(
-          imagePicker: FakeImagePicker(
-            onRetrieveLostData: () => completer.future,
-          ),
-        );
-
-        // Execute without awaiting so the command stays in the running state.
-        expect(vm.requestRetrieveLostAssets(), isTrue);
-
-        await tester.pumpWidget(buildTestApp(vm));
-
-        expect(find.byType(CustomCircularProgressIndicator), findsOneWidget);
-        expect(find.byIcon(Symbols.add_a_photo), findsNothing);
-
-        // Resolve the recovery and allow the widget to settle.
-        completer.complete(LostDataResponse.empty());
-        await tester.pumpAndSettle();
-
-        expect(find.byType(CustomCircularProgressIndicator), findsNothing);
-        expect(find.byIcon(Symbols.add_a_photo), findsOneWidget);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI('shows a warning snack bar on file size limit reached', (
@@ -591,12 +491,19 @@ void main() {
       final imageFiles = TestImageFiles.create();
       addTearDown(imageFiles.dispose);
       final validFiles = List<XFile>.generate(
-        ContentSubmissionViewModel.maximumAssetCount,
+        ContentSubmissionViewModel.maximumAssetCount - 1,
         (index) => imageFiles.createPng(name: 'combined-$index.png'),
       );
       final logger = MockLogger();
       final vm = buildViewModel(
         logger: logger,
+        restoredAssets: [
+          for (var index = 0; index < 2; index++)
+            (
+              file: imageFiles.createPng(name: 'previous-$index.png'),
+              digest: 'previous-$index',
+            ),
+        ],
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [
             XFile.fromData(
@@ -637,23 +544,15 @@ void main() {
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI('renders a selected thumbnail from its staged file', (
+    testOwnerUI('renders a selected thumbnail from the original picker file', (
       tester,
     ) async {
       final imageFiles = TestImageFiles.create();
       addTearDown(imageFiles.dispose);
       final pickerFile = imageFiles.createPng(name: 'valid.png');
-      final stagingDirectory = Directory.systemTemp.createTempSync(
-        'content_submission_widget_staging_',
-      );
-      addTearDown(() => stagingDirectory.deleteSync(recursive: true));
-      final stagedRepository = FakeContentSubmissionStagedAssetRepository(
-        stagingDirectory: stagingDirectory,
-      );
       final logger = MockLogger();
       final vm = buildViewModel(
         logger: logger,
-        stagedAssetRepository: stagedRepository,
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () async => [pickerFile],
         ),
@@ -668,70 +567,39 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
 
       expect(vm.assets, hasLength(1));
-      final stagedPath = vm.assets.single.file.path;
-      expect(stagedPath, isNot(pickerFile.path));
-      expect(p.isWithin(stagingDirectory.path, stagedPath), isTrue);
-      expect(File(stagedPath).existsSync(), isTrue);
-      expect(
-        File(stagedPath).readAsBytesSync(),
-        File(pickerFile.path).readAsBytesSync(),
-      );
+      final selectedPath = vm.assets.single.file.path;
+      expect(selectedPath, pickerFile.path);
+      expect(File(selectedPath).existsSync(), isTrue);
       expect(find.byType(ContentSubmissionAssetListItem), findsOneWidget);
       final renderedImage = tester.widget<Image>(find.byType(Image));
       expect(renderedImage.image, isA<BoundedCoverImage>());
       final fileImage =
           (renderedImage.image as BoundedCoverImage).imageProvider;
       expect(fileImage, isA<FileImage>());
-      expect((fileImage as FileImage).file.path, stagedPath);
+      expect((fileImage as FileImage).file.path, selectedPath);
       expect(find.byType(SnackBar), findsNothing);
       await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
-    testOwnerUI('hides add photo after restoring five staged assets', (
+    testOwnerUI('hides add photo with five restored live files', (
       tester,
     ) async {
-      const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
       final imageFiles = TestImageFiles.create();
       addTearDown(imageFiles.dispose);
-      final stagingDirectory = Directory.systemTemp.createTempSync(
-        'content_submission_widget_restored_',
-      );
-      addTearDown(() => stagingDirectory.deleteSync(recursive: true));
-      final descriptors = <ContentSubmissionStagedAsset>[];
+      final assets = <Asset>[];
       for (
         var index = 0;
         index < ContentSubmissionViewModel.maximumAssetCount;
         index++
       ) {
-        final validImage = imageFiles.createPng(name: 'restored-$index.png');
-        final bytes = File(validImage.path).readAsBytesSync();
-        final digest = sha1.convert(bytes).toString();
-        final relativePath = '$identity/$digest';
-        final stagedFile = File(p.join(stagingDirectory.path, relativePath));
-        stagedFile.parent.createSync(recursive: true);
-        stagedFile.writeAsBytesSync(bytes);
-        descriptors.add(
-          ContentSubmissionStagedAsset(
-            clientSubmissionId: identity,
-            digest: digest,
-            relativePath: relativePath,
-          ),
-        );
+        final file = imageFiles.createPng(name: 'restored-$index.png');
+        assets.add((
+          file: file,
+          digest: sha1.convert(File(file.path).readAsBytesSync()).toString(),
+        ));
       }
-      final vm = buildViewModel(
-        draftRepository: FakeContentSubmissionDraftRepository(
-          loadDraftResult: Result.success(
-            ContentSubmissionDraft(clientSubmissionId: identity),
-          ),
-        ),
-        stagedAssetRepository: FakeContentSubmissionStagedAssetRepository(
-          reconcileResult: Result.success(descriptors),
-          stagingDirectory: stagingDirectory,
-        ),
-      );
-
-      await vm.initialize();
+      final vm = buildViewModel(restoredAssets: assets);
       await tester.pumpWidget(buildTestApp(vm));
       await tester.drag(find.byType(ListView), const Offset(-2000, 0));
       await tester.pump(Duration.zero);
@@ -741,10 +609,7 @@ void main() {
         vm.assets,
         hasLength(ContentSubmissionViewModel.maximumAssetCount),
       );
-      expect(
-        vm.assets.map((asset) => asset.file.path),
-        everyElement(startsWith('${stagingDirectory.path}${p.separator}')),
-      );
+      expect(vm.assets, assets);
       expect(
         vm.assets.map((asset) => File(asset.file.path).existsSync()),
         everyElement(isTrue),

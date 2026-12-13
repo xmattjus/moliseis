@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_add_asset_button.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list_item.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_file_thumbnail.dart';
 import 'package:moliseis/ui/core/ui/custom_circular_progress_indicator.dart';
 import 'package:moliseis/ui/core/ui/media/app_network_image.dart';
+import 'package:moliseis/ui/core/ui/media/image_error_placeholder.dart';
 import 'package:moliseis/ui/core/ui/text_section_divider.dart';
 import 'package:moliseis/ui/core/utils/content_submission_asset_size.dart';
 import 'package:moliseis/utils/constants.dart';
@@ -63,15 +63,8 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                 const Text(
                   'La presenza remota di una foto confermata '
                   'non è verificata. '
-                  'La copia locale è conservata: puoi rimuoverla '
-                  'dalla bozza '
+                  'La foto è ancora selezionata. Puoi rimuoverla '
                   'o verificare di nuovo lo stato remoto.',
-                ),
-              if (viewModel.stagedAssets.any((asset) => asset.progressInvalid))
-                const Text(
-                  'La conferma di una foto non è leggibile. '
-                  'I file locali sono conservati; '
-                  'la ripresa è sospesa.',
                 ),
               Wrap(
                 spacing: 8,
@@ -86,13 +79,12 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                           viewModel.activation?.generation,
                           asset.owner,
                           asset.digest,
-                          asset.relativePath,
                         )),
                         viewModel: viewModel,
                         asset: asset,
                       ),
                       removeButtonSize: 48,
-                      showRemoveIcon: viewModel.canCheckpoint,
+                      showRemoveIcon: viewModel.canRemoveSelectedPhoto,
                       onRemove: viewModel.operationRunning
                           ? null
                           : () => onRemoveStaged(asset),
@@ -155,22 +147,12 @@ class _AdminStagedAssetPreview extends StatefulWidget {
 }
 
 class _AdminStagedAssetPreviewState extends State<_AdminStagedAssetPreview> {
-  late Future<Result<File>> _resolution;
-  late final AdminDraftActivation? _activation;
+  late final Future<Result<File>> _resolution;
 
   @override
   void initState() {
     super.initState();
-    _activation = widget.viewModel.activation;
     _resolution = widget.viewModel.stagedAssetFile(widget.asset);
-  }
-
-  void _retry() {
-    if (!mounted) return;
-    if (!widget.viewModel.isActivationCurrent(_activation)) return;
-    setState(() {
-      _resolution = widget.viewModel.stagedAssetFile(widget.asset);
-    });
   }
 
   @override
@@ -180,18 +162,11 @@ class _AdminStagedAssetPreviewState extends State<_AdminStagedAssetPreview> {
       Success<File>(:final value) => ContentSubmissionFileThumbnail(
         file: value,
       ),
-      _ => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(width: 80, height: 80, child: Icon(Icons.image)),
-          if (snapshot.connectionState == ConnectionState.done)
-            IconButton(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              tooltip: 'Riprova anteprima foto',
-              onPressed: _retry,
-              icon: const Icon(Icons.refresh),
-            ),
-        ],
+      _ => SizedBox.fromSize(
+        size: contentSubmissionAssetSize,
+        child: snapshot.connectionState == ConnectionState.done
+            ? const ImageErrorPlaceholder()
+            : const Icon(Icons.image),
       ),
     },
   );

@@ -15,29 +15,30 @@ import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_unavailable_identity_notice.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
-import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
-import 'package:moliseis/utils/result.dart';
-import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
 
 /// Main content submission form screen.
 ///
 /// Composes shared fields, an asset list, and author/contact details into a
-/// scrollable form driven by [ContentSubmissionViewModel]. Handles draft
-/// restoration, validation, and submission flow including navigation to the
+/// scrollable form driven by [ContentSubmissionViewModel]. Handles form
+/// validation and the handoff to the
 /// progress screen.
 class ContentSubmissionScreen extends StatefulWidget {
   const ContentSubmissionScreen({
     required this.viewModel,
     required this.acquireTransition,
     required this.releaseTransition,
+    this.exitPending = false,
+    this.prepareLegalLink,
     super.key,
   });
 
   final ContentSubmissionViewModel viewModel;
   final Object? Function() acquireTransition;
   final void Function(Object token) releaseTransition;
+  final bool exitPending;
+  final SubmissionExternalHandoff? Function()? prepareLegalLink;
 
   @override
   State<ContentSubmissionScreen> createState() =>
@@ -53,7 +54,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
   Object? _pendingBoundary;
   var _allowIosExplicitPop = false;
 
-  bool get _boundaryPending => _pendingBoundary != null;
+  bool get _boundaryPending => widget.exitPending || _pendingBoundary != null;
 
   @override
   void initState() {
@@ -61,7 +62,6 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     _owner = widget.viewModel;
     _sessionIdentity = _owner.state.clientSubmissionId;
     _owner.addListener(_handleSessionIdentityChanged);
-    _scheduleRecovery();
   }
 
   @override
@@ -73,7 +73,6 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     _ownerGeneration = Object();
     _resetPresentation();
     _owner.addListener(_handleSessionIdentityChanged);
-    _scheduleRecovery();
   }
 
   @override
@@ -129,16 +128,6 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     );
   }
 
-  void _scheduleRecovery() {
-    final owner = _owner;
-    final generation = _ownerGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!_ownsPresentation(owner, generation)) return;
-      owner.requestRetrieveLostAssets();
-    });
-  }
-
   /// New keys present authoritative fields without replaying old form edits.
   void _handleSessionIdentityChanged() {
     if (!mounted) return;
@@ -161,8 +150,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     if (!_isCurrent(owner, generation, identity) ||
         !_formRouteIsCurrent ||
         _boundaryPending ||
-        owner.isSubmitting ||
-        owner.submissionFinalizationPending) {
+        owner.isSubmitting) {
       return;
     }
     final isDirtyIos =
@@ -175,10 +163,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (!_isCurrent(owner, generation, identity)) return;
-      if (!_formRouteIsCurrent ||
-          _boundaryPending ||
-          owner.isSubmitting ||
-          owner.submissionFinalizationPending) {
+      if (!_formRouteIsCurrent || _boundaryPending || owner.isSubmitting) {
         setState(() => _allowIosExplicitPop = false);
         return;
       }
@@ -201,8 +186,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     if (!_isCurrent(owner, generation, identity) ||
         !_formRouteIsCurrent ||
         _boundaryPending ||
-        owner.isSubmitting ||
-        owner.submissionFinalizationPending) {
+        owner.isSubmitting) {
       return;
     }
     final acquire = widget.acquireTransition;
@@ -210,22 +194,18 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     final token = acquire();
     if (token == null) return;
     final boundary = Object();
+    SubmissionExternalHandoff? handoff;
+    var launched = false;
     try {
       if (!_isCurrent(owner, generation, identity)) return;
       setState(() => _pendingBoundary = boundary);
-      if (owner.hasUnsavedChanges) {
-        final checkpoint = await owner.checkpointDraft();
-        if (!mounted) return;
-        if (!_isCurrent(owner, generation, identity)) return;
-        if (checkpoint is Error<void>) {
-          showSnackBarGenericError(context: context);
-          return;
-        }
-      }
+      if (!_formRouteIsCurrent) return;
+      handoff = widget.prepareLegalLink?.call();
+      if (handoff != null && !await handoff.ready) return;
       if (!_isCurrent(owner, generation, identity) || !_formRouteIsCurrent) {
         return;
       }
-      final launched = await open();
+      launched = await open();
       if (!mounted) return;
       if (!_isCurrent(owner, generation, identity)) return;
       if (!launched) showSnackBarGenericError(context: context);
@@ -240,6 +220,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
         showSnackBarGenericError(context: context);
       }
     } finally {
+      handoff?.settle(accepted: launched);
       release(token);
       _finishBoundary(boundary);
     }
@@ -256,11 +237,10 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
         !_formRouteIsCurrent ||
         _boundaryPending ||
         owner.isSubmitting ||
-        owner.submissionFinalizationPending ||
         !owner.boundIdentityUnavailable) {
       return;
     }
-    owner.requestClear();
+    owner.discardUnavailableForm();
   }
 
   Future<void> _submit(
@@ -272,8 +252,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     if (!_isCurrent(owner, generation, identity) ||
         !_formRouteIsCurrent ||
         _boundaryPending ||
-        owner.isSubmitting ||
-        owner.submissionFinalizationPending) {
+        owner.isSubmitting) {
       return;
     }
     final acquire = widget.acquireTransition;
@@ -289,68 +268,64 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
         !_isCurrent(owner, generation, identity)) {
       return;
     }
-    final token = acquire();
-    if (token == null) return;
-    // The attempt keeps the account current when Invia was accepted.
-    final intent = owner.captureSubmitIntent();
+    Object? token;
+    SubmitIntent? intent;
     final boundary = Object();
-    var handedOff = false;
     try {
-      if (!_isCurrent(owner, generation, identity)) return;
+      token = acquire();
+      if (token == null || !_isCurrent(owner, generation, identity)) return;
       setState(() => _pendingBoundary = boundary);
-      final checkpoint = await owner.checkpointDraft();
-      if (!mounted) return;
-      if (!_isCurrent(owner, generation, identity)) return;
-      if (checkpoint is Error<void>) {
-        showSnackBarGenericError(context: context);
+      intent = owner.reserveSubmit();
+      if (intent == null ||
+          !_isCurrent(owner, generation, identity) ||
+          !_formRouteIsCurrent) {
         return;
       }
-      if (!_formRouteIsCurrent || !owner.requestSubmit(intent: intent)) {
-        return;
-      }
-      if (!_isCurrent(owner, generation, identity) || !_formRouteIsCurrent) {
-        return;
-      }
+      final router = GoRouter.of(context);
+      final formPageKey = GoRouterState.of(context).pageKey;
+      var pushFailed = false;
       unawaited(
-        context
+        router
             .pushNamed(RouteNames.contentSubmissionUploadProgress)
             .then<void>(
               (_) {},
               onError: (Object error, StackTrace stack) {
+                pushFailed = true;
                 _reportBoundaryFailure(
                   error,
                   stack,
                   'navigating to content submission progress',
                 );
-                if (!mounted) return;
-                if (_isCurrent(owner, generation, identity)) {
+                if (mounted && _isCurrent(owner, generation, identity)) {
                   showSnackBarGenericError(context: context);
                 }
               },
             ),
       );
-      release(token);
-      handedOff = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (!_isCurrent(owner, generation, identity)) return;
-        _finishBoundary(boundary);
-      });
+      await WidgetsBinding.instance.endOfFrame;
+      if (!_isCurrent(owner, generation, identity) || pushFailed) return;
+      final matches = router.routerDelegate.currentConfiguration.matches;
+      if (matches.length < 2 ||
+          matches[matches.length - 2].pageKey != formPageKey ||
+          matches.last.route is! GoRoute ||
+          (matches.last.route as GoRoute).name !=
+              RouteNames.contentSubmissionUploadProgress) {
+        return;
+      }
+      owner.commitSubmit(intent);
     } on Object catch (error, stack) {
       _reportBoundaryFailure(
         error,
         stack,
         'submitting a content submission form',
       );
-      if (!mounted) return;
-      if (_isCurrent(owner, generation, identity)) {
+      if (mounted && _isCurrent(owner, generation, identity)) {
         showSnackBarGenericError(context: context);
       }
     } finally {
-      if (!handedOff) {
-        release(token);
-        _finishBoundary(boundary);
-      }
+      if (intent != null) owner.cancelSubmit(intent);
+      if (token != null) release(token);
+      _finishBoundary(boundary);
     }
   }
 
@@ -381,16 +356,12 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
               final identity = viewModel.state.clientSubmissionId;
               void edit(VoidCallback action) {
                 if (!mounted) return;
-                if (!_isCurrent(viewModel, generation, identity)) return;
+                if (!_isCurrent(viewModel, generation, identity) ||
+                    _boundaryPending ||
+                    viewModel.isSubmitting) {
+                  return;
+                }
                 action();
-              }
-
-              if (viewModel.loadState ==
-                      ContentSubmissionDraftLoadState.loading ||
-                  viewModel.isClearing) {
-                return const EmptyView.loading(
-                  text: Text('Caricamento in corso...'),
-                );
               }
 
               final isDirty = viewModel.hasUnsavedChanges;
@@ -510,7 +481,14 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                       ),
                       SliverList.list(
                         children: [
-                          ContentSubmissionAssetList(viewModel: viewModel),
+                          ContentSubmissionAssetList(
+                            viewModel: viewModel,
+                            canInteract: () =>
+                                _isCurrent(viewModel, generation, identity) &&
+                                _formRouteIsCurrent &&
+                                !_boundaryPending &&
+                                !viewModel.isSubmitting,
+                          ),
                           const SizedBox(height: 32),
                           const Padding(
                             padding: EdgeInsets.symmetric(horizontal: 16),
@@ -704,7 +682,6 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                           const SizedBox(height: 16),
                           if (identityUnavailable) ...[
                             ContentSubmissionUnavailableIdentityNotice(
-                              discardFailed: viewModel.clearSnapshot.hasFailure,
                               onDiscard: () =>
                                   _discard(viewModel, generation, identity),
                             ),

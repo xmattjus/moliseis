@@ -6,17 +6,17 @@ Make the current Molise Is legal documents accessible through the public app and
 
 ### Requirement: Legal documents open at public production destinations
 
-Settings and public contribution SHALL link to the current published Molise Is Privacy Policy and Terms through the shared external URL mechanism. Both documents SHALL be readable without signing in. Contribution links SHALL retain the existing draft checkpoint and launch lifecycle.
+Settings and public contribution SHALL link to the current published Molise Is Privacy Policy and Terms through the shared external URL mechanism. Both documents SHALL be readable without signing in. Contribution links SHALL follow the Public form's active launch and restoration contract.
 
 #### Scenario: A user opens a legal document
 
 - **WHEN** a signed-out user opens the Privacy Policy or Terms from Settings or activates the corresponding public contribution link
 - **THEN** the shared launcher opens the matching HTTPS production document without requiring a sign-in
-- **AND** public contribution retains its existing handling of checkpoint or launch failure
+- **AND** the contribution form retains its applicable launch failure handling and restoration behavior
 
 ### Requirement: Terms acceptance and policy acknowledgment convey distinct meanings
 
-The public contribution form SHALL clearly distinguish acceptance of the Terms from acknowledgment of reading the Privacy Policy. The acknowledgment SHALL NOT be represented as blanket consent to personal-data processing or authorization of error diagnostics. The existing submission and draft contracts SHALL continue to apply.
+The public contribution form SHALL clearly distinguish acceptance of the Terms from acknowledgment of reading the Privacy Policy. The acknowledgment SHALL NOT be represented as blanket consent to personal-data processing or authorization of error diagnostics. The existing submission and form lifecycle contracts SHALL continue to apply.
 
 #### Scenario: A contributor reviews the submission checkbox
 

@@ -74,7 +74,7 @@ void main() {
     );
     expect(
       () => logger.log(
-        const ContentSubmissionDraftLoadFailed(),
+        const LocalPersistenceSettingsInitFailed(),
         error: Exception('business'),
       ),
       returnsNormally,
@@ -89,7 +89,7 @@ void main() {
       options.beforeBreadcrumb = (_, _) => throw StateError('SDK hook');
       expect(
         () => logger.log(
-          const ContentSubmissionDraftLoadFailed(),
+          const LocalPersistenceSettingsInitFailed(),
           error: Exception('business'),
         ),
         returnsNormally,
@@ -112,7 +112,7 @@ void main() {
             throw StateError('remote completion');
           };
         logger.log(
-          const ContentSubmissionDraftLoadFailed(),
+          const LocalPersistenceSettingsInitFailed(),
           error: Exception('business'),
         );
         await invoked.future.timeout(const Duration(seconds: 5));

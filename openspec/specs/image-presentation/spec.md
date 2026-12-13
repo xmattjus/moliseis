@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide proportional local and remote image presentation with stable cache behavior, accessible failure feedback and verifiable rendering costs while preserving staging and gallery contracts.
+Provide proportional local and remote image presentation with stable cache behavior, accessible failure feedback and verifiable rendering costs while preserving live selection and gallery contracts.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Bounded cover SHALL use one proportional scale limited by intrinsic size, cover 
 
 #### Scenario: Non-square local photo in a square thumbnail
 
-- **GIVEN** a valid staged local photo with a 4:3, 3:4, 4:1 or 1:4 aspect ratio
+- **GIVEN** a valid local photo with a 4:3, 3:4, 4:1 or 1:4 aspect ratio
 - **WHEN** the Admin or Public Content Submission form displays its 86×86 logical thumbnail at a supported device-pixel ratio
 - **THEN** the image is decoded at an aspect-ratio-preserving size that covers the required physical rectangle where intrinsic resolution and the output ceiling permit
 - **AND** painting with `BoxFit.cover` crops without stretching, with enlargement accepted only for the declared intrinsic/output-bound exceptions
@@ -88,13 +88,13 @@ The shared provider SHALL preserve acquisition, synchronous key resolution, key/
 
 #### Scenario: Same source and requested bucket
 
-- **GIVEN** the same local staged source or remote URL and same image decode target
+- **GIVEN** the same local picker image source or remote URL and same image decode target
 - **WHEN** the consumer rebuilds with an equivalent provider
 - **THEN** the image-cache identity is equal and a retained decoded image is reused without avoidable new file or network reads
 
 #### Scenario: Source or size changes
 
-- **WHEN** the content-addressed staged path or remote provider identity changes, or a network image moves into a different size bucket
+- **WHEN** the local picker file identity or remote provider identity changes, or a network image moves into a different size bucket
 - **THEN** the image-cache key changes appropriately and the corresponding content/size is decoded
 - **AND** obsolete source completions do not replace the current displayed image
 
@@ -333,17 +333,28 @@ A slideshow SHALL admit at most one Gallery opening or presentation at a time. A
 - **THEN** it cannot affect a new reservation or restart a disposed slideshow
 - **AND** Gallery restoration continues to use its serialized media and page state
 
-### Requirement: Local and remote image failures provide accessible empty states
+### Requirement: Network image API exposes only effective parameters
 
-Local and remote image failures, including gallery, SHALL display the known-label noninteractive image-error composition with a visible broken-image symbol and one neutral accessible description. Feedback SHALL respect slot bounds and privacy. Corrupt-media retry SHALL NOT be added; admin staged-path resolution retry SHALL remain separate.
+`AppNetworkImage` SHALL document its bounded and full-resolution constructors, fit, dimensions, cache, animation compatibility and loading semantics and SHALL NOT require unused source `imageWidth` or `imageHeight` arguments. Existing domain and persisted media metadata SHALL remain unchanged.
+
+#### Scenario: All current consumers migrate to the effective API
+
+- **WHEN** bounded cards/lists/carousel/slideshow/admin media and full-resolution gallery construct `AppNetworkImage`
+- **THEN** they pass only functional parameters and compile without `imageWidth` or `imageHeight`
+- **AND** the unchanged intrinsic metadata remains available to unrelated domain and navigation contracts
+- **AND** the widget documentation describes the actual image-sizing, preserved animation behavior, loading, cache and error behavior
+
+### Requirement: Image failures show an accessible unavailable state
+
+Local and remote image failures, including gallery, SHALL display the known-label noninteractive image-error composition with a visible broken-image symbol and one neutral accessible description. Feedback SHALL respect slot bounds and privacy. The editor SHALL allow the user to replace an unavailable selected file by picking again. Corrupt-media decoder retry SHALL NOT be added.
 
 #### Scenario: Local file is unreadable, absent, empty or corrupt
 
-- **WHEN** the local thumbnail provider fails to read or decode a staged file
+- **WHEN** the local thumbnail provider fails to read or decode a local picker file
 - **THEN** the bounded image-error composition replaces the failed image, and its explicit label remains in the semantics tree even when visible text is omitted
 - **AND** decorative icon/text semantics do not duplicate it; no arbitrary-widget string extraction or EmptyView public API addition is required
 - **AND** the original failure cause and available stack remain useful in local Debug diagnostics through the existing typed logger, without a private path in the event source label
-- **AND** no raw staging path is rendered or forwarded to inappropriate remote telemetry
+- **AND** no raw local file path is rendered or forwarded to inappropriate remote telemetry
 - **AND** no retry button is added for retrying the corrupt image decoder
 
 #### Scenario: Remote image fails in list, card, slideshow or gallery
@@ -355,19 +366,8 @@ Local and remote image failures, including gallery, SHALL display the known-labe
 - **AND** the error does not remain a blank/black image with no user feedback
 - **AND** terminal failure does not leave a consumer's loading callback or slideshow behavior stuck in an incorrect loading state
 
-#### Scenario: Admin cannot resolve a staged path
+#### Scenario: Admin picker image is no longer available
 
-- **WHEN** the admin staged-file repository cannot resolve an available staged descriptor
-- **THEN** the existing path-resolution placeholder and guarded `Riprova anteprima foto` action remain available
-- **AND** this recovery is not confused with a retry of an already resolved but corrupt image
-
-### Requirement: Network image API exposes only effective parameters
-
-`AppNetworkImage` SHALL document its bounded and full-resolution constructors, fit, dimensions, cache, animation compatibility and loading semantics and SHALL NOT require unused source `imageWidth` or `imageHeight` arguments. Existing domain and persisted media metadata SHALL remain unchanged.
-
-#### Scenario: All current consumers migrate to the effective API
-
-- **WHEN** bounded cards/lists/carousel/slideshow/admin media and full-resolution gallery construct `AppNetworkImage`
-- **THEN** they pass only functional parameters and compile without `imageWidth` or `imageHeight`
-- **AND** the unchanged intrinsic metadata remains available to unrelated domain and navigation contracts
-- **AND** the widget documentation describes the actual image-sizing, preserved animation behavior, loading, cache and error behavior
+- **WHEN** an Admin selected image can no longer be read from its picker file
+- **THEN** the image-unavailable placeholder remains visible and the operator can replace the selected image through the picker
+- **AND** reselection does not retry the failed image decoder

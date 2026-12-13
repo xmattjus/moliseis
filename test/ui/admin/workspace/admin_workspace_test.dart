@@ -10,8 +10,6 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
-import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/widgets/admin_login_screen.dart';
@@ -224,6 +222,13 @@ void main() {
         isTrue,
       );
       final editor = harness.owner.activation;
+      final acknowledged = sampleAdminSubmission(
+        name: 'Slice Save',
+        description: null,
+        modifiedAtToken: '2026-08-21T00:00:00.654321Z',
+      );
+      harness.repository.updateResult = Result.success(acknowledged);
+      harness.repository.getByIdResults[1] = Result.success(acknowledged);
       harness.owner.setName('Slice Save', activation: editor);
       await tester.pumpAndSettle();
       final save = find.widgetWithText(FilledButton, 'Salva modifiche');
@@ -318,7 +323,7 @@ void main() {
 
     harness.back(tester);
     await tester.pumpAndSettle();
-    for (final label in ['Annulla', 'Salva ed esci', 'Esci senza salvare']) {
+    for (final label in ['Annulla', 'Esci senza salvare']) {
       expectAccessibleTap(tester, find.bySemanticsLabel(label));
     }
     await tester.tap(find.text('Annulla'));
@@ -332,6 +337,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
     expect(find.byType(AdminDashboardScreen), findsOneWidget);
+    expect(harness.owner.activation, isNull);
     expect(harness.router.state.uri.path, RoutePaths.admin);
   }, disposeOwners: () => harness.dispose());
 
@@ -434,7 +440,6 @@ void main() {
     'exit decision',
     'preview',
     'candidates',
-    'checkpoint',
     'hydration',
     'detail read',
     'mutation',
@@ -478,7 +483,6 @@ void main() {
               activation: activation,
             );
           }
-          Future<Result<void>>? checkpoint;
           switch (barrier) {
             case 'clean':
               expect(harness.owner.hasUncheckpointedChanges, isFalse);
@@ -503,8 +507,6 @@ void main() {
                 harness.owner.requestFindCandidates(activation: activation),
                 isTrue,
               );
-            case 'checkpoint':
-              checkpoint = harness.owner.checkpointLocal();
           }
 
           if (!retire) {
@@ -522,17 +524,6 @@ void main() {
           expect(harness.auth.viewModel.requestLogout(), isTrue);
           expect(harness.owner.activation, isNull);
           await tester.pumpAndSettle();
-          expect(
-            harness.local.drafts.saves,
-            hasLength(barrier == 'exit decision' ? 1 : 0),
-          );
-          if (barrier == 'exit decision') {
-            expect(
-              harness.local.drafts.saves.single.snapshot.name,
-              'Unsaved at retirement',
-            );
-          }
-          if (checkpoint != null) expect(await checkpoint, isA<Error<void>>());
           expect(harness.repository.getByIdIds, detailReads);
           expect(harness.repository.previewCalls, isEmpty);
           expect(harness.repository.candidateCalls, isEmpty);
@@ -558,7 +549,6 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     harness.owner.dispose();
     await tester.pumpAndSettle();
-    expect(harness.local.drafts.saves, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
   testOwnerUI(
@@ -620,10 +610,8 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
-      expect(picker.pickImageSources, hasLength(1));
+      expect(picker.pickMultiImageLimits, hasLength(1));
       expect(harness.owner.pickerWaiting, isTrue);
-      final checkpoint = harness.local.drafts.drafts.values.single;
-      expect(checkpoint.navigationIntent, isNotNull);
       final interval = harness.auth.viewModel.authority;
 
       harness.router.go(RoutePaths.settings);
@@ -634,82 +622,11 @@ void main() {
       expect(native.isCompleted, isFalse);
       native.complete(XFile('/late-native-image'));
       await tester.pumpAndSettle();
-      expect(harness.local.drafts.drafts.values.single, checkpoint);
       expect(harness.owner.stagedAssets, isEmpty);
       expect(harness.content.uploadedImages, isEmpty);
     },
     disposeOwners: () => harness.dispose(),
   );
-
-  for (final retireDuringRetry in [false, true]) {
-    testOwnerUI('staged asset readiness recovers only the original draft '
-        '(retire=$retireDuringRetry)', (tester) async {
-      final picker = FakeImagePicker(
-        onPickImage: () async => XFile('/selected-once'),
-      );
-      harness = AdminSaveRouteHarness(imagePicker: picker);
-      harness.local.staged.onResolve = (_) async =>
-          Result.error(Exception('Fixture preview unavailable'));
-      await openFromSettings(tester);
-      await tester.tap(find.text('Nuovo contributo'));
-      await tester.pumpAndSettle();
-      final activation = harness.owner.activation!;
-      harness.owner.setName('Preserve this draft', activation: activation);
-      final draftsRead = harness.local.drafts.loadCalls;
-      final failure = Exception('Staged descriptor read failed');
-      final reconciledOwners = <AdminDraftOwner>[];
-      final retry = Completer<Result<List<AdminSubmissionStagedAsset>>>();
-      harness.local.staged.onReconcile = (owner) async {
-        reconciledOwners.add(owner);
-        if (reconciledOwners.length < 3) return Result.error(failure);
-        return await retry.future;
-      };
-      final add = find.byType(ContentSubmissionAddAssetButton);
-      await revealAdminEditorWidget(tester, add);
-      tester.widget<ContentSubmissionAddAssetButton>(add).onPressed!();
-      await tester.pumpAndSettle();
-      final persisted = harness.local.drafts.drafts.values.single;
-      expect(persisted.snapshot.name, 'Preserve this draft');
-      expect(harness.local.staged.assets[activation.owner], hasLength(1));
-      expect(harness.owner.activation, isNull);
-      expect(find.text('Apertura editor...'), findsNothing);
-      expect(find.text('Riprova'), findsOneWidget);
-
-      await tester.tap(find.text('Riprova'));
-      await tester.pumpAndSettle();
-      expect(reconciledOwners, List.filled(2, activation.owner));
-      expect(find.text('Riprova'), findsOneWidget);
-      await tester.tap(find.text('Riprova'));
-      await tester.pump();
-      expect(reconciledOwners, List.filled(3, activation.owner));
-      if (retireDuringRetry) {
-        expect(harness.auth.viewModel.requestLogout(), isTrue);
-        await tester.pumpAndSettle();
-        expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
-      }
-      retry.complete(
-        Result.success(harness.local.staged.assets[activation.owner]!),
-      );
-      await tester.pumpAndSettle();
-      if (retireDuringRetry) {
-        expect(harness.owner.activation, isNull);
-        expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
-      } else {
-        expect(harness.owner.activation, same(activation));
-        expect(harness.owner.name, 'Preserve this draft');
-        expect(harness.owner.stagedAssets, hasLength(1));
-        expect(find.text('Riprova'), findsNothing);
-      }
-      expect(harness.local.drafts.drafts.values.single, persisted);
-      expect(harness.local.drafts.loadCalls, draftsRead);
-      expect(harness.local.staged.acquisitions, hasLength(1));
-      expect(picker.pickImageSources, hasLength(1));
-      expect(harness.content.uploadedImages, isEmpty);
-      expect(harness.repository.createInputs, isEmpty);
-      expect(harness.repository.updateInputs, isEmpty);
-      expect(harness.repository.getByIdIds, isEmpty);
-    }, disposeOwners: () => harness.dispose());
-  }
 
   for (final fromProgress in [false, true]) {
     final source = fromProgress ? 'Progress' : 'Workspace landing';
@@ -981,30 +898,26 @@ void main() {
     harness.back(tester);
     await tester.pumpAndSettle();
 
-    final draft = harness.local.drafts.drafts.values.singleWhere(
-      (draft) => draft.owner.submissionId == 2,
-    );
-    final read = Completer<Result<AdminSubmissionDraft?>>();
-    var entered = false;
-    harness.local.drafts.onLoad = (_, target) {
-      expect(target, 2);
-      entered = true;
+    final detail = harness.repository.getByIdResults[2]!;
+    final read = Completer<Result<AdminSubmission>>();
+    harness.repository.onGetById = (id) {
+      expect(id, 2);
       return read.future;
     };
     harness.pushEditor(tester, target: 2);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(entered, isTrue);
+    expect(harness.repository.getByIdIds.last, 2);
     final editor = tester.element(find.byType(AdminSubmissionEditorRoute));
     final route = ModalRoute.of(editor)!;
     harness.workspaceNavigator(tester).pop();
     expect(route.isActive, isFalse);
     expect(editor.mounted, isTrue);
-    read.complete(Result.success(draft));
+    read.complete(detail);
     await tester.pump();
     expect(editor.mounted, isTrue);
     expect(harness.owner.activation?.owner.submissionId, isNot(2));
-    expect(harness.repository.getByIdIds, [1]);
+    expect(harness.repository.getByIdIds, [1, 2]);
     await tester.pumpAndSettle();
   }, disposeOwners: () => harness.dispose());
 
@@ -1017,14 +930,10 @@ void main() {
         sampleAdminSubmission(id: 2, name: 'Target 2'),
       ]);
       await openFromSettings(tester);
-      final draft = harness.local.drafts.drafts.values.singleWhere(
-        (draft) => draft.owner.submissionId == 2,
-      );
-      final read = Completer<Result<AdminSubmissionDraft?>>();
-      var entered = false;
-      harness.local.drafts.onLoad = (_, target) {
-        expect(target, 2);
-        entered = true;
+      final detail = harness.repository.getByIdResults[2]!;
+      final read = Completer<Result<AdminSubmission>>();
+      harness.repository.onGetById = (id) {
+        expect(id, 2);
         return read.future;
       };
       if (useHarness) {
@@ -1034,7 +943,7 @@ void main() {
       }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      expect(entered, isTrue);
+      expect(harness.repository.getByIdIds.last, 2);
       final editor = tester.element(find.byType(AdminSubmissionEditorRoute));
       final local = ModalRoute.of(editor)!;
       final workspace = tester.element(find.byType(AdminWorkspaceScreen));
@@ -1043,12 +952,13 @@ void main() {
       expect(enclosing.isActive, isFalse);
       expect(local.isActive, isTrue);
       expect(editor.mounted, isTrue);
-      read.complete(Result.success(draft));
+      read.complete(detail);
       await tester.pump();
       expect(harness.auth.viewModel.authority, isNotNull);
-      expect(harness.owner.activation, isNull);
-      expect(harness.repository.getByIdIds, isEmpty);
+      expect(harness.owner.hasLoadedDetail, isFalse);
+      expect(harness.repository.getByIdIds, [2]);
       await tester.pumpAndSettle();
+      expect(harness.owner.activation, isNull);
     }, disposeOwners: () => harness.dispose());
   }
 
@@ -1080,56 +990,16 @@ void main() {
     disposeOwners: () => harness.dispose(),
   );
 
-  testOwnerUI(
-    'exact recovery retry validates once per attempt and suppresses on success',
-    (tester) async {
-      harness = AdminSaveRouteHarness()
-        ..seedNavigationRecovery(
-          requestNonce: '22222222-2222-4222-8222-222222222222',
-        );
-      await openFromSettings(tester);
-      final draft = harness.local.drafts.drafts.values.single;
-      var reads = 0;
-      harness.local.drafts.onLoadBySession = (account, session) async {
-        expect(account, draft.owner.accountId);
-        expect(session, draft.owner.sessionId);
-        reads++;
-        return reads == 1
-            ? Result.error(Exception('local read unavailable'))
-            : Result.success(draft);
-      };
-      final resume = tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Riprendi'))
-          .onPressed!;
-      final discoveries = harness.local.drafts.navigationLoadCalls;
-      resume();
-      await tester.pumpAndSettle();
-      expect(reads, 1);
-      expect(harness.local.drafts.navigationLoadCalls, discoveries);
-      await tester.tap(find.text('Riprova'));
-      await tester.pumpAndSettle();
-      expect(harness.owner.activation?.owner, draft.owner);
-      expect(reads, 2);
-
-      final discovery = Completer<Result<AdminSubmissionDraft?>>();
-      harness.local.drafts.onLoadNavigation = (_) => discovery.future;
-      final beforeDeparture = harness.local.drafts.navigationLoadCalls;
-      harness.back(tester);
-      await tester.pumpAndSettle();
-      expect(
-        harness.local.drafts.navigationLoadCalls,
-        greaterThan(beforeDeparture),
-      );
-      expect(find.byKey(const ValueKey('admin_recovery_card')), findsNothing);
-      resume();
-      discovery.complete(Result.success(draft));
-      await tester.pumpAndSettle();
-      expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
-      expect(find.byKey(const ValueKey('admin_recovery_card')), findsNothing);
-      expect(reads, 2);
-    },
-    disposeOwners: () => harness.dispose(),
-  );
+  testOwnerUI('opening Workspace shows Dashboard without a recovery card', (
+    tester,
+  ) async {
+    harness = AdminSaveRouteHarness();
+    await openFromSettings(tester);
+    expect(find.byType(AdminDashboardScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('admin_recovery_card')), findsNothing);
+    expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+    expect(find.bySemanticsLabel('Nuovo contributo'), findsOneWidget);
+  }, disposeOwners: () => harness.dispose());
 
   testOwnerUI('interrupted replacement cannot use A detail to reject B', (
     tester,
@@ -1142,24 +1012,22 @@ void main() {
     harness.back(tester);
     await tester.pumpAndSettle();
 
-    final draft = harness.local.drafts.drafts.values.singleWhere(
-      (draft) => draft.owner.submissionId == 2,
-    );
-    final read = Completer<Result<AdminSubmissionDraft?>>();
-    var entered = false;
-    harness.local.drafts.onLoad = (_, target) {
-      expect(target, 2);
-      entered = true;
+    final detail = harness.repository.getByIdResults[2]!;
+    final read = Completer<Result<AdminSubmission>>();
+    harness.repository.onGetById = (id) {
+      expect(id, 2);
       return read.future;
     };
     harness.pushEditor(tester, target: 2);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(entered, isTrue);
+    expect(harness.repository.getByIdIds, [1, 2]);
     harness.workspaceNavigator(tester).pop();
     await tester.pumpAndSettle();
-    read.complete(Result.success(draft));
+    read.complete(detail);
     await tester.pump();
+
+    harness.repository.onGetById = null;
 
     // No B evidence can qualify a moderator action from the new presentation.
     harness.repository.getByIdResults[2] = Result.error(
@@ -1172,7 +1040,7 @@ void main() {
     harness.owner.requestReject(activation: harness.owner.activation);
     await tester.pumpAndSettle();
     expect(harness.repository.rejectIds, isEmpty);
-    expect(harness.repository.getByIdIds, [1, 2]);
+    expect(harness.repository.getByIdIds, [1, 2, 2]);
   }, disposeOwners: () => harness.dispose());
 
   testOwnerUI(
@@ -1257,44 +1125,6 @@ void main() {
     disposeOwners: () => harness.dispose(),
   );
 
-  testOwnerUI(
-    'inline recovery card resumes and dismisses only its exact request',
-    (tester) async {
-      harness = AdminSaveRouteHarness()
-        ..seedNavigationRecovery(
-          requestNonce: '22222222-2222-4222-8222-222222222222',
-        );
-      await openFromSettings(tester);
-      await tester.pumpAndSettle();
-      final card = find.byKey(const ValueKey('admin_recovery_card'));
-      expect(card, findsOneWidget);
-      expectAccessibleTap(tester, find.bySemanticsLabel('Riprendi'));
-      expectAccessibleTap(tester, find.bySemanticsLabel('Ignora'));
-      await tester.tap(
-        find.descendant(of: card, matching: find.text('Ignora')),
-      );
-      await tester.pumpAndSettle();
-      expect(card, findsNothing);
-
-      // A new nonce for the same session stays independently eligible.
-      harness.seedNavigationRecovery(
-        requestNonce: '33333333-3333-4333-8333-333333333333',
-      );
-      await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-      await tester.pumpAndSettle();
-      expect(card, findsOneWidget);
-      await tester.tap(
-        find.descendant(of: card, matching: find.text('Riprendi')),
-      );
-      await tester.pumpAndSettle();
-      final route = tester.widget<AdminSubmissionEditorRoute>(
-        find.byType(AdminSubmissionEditorRoute),
-      );
-      expect(route.sessionId, harness.local.owner.sessionId);
-    },
-    disposeOwners: () => harness.dispose(),
-  );
-
   testOwnerUI('failed Workspace verifies replacement session without a tap', (
     tester,
   ) async {
@@ -1319,101 +1149,45 @@ void main() {
     expect(harness.auth.getUserCalls, 2);
   }, disposeOwners: () => harness.dispose());
 
-  const firstNonce = '22222222-2222-4222-8222-222222222222';
-  const secondNonce = '33333333-3333-4333-8333-333333333333';
-  final recoveryCard = find.byKey(const ValueKey('admin_recovery_card'));
+  testOwnerUI(
+    'a rapid same-target reopen cannot be revoked by the outgoing route',
+    (tester) async {
+      harness = AdminSaveRouteHarness();
+      await openFromSettings(tester);
+      harness.pushEditor(tester);
+      await tester.pumpAndSettle();
+      final outgoing = harness.owner.activation!;
 
-  testOwnerUI('dismissing while discovery is held prevents stale recovery', (
-    tester,
-  ) async {
-    harness = AdminSaveRouteHarness()
-      ..seedNavigationRecovery(requestNonce: firstNonce);
-    await openFromSettings(tester);
-    final candidate = harness.local.drafts.drafts.values.single;
-    final pending = Completer<Result<AdminSubmissionDraft?>>();
-    harness.local.drafts.onLoadNavigation = (_) => pending.future;
-    final resume = tester
-        .widget<TextButton>(find.widgetWithText(TextButton, 'Riprendi'))
-        .onPressed!;
-    final beforeRefresh = harness.local.drafts.navigationLoadCalls;
-    await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-    await tester.pumpAndSettle();
-    expect(
-      harness.local.drafts.navigationLoadCalls,
-      greaterThan(beforeRefresh),
-    );
-    await tester.tap(find.text('Ignora'));
-    pending.complete(Result.success(candidate));
-    await tester.pumpAndSettle();
-    resume();
-    await tester.pumpAndSettle();
-    expect(recoveryCard, findsNothing);
-    expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
-  }, disposeOwners: () => harness.dispose());
+      harness.workspaceNavigator(tester).pop();
+      // Reopen before the reverse transition has disposed the outgoing page.
+      harness.pushEditor(tester);
+      await tester.pumpAndSettle();
 
-  for (final suppressed in [true, false]) {
-    testOwnerUI(
-      'replacement recovery respects exact dismissed nonce ($suppressed)',
-      (tester) async {
-        harness = AdminSaveRouteHarness()
-          ..seedNavigationRecovery(requestNonce: firstNonce);
-        await openFromSettings(tester);
-        final dismissed = harness.local.drafts.drafts.values.single;
-        await tester.tap(find.text('Ignora'));
-        harness.seedNavigationRecovery(requestNonce: secondNonce);
-        await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-        await tester.pumpAndSettle();
-        final visible = harness.local.drafts.drafts.values.single;
-        final replacement = suppressed
-            ? dismissed
-            : AdminSubmissionDraft(
-                owner: visible.owner,
-                snapshot: visible.snapshot,
-                navigationIntent: AdminNavigationIntent(
-                  requestNonce: '44444444-4444-4444-8444-444444444444',
-                ),
-              );
-        harness.local.drafts.drafts[visible.owner.lookupKey] = replacement;
-        await tester.tap(find.text('Riprendi'));
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Impossibile aprire il contributo'),
-          findsOneWidget,
-        );
-        harness.back(tester);
-        await tester.pumpAndSettle();
-        expect(recoveryCard, suppressed ? findsNothing : findsOneWidget);
-        expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
-        if (!suppressed) {
-          await tester.tap(find.text('Riprendi'));
-          await tester.pumpAndSettle();
-          final route = tester.widget<AdminSubmissionEditorRoute>(
-            find.byType(AdminSubmissionEditorRoute),
-          );
-          expect(
-            route.navigationNonce,
-            replacement.navigationIntent!.requestNonce,
-          );
-          expect(harness.owner.activation?.owner, replacement.owner);
-        }
-      },
-      disposeOwners: () => harness.dispose(),
-    );
-  }
+      expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
+      expect(harness.owner.activation, isNotNull);
+      expect(harness.owner.activation, isNot(same(outgoing)));
+      expect(
+        harness.owner.activation!.owner.sessionId,
+        isNot(outgoing.owner.sessionId),
+      );
+      expect(harness.owner.canRequestSave, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    disposeOwners: () => harness.dispose(),
+  );
 
   for (final fails in [false, true]) {
     testOwnerUI('covered Dashboard settles manual refresh ($fails)', (
       tester,
     ) async {
-      harness = AdminSaveRouteHarness()
-        ..seedNavigationRecovery(requestNonce: firstNonce);
+      harness = AdminSaveRouteHarness();
       await openFromSettings(tester);
       final refresh = Completer<Result<List<AdminSubmission>>>();
       harness.repository.pendingList = refresh;
       await tester.tap(find.byTooltip('Aggiorna i contenuti'));
       await tester.pump();
       expect(find.text('Annulla'), findsOneWidget);
-      harness.pushEditor(tester, session: harness.local.owner.sessionId);
+      harness.pushEditor(tester);
       await tester.pumpAndSettle();
       expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
       harness.repository.pendingList = null;
@@ -1516,6 +1290,21 @@ void main() {
       expect(updateProgress.attemptId, isNot(createProgress.attemptId));
       expect(harness.repository.createInputs, hasLength(1));
       expect(harness.repository.updateInputs.single.name, 'Updated here');
+
+      await tester.tap(find.text('Torna all’editor'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.state(find.byType(AdminSubmissionEditorRoute)),
+        same(editor),
+      );
+      harness.back(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
+      expect(harness.owner.activation, isNull);
+      await tester.tap(find.text('Nuovo contributo'));
+      await tester.pumpAndSettle();
+      expect(harness.owner.activation!.owner.sessionId, isNot(session));
+      expect(harness.owner.name, isNull);
     },
     disposeOwners: () => harness.dispose(),
   );
@@ -1571,7 +1360,6 @@ void main() {
     expect(harness.repository.createInputs, isEmpty);
     expect(harness.repository.updateInputs, isEmpty);
     expect(harness.repository.addAssetCalls, isEmpty);
-    expect(harness.local.drafts.saves, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
   AdminSaveRouteHarness? legacyHarness;
@@ -1685,12 +1473,12 @@ void main() {
       expect(find.byType(AdminDashboardScreen), findsNothing);
       await tester.tap(find.text('Area redazione'));
       await tester.pumpAndSettle();
-      // Private presentation is fresh; app-scoped work is untouched.
+      // The new Workspace starts without the departed editor’s unsaved fields.
       expect(find.byType(AdminSubmissionEditorRoute), findsNothing);
       final fresh = tester.state(find.byType(AdminDashboardScreen));
       expect(fresh, isNot(same(dashboard)));
-      expect(harness.owner.isActivationCurrent(activation), isTrue);
-      expect(harness.owner.name, 'Kept');
+      expect(harness.owner.isActivationCurrent(activation), isFalse);
+      expect(harness.owner.name, isNull);
       expect(harness.repository.updateInputs, isEmpty);
     },
     disposeOwners: () => harness.dispose(),

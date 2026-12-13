@@ -26,14 +26,11 @@ final class AdminDraftOwner {
   /// Authenticated editor account, not the remote contributor identity.
   final String accountId;
 
-  /// Stable local identity retained across checkpoints and restoration.
+  /// Stable identity for the life of this editor.
   final String sessionId;
 
   /// Existing remote target; null denotes a genuinely new local submission.
   final int? submissionId;
-
-  /// Unambiguous lookup for one resumable account/target session.
-  String get lookupKey => '$accountId/${submissionId ?? 'new'}';
 
   static final _uuid = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -256,53 +253,7 @@ final class AdminRemoteBaseline {
       Object.hash(snapshot, status, modifiedAt, modifiedAtToken);
 }
 
-/// One durable checkpoint and the remote baseline known when it was captured.
-@immutable
-final class AdminSubmissionDraft {
-  /// Captures field durability independently of staged-asset ownership.
-  const AdminSubmissionDraft({
-    required this.owner,
-    required this.snapshot,
-    this.remoteBaseline,
-    this.fieldWriteIntent,
-    this.navigationIntent,
-  });
-
-  /// Exact account/session/target identity retained by every replacement.
-  final AdminDraftOwner owner;
-
-  /// Last explicitly persisted editable field snapshot.
-  final AdminDraftSnapshot snapshot;
-
-  /// Historical remote truth; local persistence never confirms a remote Save.
-  final AdminRemoteBaseline? remoteBaseline;
-
-  /// Unresolved remote field write; preserved across unrelated checkpoints.
-  final AdminFieldWriteIntent? fieldWriteIntent;
-
-  /// Admin-only navigation resume hint, never native media provenance.
-  final AdminNavigationIntent? navigationIntent;
-
-  @override
-  bool operator ==(Object other) =>
-      other is AdminSubmissionDraft &&
-      owner == other.owner &&
-      snapshot == other.snapshot &&
-      remoteBaseline == other.remoteBaseline &&
-      fieldWriteIntent == other.fieldWriteIntent &&
-      navigationIntent == other.navigationIntent;
-
-  @override
-  int get hashCode => Object.hash(
-    owner,
-    snapshot,
-    remoteBaseline,
-    fieldWriteIntent,
-    navigationIntent,
-  );
-}
-
-/// The two remote field boundaries whose unresolved outcome must survive death.
+/// The two remote field boundaries tracked during a live Save.
 enum AdminFieldWriteKind { create, update }
 
 /// One captured field write, not a history or a remote execution instruction.
@@ -323,13 +274,13 @@ final class AdminFieldWriteIntent {
     }
   }
 
-  /// Remote boundary whose outcome has not been durably confirmed.
+  /// Remote boundary whose outcome has not been confirmed.
   final AdminFieldWriteKind kind;
 
   /// Stable UUID for this captured attempt, retained across local retries.
   final String attemptId;
 
-  /// Original immutable valid fields, independent of later checkpoints.
+  /// Original immutable valid fields, independent of later edits.
   final AdminDraftSnapshot snapshot;
 
   /// Unmodified DB-owned token required only by Update.
@@ -346,25 +297,4 @@ final class AdminFieldWriteIntent {
   @override
   int get hashCode =>
       Object.hash(kind, attemptId, snapshot, expectedModifiedAt);
-}
-
-/// A request-bound Admin route hint; its nonce does not identify native media.
-@immutable
-final class AdminNavigationIntent {
-  /// Captures the request used for nonce-safe route cleanup.
-  AdminNavigationIntent({required this.requestNonce}) {
-    if (!AdminDraftOwner.isValidSessionId(requestNonce)) {
-      throw ArgumentError('Invalid Admin navigation nonce.');
-    }
-  }
-
-  /// UUID for local navigation authority, not native picker provenance.
-  final String requestNonce;
-
-  @override
-  bool operator ==(Object other) =>
-      other is AdminNavigationIntent && requestNonce == other.requestNonce;
-
-  @override
-  int get hashCode => requestNonce.hashCode;
 }
