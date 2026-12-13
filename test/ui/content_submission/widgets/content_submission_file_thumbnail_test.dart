@@ -136,7 +136,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
         final call = logger.firstCallOfType<ImageLoadFailed>()!;
-        expect((call.event as ImageLoadFailed).url, 'staged-local-image');
+        expect((call.event as ImageLoadFailed).url, 'selected-local-image');
         expect(call.error, isNotNull);
         expect(call.stackTrace, isNotNull);
         expect(logger.eventsOfType<ImageLoadFailed>(), hasLength(1));

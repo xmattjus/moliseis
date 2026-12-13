@@ -9,9 +9,9 @@ import 'package:moliseis/domain/models/content_category.dart';
 
 /// Stable account/session ownership, independent of a database technical ID.
 @immutable
-final class AdminDraftOwner {
+final class AdminEditorOwner {
   /// Creates a local owner, generating a secure UUID-v4 session when absent.
-  AdminDraftOwner({
+  AdminEditorOwner({
     required this.accountId,
     String? sessionId,
     this.submissionId,
@@ -19,7 +19,7 @@ final class AdminDraftOwner {
     if (!isValidAccountId(accountId) ||
         !isValidSessionId(this.sessionId) ||
         (submissionId != null && submissionId! <= 0)) {
-      throw ArgumentError('Invalid Admin draft ownership.');
+      throw ArgumentError('Invalid Admin editor ownership.');
     }
   }
 
@@ -58,7 +58,7 @@ final class AdminDraftOwner {
 
   @override
   bool operator ==(Object other) =>
-      other is AdminDraftOwner &&
+      other is AdminEditorOwner &&
       accountId == other.accountId &&
       sessionId == other.sessionId &&
       submissionId == other.submissionId;
@@ -69,9 +69,9 @@ final class AdminDraftOwner {
 
 /// Lossless immutable fields, including values not yet valid for remote Save.
 @immutable
-final class AdminDraftSnapshot {
+final class AdminEditorSnapshot {
   /// Captures fields and recursively freezes the caller's rich-text Delta.
-  AdminDraftSnapshot({
+  AdminEditorSnapshot({
     this.category,
     this.city,
     this.name,
@@ -111,7 +111,7 @@ final class AdminDraftSnapshot {
   /// Invalid coordinates never count as remotely confirmed. Numeric spelling
   /// differences remain significant in ordinary local structural equality.
   bool fieldsEqualTo(
-    AdminDraftSnapshot other, {
+    AdminEditorSnapshot other, {
     bool semanticCoordinates = false,
   }) => _fieldsEqualTo(other, semanticCoordinates: semanticCoordinates);
 
@@ -119,11 +119,11 @@ final class AdminDraftSnapshot {
   ///
   /// Admin input defaults an absent category to unknown and the server trims
   /// required city/name. Coordinates retain the existing validated comparison.
-  bool sameRemoteProjection(AdminDraftSnapshot other) =>
+  bool sameRemoteProjection(AdminEditorSnapshot other) =>
       _fieldsEqualTo(other, normalizeRemote: true, semanticCoordinates: true);
 
   bool _fieldsEqualTo(
-    AdminDraftSnapshot other, {
+    AdminEditorSnapshot other, {
     bool normalizeRemote = false,
     bool semanticCoordinates = false,
   }) {
@@ -174,7 +174,7 @@ final class AdminDraftSnapshot {
   static const _unset = Object();
 
   /// Copies editable fields while distinguishing null from an omitted value.
-  AdminDraftSnapshot copyWith({
+  AdminEditorSnapshot copyWith({
     Object? category = _unset,
     Object? city = _unset,
     Object? name = _unset,
@@ -183,7 +183,7 @@ final class AdminDraftSnapshot {
     EventDateDraft? eventDates,
     String? latitudeText,
     String? longitudeText,
-  }) => AdminDraftSnapshot(
+  }) => AdminEditorSnapshot(
     category: identical(category, _unset)
         ? this.category
         : category as ContentCategory?,
@@ -202,7 +202,7 @@ final class AdminDraftSnapshot {
 
   @override
   bool operator ==(Object other) =>
-      other is AdminDraftSnapshot && fieldsEqualTo(other);
+      other is AdminEditorSnapshot && fieldsEqualTo(other);
 
   @override
   int get hashCode => Object.hash(
@@ -229,7 +229,7 @@ final class AdminRemoteBaseline {
   }) : modifiedAt = modifiedAt.toUtc();
 
   /// Editable fields confirmed by the remote response.
-  final AdminDraftSnapshot snapshot;
+  final AdminEditorSnapshot snapshot;
 
   /// Moderation status observed in that same response.
   final AdminSubmissionStatus status;
@@ -266,7 +266,7 @@ final class AdminFieldWriteIntent {
     required this.snapshot,
     this.expectedModifiedAt,
   }) {
-    if (!AdminDraftOwner.isValidSessionId(attemptId) ||
+    if (!AdminEditorOwner.isValidSessionId(attemptId) ||
         (kind == AdminFieldWriteKind.update &&
             (expectedModifiedAt == null || expectedModifiedAt!.isEmpty)) ||
         (kind == AdminFieldWriteKind.create && expectedModifiedAt != null)) {
@@ -281,7 +281,7 @@ final class AdminFieldWriteIntent {
   final String attemptId;
 
   /// Original immutable valid fields, independent of later edits.
-  final AdminDraftSnapshot snapshot;
+  final AdminEditorSnapshot snapshot;
 
   /// Unmodified DB-owned token required only by Update.
   final String? expectedModifiedAt;

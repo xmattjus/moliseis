@@ -226,7 +226,7 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
     }
   }
 
-  /// Explicitly abandons a draft whose bound identity is unavailable.
+  /// Explicitly abandons a form whose bound identity is unavailable.
   void _discard(
     ContentSubmissionViewModel owner,
     Object generation,

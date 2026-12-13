@@ -2,28 +2,28 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
-import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_logger.dart';
 
 typedef _LiveFields = ({
-  AdminDraftSnapshot snapshot,
+  AdminEditorSnapshot snapshot,
   AdminRemoteBaseline remoteBaseline,
   AdminFieldWriteIntent? fieldWriteIntent,
 });
 
 void main() {
-  const account = AdminDraftSessionHarness.accountA;
+  const account = AdminEditorSessionHarness.accountA;
   const version = '2026-10-27T12:30:00.123456+00:00';
   const nextVersion = '2026-10-27T12:30:01.654321+00:00';
   const attempt = '11111111-1111-4111-8111-111111111111';
@@ -37,7 +37,7 @@ void main() {
     code: 'VALIDATION_ERROR',
     message: 'Rejected before dispatch.',
   );
-  final a = AdminDraftSnapshot(
+  final a = AdminEditorSnapshot(
     category: ContentCategory.history,
     city: 'Campobasso',
     name: 'Captured A',
@@ -49,7 +49,7 @@ void main() {
     snapshot: a,
     expectedModifiedAt: version,
   );
-  late AdminDraftSessionHarness local;
+  late AdminEditorSessionHarness local;
   late FakeAdminContentSubmissionRepository remote;
   late FakeContentSubmissionRepository content;
   late AdminSubmissionEditorViewModel vm;
@@ -59,7 +59,7 @@ void main() {
 
   setUp(() {
     addTearDown(installCommandTestReporting(MockLogger()));
-    local = AdminDraftSessionHarness();
+    local = AdminEditorSessionHarness();
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
     baseline = AdminRemoteBaseline(
@@ -88,13 +88,13 @@ void main() {
     vm = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: content,
-      draftSession: local.session,
+      editorSession: local.session,
     );
   });
   tearDown(() => vm.dispose());
 
   Future<Result<void>> openExisting({int id = 1}) async {
-    final result = await vm.activate(accountId: account, submissionId: id);
+    final result = vm.activate(accountId: account, submissionId: id);
     final activation = vm.activation;
     if (result is! Success<void> ||
         activation == null ||
@@ -105,14 +105,14 @@ void main() {
     final fields = seed;
     if (fields == null) return result;
     final token = local.session.admitHydration()!;
-    await local.session.acceptHydration(
+    local.session.acceptHydration(
       token,
       fields.remoteBaseline,
       associatedCount: 0,
     );
     final pending = fields.fieldWriteIntent;
     if (pending != null) {
-      await local.session.beginFieldWrite(pending, activation: activation);
+      local.session.beginFieldWrite(pending, activation: activation);
     }
     local.session.setSnapshot(fields.snapshot, activation: activation);
     return result;
@@ -427,7 +427,7 @@ void main() {
     test('changed Create adoption requires deliberate choice '
         'even when R already equals remote', () async {
       seed = null;
-      await vm.activate(accountId: account);
+      vm.activate(accountId: account);
       final activation = vm.activation;
       vm
         ..setName(a.name, activation: activation)
@@ -658,7 +658,7 @@ void main() {
       'fresh Create ${failure.code} permits correction under same UUID',
       () async {
         seed = null;
-        await vm.activate(accountId: account);
+        vm.activate(accountId: account);
         final activation = vm.activation;
         final uuid = vm.sessionId;
         vm
@@ -704,11 +704,11 @@ void main() {
     await settleEditorRequest(admitted: vm.requestSave(activation: activation));
     expect(local.session.state!.fieldWriteIntent, isNull);
     vm.dispose();
-    local = AdminDraftSessionHarness();
+    local = AdminEditorSessionHarness();
     vm = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: content,
-      draftSession: local.session,
+      editorSession: local.session,
     );
     await openExisting();
     expect(local.session.state!.fieldWriteIntent, isNull);
@@ -789,7 +789,7 @@ void main() {
 
   test('explicit Create continuation replays A with the same UUID', () async {
     seed = null;
-    await vm.activate(accountId: account);
+    vm.activate(accountId: account);
     final activation = vm.activation;
     final uuid = vm.sessionId;
     vm
@@ -1060,7 +1060,7 @@ void main() {
       vm = AdminSubmissionEditorViewModel(
         repository: remote,
         contentSubmissionRepository: content,
-        draftSession: local.session,
+        editorSession: local.session,
       );
       await openExisting();
       expect(vm.canRequestSave, isFalse);

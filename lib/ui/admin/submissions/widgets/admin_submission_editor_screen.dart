@@ -7,7 +7,7 @@ import 'package:moliseis/data/repositories/admin_content_submission_api_exceptio
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_decision_area.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_identity_section.dart';
@@ -44,11 +44,11 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   final VoidCallback? onBack;
 
   /// Presents local Progress for the Save this screen just admitted.
-  final void Function(AdminDraftActivation activation, int execution)?
+  final void Function(AdminEditorActivation activation, int execution)?
   onSaveAdmitted;
 
   /// Allows only the consumed, source-qualified successful moderation effect.
-  final bool Function(AdminDraftActivation?, String, int?)? onModerationClose;
+  final bool Function(AdminEditorActivation?, String, int?)? onModerationClose;
 
   /// Checks the originating route and live Admin authority for private effects.
   final bool Function()? sourceActive;
@@ -74,14 +74,14 @@ class _AdminSubmissionEditorScreenState
   VoidCallback? _validationReveal;
   _ValidationSection? _validationSection;
   String? _validationContentField;
-  AdminDraftActivation? _validationActivation;
+  AdminEditorActivation? _validationActivation;
   int? _validationHydrationRevision;
   var _validationRevision = 0;
   final _consumed = <String, int?>{};
   late AdminSubmissionEditorViewModel _owner;
-  AdminDraftActivation? _boundActivation;
+  AdminEditorActivation? _boundActivation;
   AdminEventCandidate? _selectedTargetIdentity;
-  AdminDraftActivation? _selectedTargetActivation;
+  AdminEditorActivation? _selectedTargetActivation;
   var _statusDialogOpen = false;
   ModalRoute<dynamic>? _statusDialogRoute;
   var _statusDialogRevoked = false;
@@ -717,7 +717,7 @@ class _AdminSubmissionEditorScreenState
     AdminSubmissionEditorViewModel owner,
     _ValidationSection section,
     String? field,
-    AdminDraftActivation? activation,
+    AdminEditorActivation? activation,
     VoidCallback edit,
   ) {
     if (!_owns(owner) || !owner.isActivationCurrent(activation)) return;
@@ -735,7 +735,7 @@ class _AdminSubmissionEditorScreenState
 
   void _save(
     AdminSubmissionEditorViewModel owner,
-    AdminDraftActivation? activation, {
+    AdminEditorActivation? activation, {
     bool validate = true,
   }) {
     if (!_owns(owner)) return;
@@ -833,7 +833,7 @@ class _AdminSubmissionEditorScreenState
 
   void _openSaveProgress(
     AdminSubmissionEditorViewModel owner,
-    AdminDraftActivation? activation,
+    AdminEditorActivation? activation,
   ) {
     if (!mounted) return;
     if (!_owns(owner) ||
@@ -877,7 +877,7 @@ class _AdminSubmissionEditorScreenState
 
   void _revealEvidence(
     AdminSubmissionEditorViewModel owner,
-    AdminDraftActivation? activation,
+    AdminEditorActivation? activation,
     GlobalKey target,
     bool Function() current,
   ) {
@@ -922,7 +922,7 @@ class _AdminSubmissionEditorScreenState
 
   Widget _decisionArea(
     AdminSubmissionEditorViewModel viewModel,
-    AdminDraftActivation? activation, {
+    AdminEditorActivation? activation, {
     required bool expanded,
     bool scrollAll = false,
   }) {
@@ -1544,9 +1544,9 @@ class _AdminSubmissionEditorScreenState
                     ),
                   );
                 },
-                onRemoveStaged: (asset) => _request(
+                onRemoveSelected: (asset) => _request(
                   viewModel,
-                  () => viewModel.requestRemoveStagedAsset(
+                  () => viewModel.requestRemoveSelectedAsset(
                     asset,
                     activation: activation,
                   ),

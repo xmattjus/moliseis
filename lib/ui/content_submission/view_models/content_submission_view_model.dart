@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_submission.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
@@ -33,9 +33,9 @@ typedef SubmissionExternalHandoff = ({
 
 /// The fields, account and ordered image membership admitted for one send.
 final class SubmitIntent {
-  SubmitIntent._(this._draft, this._account, this._issue, this._assets);
+  SubmitIntent._(this._form, this._account, this._issue, this._assets);
 
-  final ContentSubmissionDraft _draft;
+  final ContentSubmissionFormData _form;
   final String? _account;
   final EventTimeIssue? _issue;
   final Future<List<Asset>> _assets;
@@ -86,7 +86,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     ImagePicker? imagePicker,
     bool Function()? routeIsActive,
     SubmissionExternalHandoff? Function()? preparePicker,
-    ContentSubmissionDraft? restoredFields,
+    ContentSubmissionFormData? restoredFields,
     Iterable<Asset> restoredAssets = const [],
   }) : _logger = logger,
        _guestIdentityRepository = guestIdentityRepository,
@@ -94,9 +94,9 @@ class ContentSubmissionViewModel extends ChangeNotifier {
        _imagePicker = imagePicker ?? ImagePicker(),
        _routeIsActive = routeIsActive,
        _preparePicker = preparePicker,
-       _state = restoredFields ?? ContentSubmissionDraft() {
+       _state = restoredFields ?? ContentSubmissionFormData() {
     _assets.addAll(restoredAssets);
-    _empty = ContentSubmissionDraft(
+    _empty = ContentSubmissionFormData(
       clientSubmissionId: _state.clientSubmissionId,
     );
     _addAssetCommand = createResultCommandNoParam<AssetSelectionOutcome>(
@@ -170,19 +170,19 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   final ImagePicker _imagePicker;
   final bool Function()? _routeIsActive;
   late String _pickerFormId;
-  ContentSubmissionDraft _state;
-  late ContentSubmissionDraft _empty;
+  ContentSubmissionFormData _state;
+  late ContentSubmissionFormData _empty;
   final _assets = <Asset>[];
   final EventTimePolicy _eventTimePolicy = EventTimePolicy();
   EventTimeIssue? _eventTimeIssue;
   late Future<void> _imageMutations = Future<void>.value();
 
-  ContentSubmissionDraft get state => _state;
+  ContentSubmissionFormData get state => _state;
   bool get hasUnsavedChanges =>
       _assets.isNotEmpty ||
       _state != _empty.copyWith(boundIdentity: _state.boundIdentity);
 
-  /// Whether the draft is bound to an account whose session is no longer on
+  /// Whether the form is bound to an account whose session is no longer on
   /// this device. A session awaiting or failing a refresh is still available.
   bool get boundIdentityUnavailable {
     final bound = _state.boundIdentity;
@@ -356,7 +356,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
   }
 
   void _reset() {
-    _state = ContentSubmissionDraft();
+    _state = ContentSubmissionFormData();
     _empty = _state;
     _assets.clear();
     _eventTimeIssue = null;
@@ -591,24 +591,24 @@ class ContentSubmissionViewModel extends ChangeNotifier {
 
   /// Uses the captured fields and membership for this attempt only.
   Future<Result<void>> _submit(SubmitIntent intent) async {
-    final draft = intent._draft;
-    final id = draft.clientSubmissionId;
+    final form = intent._form;
+    final id = form.clientSubmissionId;
     final assets = await intent._assets;
     if (!_owns(id)) return const Result.success(null);
     final issue =
         intent._issue ??
-        _eventTimePolicy.validateForPersistence(draft.eventDates);
+        _eventTimePolicy.validateForPersistence(form.eventDates);
     if (issue != null) {
-      if (_state == draft && _eventTimeIssue != issue) {
+      if (_state == form && _eventTimeIssue != issue) {
         _eventTimeIssue = issue;
         _emit();
       }
       return Result.error(Exception('Cannot submit: invalid event time.'));
     }
-    final city = draft.city;
-    final name = draft.name;
-    final email = draft.userEmail;
-    final author = draft.userName;
+    final city = form.city;
+    final name = form.name;
+    final email = form.userEmail;
+    final author = form.userName;
     if (city == null || name == null || email == null || author == null) {
       final missing = <String>[
         if (city == null) 'city',
@@ -625,7 +625,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       );
     }
     final obtained = await _guestIdentityRepository.obtainIdentity(
-      expectedIdentity: draft.boundIdentity ?? intent._account,
+      expectedIdentity: form.boundIdentity ?? intent._account,
     );
     if (!_owns(id)) return const Result.success(null);
     if (obtained case Error<String>(:final error)) {
@@ -633,7 +633,7 @@ class ContentSubmissionViewModel extends ChangeNotifier {
       return Result.error(error);
     }
     final identity = (obtained as Success<String>).value;
-    if (draft.boundIdentity == null) {
+    if (form.boundIdentity == null) {
       _state = _state.copyWith(boundIdentity: identity);
       _emit();
     }
@@ -654,14 +654,14 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     final result = await _contentSubmissionRepository.submit(
       clientSubmissionId: id,
       contentSubmission: ContentSubmission(
-        category: draft.category,
+        category: form.category,
         city: city,
         name: name,
-        description: draft.description,
-        descriptionDelta: draft.descriptionDelta,
-        allDay: draft.eventDates.allDay,
-        startDate: draft.eventDates.startInstantUtc,
-        endDate: draft.eventDates.endInstantUtc,
+        description: form.description,
+        descriptionDelta: form.descriptionDelta,
+        allDay: form.eventDates.allDay,
+        startDate: form.eventDates.startInstantUtc,
+        endDate: form.eventDates.endInstantUtc,
         userEmail: email,
         userName: author,
       ),

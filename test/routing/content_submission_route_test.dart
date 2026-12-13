@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/event_repository.dart';
@@ -335,7 +335,7 @@ void main() {
           if (action != 'Torna alla home') {
             expect(
               harness.viewModel.state,
-              ContentSubmissionDraft(clientSubmissionId: freshId),
+              ContentSubmissionFormData(clientSubmissionId: freshId),
             );
             expect(harness.viewModel.hasUnsavedChanges, isFalse);
           }
@@ -414,7 +414,7 @@ void main() {
           }
           expect(
             harness.viewModel.state,
-            ContentSubmissionDraft(clientSubmissionId: freshId),
+            ContentSubmissionFormData(clientSubmissionId: freshId),
           );
           expect(harness.viewModel.hasUnsavedChanges, isFalse);
           expect(harness.viewModel.assets, isEmpty);
@@ -427,7 +427,7 @@ void main() {
     }
 
     testOwnerUI(
-      'same-session text input updates draft and structural dirtiness',
+      'same-session text input updates form data and structural dirtiness',
       (tester) async {
         final harness = createHarness();
 
@@ -466,11 +466,11 @@ void main() {
       await fillValidForm(tester);
       final submittedIdentity = harness.viewModel.state.clientSubmissionId;
       final retiredSnapshots =
-          <({ContentSubmissionDraft draft, bool dirty, StackTrace caller})>[];
+          <({ContentSubmissionFormData form, bool dirty, StackTrace caller})>[];
       harness.viewModel.addListener(() {
         if (harness.viewModel.state.clientSubmissionId != submittedIdentity) {
           retiredSnapshots.add((
-            draft: harness.viewModel.state,
+            form: harness.viewModel.state,
             dirty: harness.viewModel.hasUnsavedChanges,
             caller: StackTrace.current,
           ));
@@ -504,16 +504,16 @@ void main() {
       expect(harness.viewModel.submitSnapshot.completed, isTrue);
       expect(find.text('Nuovo suggerimento'), findsOneWidget);
       final freshIdentity = harness.viewModel.state.clientSubmissionId;
-      final canonical = ContentSubmissionDraft(
+      final canonical = ContentSubmissionFormData(
         clientSubmissionId: freshIdentity,
       );
       expect(freshIdentity, isNot(submittedIdentity));
       expect(retiredSnapshots, isNotEmpty);
-      expect(retiredSnapshots.first.draft, canonical);
+      expect(retiredSnapshots.first.form, canonical);
       expect(retiredSnapshots.first.dirty, isFalse);
       expect(
         retiredSnapshots
-            .map((snapshot) => snapshot.draft.clientSubmissionId)
+            .map((snapshot) => snapshot.form.clientSubmissionId)
             .toSet(),
         {freshIdentity},
       );
@@ -545,9 +545,7 @@ void main() {
   });
 
   group('Content Submission production route exit', () {
-    testOwnerUI('clean replacement exits without a dialog or draft write', (
-      tester,
-    ) async {
+    testOwnerUI('clean replacement exits without a dialog', (tester) async {
       final harness = createHarness();
 
       await harness.pumpForm(tester);

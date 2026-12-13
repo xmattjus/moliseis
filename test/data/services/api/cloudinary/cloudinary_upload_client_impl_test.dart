@@ -395,41 +395,36 @@ void main() {
       },
     );
 
-    test(
-      'uploads an extensionless staged digest file as octet-stream',
-      () async {
-        server.setUploadResponse(
-          status: 200,
-          body: const {
-            'secure_url':
-                'https://res.cloudinary.com/test_cloud/image/upload/v1/staged',
-            'width': 100,
-            'height': 100,
-            'format': 'jpg',
-          },
-        );
-        const payload = <int>[9, 8, 7, 6, 0, 255, 13, 10, 128];
-        final digest = sha1.convert(payload).toString();
-        final tempDir = await Directory.systemTemp.createTemp('staged_upload_');
-        final file = File('${tempDir.path}/$digest')..writeAsBytesSync(payload);
-        addTearDown(() => tempDir.delete(recursive: true));
+    test('uploads an extensionless digest file as octet-stream', () async {
+      server.setUploadResponse(
+        status: 200,
+        body: const {
+          'secure_url':
+              'https://res.cloudinary.com/test_cloud/image/upload/v1/staged',
+          'width': 100,
+          'height': 100,
+          'format': 'jpg',
+        },
+      );
+      const payload = <int>[9, 8, 7, 6, 0, 255, 13, 10, 128];
+      final digest = sha1.convert(payload).toString();
+      final tempDir = await Directory.systemTemp.createTemp('digest_upload_');
+      final file = File('${tempDir.path}/$digest')..writeAsBytesSync(payload);
+      addTearDown(() => tempDir.delete(recursive: true));
 
-        final result = await client
-            .uploadImageTask(file, identity: null)
-            .result;
+      final result = await client.uploadImageTask(file, identity: null).result;
 
-        expect(result.isSuccess, isTrue);
-        final request = server.requests.singleWhere(
-          (request) => request.method == 'POST',
-        );
-        expect(request.fileParts, hasLength(1));
-        final filePart = request.fileParts.single;
-        expect(filePart.fieldName, 'file');
-        expect(filePart.filename, digest);
-        expect(filePart.contentType, 'application/octet-stream');
-        expect(filePart.bytes, payload);
-      },
-    );
+      expect(result.isSuccess, isTrue);
+      final request = server.requests.singleWhere(
+        (request) => request.method == 'POST',
+      );
+      expect(request.fileParts, hasLength(1));
+      final filePart = request.fileParts.single;
+      expect(filePart.fieldName, 'file');
+      expect(filePart.filename, digest);
+      expect(filePart.contentType, 'application/octet-stream');
+      expect(filePart.bytes, payload);
+    });
 
     test(
       'successful webp upload maps Cloudinary format to MIME metadata',

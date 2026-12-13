@@ -8,7 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/routing/route_names.dart';
@@ -31,7 +31,7 @@ void main() {
   setUp(ownerDisposals.clear);
   ContentSubmissionViewModel buildViewModel({
     required ContentSubmissionRepository submissionRepository,
-    ContentSubmissionDraft? restoredFields,
+    ContentSubmissionFormData? restoredFields,
     ImagePicker? imagePicker,
   }) {
     // _submit null-checks these fields; populate them so the Command can run.
@@ -187,7 +187,7 @@ void main() {
       final repository = ControllableSubmissionRepository();
       final b = buildViewModel(
         submissionRepository: repository,
-        restoredFields: ContentSubmissionDraft(
+        restoredFields: ContentSubmissionFormData(
           clientSubmissionId: a.state.clientSubmissionId,
           city: 'B city',
           name: 'B name',

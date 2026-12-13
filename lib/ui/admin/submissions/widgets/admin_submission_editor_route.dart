@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
@@ -50,8 +50,8 @@ class _AdminSubmissionEditorRouteState
   var _binding = 0;
   var _ready = false;
   Exception? _error;
-  AdminDraftActivation? _activation;
-  AdminDraftExitReview? _decision;
+  AdminEditorActivation? _activation;
+  AdminEditorExitReview? _decision;
   var _closed = false;
   var _retired = false;
   ModalRoute<dynamic>? _route;
@@ -70,7 +70,7 @@ class _AdminSubmissionEditorRouteState
     _route = ModalRoute.of(context);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_sourceActive()) return;
-      unawaited(_activate());
+      _activate();
     });
   }
 
@@ -140,7 +140,7 @@ class _AdminSubmissionEditorRouteState
     });
   }
 
-  Future<void> _activate() async {
+  void _activate() {
     if (!mounted) return;
     final owner = widget.viewModel;
     final auth = widget.auth;
@@ -151,7 +151,7 @@ class _AdminSubmissionEditorRouteState
       _error = null;
     });
     if (!sourceActive()) return;
-    final result = await owner.activate(
+    final result = owner.activate(
       accountId: widget.authority.accountId,
       submissionId: widget.submissionId,
       creatorName: auth.displayName ?? auth.email,
@@ -173,7 +173,7 @@ class _AdminSubmissionEditorRouteState
   }
 
   /// This page still owns its interval, activation and local route.
-  bool _current(AdminDraftActivation? activation) =>
+  bool _current(AdminEditorActivation? activation) =>
       _sourceActive() && widget.viewModel.isActivationCurrent(activation);
 
   /// One voluntary departure decision; mandatory retirement bypasses it.
@@ -190,7 +190,7 @@ class _AdminSubmissionEditorRouteState
     _decision = review;
     var leaving = false;
     try {
-      if (!owner.hasUncheckpointedChanges) {
+      if (!owner.hasDiscardableWork) {
         leaving = true;
         return;
       }
@@ -228,7 +228,7 @@ class _AdminSubmissionEditorRouteState
 
   /// Qualifies a consumed moderation effect before its own single pop.
   bool _closeAfterModeration(
-    AdminDraftActivation? activation,
+    AdminEditorActivation? activation,
     String lane,
     int? execution,
   ) {
@@ -278,7 +278,7 @@ class _AdminSubmissionEditorRouteState
                       spacing: 8,
                       children: [
                         TextButton(
-                          onPressed: () => unawaited(_activate()),
+                          onPressed: _activate,
                           child: const Text('Riprova'),
                         ),
                       ],
@@ -309,7 +309,7 @@ class _AdminSubmissionEditorRouteState
             canPop:
                 _decision == null &&
                 owner.canRequestExit &&
-                !owner.hasUncheckpointedChanges,
+                !owner.hasDiscardableWork,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) {
                 _retireActivation();
@@ -331,7 +331,7 @@ class _AdminSubmissionEditorRouteState
   }
 
   /// Presents ordinary local Progress for the execution just admitted.
-  void _openSaveProgress(AdminDraftActivation activation, int execution) {
+  void _openSaveProgress(AdminEditorActivation activation, int execution) {
     if (!mounted) return;
     final owner = widget.viewModel;
     if (!_current(activation) ||

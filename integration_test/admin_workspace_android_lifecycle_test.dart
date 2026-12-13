@@ -149,7 +149,7 @@ void main() {
               .toList();
           return [
             'pickerWaiting=${owner.pickerWaiting}',
-            'stagedAssetCount=${owner.stagedAssets.length}',
+            'selectedAssetCount=${owner.selectedAssets.length}',
             'imageCount=${owner.imageCount}',
             'snapshotRunning=${snapshot.isRunning}',
             'snapshotErrorType=${snapshot.error?.runtimeType}',
@@ -514,7 +514,7 @@ void main() {
           );
           await tester.pump();
           await until(
-            () => editorOwner.hasUncheckpointedChanges,
+            () => editorOwner.hasDiscardableWork,
             'Editor accepted dirty input',
           );
           expect(editorOwner.canRequestExit, isTrue);
@@ -641,7 +641,7 @@ void main() {
         await requestNativePick('ADMIN_ANDROID_PICKER_SELECT_READY');
         await until(
           () =>
-              pickerOwner.stagedAssets.length == 1 &&
+              pickerOwner.selectedAssets.length == 1 &&
               !pickerOwner.pickerWaiting,
           'Selected media was attributed to the original editor. '
           '${pickerDiagnostics(pickerOwner)}',
@@ -652,12 +652,12 @@ void main() {
           ModalRoute.of(tester.element(editor)),
           same(originalPickerRoute),
         );
-        final selectedDigest = pickerOwner.stagedAssets.single.digest;
+        final selectedDigest = pickerOwner.selectedAssets.single.digest;
         if (expectedPickerDigest.isNotEmpty) {
           expect(selectedDigest, expectedPickerDigest);
         }
         expect(pickerOwner.imageCount, 1);
-        final originalAsset = pickerOwner.stagedAssets.single;
+        final originalAsset = pickerOwner.selectedAssets.single;
         expect(originalAsset.owner.accountId, AdminNativeTransport.original);
         expect(originalAsset.owner.sessionId, originalSessionId);
 
@@ -674,7 +674,7 @@ void main() {
             ModalRoute.of(tester.element(editor)),
             same(originalPickerRoute),
           );
-          expect(pickerOwner.stagedAssets.single.digest, selectedDigest);
+          expect(pickerOwner.selectedAssets.single.digest, selectedDigest);
           expect(pickerOwner.imageCount, 1);
         }
 
@@ -736,7 +736,7 @@ void main() {
         );
         debugPrint('ADMIN_ANDROID_ORIGINAL_EDITOR_RETIRED');
         expect(pickerOwner.activation, isNull);
-        expect(pickerOwner.stagedAssets, isEmpty);
+        expect(pickerOwner.selectedAssets, isEmpty);
 
         await until(
           () =>
@@ -763,7 +763,7 @@ void main() {
         final successorOwner = tester
             .widget<AdminSubmissionEditorRoute>(editor)
             .viewModel;
-        expect(successorOwner.stagedAssets, isEmpty);
+        expect(successorOwner.selectedAssets, isEmpty);
         final successorAssetButton = find.byKey(
           const ValueKey('admin_submission_add_asset'),
         );
@@ -787,14 +787,14 @@ void main() {
         );
         await until(
           () =>
-              successorOwner.stagedAssets.length == 1 &&
+              successorOwner.selectedAssets.length == 1 &&
               !successorOwner.pickerWaiting,
           'New owner can complete a native pick after late settlement. '
           '${pickerDiagnostics(successorOwner)}',
           timeout: const Duration(seconds: 120),
         );
         expect(successorOwner.imageCount, 1);
-        final successorAsset = successorOwner.stagedAssets.single;
+        final successorAsset = successorOwner.selectedAssets.single;
         expect(successorAsset.owner.accountId, AdminNativeTransport.successor);
         expect(successorAsset.owner.sessionId, isNot(originalSessionId));
         expect(successorAsset.digest, selectedDigest);

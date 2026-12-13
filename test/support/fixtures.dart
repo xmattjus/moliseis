@@ -8,7 +8,7 @@ import 'package:moliseis/data/repositories/media_repository_impl.dart';
 import 'package:moliseis/data/repositories/place_repository_impl.dart';
 import 'package:moliseis/domain/models/city.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/models/place.dart';
 import 'package:moliseis/generated/objectbox.g.dart';
@@ -272,14 +272,13 @@ MediaEntity makeMediaEntity({
 ToOne<CityEntity> newCityRelation({required String name}) =>
     ToOne<CityEntity>(target: makeCityEntity(remoteId: 1, name: name));
 
-/// A Content Submission draft that passes submit validation.
+/// Content Submission form data that passes submit validation.
 ///
-/// [boundIdentity] binds it to an account, as a draft persisted after its
-/// first attempt.
-ContentSubmissionDraft makeSubmittableDraft({
+/// [boundIdentity] binds it to an account, as after its first attempt.
+ContentSubmissionFormData makeSubmittableFormData({
   String? boundIdentity,
   bool? acceptedTerms,
-}) => ContentSubmissionDraft(
+}) => ContentSubmissionFormData(
   clientSubmissionId: '3b2a1c0d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
   city: 'Rome',
   name: 'Colosseum',

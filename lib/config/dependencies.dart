@@ -35,7 +35,7 @@ import 'package:moliseis/domain/repositories/search_repository.dart';
 import 'package:moliseis/domain/repositories/settings_repository.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
 import 'package:moliseis/domain/use-cases/sync_use_case.dart';
-import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
@@ -211,7 +211,7 @@ List<SingleChildWidget> providers(
     create: (context) => AdminSubmissionEditorViewModel(
       repository: context.read(),
       contentSubmissionRepository: context.read(),
-      draftSession: AdminDraftSession(),
+      editorSession: AdminEditorSession(),
     )..bindAuth(context.read<AdminAuthViewModel>()),
   ),
   ChangeNotifierProvider<ThemeViewModel>(

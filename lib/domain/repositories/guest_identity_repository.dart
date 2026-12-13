@@ -10,7 +10,7 @@ abstract interface class GuestIdentityRepository {
 
   /// Resolves the identity a public attempt may use.
   ///
-  /// [expectedIdentity] is the draft's binding or, for an unbound draft, the
+  /// [expectedIdentity] is the form's binding or, for an unbound form, the
   /// account current when the attempt was admitted. It never adopts another
   /// account: with an expected identity it succeeds only while that
   /// account's session is current, and otherwise fails with

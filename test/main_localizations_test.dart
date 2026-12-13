@@ -22,7 +22,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Keep the production app's delegates and navigator overlay. Mount
-        // the real description field without requiring the full draft flow.
+        // the real description field without requiring the full form flow.
         final context = tester.element(find.byType(ExploreScreen));
         Navigator.of(context, rootNavigator: true).push<void>(
           PageRouteBuilder<void>(

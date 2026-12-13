@@ -1,29 +1,29 @@
 import 'package:meta/meta.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 
 /// A private, verified file selected by one live Admin editor.
 @immutable
-final class AdminSubmissionStagedAsset {
-  /// Creates a descriptor for a selected image.
-  AdminSubmissionStagedAsset({
+final class AdminSelectedAsset {
+  /// Creates the live record of a selected image.
+  AdminSelectedAsset({
     required this.owner,
     required this.digest,
     this.progress,
   }) {
     if (!isValidDigest(digest)) {
-      throw ArgumentError('Invalid Admin staged descriptor.');
+      throw ArgumentError('Invalid Admin selected asset.');
     }
   }
 
   /// The account, session and target that own this selection.
-  final AdminDraftOwner owner;
+  final AdminEditorOwner owner;
 
   /// Lowercase SHA-1 used for accidental content deduplication only.
   final String digest;
 
   /// Confirmed upload and, separately, confirmed database association.
-  final AdminStagedAssetProgress? progress;
+  final AdminSelectedAssetProgress? progress;
 
   /// Whether a digest has the established SHA-1 representation.
   static bool isValidDigest(String digest) =>
@@ -31,7 +31,7 @@ final class AdminSubmissionStagedAsset {
 
   @override
   bool operator ==(Object other) =>
-      other is AdminSubmissionStagedAsset &&
+      other is AdminSelectedAsset &&
       owner == other.owner &&
       digest == other.digest &&
       progress == other.progress;
@@ -42,9 +42,9 @@ final class AdminSubmissionStagedAsset {
 
 /// Confirmed remote progress for the live selection.
 @immutable
-final class AdminStagedAssetProgress {
+final class AdminSelectedAssetProgress {
   /// Requires an HTTPS upload receipt and a positive optional association ID.
-  AdminStagedAssetProgress({required this.upload, this.associationId}) {
+  AdminSelectedAssetProgress({required this.upload, this.associationId}) {
     final uri = Uri.tryParse(upload.secureUrl);
     if (uri == null ||
         uri.scheme != 'https' ||
@@ -52,7 +52,7 @@ final class AdminStagedAssetProgress {
         upload.width <= 0 ||
         upload.height <= 0 ||
         (associationId != null && associationId! <= 0)) {
-      throw ArgumentError('Invalid staged upload receipt.');
+      throw ArgumentError('Invalid upload receipt.');
     }
   }
 
@@ -64,7 +64,7 @@ final class AdminStagedAssetProgress {
 
   @override
   bool operator ==(Object other) =>
-      other is AdminStagedAssetProgress &&
+      other is AdminSelectedAssetProgress &&
       upload == other.upload &&
       associationId == other.associationId;
 

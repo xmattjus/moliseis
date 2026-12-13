@@ -1,14 +1,13 @@
-import 'dart:async';
 import 'dart:io' show File;
 
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
-import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
+import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/utils/result.dart';
 
 /// Runtime-only editor facts. Every instance belongs to one open editor.
-final class AdminDraftSessionState {
-  AdminDraftSessionState({
+final class AdminEditorSessionState {
+  AdminEditorSessionState({
     required this.owner,
     required this.current,
     required this.effective,
@@ -20,12 +19,12 @@ final class AdminDraftSessionState {
     this.associatedCount,
     this.fieldRevision = 0,
     this.fieldWriteIntent,
-    List<AdminSubmissionStagedAsset> assets = const [],
+    List<AdminSelectedAsset> assets = const [],
   }) : assets = List.unmodifiable(assets);
 
-  final AdminDraftOwner owner;
-  final AdminDraftSnapshot current;
-  final AdminDraftSnapshot effective;
+  final AdminEditorOwner owner;
+  final AdminEditorSnapshot current;
+  final AdminEditorSnapshot effective;
   final AdminRemoteBaseline? remoteBaseline;
   final bool ready;
   final bool hydrationPending;
@@ -34,17 +33,17 @@ final class AdminDraftSessionState {
   final int? associatedCount;
   final int fieldRevision;
   final AdminFieldWriteIntent? fieldWriteIntent;
-  final List<AdminSubmissionStagedAsset> assets;
+  final List<AdminSelectedAsset> assets;
 
-  bool get hasUncheckpointedChanges =>
+  bool get hasDiscardableWork =>
       current != effective || fieldWriteIntent != null || assets.isNotEmpty;
 
   static const _unset = Object();
 
-  AdminDraftSessionState _copy({
-    AdminDraftOwner? owner,
-    AdminDraftSnapshot? current,
-    AdminDraftSnapshot? effective,
+  AdminEditorSessionState _copy({
+    AdminEditorOwner? owner,
+    AdminEditorSnapshot? current,
+    AdminEditorSnapshot? effective,
     Object? remoteBaseline = _unset,
     bool? ready,
     bool? hydrationPending,
@@ -53,8 +52,8 @@ final class AdminDraftSessionState {
     Object? associatedCount = _unset,
     int? fieldRevision,
     Object? fieldWriteIntent = _unset,
-    List<AdminSubmissionStagedAsset>? assets,
-  }) => AdminDraftSessionState(
+    List<AdminSelectedAsset>? assets,
+  }) => AdminEditorSessionState(
     owner: owner ?? this.owner,
     current: current ?? this.current,
     effective: effective ?? this.effective,
@@ -81,27 +80,27 @@ final class AdminDraftSessionState {
 }
 
 /// Authority token captured by callbacks belonging to this editor activation.
-final class AdminDraftActivation {
-  AdminDraftActivation._(this._session, this.owner, this.generation);
-  final AdminDraftSession _session;
-  final AdminDraftOwner owner;
+final class AdminEditorActivation {
+  AdminEditorActivation._(this._session, this.owner, this.generation);
+  final AdminEditorSession _session;
+  final AdminEditorOwner owner;
   final int generation;
 }
 
 /// Fields and revision shown by one exit decision.
-final class AdminDraftExitReview {
-  AdminDraftExitReview._(this.activation, this._state);
-  final AdminDraftActivation activation;
-  final AdminDraftSessionState _state;
-  AdminDraftSnapshot get snapshot => _state.current;
-  AdminDraftSnapshot get effective => _state.effective;
+final class AdminEditorExitReview {
+  AdminEditorExitReview._(this.activation, this._state);
+  final AdminEditorActivation activation;
+  final AdminEditorSessionState _state;
+  AdminEditorSnapshot get snapshot => _state.current;
+  AdminEditorSnapshot get effective => _state.effective;
   int get fieldRevision => _state.fieldRevision;
 }
 
 /// Token ordering one in-flight remote detail observation.
 final class AdminHydrationToken {
   AdminHydrationToken._(this.owner, this.generation, this.revision);
-  final AdminDraftOwner owner;
+  final AdminEditorOwner owner;
   final int generation;
   final int revision;
 }
@@ -115,7 +114,7 @@ final class AdminRecoveryObservation {
     this.associatedCount,
     this.fieldRevision,
   );
-  final AdminDraftSession _session;
+  final AdminEditorSession _session;
   final AdminHydrationToken _token;
   final AdminRemoteBaseline baseline;
   final int associatedCount;
@@ -123,7 +122,7 @@ final class AdminRecoveryObservation {
 }
 
 typedef AdminAssetCapacityContext = ({
-  AdminDraftOwner owner,
+  AdminEditorOwner owner,
   int generation,
   int associatedCount,
   int? acceptedRemoteRevision,
@@ -134,69 +133,69 @@ typedef AdminAssetCapacityContext = ({
 /// It performs no local persistence. Remote reads and writes remain caller
 /// responsibilities; this boundary only qualifies their captured intent and
 /// retains the live files and acknowledged receipts for this editor.
-final class AdminDraftSession {
-  AdminDraftSession();
+final class AdminEditorSession {
+  AdminEditorSession();
 
-  AdminDraftSessionState? _state;
+  AdminEditorSessionState? _state;
   int _generation = 0;
   int _hydrationRevision = 0;
   AdminHydrationToken? _activeHydration;
   final Map<String, File> _filesByDigest = {};
 
-  AdminDraftSessionState? get state => _state;
+  AdminEditorSessionState? get state => _state;
   bool get hasPendingLocalWork =>
       _state?.ready != true || _state!.hydrationPending;
 
   Result<void> activate(
-    AdminDraftOwner owner, {
-    AdminDraftSnapshot? freshSnapshot,
+    AdminEditorOwner owner, {
+    AdminEditorSnapshot? freshSnapshot,
     bool Function()? ownerValid,
   }) {
     if (ownerValid?.call() == false) return _unavailable();
     if (_state?.owner == owner) return const Result.success(null);
-    if (_state?.hasUncheckpointedChanges == true) {
+    if (_state?.hasDiscardableWork == true) {
       return _unavailable('Local work must settle before switching.');
     }
-    _install(owner, freshSnapshot ?? AdminDraftSnapshot());
+    _install(owner, freshSnapshot ?? AdminEditorSnapshot());
     return const Result.success(null);
   }
 
-  void _install(AdminDraftOwner owner, AdminDraftSnapshot snapshot) {
+  void _install(AdminEditorOwner owner, AdminEditorSnapshot snapshot) {
     _generation++;
     _hydrationRevision = 0;
     _activeHydration = null;
     _filesByDigest.clear();
-    _state = AdminDraftSessionState(
+    _state = AdminEditorSessionState(
       owner: owner,
       current: snapshot,
       effective: snapshot,
     );
   }
 
-  AdminDraftActivation? captureActivation() {
+  AdminEditorActivation? captureActivation() {
     final owner = _state?.owner;
     return owner == null
         ? null
-        : AdminDraftActivation._(this, owner, _generation);
+        : AdminEditorActivation._(this, owner, _generation);
   }
 
-  bool isActivationCurrent(AdminDraftActivation? activation) =>
+  bool isActivationCurrent(AdminEditorActivation? activation) =>
       activation != null && _validActivation(activation);
 
-  AdminDraftExitReview? captureExitReview(AdminDraftActivation activation) =>
+  AdminEditorExitReview? captureExitReview(AdminEditorActivation activation) =>
       _validActivation(activation)
-      ? AdminDraftExitReview._(activation, _state!)
+      ? AdminEditorExitReview._(activation, _state!)
       : null;
 
-  bool isExitReviewCurrent(AdminDraftExitReview review) =>
+  bool isExitReviewCurrent(AdminEditorExitReview review) =>
       _validActivation(review.activation) &&
       _state!.current == review._state.current &&
       _state!.effective == review._state.effective &&
       _state!.fieldRevision == review._state.fieldRevision;
 
   Result<void> setSnapshot(
-    AdminDraftSnapshot snapshot, {
-    required AdminDraftActivation activation,
+    AdminEditorSnapshot snapshot, {
+    required AdminEditorActivation activation,
   }) {
     if (!_validActivation(activation)) return _unavailable();
     if (_state!.current != snapshot) {
@@ -217,10 +216,10 @@ final class AdminDraftSession {
     _filesByDigest.clear();
   }
 
-  Future<Result<void>> beginFieldWrite(
+  Result<void> beginFieldWrite(
     AdminFieldWriteIntent intent, {
-    required AdminDraftActivation activation,
-  }) async {
+    required AdminEditorActivation activation,
+  }) {
     if (!_validActivation(activation)) return _unavailable();
     final prior = _state!.fieldWriteIntent;
     if (prior != null && prior != intent) {
@@ -235,12 +234,12 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  Future<Result<void>> settleFieldWriteIntent({
-    required AdminDraftActivation activation,
+  Result<void> settleFieldWriteIntent({
+    required AdminEditorActivation activation,
     required String attemptId,
     required AdminFieldWriteKind kind,
     bool Function()? ownerValid,
-  }) async {
+  }) {
     if (ownerValid?.call() == false || !_validActivation(activation)) {
       return _unavailable();
     }
@@ -253,11 +252,11 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  Future<Result<void>> replaceRejectedCreateIntent({
-    required AdminDraftActivation activation,
+  Result<void> replaceRejectedCreateIntent({
+    required AdminEditorActivation activation,
     required String attemptId,
     required AdminFieldWriteIntent replacement,
-  }) async {
+  }) {
     final intent = _state?.fieldWriteIntent;
     if (!_validActivation(activation) ||
         _state!.owner.submissionId != null ||
@@ -272,12 +271,12 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  Future<Result<void>> confirmFieldWrite({
-    required AdminDraftActivation activation,
+  Result<void> confirmFieldWrite({
+    required AdminEditorActivation activation,
     required String attemptId,
     required AdminRemoteBaseline baseline,
     int? associatedCount,
-  }) async {
+  }) {
     final intent = _state?.fieldWriteIntent;
     if (!_validActivation(activation) ||
         intent?.kind != AdminFieldWriteKind.update ||
@@ -304,13 +303,13 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  Future<Result<void>> adoptRemoteIdentity({
-    required AdminDraftActivation activation,
+  Result<void> adoptRemoteIdentity({
+    required AdminEditorActivation activation,
     required String attemptId,
     required int submissionId,
     required AdminRemoteBaseline baseline,
     int? associatedCount,
-  }) async {
+  }) {
     final intent = _state?.fieldWriteIntent;
     if (!_validActivation(activation) ||
         submissionId <= 0 ||
@@ -321,7 +320,7 @@ final class AdminDraftSession {
       return _unavailable();
     }
     final state = _state!;
-    final newOwner = AdminDraftOwner(
+    final newOwner = AdminEditorOwner(
       accountId: state.owner.accountId,
       sessionId: state.owner.sessionId,
       submissionId: submissionId,
@@ -343,17 +342,19 @@ final class AdminDraftSession {
       hydrationPending: false,
       hydrationError: null,
       assets: state.assets
-          .map((asset) => _descriptor(newOwner, asset.digest, asset.progress))
+          .map(
+            (asset) => _selectedAsset(newOwner, asset.digest, asset.progress),
+          )
           .toList(),
     );
     return const Result.success(null);
   }
 
-  Future<Result<void>> confirmAssociatedContext({
-    required AdminDraftActivation activation,
+  Result<void> confirmAssociatedContext({
+    required AdminEditorActivation activation,
     required AdminRemoteBaseline baseline,
     required int associatedCount,
-  }) async {
+  }) {
     if (!_validActivation(activation) ||
         associatedCount < 0 ||
         associatedCount > 5) {
@@ -376,9 +377,7 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  Future<Result<File>> resolveAssetFile(
-    AdminSubmissionStagedAsset asset,
-  ) async {
+  Result<File> resolveAssetFile(AdminSelectedAsset asset) {
     final state = _state;
     if (state?.owner != asset.owner ||
         !state!.assets.any((item) => item.digest == asset.digest) ||
@@ -388,11 +387,11 @@ final class AdminDraftSession {
     return Result.success(_filesByDigest[asset.digest]!);
   }
 
-  Future<Result<void>> saveAssetProgress(
-    AdminSubmissionStagedAsset asset,
-    AdminStagedAssetProgress progress, {
-    required AdminDraftActivation activation,
-  }) async {
+  Result<void> saveAssetProgress(
+    AdminSelectedAsset asset,
+    AdminSelectedAssetProgress progress, {
+    required AdminEditorActivation activation,
+  }) {
     if (!_validActivation(activation) || activation.owner != asset.owner) {
       return _unavailable();
     }
@@ -401,7 +400,7 @@ final class AdminDraftSession {
     );
     if (index < 0) return _unavailable('Selected file is unavailable.');
     final updated = [..._state!.assets];
-    updated[index] = _descriptor(asset.owner, asset.digest, progress);
+    updated[index] = _selectedAsset(asset.owner, asset.digest, progress);
     _state = _state!._copy(assets: updated);
     return const Result.success(null);
   }
@@ -466,11 +465,11 @@ final class AdminDraftSession {
       _state!.fieldRevision == observation.fieldRevision;
 
   /// Qualifies one local choice against exactly the remote version reviewed.
-  Future<Result<void>> reconcile(
+  Result<void> reconcile(
     AdminRecoveryObservation observation, {
     required bool acceptRemote,
     bool Function()? ownerValid,
-  }) async {
+  }) {
     if (ownerValid?.call() == false ||
         !isRecoveryObservationCurrent(observation) ||
         _state!.fieldWriteIntent != null ||
@@ -504,13 +503,13 @@ final class AdminDraftSession {
     _state = _state!._copy(hydrationPending: false);
   }
 
-  Future<Result<bool>> acceptHydration(
+  Result<bool> acceptHydration(
     AdminHydrationToken token,
     AdminRemoteBaseline baseline, {
     required int associatedCount,
     bool requireReconciliation = false,
     bool Function()? ownerValid,
-  }) async {
+  }) {
     if (ownerValid?.call() == false) {
       abandonHydration(token);
       return const Result.success(false);
@@ -548,10 +547,7 @@ final class AdminDraftSession {
     return const Result.success(true);
   }
 
-  Future<Result<bool>> rejectHydration(
-    AdminHydrationToken token,
-    Exception error,
-  ) async {
+  Result<bool> rejectHydration(AdminHydrationToken token, Exception error) {
     if (!_authoritative(token)) return const Result.success(false);
     _state = _state!._copy(hydrationPending: false, hydrationError: error);
     return const Result.success(true);
@@ -582,12 +578,12 @@ final class AdminDraftSession {
     );
   }
 
-  Future<Result<AdminSubmissionStagedAsset>> acquire(
+  Result<AdminSelectedAsset> acquire(
     File source, {
     required AdminAssetCapacityContext? capacity,
-    required AdminDraftActivation activation,
+    required AdminEditorActivation activation,
     required String digest,
-  }) async {
+  }) {
     final state = _state;
     if (state == null ||
         !_validActivation(activation) ||
@@ -596,7 +592,7 @@ final class AdminDraftSession {
       return Result.error(Exception('Unavailable associated capacity.'));
     }
     try {
-      if (!AdminSubmissionStagedAsset.isValidDigest(digest)) {
+      if (!AdminSelectedAsset.isValidDigest(digest)) {
         return Result.error(Exception('Invalid selected file digest.'));
       }
       final existing = state.assets.where((asset) => asset.digest == digest);
@@ -610,16 +606,16 @@ final class AdminDraftSession {
       if (capacity.associatedCount + pendingLocalAssets >= 5) {
         return Result.error(Exception('Unavailable associated capacity.'));
       }
-      final descriptor = _descriptor(state.owner, digest);
+      final selected = _selectedAsset(state.owner, digest);
       _filesByDigest[digest] = source;
-      _state = state._copy(assets: [...state.assets, descriptor]);
-      return Result.success(descriptor);
+      _state = state._copy(assets: [...state.assets, selected]);
+      return Result.success(selected);
     } on Exception catch (error) {
       return Result.error(error);
     }
   }
 
-  Future<Result<void>> remove(AdminSubmissionStagedAsset asset) async {
+  Result<void> remove(AdminSelectedAsset asset) {
     final state = _state;
     if (state == null || state.owner != asset.owner) return _unavailable();
     if (!state.assets.any((item) => item.digest == asset.digest)) {
@@ -634,20 +630,16 @@ final class AdminDraftSession {
     return const Result.success(null);
   }
 
-  AdminSubmissionStagedAsset _descriptor(
-    AdminDraftOwner owner,
+  AdminSelectedAsset _selectedAsset(
+    AdminEditorOwner owner,
     String digest, [
-    AdminStagedAssetProgress? progress,
-  ]) => AdminSubmissionStagedAsset(
-    owner: owner,
-    digest: digest,
-    progress: progress,
-  );
+    AdminSelectedAssetProgress? progress,
+  ]) => AdminSelectedAsset(owner: owner, digest: digest, progress: progress);
 
-  bool _validActivation(AdminDraftActivation activation) =>
+  bool _validActivation(AdminEditorActivation activation) =>
       identical(activation._session, this) &&
       _matches(activation.owner, activation.generation);
-  bool _matches(AdminDraftOwner owner, int generation) =>
+  bool _matches(AdminEditorOwner owner, int generation) =>
       _generation == generation && _state?.owner == owner;
   Result<void> _unavailable([String message = 'Local owner is unavailable.']) =>
       Result.error(Exception(message));

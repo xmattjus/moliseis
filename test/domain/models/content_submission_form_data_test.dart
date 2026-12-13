@@ -1,12 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 
 void main() {
   const clientSubmissionId = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
 
-  ContentSubmissionDraft populatedState() => ContentSubmissionDraft(
+  ContentSubmissionFormData populatedState() => ContentSubmissionFormData(
     clientSubmissionId: clientSubmissionId,
     category: ContentCategory.history,
     city: 'Rome',
@@ -24,15 +24,15 @@ void main() {
     acceptedTerms: true,
   );
 
-  group('ContentSubmissionDraft', () {
+  group('ContentSubmissionFormData', () {
     group('equality', () {
       test('same values are equal', () {
-        final a = ContentSubmissionDraft(
+        final a = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           category: ContentCategory.nature,
           city: 'Milan',
         );
-        final b = ContentSubmissionDraft(
+        final b = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           category: ContentCategory.nature,
           city: 'Milan',
@@ -42,10 +42,10 @@ void main() {
       });
 
       test('default (all null) states are equal', () {
-        final a = ContentSubmissionDraft(
+        final a = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
-        final b = ContentSubmissionDraft(
+        final b = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
         expect(a, equals(b));
@@ -53,10 +53,10 @@ void main() {
       });
 
       test('keeps null Delta distinct from an empty Delta', () {
-        final nullDelta = ContentSubmissionDraft(
+        final nullDelta = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
-        final emptyDelta = ContentSubmissionDraft(
+        final emptyDelta = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           descriptionDelta: const [],
         );
@@ -67,10 +67,10 @@ void main() {
       });
 
       test('includes client submission identity in equality and hash code', () {
-        final a = ContentSubmissionDraft(
+        final a = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
-        final b = ContentSubmissionDraft(
+        final b = ContentSubmissionFormData(
           clientSubmissionId: '3b2c1d4e-5f6a-4b7c-9d0e-1f2a3b4c5d6e',
         );
 
@@ -79,11 +79,11 @@ void main() {
       });
 
       test('differing field makes state unequal', () {
-        final a = ContentSubmissionDraft(
+        final a = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           category: ContentCategory.nature,
         );
-        final b = ContentSubmissionDraft(
+        final b = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           category: ContentCategory.food,
         );
@@ -91,53 +91,53 @@ void main() {
       });
 
       test('null vs non-null field makes state unequal', () {
-        final a = ContentSubmissionDraft(
+        final a = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           city: 'Rome',
         );
-        final b = ContentSubmissionDraft(
+        final b = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
         expect(a, isNot(equals(b)));
       });
 
       test('each field independently affects equality', () {
-        final base = ContentSubmissionDraft(
+        final base = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
         );
 
-        final fieldVariants = <(String, ContentSubmissionDraft)>[
+        final fieldVariants = <(String, ContentSubmissionFormData)>[
           (
             'category',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               category: ContentCategory.nature,
             ),
           ),
           (
             'city',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               city: 'Rome',
             ),
           ),
           (
             'name',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               name: 'Name',
             ),
           ),
           (
             'description',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               description: 'Desc',
             ),
           ),
           (
             'descriptionDelta',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               descriptionDelta: const [
                 {'insert': 'Desc\n'},
@@ -146,7 +146,7 @@ void main() {
           ),
           (
             'eventDates',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               eventDates: EventDateDraft.exact(
                 startCalendarDate: EventCalendarDate(2026, 1, 1),
@@ -156,21 +156,21 @@ void main() {
           ),
           (
             'userEmail',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               userEmail: 'a@b.com',
             ),
           ),
           (
             'userName',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               userName: 'User',
             ),
           ),
           (
             'acceptedTerms',
-            ContentSubmissionDraft(
+            ContentSubmissionFormData(
               clientSubmissionId: clientSubmissionId,
               acceptedTerms: true,
             ),
@@ -187,7 +187,7 @@ void main() {
       });
 
       test('uses deep, order-sensitive equality for descriptionDelta', () {
-        final original = ContentSubmissionDraft(
+        final original = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           descriptionDelta: const [
             {
@@ -197,7 +197,7 @@ void main() {
             {'insert': 'guidata\n'},
           ],
         );
-        final equivalentWithReorderedMapKeys = ContentSubmissionDraft(
+        final equivalentWithReorderedMapKeys = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           descriptionDelta: const [
             {
@@ -207,7 +207,7 @@ void main() {
             {'insert': 'guidata\n'},
           ],
         );
-        final reorderedOperations = ContentSubmissionDraft(
+        final reorderedOperations = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           descriptionDelta: const [
             {'insert': 'guidata\n'},
@@ -217,7 +217,7 @@ void main() {
             },
           ],
         );
-        final changedText = ContentSubmissionDraft(
+        final changedText = ContentSubmissionFormData(
           clientSubmissionId: clientSubmissionId,
           descriptionDelta: const [
             {
@@ -247,15 +247,15 @@ void main() {
           'attributes': sourceAttributes,
         };
         final source = <Map<String, dynamic>>[sourceOperation];
-        final draft = ContentSubmissionDraft(descriptionDelta: source);
-        final originalHashCode = draft.hashCode;
+        final form = ContentSubmissionFormData(descriptionDelta: source);
+        final originalHashCode = form.hashCode;
 
         sourceOperation['insert'] = 'Mutated\n';
         sourceAttributes['bold'] = false;
         sourceTags.add('mutated');
         source.add(<String, dynamic>{'insert': 'Added\n'});
 
-        expect(draft.descriptionDelta, [
+        expect(form.descriptionDelta, [
           {
             'insert': 'Original\n',
             'attributes': {
@@ -264,7 +264,7 @@ void main() {
             },
           },
         ]);
-        expect(draft.hashCode, originalHashCode);
+        expect(form.hashCode, originalHashCode);
       });
 
       test('does not expose mutable Delta collections', () {
@@ -277,8 +277,8 @@ void main() {
             },
           },
         ];
-        final draft = ContentSubmissionDraft(descriptionDelta: source);
-        final delta = switch (draft.descriptionDelta) {
+        final form = ContentSubmissionFormData(descriptionDelta: source);
+        final delta = switch (form.descriptionDelta) {
           final delta? => delta,
           null => throw StateError('Expected a non-null Delta.'),
         };
@@ -458,7 +458,7 @@ void main() {
       });
 
       test('userName fallback uses userName not userEmail', () {
-        final state = ContentSubmissionDraft(
+        final state = ContentSubmissionFormData(
           userName: 'Alice',
           userEmail: 'alice@example.com',
         );
@@ -483,7 +483,7 @@ void main() {
       });
 
       test('can set a field from null to non-null', () {
-        final state = ContentSubmissionDraft();
+        final state = ContentSubmissionFormData();
         final result = state.copyWith(category: ContentCategory.experience);
 
         expect(result.category, ContentCategory.experience);
@@ -492,10 +492,10 @@ void main() {
     });
 
     test('generates canonical UUID v4 identities', () {
-      final draft = ContentSubmissionDraft();
+      final form = ContentSubmissionFormData();
 
       expect(
-        draft.clientSubmissionId,
+        form.clientSubmissionId,
         matches(
           RegExp(
             <String>[
@@ -510,23 +510,23 @@ void main() {
 
     test('rejects an explicitly malformed client submission identity', () {
       expect(
-        () => ContentSubmissionDraft(clientSubmissionId: 'not-a-uuid'),
+        () => ContentSubmissionFormData(clientSubmissionId: 'not-a-uuid'),
         throwsArgumentError,
       );
     });
 
     test('does not include raw Delta content in toString', () {
-      final draft = ContentSubmissionDraft(
+      final form = ContentSubmissionFormData(
         descriptionDelta: const [
           {'insert': 'private authored text\n'},
         ],
       );
 
       expect(
-        draft.toString(),
+        form.toString(),
         contains('descriptionDelta (operation count): 1'),
       );
-      expect(draft.toString(), isNot(contains('private authored text')));
+      expect(form.toString(), isNot(contains('private authored text')));
     });
   });
 }

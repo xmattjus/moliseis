@@ -12,10 +12,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/core/event_time.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
@@ -53,7 +53,7 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: AdminSubmissionRecoveryPanel(
-                  local: AdminDraftSnapshot(
+                  local: AdminEditorSnapshot(
                     name: 'Local name',
                     description: 'Full local description',
                     descriptionDelta: const [
@@ -67,7 +67,7 @@ void main() {
                     latitudeText: '-',
                     longitudeText: '14,5',
                   ),
-                  remote: AdminDraftSnapshot(
+                  remote: AdminEditorSnapshot(
                     name: 'Remote name',
                     description: 'Full remote description',
                     descriptionDelta: const [

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 
@@ -9,50 +9,50 @@ void main() {
   const session = '22222222-2222-4222-8222-222222222222';
 
   test('fresh ownership is a distinct UUID-v4 for each editor', () {
-    final owner = AdminDraftOwner(accountId: account);
-    expect(AdminDraftOwner.isValidSessionId(owner.sessionId), isTrue);
+    final owner = AdminEditorOwner(accountId: account);
+    expect(AdminEditorOwner.isValidSessionId(owner.sessionId), isTrue);
     expect(
-      AdminDraftOwner(accountId: account).sessionId,
+      AdminEditorOwner(accountId: account).sessionId,
       isNot(owner.sessionId),
     );
     expect(owner.submissionId, isNull);
   });
 
   test('account session and target each participate in owner equality', () {
-    final owner = AdminDraftOwner(accountId: account, sessionId: session);
-    expect(owner, AdminDraftOwner(accountId: account, sessionId: session));
+    final owner = AdminEditorOwner(accountId: account, sessionId: session);
+    expect(owner, AdminEditorOwner(accountId: account, sessionId: session));
     expect(
       owner.hashCode,
-      AdminDraftOwner(accountId: account, sessionId: session).hashCode,
+      AdminEditorOwner(accountId: account, sessionId: session).hashCode,
     );
     expect(
       owner,
       isNot(
-        AdminDraftOwner(
+        AdminEditorOwner(
           accountId: account,
           sessionId: session,
           submissionId: 1,
         ),
       ),
     );
-    expect(owner, isNot(AdminDraftOwner(accountId: account)));
+    expect(owner, isNot(AdminEditorOwner(accountId: account)));
     expect(
       owner,
-      isNot(AdminDraftOwner(accountId: session, sessionId: session)),
+      isNot(AdminEditorOwner(accountId: session, sessionId: session)),
     );
   });
 
   test('invalid editor ownership is rejected', () {
     expect(
-      () => AdminDraftOwner(accountId: '../elsewhere'),
+      () => AdminEditorOwner(accountId: '../elsewhere'),
       throwsArgumentError,
     );
     expect(
-      () => AdminDraftOwner(accountId: account, sessionId: '../elsewhere'),
+      () => AdminEditorOwner(accountId: account, sessionId: '../elsewhere'),
       throwsArgumentError,
     );
     expect(
-      () => AdminDraftOwner(accountId: account, submissionId: 0),
+      () => AdminEditorOwner(accountId: account, submissionId: 0),
       throwsArgumentError,
     );
   });
@@ -60,7 +60,7 @@ void main() {
   test(
     'snapshot preserves nullable incomplete fields and exact coordinates',
     () {
-      final snapshot = AdminDraftSnapshot(
+      final snapshot = AdminEditorSnapshot(
         category: ContentCategory.history,
         city: ' Town ',
         name: 'Name',
@@ -91,7 +91,7 @@ void main() {
     final delta = <Map<String, dynamic>>[
       {'insert': 'A', 'attributes': attributes},
     ];
-    final snapshot = AdminDraftSnapshot(descriptionDelta: delta);
+    final snapshot = AdminEditorSnapshot(descriptionDelta: delta);
     final expected = snapshot.copyWith();
     final hash = snapshot.hashCode;
     attributes['bold'] = false;
@@ -113,13 +113,13 @@ void main() {
   test(
     'remote projection normalizes server fields without changing raw equality',
     () {
-      final raw = AdminDraftSnapshot(
+      final raw = AdminEditorSnapshot(
         city: ' Town ',
         name: ' Name ',
         latitudeText: '41,0',
         longitudeText: ' 14.00 ',
       );
-      final remote = AdminDraftSnapshot(
+      final remote = AdminEditorSnapshot(
         category: ContentCategory.unknown,
         city: 'Town',
         name: 'Name',
@@ -150,7 +150,7 @@ void main() {
   test(
     'remote projection never confirms incomplete or invalid coordinates',
     () {
-      final remote = AdminDraftSnapshot(
+      final remote = AdminEditorSnapshot(
         category: ContentCategory.unknown,
         city: 'Town',
         name: 'Name',
@@ -166,11 +166,11 @@ void main() {
   );
 
   test('semantic remote coordinates do not change exact local equality', () {
-    final a = AdminDraftSnapshot(
+    final a = AdminEditorSnapshot(
       latitudeText: ' 41,0 ',
       longitudeText: '14,00',
     );
-    final b = AdminDraftSnapshot(latitudeText: '41.0', longitudeText: '14.0');
+    final b = AdminEditorSnapshot(latitudeText: '41.0', longitudeText: '14.0');
     expect(a, isNot(b));
     expect(a.fieldsEqualTo(b, semanticCoordinates: true), isTrue);
     expect(a.latitudeText, ' 41,0 ');
@@ -187,15 +187,15 @@ void main() {
       isFalse,
     );
     expect(
-      AdminDraftSnapshot().fieldsEqualTo(
-        AdminDraftSnapshot(),
+      AdminEditorSnapshot().fieldsEqualTo(
+        AdminEditorSnapshot(),
         semanticCoordinates: true,
       ),
       isTrue,
     );
     expect(
-      AdminDraftSnapshot(latitudeText: '-').fieldsEqualTo(
-        AdminDraftSnapshot(latitudeText: '-'),
+      AdminEditorSnapshot(latitudeText: '-').fieldsEqualTo(
+        AdminEditorSnapshot(latitudeText: '-'),
         semanticCoordinates: true,
       ),
       isFalse,
@@ -203,7 +203,7 @@ void main() {
   });
 
   test('baseline equality includes the exact remote version token', () {
-    final snapshot = AdminDraftSnapshot(name: 'A');
+    final snapshot = AdminEditorSnapshot(name: 'A');
     final time = DateTime.utc(2026, 10, 27);
     AdminRemoteBaseline baseline(String token, AdminSubmissionStatus status) =>
         AdminRemoteBaseline(

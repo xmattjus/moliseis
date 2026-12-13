@@ -7,25 +7,25 @@ import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show AuthChangeEvent, AuthResponse;
 
-import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
 
 void main() {
-  const account = AdminDraftSessionHarness.accountA;
+  const account = AdminEditorSessionHarness.accountA;
   late AdminSubmissionEditorViewModel vm;
   setUp(() => addTearDown(installCommandTestReporting(MockLogger())));
 
   testOwnerUI('silently retired authority refuses Editor Save and typing '
       'before the frame', (tester) async {
-    final local = AdminDraftSessionHarness();
+    final local = AdminEditorSessionHarness();
     final remote = FakeAdminContentSubmissionRepository();
     vm = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: FakeContentSubmissionRepository(),
-      draftSession: local.session,
+      editorSession: local.session,
     );
     final auth = ControllableAdminAuth(
       initialUser: makeAuthUser(id: account, isAdmin: true),
@@ -34,7 +34,7 @@ void main() {
       await tester.idle();
       final interval = auth.viewModel.authority!;
       vm.bindAuth(auth.viewModel);
-      expect(await vm.activate(accountId: account), isA<Success<void>>());
+      expect(vm.activate(accountId: account), isA<Success<void>>());
       final activation = vm.activation!;
       vm
         ..setName('Authorized name', activation: activation)
@@ -42,7 +42,7 @@ void main() {
         ..setCategory(ContentCategory.history, activation: activation);
       final before = local.session.state!;
       expect(before.current.name, 'Authorized name');
-      expect(before.hasUncheckpointedChanges, isTrue);
+      expect(before.hasDiscardableWork, isTrue);
       expect(vm.canRequestSave, isTrue);
       expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
       var notifications = 0;
@@ -89,12 +89,12 @@ void main() {
   testOwnerUI(
     'same-account successor grant retires the original Editor before the frame',
     (tester) async {
-      final local = AdminDraftSessionHarness();
+      final local = AdminEditorSessionHarness();
       final remote = FakeAdminContentSubmissionRepository();
       vm = AdminSubmissionEditorViewModel(
         repository: remote,
         contentSubmissionRepository: FakeContentSubmissionRepository(),
-        draftSession: local.session,
+        editorSession: local.session,
       );
       final user = makeAuthUser(id: account, isAdmin: true);
       final auth = ControllableAdminAuth(initialUser: user);
@@ -103,10 +103,10 @@ void main() {
         await tester.idle();
         final interval = auth.viewModel.authority!;
         vm.bindAuth(auth.viewModel);
-        expect(await vm.activate(accountId: account), isA<Success<void>>());
+        expect(vm.activate(accountId: account), isA<Success<void>>());
         final activation = vm.activation!;
         vm.setName('Original unsaved name', activation: activation);
-        expect(vm.hasUncheckpointedChanges, isTrue);
+        expect(vm.hasDiscardableWork, isTrue);
         expect(vm.canRequestExit, isTrue);
         expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
 
@@ -164,7 +164,7 @@ void main() {
         expect(vm.name, isNull);
         expect(vm.requestSave(activation: activation), isFalse);
         expect(
-          await vm.activate(accountId: account, submissionId: 8),
+          vm.activate(accountId: account, submissionId: 8),
           isA<Success<void>>(),
         );
         final next = vm.activation!;

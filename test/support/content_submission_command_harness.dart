@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
@@ -89,7 +89,7 @@ final class ContentSubmissionCommandFixture {
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       guestIdentityRepository: guestIdentity,
-      restoredFields: ContentSubmissionDraft(
+      restoredFields: ContentSubmissionFormData(
         clientSubmissionId: identity,
         city: 'Rome',
         name: 'D0',

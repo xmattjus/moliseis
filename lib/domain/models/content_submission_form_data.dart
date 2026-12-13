@@ -7,10 +7,10 @@ import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 
 @immutable
-class ContentSubmissionDraft {
-  /// Creates a draft that retains a deeply copied, recursively unmodifiable
+class ContentSubmissionFormData {
+  /// Creates form data that retains a deeply copied, recursively unmodifiable
   /// snapshot of [descriptionDelta].
-  ContentSubmissionDraft({
+  ContentSubmissionFormData({
     String? clientSubmissionId,
     this.category,
     this.city,
@@ -74,12 +74,12 @@ class ContentSubmissionDraft {
   final bool? acceptedTerms;
 
   /// Account the first submit attempt of [clientSubmissionId] was bound to;
-  /// null until then, including for drafts saved before binding existed.
+  /// null until then.
   final String? boundIdentity;
 
   @override
   bool operator ==(Object other) {
-    return other is ContentSubmissionDraft &&
+    return other is ContentSubmissionFormData &&
         other.clientSubmissionId == clientSubmissionId &&
         other.category == category &&
         other.city == city &&
@@ -113,7 +113,7 @@ class ContentSubmissionDraft {
 
   @override
   String toString() =>
-      'ContentSubmissionDraft: category: $category, city: $city, '
+      'ContentSubmissionFormData: category: $category, city: $city, '
       'name: $name, description (length): ${description?.length}, '
       'descriptionDelta (operation count): ${descriptionDelta?.length}, '
       'eventDates: $eventDates, '
@@ -123,7 +123,7 @@ class ContentSubmissionDraft {
 
   static const _unset = Object();
 
-  ContentSubmissionDraft copyWith({
+  ContentSubmissionFormData copyWith({
     Object? category = _unset,
     Object? city = _unset,
     Object? name = _unset,
@@ -134,7 +134,7 @@ class ContentSubmissionDraft {
     Object? userName = _unset,
     Object? acceptedTerms = _unset,
     Object? boundIdentity = _unset,
-  }) => ContentSubmissionDraft(
+  }) => ContentSubmissionFormData(
     clientSubmissionId: clientSubmissionId,
     category: identical(category, _unset)
         ? this.category

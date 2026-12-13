@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/routing/public_submission_snapshot.dart';
 import 'package:moliseis/routing/route_names.dart';
@@ -280,7 +280,7 @@ final class PublicSubmissionRestoration {
   SubmissionExternalHandoff? begin({
     required String pageKey,
     required PublicSubmissionInterruption kind,
-    required ContentSubmissionDraft fields,
+    required ContentSubmissionFormData fields,
     required List<SubmissionImageCandidate> photos,
     required bool Function() isCurrent,
     required VoidCallback warnOversize,
@@ -328,7 +328,7 @@ final class PublicSubmissionRestoration {
 
   void formChanged(
     String pageKey,
-    ContentSubmissionDraft fields,
+    ContentSubmissionFormData fields,
     int photoCount, {
     required bool submitting,
   }) {
@@ -373,7 +373,7 @@ final class _LiveHandoff {
   final String pageKey;
   final String? account;
   final PublicSubmissionInterruption kind;
-  final ContentSubmissionDraft fields;
+  final ContentSubmissionFormData fields;
   final int photoCount;
   bool started = false;
   bool leftForeground = false;

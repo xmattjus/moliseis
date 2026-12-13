@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/services/url_launch_service.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/guest_identity_repository.dart';
 import 'package:moliseis/routing/route_names.dart';
@@ -39,7 +39,7 @@ void main() {
   setUp(ownerDisposals.clear);
   ContentSubmissionViewModel buildViewModel({
     required ControllableSubmissionRepository submissionRepository,
-    ContentSubmissionDraft? restoredFields,
+    ContentSubmissionFormData? restoredFields,
     FakeImagePicker? imagePicker,
     GuestIdentityRepository? guestIdentityRepository,
   }) {
@@ -210,7 +210,7 @@ void main() {
             ..setName('A name');
       final b = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        restoredFields: ContentSubmissionDraft(
+        restoredFields: ContentSubmissionFormData(
           clientSubmissionId: sameIdentity ? a.state.clientSubmissionId : null,
           city: 'B city',
           name: 'B name',
@@ -417,7 +417,7 @@ void main() {
     ) async {
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        restoredFields: makeSubmittableDraft(
+        restoredFields: makeSubmittableFormData(
           acceptedTerms: true,
           boundIdentity: 'guest-a',
         ),
@@ -444,7 +444,7 @@ void main() {
     ) async {
       final repo = ControllableSubmissionRepository();
       final guest = FakeGuestIdentityRepository();
-      final drafts = makeSubmittableDraft(
+      final drafts = makeSubmittableFormData(
         acceptedTerms: true,
         boundIdentity: 'guest-a',
       );
@@ -491,7 +491,7 @@ void main() {
       final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        restoredFields: makeSubmittableDraft(
+        restoredFields: makeSubmittableFormData(
           acceptedTerms: true,
           boundIdentity: 'guest-a',
         ),
@@ -548,7 +548,7 @@ void main() {
       final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-b');
       final vm = buildViewModel(
         submissionRepository: ControllableSubmissionRepository(),
-        restoredFields: makeSubmittableDraft(
+        restoredFields: makeSubmittableFormData(
           acceptedTerms: true,
           boundIdentity: 'guest-a',
         ),
@@ -1471,7 +1471,7 @@ void main() {
     final repo = ControllableSubmissionRepository();
     final vm = buildViewModel(
       submissionRepository: repo,
-      restoredFields: ContentSubmissionDraft(
+      restoredFields: ContentSubmissionFormData(
         eventDates: EventDateDraft.unresolvedStart(
           EventCalendarDate(2026, 8, 20),
         ),
@@ -1525,7 +1525,9 @@ void main() {
       expect(vm.hasUnsavedChanges, isFalse);
       expect(
         vm.state,
-        ContentSubmissionDraft(clientSubmissionId: vm.state.clientSubmissionId),
+        ContentSubmissionFormData(
+          clientSubmissionId: vm.state.clientSubmissionId,
+        ),
       );
       expect(find.widgetWithText(TextFormField, 'Campobasso'), findsNothing);
       expect(find.widgetWithText(TextFormField, 'Test Event'), findsNothing);
@@ -1668,7 +1670,7 @@ void main() {
     testOwnerUI('binds qualified values to the form fields on first build', (
       tester,
     ) async {
-      final draftRepo = ContentSubmissionDraft(
+      final draftRepo = ContentSubmissionFormData(
         city: 'Isernia',
         name: 'Test',
         description: 'Descrizione di test',
@@ -1763,7 +1765,7 @@ void main() {
     testOwnerUI(
       'tapping the terms checkbox propagates the new value to the draft',
       (tester) async {
-        final draftRepo = ContentSubmissionDraft(acceptedTerms: true);
+        final draftRepo = ContentSubmissionFormData(acceptedTerms: true);
         final repo = ControllableSubmissionRepository();
         final vm = ContentSubmissionViewModel(
           logger: MockLogger(),
