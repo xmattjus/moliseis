@@ -303,33 +303,6 @@ void main() {
     });
 
     group('Content submission events', () {
-      test('ContentSubmissionAssetRemovalFailed has correct contract', () {
-        const event = ContentSubmissionAssetRemovalFailed();
-
-        expect(event.name, 'content_submission_asset_removal_failed');
-        expect(event.level, AppLogLevel.error);
-        expect(event.data, isEmpty);
-        expect(eventNamePattern.hasMatch(event.name), isTrue);
-      });
-
-      test('ContentSubmissionAssetRetrievalFailed has correct contract', () {
-        const event = ContentSubmissionAssetRetrievalFailed();
-
-        expect(event.name, 'content_submission_asset_retrieval_failed');
-        expect(event.level, AppLogLevel.warning);
-        expect(event.data, isEmpty);
-        expect(eventNamePattern.hasMatch(event.name), isTrue);
-      });
-
-      test('ContentSubmissionAssetRetrievalStarted has correct contract', () {
-        const event = ContentSubmissionAssetRetrievalStarted();
-
-        expect(event.name, 'content_submission_asset_retrieval_started');
-        expect(event.level, AppLogLevel.info);
-        expect(event.data, isEmpty);
-        expect(eventNamePattern.hasMatch(event.name), isTrue);
-      });
-
       test('ContentSubmissionUploadFailed has correct contract', () {
         const event = ContentSubmissionUploadFailed();
 

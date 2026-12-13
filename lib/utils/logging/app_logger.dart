@@ -416,7 +416,6 @@ class AppLogger implements Logger {
           LocalPersistenceInitFailed() ||
           LocalPersistenceSettingsInitFailed() ||
           ContentSubmissionAssetAddFailed() ||
-          ContentSubmissionAssetRemovalFailed() ||
           AdminAuthLoginFailed() ||
           AdminAuthLogoutFailed() ||
           AdminAuthStateError() ||
@@ -429,9 +428,7 @@ class AppLogger implements Logger {
           UrlLaunchFailed() ||
           ReverseGeocodingFetchStarted() ||
           AdminAuthLoginRejected() ||
-          ContentSubmissionAssetSkippedTooLarge() ||
-          ContentSubmissionAssetRetrievalFailed() ||
-          ContentSubmissionAssetRetrievalStarted():
+          ContentSubmissionAssetSkippedTooLarge():
         return (report: false, data: {});
       default:
         return null;

@@ -140,6 +140,8 @@ GoRouter buildAppRouter({
             name: RouteNames.contentSubmissionUploadProgress,
             onExit: (_, state) =>
                 !(progressOwner(state)?.viewModel.isSubmitting ?? false),
+            // The parent form page mounts and registers first; the idle
+            // Progress restoration test guards this order.
             builder: (_, state) => ContentSubmissionProgressScreen(
               viewModel: progressOwner(state)!.viewModel,
             ),

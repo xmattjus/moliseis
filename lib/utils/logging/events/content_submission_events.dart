@@ -35,48 +35,6 @@ class ContentSubmissionAssetAddFailed extends LogEvent {
   String get name => 'content_submission_asset_add_failed';
 }
 
-/// Fired when removing an asset from a content submission fails.
-class ContentSubmissionAssetRemovalFailed extends LogEvent {
-  const ContentSubmissionAssetRemovalFailed();
-
-  @override
-  Map<String, Object?> get data => const {};
-
-  @override
-  AppLogLevel get level => AppLogLevel.error;
-
-  @override
-  String get name => 'content_submission_asset_removal_failed';
-}
-
-/// Fired when retrieving an asset from the previously killed activity fails.
-class ContentSubmissionAssetRetrievalFailed extends LogEvent {
-  const ContentSubmissionAssetRetrievalFailed();
-
-  @override
-  Map<String, Object?> get data => const {};
-
-  @override
-  AppLogLevel get level => AppLogLevel.warning;
-
-  @override
-  String get name => 'content_submission_asset_retrieval_failed';
-}
-
-/// Fired when retrieving an asset from the previously killed activity starts.
-class ContentSubmissionAssetRetrievalStarted extends LogEvent {
-  const ContentSubmissionAssetRetrievalStarted();
-
-  @override
-  Map<String, Object?> get data => const {};
-
-  @override
-  AppLogLevel get level => AppLogLevel.info;
-
-  @override
-  String get name => 'content_submission_asset_retrieval_started';
-}
-
 /// Evidence available after a failed association request.
 enum AssociationOutcome { rejected, unconfirmed }
 

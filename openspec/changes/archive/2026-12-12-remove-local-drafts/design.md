@@ -74,7 +74,7 @@ Admin keeps in memory, for the life of the editor, the Create UUID, the captured
 
 Remove the four draft/staging entity declarations and regenerate the ObjectBox model with the repository's `build_runner` workflow. Verify the intended retired UIDs and stable IDs for surviving entities in the generated diff. ObjectBox applies entity removals when it opens the existing store with the generated model. See [ObjectBox Data Model Updates](https://docs.objectbox.io/advanced/data-model-updates) and [Meta Model, IDs, and UIDs](https://docs.objectbox.io/advanced/meta-model-ids-and-uids).
 
-At startup remove only `content_submission/staged` and `admin_submission/staged` under the application support directory. Check each segment without following links and keep deletion inside the two owned roots. Missing roots count as clean. A failure is locally diagnosable without private paths, leaves normal startup usable and is retried on a later startup. Use an upgrade fixture containing the previous ObjectBox model and both staging trees; verify that drafts and files go away, other data survive and no content is uploaded or submitted.
+At startup remove only `content_submission/staged` and `admin_submission/staged` under the application support directory. Check each segment without following links and keep deletion inside the two owned roots. Missing roots count as clean. A failure is logged without private paths, is visible only in Debug builds and never reported remotely, leaves normal startup usable and is retried on a later startup. Use an upgrade fixture containing the previous ObjectBox model and both staging trees; verify that drafts and files go away, other data survive and no content is uploaded or submitted.
 
 ## Risks / Trade-offs
 
@@ -84,6 +84,7 @@ At startup remove only `content_submission/staged` and `admin_submission/staged`
 - **Duplicate after a lost response.** → The same key protects an otherwise-valid attempt only on the hardened server. Progress keeps the existing fail-closed policy. Restarting outside qualified Android form restoration starts a new key.
 - **Restoration size limit.** → Check the encoded snapshot against the form's budget and warn before launching an unrecoverable selection.
 - **Interrupted legacy file cleanup.** → Remaining work is retried on a subsequent startup; the editors never load legacy files.
+- **Removed draft bytes stay in the store file.** → Bytes of the retired rows can remain in the store file, as they already did after a draft was cleared or submitted. No code reads them; later writes may overwrite them.
 - **Cache files evicted before upload.** → Existing per-image upload error and a new pick.
 - **Large removal.** → Done in its own release, before the privacy changes, with device verification of the public picker path and of Admin images never reaching the public form.
 
