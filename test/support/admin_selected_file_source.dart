@@ -4,9 +4,9 @@ import 'dart:io';
 ///
 /// This exercises actual copy verification and store failures at deterministic
 /// boundaries without faking private files, ObjectBox or write operations.
-final class AdminStagedFileSource implements File {
+final class AdminSelectedFileSource implements File {
   /// Wraps a source whose read hook can mutate bytes or revoke storage access.
-  AdminStagedFileSource(this.file, this.beforeRead);
+  AdminSelectedFileSource(this.file, this.beforeRead);
 
   /// The actual filesystem source used for length and stream operations.
   final File file;

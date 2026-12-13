@@ -8,7 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/ui/content_submission/view_models/content_submission_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_list_item.dart';
@@ -51,7 +51,7 @@ void main() {
 
   ContentSubmissionViewModel buildViewModel({
     FakeImagePicker? imagePicker,
-    ContentSubmissionDraft? restoredFields,
+    ContentSubmissionFormData? restoredFields,
     Iterable<Asset> restoredAssets = const [],
     MockLogger? logger,
   }) {
@@ -151,7 +151,7 @@ void main() {
           addTearDown(files.dispose);
           const identity = '2a1b0c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d';
           final a = buildViewModel(
-            restoredFields: ContentSubmissionDraft(
+            restoredFields: ContentSubmissionFormData(
               clientSubmissionId: identity,
             ),
             imagePicker: FakeImagePicker(
@@ -160,7 +160,7 @@ void main() {
           );
           final b = buildViewModel(
             restoredFields: sameIdentity
-                ? ContentSubmissionDraft(clientSubmissionId: identity)
+                ? ContentSubmissionFormData(clientSubmissionId: identity)
                 : null,
             imagePicker: FakeImagePicker(
               onPickMultipleMedia: () async => [files.createPng(name: 'B.png')],
@@ -228,7 +228,7 @@ void main() {
         final files = TestImageFiles.create();
         addTearDown(files.dispose);
         final vm = buildViewModel(
-          restoredFields: ContentSubmissionDraft(
+          restoredFields: ContentSubmissionFormData(
             boundIdentity: 'unavailable-owner',
           ),
           imagePicker: FakeImagePicker(

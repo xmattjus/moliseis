@@ -22,7 +22,7 @@ import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../support/admin_draft_repositories.dart';
+import '../../support/admin_editor_session_harness.dart';
 import '../../support/admin_moderation_error_cases.dart';
 import '../../support/application_reporting_harness.dart';
 import '../../support/command_test_support.dart';
@@ -86,8 +86,8 @@ void main() {
       test('first Update with held malformed GoTrue refresh '
           '(retire=$retireDuringRefresh)', () async {
         addTearDown(installCommandTestReporting(logger));
-        const account = AdminDraftSessionHarness.accountA;
-        final local = AdminDraftSessionHarness();
+        const account = AdminEditorSessionHarness.accountA;
+        final local = AdminEditorSessionHarness();
         final user = makeAuthUser(id: account, isAdmin: true);
         final fresh = makeAuthSession(user);
         final refreshEntered = Completer<void>();
@@ -120,7 +120,7 @@ void main() {
             dispatchAuthority: auth,
           ),
           contentSubmissionRepository: FakeContentSubmissionRepository(),
-          draftSession: local.session,
+          editorSession: local.session,
         )..bindAuth(auth);
         addTearDown(editor.dispose);
         Future<void> untilSettled(bool Function() running) async {
@@ -139,7 +139,7 @@ void main() {
         }
 
         expect(
-          await editor.activate(accountId: account, submissionId: 7),
+          editor.activate(accountId: account, submissionId: 7),
           isA<Success<void>>(),
         );
         httpClient.queueJson({

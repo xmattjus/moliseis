@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
-import 'package:moliseis/domain/use_cases/admin_draft_session.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/routing/router.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
@@ -15,7 +15,7 @@ import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'admin_draft_repositories.dart';
+import 'admin_editor_session_harness.dart';
 import 'fake_repositories.dart';
 import 'mock_gotrue_client.dart';
 import 'sync_harness.dart';
@@ -24,7 +24,7 @@ typedef AdminEditorViewModelBuilder =
     AdminSubmissionEditorViewModel Function({
       required AdminContentSubmissionRepository repository,
       required ContentSubmissionRepository contentSubmissionRepository,
-      required AdminDraftSession draftSession,
+      required AdminEditorSession editorSession,
       ImagePicker? imagePicker,
     });
 
@@ -47,20 +47,20 @@ final class AdminSaveRouteHarness {
     }
     final user = User.fromJson({
       ...makeAuthUser(isAdmin: true).toJson(),
-      'id': AdminDraftSessionHarness.accountA,
+      'id': AdminEditorSessionHarness.accountA,
     })!;
     auth = ControllableAdminAuth(initialUser: user);
     owner = (editorViewModelBuilder ?? _buildEditorViewModel)(
       repository: repository,
       contentSubmissionRepository: content,
-      draftSession: local.session,
+      editorSession: local.session,
       imagePicker: imagePicker,
     )..bindAuth(auth.viewModel);
     router = buildAppRouter(syncViewModel: sync.viewModel);
   }
 
   final SyncHarness sync;
-  final local = AdminDraftSessionHarness();
+  final local = AdminEditorSessionHarness();
   final repository = FakeAdminContentSubmissionRepository(
     createResult: Result.success(
       sampleAdminSubmission(
@@ -86,12 +86,12 @@ final class AdminSaveRouteHarness {
   static AdminSubmissionEditorViewModel _buildEditorViewModel({
     required AdminContentSubmissionRepository repository,
     required ContentSubmissionRepository contentSubmissionRepository,
-    required AdminDraftSession draftSession,
+    required AdminEditorSession editorSession,
     ImagePicker? imagePicker,
   }) => AdminSubmissionEditorViewModel(
     repository: repository,
     contentSubmissionRepository: contentSubmissionRepository,
-    draftSession: draftSession,
+    editorSession: editorSession,
     imagePicker: imagePicker,
   );
 

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
+import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_section.dart';
@@ -22,19 +22,19 @@ import '../../../../support/test_image_files.dart';
 
 AdminSaveRouteHarness _previewHarness({
   required FakeImagePicker picker,
-  required Future<Result<File>> Function(AdminSubmissionStagedAsset) resolve,
+  required Future<Result<File>> Function(AdminSelectedAsset) resolve,
 }) => AdminSaveRouteHarness(
   imagePicker: picker,
   editorViewModelBuilder:
       ({
         required repository,
         required contentSubmissionRepository,
-        required draftSession,
+        required editorSession,
         imagePicker,
       }) => _PreviewingAdminEditor(
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
-        draftSession: draftSession,
+        editorSession: editorSession,
         imagePicker: imagePicker,
         resolve: resolve,
       ),
@@ -46,7 +46,7 @@ Future<void> _showNewEditorMedia(
 ) async {
   await tester.idle();
   expect(
-    await harness.owner.activate(
+    harness.owner.activate(
       accountId: harness.auth.viewModel.authority!.accountId,
     ),
     isA<Success<void>>(),
@@ -55,7 +55,7 @@ Future<void> _showNewEditorMedia(
   await tester.pumpAndSettle();
 }
 
-Future<AdminSubmissionStagedAsset> _pickLiveAsset(
+Future<AdminSelectedAsset> _pickLiveAsset(
   WidgetTester tester,
   AdminSaveRouteHarness harness,
 ) async {
@@ -66,22 +66,22 @@ Future<AdminSubmissionStagedAsset> _pickLiveAsset(
     () => owner.addAssetSnapshot.isRunning,
   );
   await tester.pump();
-  return owner.stagedAssets.single;
+  return owner.selectedAssets.single;
 }
 
 class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
   _PreviewingAdminEditor({
     required super.repository,
     required super.contentSubmissionRepository,
-    required super.draftSession,
+    required super.editorSession,
     required this.resolve,
     super.imagePicker,
   });
 
-  final Future<Result<File>> Function(AdminSubmissionStagedAsset) resolve;
+  final Future<Result<File>> Function(AdminSelectedAsset) resolve;
 
   @override
-  Future<Result<File>> stagedAssetFile(AdminSubmissionStagedAsset asset) =>
+  Future<Result<File>> selectedAssetFile(AdminSelectedAsset asset) =>
       resolve(asset);
 }
 
@@ -126,9 +126,9 @@ void main() {
     }
     expect(resolutions, 1);
     expect(
-      await harness.local.session.saveAssetProgress(
+      harness.local.session.saveAssetProgress(
         asset,
-        AdminStagedAssetProgress(
+        AdminSelectedAssetProgress(
           upload: const SubmissionAsset(
             secureUrl: 'https://example.com/confirmed.jpg',
             width: 4000,
@@ -144,36 +144,38 @@ void main() {
       activation: harness.owner.activation,
     );
     await tester.pump();
-    expect(harness.owner.stagedAssets.single.progress, isNotNull);
+    expect(harness.owner.selectedAssets.single.progress, isNotNull);
     expect(resolutions, 1);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
 
   for (final dpr in [1.0, 2.0, 3.0]) {
-    testOwnerUI('staged thumbnail requests physical decode size at DPR $dpr', (
-      tester,
-    ) async {
-      final selected = files.createPng();
-      final file = File(selected.path);
-      harness = _previewHarness(
-        picker: FakeImagePicker(onPickImage: () async => selected),
-        resolve: (_) async => Result.success(file),
-      );
-      await _showNewEditorMedia(tester, harness);
-      await _pickLiveAsset(tester, harness);
-      tester.view.devicePixelRatio = dpr;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpAndSettle();
-      final image = tester.widget<Image>(find.byType(Image));
-      final resize = image.image as BoundedCoverImage;
-      expect(resize.width, (86 * dpr).ceil());
-      expect(resize.height, (86 * dpr).ceil());
-      expect(image.width, contentSubmissionAssetSize.width);
-      expect(image.height, contentSubmissionAssetSize.height);
-      expect(image.fit, BoxFit.cover);
-      expect(resize.width, lessThan(300));
-      expect(tester.takeException(), isNull);
-    }, disposeOwners: () => harness.dispose());
+    testOwnerUI(
+      'selected thumbnail requests physical decode size at DPR $dpr',
+      (tester) async {
+        final selected = files.createPng();
+        final file = File(selected.path);
+        harness = _previewHarness(
+          picker: FakeImagePicker(onPickImage: () async => selected),
+          resolve: (_) async => Result.success(file),
+        );
+        await _showNewEditorMedia(tester, harness);
+        await _pickLiveAsset(tester, harness);
+        tester.view.devicePixelRatio = dpr;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpAndSettle();
+        final image = tester.widget<Image>(find.byType(Image));
+        final resize = image.image as BoundedCoverImage;
+        expect(resize.width, (86 * dpr).ceil());
+        expect(resize.height, (86 * dpr).ceil());
+        expect(image.width, contentSubmissionAssetSize.width);
+        expect(image.height, contentSubmissionAssetSize.height);
+        expect(image.fit, BoxFit.cover);
+        expect(resize.width, lessThan(300));
+        expect(tester.takeException(), isNull);
+      },
+      disposeOwners: () => harness.dispose(),
+    );
   }
 
   testOwnerUI(
@@ -216,7 +218,7 @@ void main() {
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
       expect(
-        harness.owner.stagedAssets.map((asset) => asset.digest),
+        harness.owner.selectedAssets.map((asset) => asset.digest),
         digests.take(kMaximumSubmissionAssetCount),
       );
       expect(add, findsNothing);
@@ -231,7 +233,7 @@ void main() {
       await tester.pump();
       expect(unavailableResolutions, 1);
       final unavailableItem = find.byKey(
-        ValueKey('admin_staged_$unavailableDigest'),
+        ValueKey('admin_selected_$unavailableDigest'),
       );
       final remove = find.descendant(
         of: unavailableItem,
@@ -250,7 +252,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(picker.pickMultiImageLimits, hasLength(2));
       expect(
-        harness.owner.stagedAssets.map((asset) => asset.digest),
+        harness.owner.selectedAssets.map((asset) => asset.digest),
         digests.skip(1),
       );
       expect(find.byType(Image), findsNWidgets(kMaximumSubmissionAssetCount));
@@ -287,7 +289,7 @@ void main() {
       final asset = await _pickLiveAsset(tester, harness);
       await tester.pump();
       expect(
-        harness.owner.requestRemoveStagedAsset(
+        harness.owner.requestRemoveSelectedAsset(
           asset,
           activation: harness.owner.activation,
         ),
@@ -300,7 +302,7 @@ void main() {
       );
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
-      final replacement = harness.owner.stagedAssets.single;
+      final replacement = harness.owner.selectedAssets.single;
       harness.owner.setCandidateSearch(
         'Replacement',
         activation: harness.owner.activation,
@@ -342,7 +344,7 @@ void main() {
       final previous = harness.owner.activation!;
       harness.owner.revoke();
       expect(
-        await harness.owner.activate(accountId: previous.owner.accountId),
+        harness.owner.activate(accountId: previous.owner.accountId),
         isA<Success<void>>(),
       );
       await tester.pump();
@@ -394,7 +396,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(Image), completed ? findsOneWidget : findsNothing);
           expect(
-            await replacement.owner.activate(
+            replacement.owner.activate(
               accountId: replacement.auth.viewModel.authority!.accountId,
             ),
             isA<Success<void>>(),

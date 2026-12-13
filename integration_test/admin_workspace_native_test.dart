@@ -146,7 +146,7 @@ void main() {
                 create: (context) => AdminSubmissionEditorViewModel(
                   repository: context.read(),
                   contentSubmissionRepository: context.read(),
-                  draftSession: context.read(),
+                  editorSession: context.read(),
                   imagePicker: picker,
                 )..bindAuth(context.read<AdminAuthViewModel>()),
               ),
@@ -301,7 +301,7 @@ void main() {
         );
         await tester.enterText(name, text);
         await until(
-          () => owner.name == text && owner.hasUncheckpointedChanges,
+          () => owner.name == text && owner.hasDiscardableWork,
           'Editor accepted the input',
         );
         FocusManager.instance.primaryFocus?.unfocus();
@@ -339,20 +339,19 @@ void main() {
               .widget<AdminSubmissionEditorRoute>(editor)
               .viewModel;
           await until(
-            () => owner.stagedAssets.length == 1 && owner.canRequestExit,
+            () => owner.selectedAssets.length == 1 && owner.canRequestExit,
             'controlled photo admitted in the live editor',
           );
-          expect(owner.stagedAssets.single.digest, pickerDigest);
+          expect(owner.selectedAssets.single.digest, pickerDigest);
           expect(owner.name, 'Restarted local fields');
           expect(owner.sessionId, isNotNull);
           await processMarker.writeAsString('$pid', flush: true);
           await File(
-            '${restartDirectory.path}/draft-session',
+            '${restartDirectory.path}/editor-session',
           ).writeAsString(owner.sessionId!, flush: true);
           await tap(asset);
           await Completer<void>().future.timeout(const Duration(seconds: 45));
         }
-        expect(find.byKey(const ValueKey('admin_recovery_card')), findsNothing);
         expect(editor, findsNothing);
         await tap(find.text('Nuovo contributo'));
         await visible(name);
@@ -360,11 +359,13 @@ void main() {
             .widget<AdminSubmissionEditorRoute>(editor)
             .viewModel;
         expect(tester.widget<TextField>(name).controller?.text, isEmpty);
-        expect(owner.stagedAssets, isEmpty);
+        expect(owner.selectedAssets, isEmpty);
         expect(
           owner.sessionId,
           isNot(
-            await File('${restartDirectory.path}/draft-session').readAsString(),
+            await File(
+              '${restartDirectory.path}/editor-session',
+            ).readAsString(),
           ),
         );
         expect(

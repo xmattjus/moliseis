@@ -12,8 +12,8 @@ Widget adminMediaApp(AdminSubmissionEditorViewModel owner) => MaterialApp(
         return AdminSubmissionMediaSection(
           viewModel: owner,
           onAdd: () => owner.requestAddAsset(activation: activation),
-          onRemoveStaged: (asset) =>
-              owner.requestRemoveStagedAsset(asset, activation: activation),
+          onRemoveSelected: (asset) =>
+              owner.requestRemoveSelectedAsset(asset, activation: activation),
           onRemoveAsset: (id) =>
               owner.requestDeleteAsset(id, activation: activation),
         );

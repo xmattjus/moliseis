@@ -255,7 +255,7 @@ void main() {
                   .byType(ContentSubmissionAssetListItem)
                   .evaluate()
                   .isNotEmpty,
-              'Fixture image was staged',
+              'Fixture image was selected',
             );
           }
           final submit = find.widgetWithText(FilledButton, 'Invia');

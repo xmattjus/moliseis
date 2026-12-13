@@ -40,7 +40,7 @@ import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 
-import 'admin_draft_repositories.dart';
+import 'admin_editor_session_harness.dart';
 import 'crash_reporting_support.dart';
 import 'fake_cache_manager.dart';
 import 'fake_repositories.dart';
@@ -215,7 +215,7 @@ List<SingleChildWidget> buildSyncProviders(
     logger: logger,
   );
   final settingsRepository = FakeSettingsRepository();
-  final adminLocal = AdminDraftSessionHarness();
+  final adminLocal = AdminEditorSessionHarness();
 
   return <SingleChildWidget>[
     Provider<AdminContentSubmissionRepository>.value(
@@ -229,7 +229,7 @@ List<SingleChildWidget> buildSyncProviders(
         repository: context.read<AdminContentSubmissionRepository>(),
         contentSubmissionRepository: context
             .read<ContentSubmissionRepository>(),
-        draftSession: adminLocal.session,
+        editorSession: adminLocal.session,
       )..bindAuth(auth.viewModel),
     ),
     Provider<EventRepository>.value(value: eventRepo),

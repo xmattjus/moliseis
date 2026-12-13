@@ -10,7 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
@@ -42,7 +42,7 @@ void main() {
   ContentSubmissionViewModel buildViewModel({
     FakeImagePicker? imagePicker,
     ContentSubmissionRepository? contentSubmissionRepository,
-    ContentSubmissionDraft? restoredFields,
+    ContentSubmissionFormData? restoredFields,
     Iterable<Asset> restoredAssets = const [],
     MockLogger? logger,
     FakeGuestIdentityRepository? guestIdentityRepository,
@@ -92,7 +92,7 @@ void main() {
     test(
       'initializes with an already qualified snapshot including null fields',
       () {
-        final fields = ContentSubmissionDraft(
+        final fields = ContentSubmissionFormData(
           city: 'Campobasso',
           acceptedTerms: true,
           boundIdentity: 'a',
@@ -640,7 +640,7 @@ void main() {
         final repo = FakeContentSubmissionRepository();
         final vm = buildViewModel(
           contentSubmissionRepository: repo,
-          restoredFields: makeSubmittableDraft(boundIdentity: 'lost-owner'),
+          restoredFields: makeSubmittableFormData(boundIdentity: 'lost-owner'),
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => [photo],
           ),
@@ -668,7 +668,7 @@ void main() {
           final repo = FakeContentSubmissionRepository();
           final vm = buildViewModel(
             contentSubmissionRepository: repo,
-            restoredFields: makeSubmittableDraft(),
+            restoredFields: makeSubmittableFormData(),
             imagePicker: FakeImagePicker(
               onPickMultipleMedia: () async => [photo, _photo(2)],
             ),
@@ -728,7 +728,7 @@ void main() {
             );
             final vm = buildViewModel(
               contentSubmissionRepository: repo,
-              restoredFields: restored ? makeSubmittableDraft() : null,
+              restoredFields: restored ? makeSubmittableFormData() : null,
               restoredAssets: [if (restored) (file: seed, digest: 'seed')],
               imagePicker: FakeImagePicker(
                 onPickMultipleMedia: () {
@@ -903,7 +903,7 @@ void main() {
         expect(vm.requestSubmit(), isFalse);
       });
 
-      test('A3 captures the draft before deferred action entry', () async {
+      test('A3 captures the form before deferred action entry', () async {
         final repository = FakeContentSubmissionRepository(
           submitResult: Result.error(Exception('remote rejected')),
         );
@@ -1003,7 +1003,7 @@ void main() {
             final repo = ControllableSubmissionRepository();
             final vm = buildViewModel(
               contentSubmissionRepository: repo,
-              restoredFields: makeSubmittableDraft(),
+              restoredFields: makeSubmittableFormData(),
               imagePicker: FakeImagePicker(
                 onPickMultipleMedia: () async => [_photo(4)],
               ),
@@ -1116,7 +1116,7 @@ void main() {
       final pickerEntered = Completer<void>();
       final pendingPicker = Completer<List<XFile>>();
       final vm = buildViewModel(
-        restoredFields: ContentSubmissionDraft(boundIdentity: 'lost-owner'),
+        restoredFields: ContentSubmissionFormData(boundIdentity: 'lost-owner'),
         imagePicker: FakeImagePicker(
           onPickMultipleMedia: () {
             pickerEntered.complete();
@@ -1136,7 +1136,7 @@ void main() {
     });
 
     group('addAsset', () {
-      test('keeps the picker source file without a staged copy', () async {
+      test('keeps the picker source file without copying it', () async {
         final selected = _photo(1);
         final vm = buildViewModel(
           imagePicker: FakeImagePicker(
@@ -1436,7 +1436,7 @@ void main() {
       test('does not add a file whose content was already added', () async {
         final bytes = Uint8List.fromList([1, 2, 3]);
         final vm = buildViewModel(
-          restoredFields: ContentSubmissionDraft(),
+          restoredFields: ContentSubmissionFormData(),
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => [
               XFile.fromData(bytes, name: 'a.jpg'),
@@ -1704,7 +1704,9 @@ void main() {
         final gated = _GatedPhoto(2);
         final first = _photo(1);
         final vm = buildViewModel(
-          restoredFields: ContentSubmissionDraft(boundIdentity: 'lost-owner'),
+          restoredFields: ContentSubmissionFormData(
+            boundIdentity: 'lost-owner',
+          ),
           restoredAssets: [(file: first, digest: 'first')],
           imagePicker: FakeImagePicker(
             onPickMultipleMedia: () async => [gated],
@@ -1992,7 +1994,7 @@ void main() {
       test(
         'an empty qualified state preserves its identity and stays clean',
         () {
-          final state = ContentSubmissionDraft();
+          final state = ContentSubmissionFormData();
           final vm = buildViewModel(restoredFields: state);
           addTearDown(vm.dispose);
           expect(vm.state.clientSubmissionId, state.clientSubmissionId);
@@ -2540,7 +2542,7 @@ void main() {
       );
 
       test('pending handoff reserves submit until cancelled', () {
-        final vm = buildViewModel(restoredFields: makeSubmittableDraft());
+        final vm = buildViewModel(restoredFields: makeSubmittableFormData());
         addTearDown(vm.dispose);
         final intent = vm.reserveSubmit()!;
         expect(vm.requestSubmit(), isFalse);
@@ -2849,39 +2851,36 @@ void main() {
 
     group('guest identity binding', () {
       test('model and mapper keep the binding', () {
-        final bound = makeSubmittableDraft(boundIdentity: 'guest-a');
-        expect(bound, isNot(makeSubmittableDraft()));
+        final bound = makeSubmittableFormData(boundIdentity: 'guest-a');
+        expect(bound, isNot(makeSubmittableFormData()));
         expect(bound.copyWith(), bound);
         expect(
-          makeSubmittableDraft().copyWith(boundIdentity: 'guest-a'),
+          makeSubmittableFormData().copyWith(boundIdentity: 'guest-a'),
           bound,
         );
         expect(bound.toString(), isNot(contains('guest-a')));
       });
 
-      test(
-        'bound draft with a lost identity never signs in or sends',
-        () async {
-          final guest = FakeGuestIdentityRepository();
-          final drafts = makeSubmittableDraft(boundIdentity: 'guest-a');
-          final repository = FakeContentSubmissionRepository();
-          final vm = buildViewModel(
-            restoredFields: drafts,
-            contentSubmissionRepository: repository,
-            guestIdentityRepository: guest,
-          );
-          addTearDown(vm.dispose);
+      test('bound form with a lost identity never signs in or sends', () async {
+        final guest = FakeGuestIdentityRepository();
+        final drafts = makeSubmittableFormData(boundIdentity: 'guest-a');
+        final repository = FakeContentSubmissionRepository();
+        final vm = buildViewModel(
+          restoredFields: drafts,
+          contentSubmissionRepository: repository,
+          guestIdentityRepository: guest,
+        );
+        addTearDown(vm.dispose);
 
-          expect(vm.boundIdentityUnavailable, isTrue);
+        expect(vm.boundIdentityUnavailable, isTrue);
 
-          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+        await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
-          expect(vm.submitSnapshot.hasFailure, isTrue);
-          expect(guest.signInCalls, 0);
-          expect(guest.requestedBindings, ['guest-a']);
-          expect(repository.submitCallCount, 0);
-        },
-      );
+        expect(vm.submitSnapshot.hasFailure, isTrue);
+        expect(guest.signInCalls, 0);
+        expect(guest.requestedBindings, ['guest-a']);
+        expect(repository.submitCallCount, 0);
+      });
 
       test(
         'sign-in failure sends nothing and leaves the draft unbound',
@@ -2889,7 +2888,7 @@ void main() {
           final guest = FakeGuestIdentityRepository(
             signInResult: Result.error(Exception('refused')),
           );
-          final drafts = makeSubmittableDraft();
+          final drafts = makeSubmittableFormData();
           final repository = FakeContentSubmissionRepository();
           final vm = buildViewModel(
             restoredFields: drafts,
@@ -2915,7 +2914,7 @@ void main() {
           submitResult: Result.error(Exception('response lost')),
         );
         final vm = buildViewModel(
-          restoredFields: makeSubmittableDraft(),
+          restoredFields: makeSubmittableFormData(),
           contentSubmissionRepository: repository,
           guestIdentityRepository: guest,
         );
@@ -2952,7 +2951,7 @@ void main() {
           );
           await pumpEventQueue();
 
-          final drafts = makeSubmittableDraft();
+          final drafts = makeSubmittableFormData();
           final repository = FakeContentSubmissionRepository();
           final vm = ContentSubmissionViewModel(
             logger: MockLogger(),
@@ -2988,7 +2987,7 @@ void main() {
       test('notifies only when binding availability changes', () async {
         final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-a');
         final vm = buildViewModel(
-          restoredFields: makeSubmittableDraft(boundIdentity: 'guest-a'),
+          restoredFields: makeSubmittableFormData(boundIdentity: 'guest-a'),
           guestIdentityRepository: guest,
         );
         addTearDown(vm.dispose);
@@ -3016,7 +3015,7 @@ void main() {
         final guest = FakeGuestIdentityRepository(currentIdentity: 'guest-b');
         final repository = FakeContentSubmissionRepository();
         final vm = buildViewModel(
-          restoredFields: makeSubmittableDraft(boundIdentity: 'guest-a'),
+          restoredFields: makeSubmittableFormData(boundIdentity: 'guest-a'),
           contentSubmissionRepository: repository,
           guestIdentityRepository: guest,
         );
@@ -3035,7 +3034,7 @@ void main() {
         'transient failure keeps the binding and retries under it',
         () async {
           final guest = FakeGuestIdentityRepository();
-          final drafts = makeSubmittableDraft();
+          final drafts = makeSubmittableFormData();
           final repository = FakeContentSubmissionRepository(
             submitResult: Result.error(Exception('offline')),
           );
@@ -3068,7 +3067,7 @@ void main() {
         final guest = FakeGuestIdentityRepository(currentIdentity: 'staff');
         final repository = FakeContentSubmissionRepository();
         final vm = buildViewModel(
-          restoredFields: makeSubmittableDraft(),
+          restoredFields: makeSubmittableFormData(),
           contentSubmissionRepository: repository,
           guestIdentityRepository: guest,
         );
@@ -3129,7 +3128,7 @@ void main() {
           final guest = FakeGuestIdentityRepository();
           final repository = FakeContentSubmissionRepository();
           final vm = buildViewModel(
-            restoredFields: makeSubmittableDraft(boundIdentity: 'guest-a'),
+            restoredFields: makeSubmittableFormData(boundIdentity: 'guest-a'),
             contentSubmissionRepository: repository,
             guestIdentityRepository: guest,
           );
@@ -3236,7 +3235,7 @@ ContentSubmissionViewModel _buildInMemory({
   FakeContentSubmissionRepository? repo,
   FakeGuestIdentityRepository? auth,
   FakeImagePicker? picker,
-  ContentSubmissionDraft? restoredFields,
+  ContentSubmissionFormData? restoredFields,
   Iterable<Asset> restoredAssets = const [],
 }) {
   final owner = ContentSubmissionViewModel(

@@ -305,7 +305,7 @@ void main() {
     harness.owner.setName('Dirty', activation: harness.owner.activation);
     await tester.pumpAndSettle();
 
-    expect(harness.owner.hasUncheckpointedChanges, isTrue);
+    expect(harness.owner.hasDiscardableWork, isTrue);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(UnsavedChangesDialog), findsOneWidget);
@@ -416,7 +416,7 @@ void main() {
       await openFromSettings(tester);
       await openItem(tester);
       final activation = harness.owner.activation;
-      harness.owner.setName('Uncheckpointed', activation: activation);
+      harness.owner.setName('Unsaved', activation: activation);
       await tester.pumpAndSettle();
       final authority = harness.auth.viewModel.authority;
       harness.auth.events.addError(
@@ -429,8 +429,8 @@ void main() {
       expect(harness.auth.viewModel.authority, same(authority));
       expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
       expect(harness.owner.isActivationCurrent(activation), isTrue);
-      expect(harness.owner.name, 'Uncheckpointed');
-      expect(harness.owner.hasUncheckpointedChanges, isTrue);
+      expect(harness.owner.name, 'Unsaved');
+      expect(harness.owner.hasDiscardableWork, isTrue);
     },
     disposeOwners: () => harness.dispose(),
   );
@@ -485,7 +485,7 @@ void main() {
           }
           switch (barrier) {
             case 'clean':
-              expect(harness.owner.hasUncheckpointedChanges, isFalse);
+              expect(harness.owner.hasDiscardableWork, isFalse);
             case 'hydration':
               expect(harness.local.session.admitHydration(), isNotNull);
             case 'detail read':
@@ -534,7 +534,7 @@ void main() {
     }
   }
 
-  testOwnerUI('disposing a dirty application Editor admits no checkpoint', (
+  testOwnerUI('disposing a dirty application Editor discards its work', (
     tester,
   ) async {
     harness = AdminSaveRouteHarness(persistedTargets: [1]);
@@ -545,7 +545,7 @@ void main() {
       'Unsaved at owner disposal',
       activation: harness.owner.activation,
     );
-    expect(harness.owner.hasUncheckpointedChanges, isTrue);
+    expect(harness.owner.hasDiscardableWork, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     harness.owner.dispose();
     await tester.pumpAndSettle();
@@ -622,7 +622,7 @@ void main() {
       expect(native.isCompleted, isFalse);
       native.complete(XFile('/late-native-image'));
       await tester.pumpAndSettle();
-      expect(harness.owner.stagedAssets, isEmpty);
+      expect(harness.owner.selectedAssets, isEmpty);
       expect(harness.content.uploadedImages, isEmpty);
     },
     disposeOwners: () => harness.dispose(),

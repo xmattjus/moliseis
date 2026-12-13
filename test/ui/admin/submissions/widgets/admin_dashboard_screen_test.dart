@@ -24,7 +24,7 @@ import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
@@ -109,15 +109,16 @@ void main() {
     late GoRouter router;
     late ValueNotifier<AdminSubmissionsViewModel> owner;
     late AdminAuthority authority;
-    AdminDraftSessionHarness? local;
+    AdminEditorSessionHarness? local;
     AdminSubmissionEditorViewModel? editor;
     // Created inside the fake-async test zone on first build.
-    AdminDraftSessionHarness drafts() => local ??= AdminDraftSessionHarness();
+    AdminEditorSessionHarness sessions() =>
+        local ??= AdminEditorSessionHarness();
     AdminSubmissionEditorViewModel editorOwner() =>
         editor ??= AdminSubmissionEditorViewModel(
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
-          draftSession: drafts().session,
+          editorSession: sessions().session,
         )..bindAuth(auth.viewModel);
     late int backs;
     bool? editorChanged;
@@ -128,7 +129,7 @@ void main() {
       auth = ControllableAdminAuth(
         initialUser: User.fromJson({
           ...makeAuthUser(isAdmin: true).toJson(),
-          'id': AdminDraftSessionHarness.accountA,
+          'id': AdminEditorSessionHarness.accountA,
         }),
       );
       await auth.settle();

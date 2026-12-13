@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/routing/public_submission_snapshot.dart';
 
 void main() {
@@ -23,7 +23,7 @@ void main() {
           endInstantUtc: DateTime.utc(2026, 12, 14, 11),
         ),
       ]) {
-        final original = ContentSubmissionDraft(
+        final original = ContentSubmissionFormData(
           name: 'Luogo',
           city: 'Termoli',
           description: 'Descrizione',
@@ -60,7 +60,7 @@ void main() {
       account: null,
       routeKey: 'fixture',
       kind: PublicSubmissionInterruption.picker,
-      fields: ContentSubmissionDraft(),
+      fields: ContentSubmissionFormData(),
       photos: [],
     )!;
     expect(PublicSubmissionSnapshot.read(record)!.account, isNull);
@@ -81,7 +81,7 @@ void main() {
         account: null,
         routeKey: 'fixture',
         kind: PublicSubmissionInterruption.picker,
-        fields: ContentSubmissionDraft(),
+        fields: ContentSubmissionFormData(),
         photos: [],
       )!;
       final data =

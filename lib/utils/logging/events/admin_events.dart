@@ -85,7 +85,9 @@ final class AdminBackendRequestFailed extends LogEvent {
   String get name => 'admin_backend_request_failed';
 }
 
-/// Fired only after the server confirms an exact staged-asset receipt.
+/// Fired only after the server confirms an exact upload receipt.
+///
+/// The event name is an established telemetry contract and is kept.
 final class AdminStagedAssetAssociated extends LogEvent {
   const AdminStagedAssetAssociated({required this.replayed});
 

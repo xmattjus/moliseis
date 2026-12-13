@@ -7,15 +7,15 @@ import 'package:moliseis/ui/core/utils/content_submission_asset_size.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:provider/provider.dart';
 
-/// Renders a staged photo with proportional decoding and cover cropping.
+/// Renders a selected photo with proportional decoding and cover cropping.
 ///
 /// The physical target is ceil(86 × DPR); intrinsic resolution and the shared
-/// output ceiling can limit detail. This widget never alters its staged file.
+/// output ceiling can limit detail. This widget never alters its selected file.
 class ContentSubmissionFileThumbnail extends StatefulWidget {
-  /// Creates a preview of the unmodified staged [file].
+  /// Creates a preview of the unmodified selected [file].
   const ContentSubmissionFileThumbnail({required this.file, super.key});
 
-  /// Staged image file owned by the submission flow.
+  /// Selected image file owned by the submission flow.
   final File file;
 
   @override
@@ -56,7 +56,7 @@ class _ContentSubmissionFileThumbnailState
         if (!_loggedError) {
           _loggedError = true;
           context.read<Logger?>()?.log(
-            const ImageLoadFailed(url: 'staged-local-image'),
+            const ImageLoadFailed(url: 'selected-local-image'),
             error: error,
             stackTrace: stackTrace,
           );

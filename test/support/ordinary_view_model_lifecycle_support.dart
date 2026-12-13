@@ -8,7 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_sort.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/place.dart';
@@ -383,7 +383,7 @@ final class SubmissionOwnerHarness {
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       guestIdentityRepository: FakeGuestIdentityRepository(),
-      restoredFields: ContentSubmissionDraft(
+      restoredFields: ContentSubmissionFormData(
         city: 'Rome',
         name: 'D0',
         userEmail: 'anna@example.test',

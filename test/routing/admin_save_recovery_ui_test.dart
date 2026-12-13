@@ -62,7 +62,7 @@ void main() {
     await tester.tap(accept);
     await tester.pumpAndSettle();
     expect(harness.owner.name, 'Remote fields');
-    expect(harness.owner.hasUncheckpointedChanges, isFalse);
+    expect(harness.owner.hasDiscardableWork, isFalse);
     expect(harness.repository.rejectIds, isEmpty);
     await harness.reopen(tester, target: 1);
     expect(harness.owner.sessionId, isNot(first));
@@ -226,12 +226,14 @@ void main() {
         addTearDown(files.dispose);
         final session = harness.local.session;
         final localFile = File(files.createPng().path);
-        final asset = (await session.acquire(
-          localFile,
-          digest: 'a' * 40,
-          capacity: session.capacityContext,
-          activation: activation,
-        )).getOrNull()!;
+        final asset = session
+            .acquire(
+              localFile,
+              digest: 'a' * 40,
+              capacity: session.capacityContext,
+              activation: activation,
+            )
+            .getOrNull()!;
         harness.repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(
             status: status,
@@ -253,7 +255,7 @@ void main() {
               .onPressed,
           isNull,
         );
-        final item = find.byKey(ValueKey('admin_staged_${asset.digest}'));
+        final item = find.byKey(ValueKey('admin_selected_${asset.digest}'));
         await revealAdminEditorWidget(tester, item);
         await tester.pumpAndSettle();
         await tester.tap(
@@ -265,7 +267,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(harness.owner.stagedAssets, isEmpty);
+        expect(harness.owner.selectedAssets, isEmpty);
         expect(harness.repository.deleteAssetCalls, isEmpty);
         expect(harness.owner.name, 'Local unfinished');
         expect(tester.takeException(), isNull);

@@ -9,7 +9,7 @@ import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
-import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
@@ -21,19 +21,19 @@ void main() {
   late FakeContentSubmissionRepository content;
   late List<Completer<XFile?>> pickerResults;
   late AdminSubmissionEditorViewModel editor;
-  const account = AdminDraftSessionHarness.accountA;
+  const account = AdminEditorSessionHarness.accountA;
   const token = '2026-10-27T12:30:00.123456+00:00';
 
   setUp(() {
     addTearDown(installCommandTestReporting(MockLogger()));
-    final session = AdminDraftSessionHarness().session;
+    final session = AdminEditorSessionHarness().session;
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
     pickerResults = [];
     editor = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: content,
-      draftSession: session,
+      editorSession: session,
       imagePicker: FakeImagePicker(
         onPickImage: () {
           final result = Completer<XFile?>();
@@ -46,7 +46,7 @@ void main() {
   });
 
   Future<void> openExisting() async {
-    await editor.activate(accountId: account, submissionId: 1);
+    editor.activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Original', modifiedAtToken: token),
     );
@@ -63,7 +63,7 @@ void main() {
     );
     remote.createResult = Result.success(created);
     remote.getByIdResults[1] = Result.success(created);
-    await editor.activate(accountId: account);
+    editor.activate(accountId: account);
     final clientId = editor.sessionId;
     var activation = editor.activation;
     editor
@@ -107,7 +107,7 @@ void main() {
       ),
     );
     remote.getByIdResults[1] = remote.createResult;
-    await editor.activate(accountId: account);
+    editor.activate(accountId: account);
     final activation = editor.activation;
     editor
       ..setCity(' Campobasso ', activation: activation)
@@ -117,7 +117,7 @@ void main() {
     );
     expect(editor.savePhase, AdminSavePhase.completed);
     expect(editor.isDirty, isFalse);
-    expect(editor.hasUncheckpointedChanges, isFalse);
+    expect(editor.hasDiscardableWork, isFalse);
     expect(editor.category, isNull);
     expect(editor.city, ' Campobasso ');
     expect(editor.name, ' A ');
@@ -136,7 +136,7 @@ void main() {
     await settleEditorRequest(admitted: true);
     expect(editor.savePhase, AdminSavePhase.unknownOutcome);
     expect(editor.name, 'B');
-    expect(editor.hasUncheckpointedChanges, isTrue);
+    expect(editor.hasDiscardableWork, isTrue);
     expect(editor.canRequestSave, isFalse);
     expect(editor.canRequestSaveReadBack, isTrue);
   });
@@ -151,8 +151,9 @@ void main() {
     await settleEditorRequest(admitted: true);
     expect(remote.updateIds, [1]);
 
-    editor.revoke();
-    await editor.activate(accountId: AdminDraftSessionHarness.accountB);
+    editor
+      ..revoke()
+      ..activate(accountId: AdminEditorSessionHarness.accountB);
     final nextActivation = editor.activation;
     expect(editor.name, isNull);
     reply.complete(
@@ -162,7 +163,7 @@ void main() {
     );
     await settleEditorRequest(admitted: true);
     expect(editor.name, isNull);
-    expect(editor.accountId, AdminDraftSessionHarness.accountB);
+    expect(editor.accountId, AdminEditorSessionHarness.accountB);
     expect(editor.isActivationCurrent(oldActivation), isFalse);
     expect(content.uploadedImages, isEmpty);
     expect(remote.addAssetCalls, isEmpty);
@@ -172,18 +173,18 @@ void main() {
   test(
     'ordinary A1 to B to A2 entries allocate fresh session identities',
     () async {
-      await editor.activate(accountId: account);
+      editor.activate(accountId: account);
       final a1 = editor.activation;
       final firstId = editor.sessionId;
       editor
         ..setName('A1 fields', activation: a1)
-        ..revoke();
-      await editor.activate(accountId: AdminDraftSessionHarness.accountB);
+        ..revoke()
+        ..activate(accountId: AdminEditorSessionHarness.accountB);
       final b = editor.activation;
       editor
         ..setName('B fields', activation: b)
-        ..revoke();
-      await editor.activate(accountId: account);
+        ..revoke()
+        ..activate(accountId: account);
       final a2 = editor.activation;
 
       expect(editor.sessionId, isNot(firstId));
@@ -213,7 +214,7 @@ void main() {
           externalEvent: source,
         ),
       );
-      await editor.activate(accountId: account, submissionId: 1);
+      editor.activate(accountId: account, submissionId: 1);
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: editor.activation),
       );
@@ -228,8 +229,9 @@ void main() {
       expect(editor.ignoreSource, isTrue);
 
       expect(editor.beginExitDecision(activation), isNotNull);
-      editor.revoke();
-      await editor.activate(accountId: account, submissionId: 1);
+      editor
+        ..revoke()
+        ..activate(accountId: account, submissionId: 1);
       expect(editor.acknowledgeCurrentSource, isFalse);
       expect(editor.ignoreSource, isFalse);
       expect(editor.name, isNull);
@@ -264,25 +266,26 @@ void main() {
   );
 
   test('stale picker result cannot enter the replacement editor', () async {
-    await editor.activate(accountId: account);
+    editor.activate(accountId: account);
     final oldActivation = editor.activation;
     expect(editor.requestAddAsset(activation: oldActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(pickerResults, hasLength(1));
 
-    editor.revoke();
-    await editor.activate(accountId: account);
+    editor
+      ..revoke()
+      ..activate(accountId: account);
     final currentActivation = editor.activation;
     pickerResults.first.complete(XFile('/stale-A.jpg'));
     await settleEditorRequest(admitted: true);
-    expect(editor.stagedAssets, isEmpty);
+    expect(editor.selectedAssets, isEmpty);
 
     expect(editor.requestAddAsset(activation: currentActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(pickerResults, hasLength(2));
     pickerResults.last.completeError(Exception('native picker failed'));
     await settleEditorRequest(admitted: true);
-    expect(editor.stagedAssets, isEmpty);
+    expect(editor.selectedAssets, isEmpty);
     expect(content.uploadedImages, isEmpty);
     expect(editor.isActivationCurrent(currentActivation), isTrue);
     expect(editor.requestAddAsset(activation: currentActivation), isTrue);
@@ -290,13 +293,13 @@ void main() {
     expect(pickerResults, hasLength(3));
     pickerResults.last.complete(null);
     await settleEditorRequest(admitted: true);
-    expect(editor.stagedAssets, isEmpty);
+    expect(editor.selectedAssets, isEmpty);
   });
 
   test(
     'already-active picker settles and only an explicit retry opens another',
     () async {
-      await editor.activate(accountId: account);
+      editor.activate(accountId: account);
       var activation = editor.activation;
       expect(editor.requestAddAsset(activation: activation), isTrue);
       await settleEditorRequest(admitted: true);
@@ -304,7 +307,7 @@ void main() {
         PlatformException(code: 'already_active'),
       );
       await settleEditorRequest(admitted: true);
-      expect(editor.stagedAssets, isEmpty);
+      expect(editor.selectedAssets, isEmpty);
       expect(editor.pickerWaiting, isFalse);
       expect(pickerResults, hasLength(1));
 
@@ -314,7 +317,7 @@ void main() {
       expect(pickerResults, hasLength(2));
       pickerResults.last.complete(null);
       await settleEditorRequest(admitted: true);
-      expect(editor.stagedAssets, isEmpty);
+      expect(editor.selectedAssets, isEmpty);
       expect(content.uploadedImages, isEmpty);
     },
   );
@@ -325,8 +328,9 @@ void main() {
     );
     addTearDown(auth.dispose);
     await auth.settle();
-    editor.bindAuth(auth.viewModel);
-    await editor.activate(accountId: account, submissionId: 1);
+    editor
+      ..bindAuth(auth.viewModel)
+      ..activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Original', modifiedAtToken: token),
     );
@@ -349,7 +353,7 @@ void main() {
     );
     await _until(() => !editor.isSaveRunning);
     expect(editor.name, isNull);
-    expect(editor.stagedAssets, isEmpty);
+    expect(editor.selectedAssets, isEmpty);
     expect(remote.updateIds, [1]);
     expect(remote.addAssetCalls, isEmpty);
   });

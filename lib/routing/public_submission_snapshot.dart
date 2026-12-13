@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/content_submission_draft.dart';
+import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/submission_image_intake.dart';
 
@@ -35,7 +35,7 @@ final class PublicSubmissionSnapshot {
     required String? account,
     required String routeKey,
     required PublicSubmissionInterruption kind,
-    required ContentSubmissionDraft fields,
+    required ContentSubmissionFormData fields,
     required Iterable<SubmissionImageCandidate> photos,
   }) {
     final dates = fields.eventDates;
@@ -107,7 +107,7 @@ final class PublicSubmissionSnapshot {
     try {
       final data = _required<Map<String, dynamic>>(jsonDecode(encoded));
       final id = _required<String>(data['id']);
-      if (!ContentSubmissionDraft.isValidClientSubmissionId(id)) {
+      if (!ContentSubmissionFormData.isValidClientSubmissionId(id)) {
         throw const FormatException('Invalid submission identity');
       }
       final categoryName = _optional<String>(data['category']);
@@ -116,7 +116,7 @@ final class PublicSubmissionSnapshot {
         throw const FormatException('Invalid submission category');
       }
       final delta = _optional<List<Object?>>(data['delta']);
-      final fields = ContentSubmissionDraft(
+      final fields = ContentSubmissionFormData(
         clientSubmissionId: id,
         boundIdentity: bound,
         category: category,
@@ -217,7 +217,7 @@ final class PublicSubmissionRecovery {
       missingPhotos = false;
 
   final PublicSubmissionInterruption kind;
-  final ContentSubmissionDraft? fields;
+  final ContentSubmissionFormData? fields;
   final List<SubmissionImageCandidate> photos;
   final bool missingPhotos;
 

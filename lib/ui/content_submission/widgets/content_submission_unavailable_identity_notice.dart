@@ -1,7 +1,7 @@
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Explains that the draft's bound identity is not current, which may be
+/// Explains that the form's bound identity is not current, which may be
 /// temporary for a staff session, and offers the explicit discard that starts
 /// a new suggestion.
 class ContentSubmissionUnavailableIdentityNotice extends StatelessWidget {
@@ -10,7 +10,7 @@ class ContentSubmissionUnavailableIdentityNotice extends StatelessWidget {
     super.key,
   });
 
-  /// Discards this draft and starts a new suggestion.
+  /// Discards this form and starts a new suggestion.
   final VoidCallback onDiscard;
 
   @override

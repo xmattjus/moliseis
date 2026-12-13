@@ -113,7 +113,9 @@ abstract class AdminContentSubmissionRepository {
     SubmissionAsset asset,
   );
 
-  /// Replays a staged receipt without creating duplicate associations.
+  /// Replays an upload receipt without creating duplicate associations.
+  ///
+  /// The name mirrors the Edge Function operation, so it is kept.
   Future<Result<AdminSubmissionAsset>> associateStagedAsset(
     int submissionId,
     SubmissionAsset asset,

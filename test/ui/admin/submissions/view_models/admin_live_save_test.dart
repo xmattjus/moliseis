@@ -14,7 +14,7 @@ import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
-import '../../../../support/admin_draft_repositories.dart';
+import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
@@ -22,7 +22,7 @@ import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
 import '../../../../support/test_image_files.dart';
 
-const String _account = AdminDraftSessionHarness.accountA;
+const String _account = AdminEditorSessionHarness.accountA;
 const _v1 = '2026-10-27T12:30:00.123456+00:00';
 const _v2 = '2026-10-27T12:30:01.123456+00:00';
 const _v3 = '2026-10-27T12:30:02.123456+00:00';
@@ -39,7 +39,7 @@ void main() {
   setUp(() {
     addTearDown(installCommandTestReporting(MockLogger()));
     remote = FakeAdminContentSubmissionRepository();
-    final session = AdminDraftSessionHarness().session;
+    final session = AdminEditorSessionHarness().session;
     content = FakeContentSubmissionRepository();
     selections = [];
     lostDataCalls = 0;
@@ -57,7 +57,7 @@ void main() {
       repository: remote,
       contentSubmissionRepository: content,
       imagePicker: picker,
-      draftSession: session,
+      editorSession: session,
     );
     addTearDown(editor.dispose);
   });
@@ -71,7 +71,7 @@ void main() {
 
   Future<void> openExisting() async {
     expect(
-      await editor.activate(accountId: _account, submissionId: 1),
+      editor.activate(accountId: _account, submissionId: 1),
       isA<Success<void>>(),
     );
     remote.getByIdResults[1] = Result.success(
@@ -84,7 +84,7 @@ void main() {
   }
 
   test('activation and its target are installed in the same turn', () async {
-    await editor.activate(accountId: _account);
+    editor.activate(accountId: _account);
     final first = editor.activation;
     var sourceActive = true;
     final opening = editor.activate(
@@ -95,7 +95,7 @@ void main() {
     expect(editor.submissionId, 7);
     expect(editor.activation, isNot(same(first)));
     scheduleMicrotask(() => sourceActive = false);
-    expect(await opening, isA<Success<void>>());
+    expect(opening, isA<Success<void>>());
     expect(editor.isActivationCurrent(first), isFalse);
   });
 
@@ -131,7 +131,7 @@ void main() {
         );
         expect(remote.updateIds, hasLength(before));
         expect(editor.name, 'My fields');
-        expect(editor.hasUncheckpointedChanges, isTrue);
+        expect(editor.hasDiscardableWork, isTrue);
         remote.updateResult = Result.success(
           sampleAdminSubmission(name: 'My fields', modifiedAtToken: _v3),
         );
@@ -186,7 +186,7 @@ void main() {
         ),
       );
       expect(editor.name, 'New remote');
-      expect(editor.hasUncheckpointedChanges, isFalse);
+      expect(editor.hasDiscardableWork, isFalse);
       await settleEditorRequest(
         admitted: editor.requestSave(activation: editor.activation),
       );
@@ -197,7 +197,7 @@ void main() {
   test(
     'lost Create replays the UUID before updating newly submitted fields',
     () async {
-      await editor.activate(accountId: _account);
+      editor.activate(accountId: _account);
       final activation = editor.activation;
       final id = editor.sessionId;
       editor
@@ -243,7 +243,7 @@ void main() {
   test(
     'explicit Create retry leaves later fields and photos unsaved',
     () async {
-      await editor.activate(accountId: _account);
+      editor.activate(accountId: _account);
       final activation = editor.activation;
       editor
         ..setName('Create A', activation: activation)
@@ -298,12 +298,12 @@ void main() {
       );
       expect(editor.savePhase, AdminSavePhase.completed);
       expect(editor.name, 'Edited B');
-      expect(editor.hasUncheckpointedChanges, isTrue);
+      expect(editor.hasDiscardableWork, isTrue);
       expect(content.uploadedImages.single.path, first.path);
       expect(remote.addAssetCalls, [(1, uploaded)]);
       expect(remote.updateIds, isEmpty);
-      final remaining = await editor.stagedAssetFile(
-        editor.stagedAssets.single,
+      final remaining = await editor.selectedAssetFile(
+        editor.selectedAssets.single,
       );
       expect(remaining.getOrNull()?.path, later.path);
     },
@@ -349,14 +349,14 @@ void main() {
   test(
     'Admin accepts the fifth unique live image and the exact size boundary',
     () async {
-      await editor.activate(accountId: _account);
+      editor.activate(accountId: _account);
       final first = files.createPng();
       await pick(first);
       await pick(first);
-      expect(editor.stagedAssets, hasLength(1));
+      expect(editor.selectedAssets, hasLength(1));
       expect(
-        (await editor.stagedAssetFile(
-          editor.stagedAssets.single,
+        (await editor.selectedAssetFile(
+          editor.selectedAssets.single,
         )).getOrNull()?.path,
         first.path,
       );
@@ -368,20 +368,20 @@ void main() {
           length: kCloudinaryMaxUploadBytes,
         ),
       );
-      expect(editor.stagedAssets, hasLength(2));
+      expect(editor.selectedAssets, hasLength(2));
       await pick(
         XFile.fromData(Uint8List(1), length: kCloudinaryMaxUploadBytes + 1),
       );
       expect(editor.addAssetSnapshot.hasFailure, isTrue);
-      expect(editor.stagedAssets, hasLength(2));
+      expect(editor.selectedAssets, hasLength(2));
       final more = List.generate(3, (_) => files.createPng());
       for (final image in more) {
         await pick(image);
       }
-      expect(editor.stagedAssets, hasLength(5));
+      expect(editor.selectedAssets, hasLength(5));
       final paths = [
-        for (final asset in editor.stagedAssets)
-          (await editor.stagedAssetFile(asset)).getOrNull()?.path,
+        for (final asset in editor.selectedAssets)
+          (await editor.selectedAssetFile(asset)).getOrNull()?.path,
       ];
       expect(paths, [first.path, exact.path, ...more.map((file) => file.path)]);
       final invocations = picker.pickMultiImageLimits.length;
@@ -415,17 +415,17 @@ void main() {
         repository: remote,
         contentSubmissionRepository: content,
         imagePicker: batchPicker,
-        draftSession: AdminDraftSessionHarness().session,
+        editorSession: AdminEditorSessionHarness().session,
       );
       addTearDown(batchEditor.dispose);
-      await batchEditor.activate(accountId: _account);
+      batchEditor.activate(accountId: _account);
       await settleEditorRequest(
         admitted: batchEditor.requestAddAsset(
           activation: batchEditor.activation,
         ),
       );
       final resolved = await Future.wait(
-        batchEditor.stagedAssets.map(batchEditor.stagedAssetFile),
+        batchEditor.selectedAssets.map(batchEditor.selectedAssetFile),
       );
       expect(resolved.map((result) => result.getOrNull()?.path), [
         for (final image in accepted) image.path,
@@ -438,7 +438,7 @@ void main() {
   test(
     'existing capacity must be current and a new target starts at zero',
     () async {
-      await editor.activate(accountId: _account, submissionId: 1);
+      editor.activate(accountId: _account, submissionId: 1);
       await pick(files.createPng());
       expect(picker.pickImageSources, isEmpty);
       selections.clear();
@@ -484,10 +484,10 @@ void main() {
       expect(remote.addAssetCalls, hasLength(1));
       expect(editor.imageCount, 5);
       expect(editor.assets, hasLength(5));
-      expect(await editor.activate(accountId: _account), isA<Success<void>>());
+      expect(editor.activate(accountId: _account), isA<Success<void>>());
       expect(editor.imageCount, 0);
       await pick(files.createPng());
-      expect(editor.stagedAssets, hasLength(1));
+      expect(editor.selectedAssets, hasLength(1));
       expect(content.uploadedImages, hasLength(1));
       expect(lostDataCalls, 0);
     },
@@ -497,7 +497,7 @@ void main() {
     test(
       'retry skips the first photo (upload fails: $secondUploadFails)',
       () async {
-        await editor.activate(accountId: _account);
+        editor.activate(accountId: _account);
         final activation = editor.activation;
         editor
           ..setName('Create A', activation: activation)
@@ -551,8 +551,8 @@ void main() {
         expect(editor.requestSave(activation: activation), isTrue);
         await _until(() => remote.addAssetCalls.length == 1);
         expect(editor.assets, isEmpty);
-        expect(editor.stagedAssets.first.progress?.upload, firstUpload);
-        expect(editor.stagedAssets.first.progress?.associationId, isNull);
+        expect(editor.selectedAssets.first.progress?.upload, firstUpload);
+        expect(editor.selectedAssets.first.progress?.associationId, isNull);
         remote.pendingAddAsset = secondAck;
         firstAck.complete(const Result.success(firstAssociation));
         if (!secondUploadFails) {
@@ -564,10 +564,10 @@ void main() {
         await _until(() => !editor.isSaveRunning);
         expect(editor.assets.single.id, firstAssociation.id);
         expect(
-          editor.stagedAssets.single.progress?.upload,
+          editor.selectedAssets.single.progress?.upload,
           secondUploadFails ? isNull : secondUpload,
         );
-        expect(editor.stagedAssets.single.progress?.associationId, isNull);
+        expect(editor.selectedAssets.single.progress?.associationId, isNull);
 
         remote
           ..pendingAddAsset = null
@@ -595,7 +595,7 @@ void main() {
         ]);
         expect(remote.createInputs, hasLength(1));
         expect(remote.updateIds, isEmpty);
-        expect(editor.stagedAssets, isEmpty);
+        expect(editor.selectedAssets, isEmpty);
         expect(editor.assets.map((asset) => asset.id), [1, 2]);
       },
     );
@@ -608,10 +608,10 @@ void main() {
         repository: remote,
         contentSubmissionRepository: content,
         imagePicker: FakeImagePicker(onPickMultiImage: () => reply.future),
-        draftSession: AdminDraftSessionHarness().session,
+        editorSession: AdminEditorSessionHarness().session,
       );
       addTearDown(resumed.dispose);
-      await resumed.activate(accountId: _account);
+      resumed.activate(accountId: _account);
       final activation = resumed.activation;
       expect(resumed.requestAddAsset(activation: activation), isTrue);
       await _until(() => resumed.pickerWaiting);
@@ -626,7 +626,7 @@ void main() {
       }
       await _until(() => !resumed.pickerWaiting && resumed.canRequestAddAsset);
       expect(resumed.activation, same(activation));
-      expect(resumed.stagedAssets, hasLength(outcome == 'image' ? 1 : 0));
+      expect(resumed.selectedAssets, hasLength(outcome == 'image' ? 1 : 0));
       expect(resumed.addAssetSnapshot.hasFailure, outcome == 'error');
       expect(content.uploadedImages, isEmpty);
       expect(remote.addAssetCalls, isEmpty);
@@ -640,7 +640,7 @@ void main() {
     await _until(() => auth.viewModel.isAdmin);
     editor.bindAuth(auth.viewModel);
     final account = auth.viewModel.authority!.accountId;
-    await editor.activate(accountId: account, submissionId: 1);
+    editor.activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Original', modifiedAtToken: _v1),
     );
@@ -663,7 +663,7 @@ void main() {
     );
     await _until(() => !editor.isSaveRunning);
     expect(editor.name, isNull);
-    expect(editor.stagedAssets, isEmpty);
+    expect(editor.selectedAssets, isEmpty);
     expect(remote.updateIds, [1]);
     expect(remote.addAssetCalls, isEmpty);
   });

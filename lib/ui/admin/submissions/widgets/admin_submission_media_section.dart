@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/admin_submission_staged_asset.dart';
+import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_add_asset_button.dart';
@@ -21,7 +21,7 @@ class AdminSubmissionMediaSection extends StatelessWidget {
   const AdminSubmissionMediaSection({
     required this.viewModel,
     required this.onAdd,
-    required this.onRemoveStaged,
+    required this.onRemoveSelected,
     required this.onRemoveAsset,
     super.key,
   });
@@ -32,8 +32,8 @@ class AdminSubmissionMediaSection extends StatelessWidget {
   /// Screen-owned picker admission, including unfocus and activation checks.
   final VoidCallback onAdd;
 
-  /// Removes the original staged descriptor through its current owner.
-  final ValueChanged<AdminSubmissionStagedAsset> onRemoveStaged;
+  /// Removes the original selected image through its current owner.
+  final ValueChanged<AdminSelectedAsset> onRemoveSelected;
 
   /// Opens the Screen-owned confirmation for a remote asset association.
   final ValueChanged<int> onRemoveAsset;
@@ -42,7 +42,7 @@ class AdminSubmissionMediaSection extends StatelessWidget {
   Widget build(BuildContext context) {
     if (viewModel.isEditMode &&
         !viewModel.hasLoadedDetail &&
-        viewModel.stagedAssets.isEmpty) {
+        viewModel.selectedAssets.isEmpty) {
       return const SizedBox.shrink();
     }
     final status = viewModel.status;
@@ -57,8 +57,8 @@ class AdminSubmissionMediaSection extends StatelessWidget {
             spacing: 8,
             children: [
               Text('${viewModel.imageCount} / $kMaximumSubmissionAssetCount'),
-              if (viewModel.stagedAssets.any(
-                viewModel.isStagedAssociationUnavailable,
+              if (viewModel.selectedAssets.any(
+                viewModel.isSelectedAssociationUnavailable,
               ))
                 const Text(
                   'La presenza remota di una foto confermata '
@@ -70,10 +70,10 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  ...viewModel.stagedAssets.map(
+                  ...viewModel.selectedAssets.map(
                     (asset) => ContentSubmissionAssetListItem(
-                      key: ValueKey('admin_staged_${asset.digest}'),
-                      image: _AdminStagedAssetPreview(
+                      key: ValueKey('admin_selected_${asset.digest}'),
+                      image: _AdminSelectedAssetPreview(
                         key: ValueKey((
                           viewModel,
                           viewModel.activation?.generation,
@@ -87,7 +87,7 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                       showRemoveIcon: viewModel.canRemoveSelectedPhoto,
                       onRemove: viewModel.operationRunning
                           ? null
-                          : () => onRemoveStaged(asset),
+                          : () => onRemoveSelected(asset),
                     ),
                   ),
                   ...viewModel.assets.map(
@@ -131,28 +131,29 @@ class AdminSubmissionMediaSection extends StatelessWidget {
 }
 
 /// Retains resolution for the keyed owner, activation and private file.
-class _AdminStagedAssetPreview extends StatefulWidget {
-  const _AdminStagedAssetPreview({
+class _AdminSelectedAssetPreview extends StatefulWidget {
+  const _AdminSelectedAssetPreview({
     required this.viewModel,
     required this.asset,
     required super.key,
   });
 
   final AdminSubmissionEditorViewModel viewModel;
-  final AdminSubmissionStagedAsset asset;
+  final AdminSelectedAsset asset;
 
   @override
-  State<_AdminStagedAssetPreview> createState() =>
-      _AdminStagedAssetPreviewState();
+  State<_AdminSelectedAssetPreview> createState() =>
+      _AdminSelectedAssetPreviewState();
 }
 
-class _AdminStagedAssetPreviewState extends State<_AdminStagedAssetPreview> {
+class _AdminSelectedAssetPreviewState
+    extends State<_AdminSelectedAssetPreview> {
   late final Future<Result<File>> _resolution;
 
   @override
   void initState() {
     super.initState();
-    _resolution = widget.viewModel.stagedAssetFile(widget.asset);
+    _resolution = widget.viewModel.selectedAssetFile(widget.asset);
   }
 
   @override

@@ -2,7 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widget_previews.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/admin_submission_draft.dart';
+import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/utils/extensions/content_category_extensions.dart';
 
@@ -19,10 +19,10 @@ class AdminSubmissionRecoveryPanel extends StatelessWidget {
   });
 
   /// Preserved editable snapshot, including invalid and incomplete values.
-  final AdminDraftSnapshot local;
+  final AdminEditorSnapshot local;
 
   /// Fresh observed fields; displaying these does not authorize a Save.
-  final AdminDraftSnapshot remote;
+  final AdminEditorSnapshot remote;
 
   /// Status of the observed remote submission, independently of local fields.
   final AdminSubmissionStatus status;
@@ -176,7 +176,7 @@ class _ComparisonValue extends StatelessWidget {
 
 String _value(String? value) => value == null || value.isEmpty ? '—' : value;
 
-String _location(AdminDraftSnapshot fields) =>
+String _location(AdminEditorSnapshot fields) =>
     '${_value(fields.city)}\n'
     'Latitudine: ${_value(fields.latitudeText)}\n'
     'Longitudine: ${_value(fields.longitudeText)}';
@@ -217,8 +217,8 @@ Widget adminSubmissionRecoveryPreview() => MaterialApp(
   home: Scaffold(
     body: SingleChildScrollView(
       child: AdminSubmissionRecoveryPanel(
-        local: AdminDraftSnapshot(name: 'Titolo locale', city: 'Campobasso'),
-        remote: AdminDraftSnapshot(name: 'Titolo remoto', city: 'Isernia'),
+        local: AdminEditorSnapshot(name: 'Titolo locale', city: 'Campobasso'),
+        remote: AdminEditorSnapshot(name: 'Titolo remoto', city: 'Isernia'),
         status: AdminSubmissionStatus.pending,
         onAccept: null,
         onKeep: null,
