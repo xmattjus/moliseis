@@ -104,7 +104,7 @@ Canonical sync reporting SHALL preserve original throwable/stack locally in Debu
 - **WHEN** real Talker emits Debug local errors and stacks through `debugPrint` or `print`, including multiline output
 - **THEN** the production Sentry SDK does not automatically acquire those console outputs as breadcrumbs, without relying on string matching of Talker's rendered frame characters
 - **AND** original Debug local in-memory throwable/stack evidence remains available and approved explicit application breadcrumbs remain observable where required
-- **AND** automatic error capture, tracing and Replay retain their existing contracts; sanitization does not depend on recognizing Talker console formatting
+- **AND** automatic error capture and tracing retain their existing contracts; sanitization does not depend on recognizing Talker console formatting
 - **AND** exception payloads, approved application breadcrumbs and spans continue to enforce safe remote fields
 
 #### Scenario: Expected connectivity failure stays local
@@ -179,7 +179,7 @@ The application SHALL use `SentryTraceLifecycle.stream` and streaming `startSpan
 
 ### Requirement: Logging implementation maintains constrained SDK boundaries
 
-Application logging implementation and typed events SHALL remain under `lib/utils/logging`. New direct Sentry error capture, breadcrumb/structured logging, manual tracing, or scope mutation outside explicitly approved file/operation integration boundaries SHALL be rejected by a proportionate regression check. Direct Talker use by business call sites SHALL likewise be disallowed except for approved composition and viewer boundaries. Legitimate SDK bootstrap, consent lifecycle, network instrumentation, `SentryMask`, stream tracing adapter, and Debug-only Talker route-viewer uses SHALL NOT be prohibited merely due to their directory. The existing check SHALL be extended rather than replaced with a parallel checker.
+Application logging implementation and typed events SHALL remain under `lib/utils/logging`. New direct Sentry error capture, breadcrumb/structured logging, manual tracing, or scope mutation outside explicitly approved file/operation integration boundaries SHALL be rejected by a proportionate regression check. Direct Talker use by business call sites SHALL likewise be disallowed except for approved composition and viewer boundaries. Legitimate SDK bootstrap, consent lifecycle, network instrumentation, stream tracing adapter, and Debug-only Talker route-viewer uses SHALL NOT be prohibited merely due to their directory. The existing check SHALL be extended rather than replaced with a parallel checker.
 
 #### Scenario: New business-layer direct transaction
 
@@ -188,7 +188,7 @@ Application logging implementation and typed events SHALL remain under `lib/util
 
 #### Scenario: Authorized platform integration remains
 
-- **WHEN** existing consent/bootstrap, Replay masks, or route observers use their intended SDK integrations
+- **WHEN** existing consent/bootstrap or route observers use their intended SDK integrations
 - **THEN** the check does not require unrelated relocation or block those legitimate boundaries
 
 #### Scenario: Direct logging bypasses and aliases are rejected
@@ -201,7 +201,7 @@ Application logging implementation and typed events SHALL remain under `lib/util
 
 - **WHEN** logging boundary tests run in a pull request
 - **THEN** their actual execution in the configured CI job is established, and required-status-check enforcement is verified separately
-- **AND** native `integration_test/**` results and real Sentry/Replay inspection are not inferred from the autonomous `test/**` suite
+- **AND** native `integration_test/**` results and real Sentry inspection are not inferred from the autonomous `test/**` suite
 
 ### Requirement: Cloudinary upload diagnostics represent terminal client outcomes
 
@@ -362,10 +362,10 @@ Remote application telemetry SHALL use approved bounded fields that distinguish 
 
 #### Scenario: Automatic telemetry channels are inspected independently
 
-- **WHEN** Sentry HTTP, Supabase, navigation, unhandled-error, tracing or Replay integrations can emit telemetry independently of application event forwarding
+- **WHEN** Sentry HTTP, Supabase, navigation, unhandled-error or tracing integrations can emit telemetry independently of application event forwarding
 - **THEN** their relevant active payload paths are characterized with synthetic canaries and addressed only through evidence-backed, narrowly scoped changes
 - **AND** handled Supabase integration capture is disabled where application REST boundaries already own reporting; breadcrumbs and tracing remain enabled
-- **AND** existing consent and Replay privacy requirements remain authoritative
+- **AND** existing consent and channel-specific privacy requirements remain authoritative
 
 ### Requirement: Required application breadcrumb context survives report capture
 
@@ -386,7 +386,7 @@ When an application-generated remote report depends on specific approved applica
 
 ### Requirement: Console interception is disabled without suppressing legitimate telemetry
 
-Automatic capture of Talker `print` and `debugPrint` output as Sentry console breadcrumbs SHALL be disabled in the production SDK configuration. Talker-frame-dependent console filtering SHALL be retired only after representative envelope tests verify that sensitive local output cannot re-enter remotely via the prior automatic channel and that approved explicit breadcrumbs, SDK error capture, streaming traces and Replay retain their established behavior.
+Automatic capture of Talker `print` and `debugPrint` output as Sentry console breadcrumbs SHALL be disabled in the production SDK configuration. Talker-frame-dependent console filtering SHALL be retired only after representative envelope tests verify that sensitive local output cannot re-enter remotely via the prior automatic channel and that approved explicit breadcrumbs, SDK error capture and streaming traces retain their established behavior.
 
 #### Scenario: Talker error remains local
 
@@ -397,7 +397,7 @@ Automatic capture of Talker `print` and `debugPrint` output as Sentry console br
 #### Scenario: Existing platform telemetry remains active when eligible
 
 - **WHEN** console interception is disabled under valid telemetry consent
-- **THEN** approved explicit application breadcrumbs and the existing automatic error, trace and Replay contracts, including the expanded channel-specific privacy requirements, continue to operate
+- **THEN** approved explicit application breadcrumbs and the existing automatic error and trace contracts, including the expanded channel-specific privacy requirements, continue to operate
 - **AND** sampling, transport resource ownership and consent lifecycle are unchanged
 
 ### Requirement: Privacy-safe exception discrimination

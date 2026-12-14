@@ -8,28 +8,46 @@ Make telemetry follow durable consent without disrupting normal application netw
 
 ### Requirement: Startup resolves consent before telemetry initialization
 
-The application SHALL resolve existing local consent before initializing telemetry. Missing settings SHALL retain the first-install default. An unreadable preference SHALL leave telemetry inactive independently of ordinary settings fallback. No duplicate persistent consent store SHALL be introduced.
+The application SHALL resolve trusted persisted consent before SDK initialization or acquisition, and on Android SHALL also require an authorizing process-latch decision. Fresh installations and missing settings SHALL default to OFF. Forward upgrade SHALL read consent from one new Boolean property with a distinct ObjectBox UID, retiring the legacy UID. Unreadable consent SHALL fail closed for telemetry independently of ordinary settings fallback.
+
+#### Scenario: Single consent store without migration protocol
+- **WHEN** consent is read or written after the forward upgrade
+- **THEN** the AppSettings entity identity, unrelated settings and cached content are preserved, explicit opt-ins on the new property survive later startups, and no consent revision, reset transaction or additional persistent consent store exists
 
 #### Scenario: Stored opt-out
-- **WHEN** a fresh process reads stored consent as disabled
+
+- **WHEN** a fresh process resolves persisted consent as OFF
 - **THEN** telemetry is never initialized and normal application startup proceeds without reporting integrations
 
 #### Scenario: Stored opt-in or first installation
-- **WHEN** local settings load successfully with consent enabled, including the existing default for a missing row
-- **THEN** telemetry initializes once before normal application work and the reporting-enabled root is mounted
+
+- **WHEN** a fresh process successfully resolves stored consent or starts with missing settings
+- **THEN** trusted ON can initialize reporting before normal application work, on Android only after the process latch authorizes it, and missing settings start OFF without SDK initialization
+
+#### Scenario: Legacy consent property is retired on forward upgrade
+
+- **WHEN** an upgraded build opens a genuine legacy settings row containing the old ON or OFF consent value
+- **THEN** the old ObjectBox property UID is retired and the new distinct consent property defaults to OFF before any telemetry initialization, without an upgrade write
+- **AND** unrelated settings, sync cursors, cached content and their relationships remain usable
+- **AND** later explicit ON through the existing settings repository persists on the new property and survives a fresh-process reopen
 
 #### Scenario: Settings cannot be read
-- **WHEN** local settings return a read failure
-- **THEN** ordinary settings defaults remain available but telemetry and custom forwarding remain inactive for that process
-- **AND** a later successful opt-in only schedules activation for the next process start
+
+- **WHEN** persisted settings cannot be read
+- **THEN** available application fallback continues with telemetry and custom forwarding inactive
+- **AND** no failed read is treated as trusted ON
+- **AND** on Android the engine still calls `decide(false)`, so a delivered denial makes the process latch denied and a later same-process engine stays inactive even after ON is saved
+- **AND** a later explicit opt-in saved successfully establishes a current durable preference for a future fresh process
 
 #### Scenario: Local store cannot initialize
-- **WHEN** local database initialization fails before consent can be resolved
-- **THEN** the existing setup-error fallback remains usable and no telemetry initializes to report that failure
+
+- **WHEN** database initialization fails before consent can be resolved
+- **THEN** the existing setup-error fallback remains usable without telemetry
 
 #### Scenario: Android starts a replacement Flutter engine in the same process
+
 - **WHEN** Android replaces the Activity and its Flutter engine while the previous engine's Store is still open
-- **THEN** startup obtains a usable handle to the same local database and reads committed settings before telemetry initialization
+- **THEN** startup obtains a usable handle to the same local database and resolves committed settings before telemetry initialization
 - **AND** releasing the previous engine's handle leaves the replacement engine's handle and committed data usable
 
 ### Requirement: Unrelated settings writes preserve committed consent
@@ -62,12 +80,29 @@ Telemetry SHALL own transport resources independently of application networking,
 
 ### Requirement: Committed opt-out initiates one current-session shutdown
 
-Consent persistence SHALL precede its effective change. Committed opt-out SHALL stop custom forwarding and initiate one application-owned SDK shutdown. The application SHALL use public `Sentry.close` without native customization and stop new application forwarding. Successful shutdown observation SHALL mean settlement of that supported SDK operation, not independent proof of inaccessible native internal state. No new native acquisition probe or custom shutdown guarantee is required for this change. SDK draining of previously acquired telemetry is permitted; zero traffic immediately after the tap SHALL NOT be promised.
+For an explicit opt-out, the existing local settings write SHALL persist OFF without depending on any Android channel or native latch state. After OFF commits, the application SHALL disable local forwarding, request best-effort Android latch retirement without awaiting it, and initiate one application-owned public `Sentry.close` for active SDK work, shared by repeat reconciliation. Revocation SHALL NOT be described as atomic across overlapping engines or native SDK operations.
+
+#### Scenario: Close observation semantics
+- **WHEN** the public close settles or drains telemetry
+- **THEN** success means settlement of that supported SDK operation, not proof of inaccessible native internal state, and SDK draining of previously acquired telemetry is permitted without promising zero traffic immediately after the tap
 
 #### Scenario: Active SDK receives opt-out
 - **WHEN** opt-out persists and remains the currently committed preference at reconciliation
 - **THEN** custom forwarding stops, SDK shutdown starts, and disable success waits for shutdown settlement
 - **AND** the switch's optimistic value alone does not establish observed SDK shutdown
+
+#### Scenario: Android bridge is unavailable during opt-out
+- **WHEN** an Android opt-out is requested while the process-latch channel is missing, throws or does not answer
+- **THEN** OFF is persisted through the existing settings write, local forwarding stops and the applicable public close starts
+- **AND** the retirement failure or timeout is handled without an unhandled asynchronous error and recorded only in local diagnostics
+- **AND** the operation outcome depends only on persistence and the observed public close, never on the retirement acknowledgement
+
+#### Scenario: Overlapping engine acting on stale ON
+- **GIVEN** an Android engine read trusted ON before another engine committed OFF
+- **WHEN** its authorization was granted before the commit, or its `decide(true)` reaches the latch after the commit but before the best-effort `retire()` takes effect
+- **THEN** it may keep its cached ON and initial eligibility, initialize or remain active, and continue automatic SDK acquisition or application forwarding after OFF was persisted until its own SDK is shut down or the engine terminates
+- **AND** the latch does not observe settings commits, so revocation is not atomic across overlapping engines
+- **AND** this is an accepted limitation of the minimal process latch, reassessed only if a reachable production occurrence is demonstrated
 
 #### Scenario: Already inactive process
 - **WHEN** opt-out persists while telemetry was never initialized or has already shut down successfully
@@ -79,19 +114,51 @@ Consent persistence SHALL precede its effective change. Committed opt-out SHALL 
 
 ### Requirement: Opt-in is deferred until a fresh process
 
-Runtime opt-in SHALL persist the preference without initializing or reinitializing telemetry. A process that has not initialized telemetry or has begun shutdown SHALL keep custom forwarding disabled. Navigation, resume and hot reload SHALL NOT be treated as a fresh process start. An active process SHALL NOT be forced to shut down merely by an opt-in request.
+Runtime opt-in SHALL persist ON without initializing telemetry in the running Flutter engine. A later engine SHALL initialize only after reading trusted ON and, on Android, receiving authorization from a native process-memory latch. Non-Android platforms SHALL NOT call the Android channel. Navigation, resume and hot reload SHALL NOT be treated as a fresh process start. Opt-in alone SHALL NOT shut down an active process.
+
+#### Scenario: Process latch semantics
+- **WHEN** an Android engine calls `decide(storedOn)` or committed OFF calls `retire()`
+- **THEN** the latch has states undecided, authorized and denied, starts undecided in each new OS process and persists no process identity
+- **AND** `decide` authorizes and records authorized only when the latch is undecided or authorized and `storedOn` is true, otherwise it records denied and denies
+- **AND** `retire` records denied unconditionally and idempotently, and denied never becomes authorized in that process
+- **AND** a missing, failed, timed-out or unusable decision fails closed for that engine without authorizing a later engine
 
 #### Scenario: Enable from an opted-out process
-- **WHEN** enabled consent persists while telemetry is inactive
-- **THEN** no telemetry starts in that session and the next fresh process initializes it after reading the saved preference
+- **WHEN** an Android process whose latch recorded denied saves ON
+- **THEN** no telemetry starts in the running engine or any same-process replacement engine
+- **AND** a new OS process may initialize after reading that trusted ON
+
+#### Scenario: Authorized Android process replaces its engine
+- **WHEN** a process whose latch is authorized starts a replacement engine that reads trusted ON
+- **THEN** the replacement initializes reporting through the ordinary supported SDK path
+
+#### Scenario: Replacement reads OFF after retirement failed
+- **WHEN** OFF committed, `retire()` did not take effect and a replacement engine reads OFF
+- **THEN** `decide(false)` denies the replacement and records denied for the rest of the process
+
+#### Scenario: Android decision is unavailable
+- **WHEN** the Android channel is missing, throws, times out or returns an unusable decision during bootstrap
+- **THEN** that engine does not initialize telemetry while application startup, networking and settings remain usable
+- **AND** the process is not described as denied unless the native latch recorded the denial
+
+#### Scenario: Non-Android platform
+- **WHEN** iOS or another non-Android platform bootstraps
+- **THEN** no Android channel call is made and trusted persisted consent governs initialization as before
 
 #### Scenario: Enable races shutdown
 - **WHEN** enabled consent commits after valid shutdown has already begun
-- **THEN** that shutdown continues, reporting stays inactive for the remainder of the process and the latest saved preference governs the next start
+- **THEN** that shutdown continues and the running engine stays inactive
+- **AND** on Android a same-process replacement stays inactive when `retire()` or an intervening `decide(false)` recorded denied
+- **AND** if neither took effect, a same-process replacement reading the newly saved ON may initialize; this is an accepted early activation under newly saved consent, not collection against the saved preference
+- **AND** the latest saved preference governs a new OS process
+
+#### Scenario: Failed initial denial followed by opt-in
+- **WHEN** the first Android `decide(false)`, from stored OFF or an unreadable settings read, never reached the native latch and ON is later saved in the same process
+- **THEN** a later same-process engine reading ON may receive authorization and initialize; this bounded exception to fresh-process activation is accepted under bridge failure
 
 ### Requirement: Shutdown uncertainty does not undo persisted consent
 
-Shutdown observation SHALL be bounded. A detected failure, timeout or unconfirmed shutdown SHALL retain saved opt-out and disabled custom forwarding, without claiming disable success or reverting persistence. Repeated callers SHALL share the original SDK close Future rather than interpret a later no-op close as proof of completion. Late settlement SHALL NOT replay UI feedback.
+Shutdown observation SHALL be bounded. Failure, timeout or unconfirmed shutdown SHALL retain saved opt-out and disabled forwarding without claiming disable success. Repeated callers SHALL share the original close Future. Late settlement SHALL NOT replay UI feedback. Android latch retirement SHALL NOT be represented as SDK shutdown. A native SDK whose close was interrupted before native dispatch MAY remain active after detach; this residual risk SHALL remain explicit.
 
 #### Scenario: Shutdown rejects or times out
 - **WHEN** opt-out saved successfully but shutdown rejects with an `Exception` or exceeds its observation deadline
@@ -110,13 +177,17 @@ Shutdown observation SHALL be bounded. A detected failure, timeout or unconfirme
 - **WHEN** a timed-out shutdown later settles
 - **THEN** application lifecycle state can reconcile without reviving the timed-out caller's notification or re-enabling telemetry
 
+#### Scenario: Retirement does not prove shutdown
+- **WHEN** `retire()` succeeds, fails or times out after committed OFF
+- **THEN** disable success still depends only on the observed public close or the existing never-active/already-inactive case
+
 ### Requirement: Settings feedback distinguishes preference and effective state
 
-Enable and disable success SHALL use the existing Snackbar component with identical styling and eligibility rules. Feedback SHALL belong to the caller's admitted operation and still-current mounted owner and committed intent. Persistence failure SHALL restore presentation from committed preference; shutdown uncertainty SHALL instead retain saved opt-out and show error feedback. Unexpected failures SHALL retain existing reporting semantics.
+Enable feedback and persistent Settings status SHALL say reporting starts at a later app start, not immediately, without promising that a particular user action, resume or relaunch restarts the app. Success feedback SHALL use the existing Snackbar component and eligibility rules, owned by the caller's admitted operation, still-current mounted owner and committed intent. Persistence failure SHALL restore committed presentation; shutdown uncertainty SHALL retain saved opt-out with error feedback.
 
 #### Scenario: Enable succeeds
 - **WHEN** the current admitted opt-in persists successfully
-- **THEN** one success Snackbar says "La segnalazione degli errori sarà attivata al prossimo avvio dell'app."
+- **THEN** one success Snackbar says "La segnalazione degli errori sarà attivata a un successivo avvio dell'app."
 
 #### Scenario: Disable succeeds
 - **WHEN** the current admitted opt-out persists and required shutdown settles successfully through the supported SDK close observation
@@ -124,12 +195,17 @@ Enable and disable success SHALL use the existing Snackbar component with identi
 
 #### Scenario: Persistence fails
 - **WHEN** either preference write returns an expected persistence failure
-- **THEN** committed consent and effective reporting remain unchanged, optimistic presentation is restored and an eligible current caller receives error feedback without a success Snackbar
+- **THEN** committed consent is retained, no shutdown or process-latch retirement starts and reporting continues under the prior eligibility
+- **AND** optimistic presentation is restored and an eligible current caller receives error feedback without a success Snackbar
 
 #### Scenario: Preference saved but shutdown unconfirmed
 - **WHEN** opt-out persists but shutdown cannot be confirmed within the bounded observation
-- **THEN** an eligible current caller receives a Snackbar explaining that the preference was saved, current shutdown was not confirmed and opt-out applies at the next full app start
+- **THEN** an eligible current caller receives a Snackbar explaining that the preference was saved, current shutdown was not confirmed and opt-out applies from the next app start
 - **AND** the saved preference is not rolled back or represented as a persistence failure
+
+#### Scenario: Unexpected failure during a consent change
+- **WHEN** a consent change fails with an unexpected error
+- **THEN** existing unexpected command-error reporting semantics are retained
 
 #### Scenario: Superseded or revoked feedback owner
 - **WHEN** a caller is disposed, unmounted, replaced, refused admission or superseded before feedback authorization
@@ -137,13 +213,13 @@ Enable and disable success SHALL use the existing Snackbar component with identi
 
 ### Requirement: Consent acceptance follows supported SDK lifecycle boundaries
 
-Persisted consent, first-install defaults, unreadable-preference handling, deferred opt-in, bounded public SDK shutdown observation and independent application networking SHALL remain unchanged. Acceptance SHALL distinguish saved preference, application forwarding, observable close settlement and unverified native internal state.
+Acceptance SHALL verify the forward-only consent property replacement and deferred opt-in alongside bounded public SDK shutdown observation and independent application networking. Acceptance SHALL distinguish saved preference, application forwarding, process-latch decisions, observable close settlement and unverified native internal state. Android acceptance SHALL use observed process and engine identity for real replacement transitions, one bounded observation per scenario.
 
 #### Scenario: Startup consent controls initialization
 
 - **WHEN** a fresh process reads stored opt-out or unreadable consent
 - **THEN** telemetry is not initialized and application networking remains usable
-- **AND** first-install defaults and deferred opt-in retain their established semantics without a second consent store
+- **AND** fresh and upgraded settings default to OFF and later opt-in uses the existing consent store
 - **AND** Debug-only Talker diagnostics and explicit developer export remain consent-independent; Profile and Release provide no Talker capabilities
 
 #### Scenario: Runtime opt-out is observed
@@ -152,4 +228,4 @@ Persisted consent, first-install defaults, unreadable-preference handling, defer
 - **THEN** custom forwarding stops and callers share bounded observation of the public SDK close operation
 - **AND** previously acquired buffered delivery is distinguished from new work; immediate zero traffic and independently verified native shutdown are not promised
 - **AND** a rejection or timeout retains saved opt-out and unconfirmed-shutdown feedback
-- **AND** no private native hook, custom shutdown/recovery implementation or new native probe campaign is required
+- **AND** an interrupted close that cannot be observed is recorded as inconclusive residual risk, not as success
