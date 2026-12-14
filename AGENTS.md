@@ -1,8 +1,8 @@
 # moliseis — AGENTS.md
 
-Repository-wide operational rules for Molise Is. Read applicable area
-instructions before changing or reviewing a contract, including work on tests,
-specifications and callers outside the area's directory.
+Repository-wide operational rules for Molise Is. Read an area's instructions
+before changing or reviewing its code. Read them also when working on tests,
+specifications or callers that cover the area from outside its directory.
 
 - [Data](lib/data/AGENTS.md) for repository implementations, persistence, DTOs and writes.
 - [Domain](lib/domain/AGENTS.md) for domain rules, use cases and repository contracts.
@@ -13,17 +13,18 @@ specifications and callers outside the area's directory.
 
 - State assumptions that affect the outcome. Ask when ambiguity changes the
   scope or result. Raise simpler approaches when they change the tradeoff.
-- Use the user's request to set the outcome, approved plans to guide execution,
-  and applicable repository instructions to govern the work. Verify behavior
-  against relevant code, callers, tests, contracts, and authoritative docs.
+- Use the user's request to set the outcome, approved plans or specifications
+  to guide execution, and applicable repository instructions to govern the work.
+  Verify behavior against relevant code, callers, tests, contracts, and authoritative docs.
   Pause affected work and surface material contradictions for resolution.
 
 ## 2. Simplicity First
 
 - Reuse sound patterns. Choose the smallest design that covers supported
   behavior and plausible failures. Justify new dependencies and abstractions.
-- Get agreement for architecture, frameworks, shared abstractions, or
-  cross-cutting conventions outside the authorized scope. Resolve routine local
+- Get explicit user authorization for new architectural patterns, frameworks,
+  shared abstractions, or cross-cutting conventions unless the request or an
+  approved plan or specification already authorizes them. Resolve routine local
   decisions independently. Prioritize delivery time or cost only when asked.
 
 ## 3. Surgical Changes
