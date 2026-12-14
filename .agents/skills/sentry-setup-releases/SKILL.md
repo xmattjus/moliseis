@@ -14,14 +14,10 @@ The whole setup fails **silently** — every piece can be individually correct w
 producing nothing visible — so this skill’s real job is to diagnose which piece is
 missing before configuring anything.
 
-**Wrong skill?** If Sentry isn’t installed and capturing events yet, start with
-`sentry-instrument` — releases decorate events you already receive.
-If the complaint is minified or unsymbolicated frames, that’s `sentry-fix-stack-traces`
-(readable frames are a prerequisite for suspect commits, so you may come back here
-after). If the goal is fixing one specific issue rather than setting up the wiring,
-that’s `sentry-debug-issue`. Note that `sentry-get-started` and `sentry-instrument` set
-the release *tag* during setup, using the same references — this skill is the entry
-point for the CI half and for a release feature that isn’t working.
+For Molise Is, start with the existing Flutter Sentry bootstrap and reporting
+rules in the repository. This skill covers release tags and their CI wiring.
+Use `sentry-fix-stack-traces` for minified or unsymbolicated frames and
+`sentry-debug-issue` to investigate a specific issue.
 
 ## Step 1 — Establish which half exists before configuring anything
 
@@ -45,7 +41,7 @@ questions:
   Both are **catalog tools** and usually aren’t exposed directly — reach them via
   `search_sentry_tools` / `execute_sentry_tool`. Also grep the repo for what is already
   wired: a Sentry bundler plugin in the build config, `getsentry/action-release` in a
-  workflow, `sentry release` (or v3 `sentry-cli releases`) in a deploy script.
+  workflow, `sentry-cli releases` in a deploy script.
 
 The two answers are what the diagnosis table keys off, and the interesting cases are the
 mismatches: a release object with commits but **zero** events under its name is the
@@ -105,7 +101,7 @@ CI wiring. Adapting
    that the `release` value in its **Tags** section **exactly matches** the created
    release. This is the check that catches the mismatch failure.
 3. Confirm the release has commits and a deploy attached — `get_release_details` for
-   that version (or `sentry release deploys "$VERSION"` from the terminal).
+   that version (or `sentry-cli deploys list --release "$VERSION"` from the terminal).
 4. Confirm an issue from that release shows a suspect commit — or name precisely which
    prerequisite is still outstanding.
 

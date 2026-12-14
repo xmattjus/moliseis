@@ -63,74 +63,28 @@
       "source": "flutter/agent-plugins",
       "sourceType": "github"
     },
-    "sentry-create-alert": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "88e6af280e63fec3c5c9fba8b78e50c668abd050fd33b8eed3667e7459085a79",
-      "skillPath": "src/skills/sentry-create-alert/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
     "sentry-debug-issue": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "c5ae460f116ff29c6fa8f116d6a031708e3abd2a7ed46a1654c92ac8b6badebd",
-      "skillPath": "src/skills/sentry-debug-issue/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-fix-issues": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "627c531b7a55ff939cb68f4b3b96bf74fa115c6a1646cd5ac97a173963c3104a",
-      "skillPath": "skills-legacy/sentry-fix-issues/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
+      "commit": "a6b5dffbe228a87593c4678864f1c6e5a2bef085",
+      "computedHash": "1d31c94e52ae6cf573ecfd3bdd1d5ef63e01a1169f065761e5519666d5372166",
+      "installMode": "copy",
+      "skillPath": "skills/sentry-debug-issue/SKILL.md",
+      "source": "getsentry/agent-plugin",
       "sourceType": "github"
     },
     "sentry-fix-stack-traces": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "47a512048e0ad06e6b610625f69e2cf359c2c6ab24d080f312704db731f32869",
-      "skillPath": "src/skills/sentry-fix-stack-traces/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-flutter-sdk": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "3360e5a40e57e89884a7585fa061486d3d2884d58d582ff153be144328fb7a7d",
-      "skillPath": "skills-legacy/sentry-flutter-sdk/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-get-started": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "214b4b1a68c238eb5455fd76f04135c537889d844287ce5e71e39bddddf7af1f",
-      "skillPath": "src/skills/sentry-get-started/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-instrument": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "e36f931c192541544fb1d4301ba035bc7c7361a017301413c2972a945dacbb0b",
-      "skillPath": "src/skills/sentry-instrument/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-instrument-logging": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "330486e1ff971fd4661700b4b645b77aab02d1f7f34e72193c6c83581ef82849",
-      "skillPath": "skills-legacy/sentry-instrument-logging/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
-      "sourceType": "github"
-    },
-    "sentry-instrumentation-guide": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "cf824177877c29cf1569a21ee644de4badbc1c9834a0d5eb46f0cd26818a72fa",
-      "skillPath": "skills-legacy/sentry-instrumentation-guide/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
+      "commit": "a6b5dffbe228a87593c4678864f1c6e5a2bef085",
+      "computedHash": "c8e9ea38d73443c0b65b5f98d19d09b4d6cb152f0a6cbd2ae7e5a2ffd90a4cc4",
+      "installMode": "copy",
+      "skillPath": "skills/sentry-fix-stack-traces/SKILL.md",
+      "source": "getsentry/agent-plugin",
       "sourceType": "github"
     },
     "sentry-setup-releases": {
-      "commit": "34684358d38b68ba8968b084a677429f3ba385a8",
-      "computedHash": "405f2eefef3d6df262be5aed8fcf929b37c3948ae4036c4d66bf4179443d92c9",
-      "skillPath": "src/skills/sentry-setup-releases/SKILL.md",
-      "source": "getsentry/sentry-for-ai",
+      "commit": "a6b5dffbe228a87593c4678864f1c6e5a2bef085",
+      "computedHash": "eb3413e679df6e77ab46e31aa5bcebf6a79eeec00141935b94c9be121f3c3a3a",
+      "installMode": "copy",
+      "skillPath": "skills/sentry-setup-releases/SKILL.md",
+      "source": "getsentry/agent-plugin",
       "sourceType": "github"
     },
     "supabase": {
