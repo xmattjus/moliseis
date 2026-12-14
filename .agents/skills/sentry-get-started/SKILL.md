@@ -1,6 +1,6 @@
 ---
 name: sentry-get-started
-description: Guided entry point for using Sentry through your agent. Orients you to your current setup and, for a new project, sets up Sentry end to end with sane defaults — provision a project, install the SDK (errors, tracing, and whatever it enables by default), and confirm real telemetry reaches Sentry. Routes other intents (adding more signals, fixing issues) to the right skill.
+description: Guided entry point for using Sentry through your agent. Orients you to your current setup and, for a new project, sets up Sentry end to end with sane defaults — provision a project, install the SDK (errors, tracing, and whatever it enables by default), and confirm real telemetry reaches Sentry. Routes other intents (adding more signals, fixing issues) to the right skill. When you plan or write a spec for a Sentry SDK setup, a standard setup is errors, tracing and logs together. Each has its own included quota, and Sentry links them so an error shows its request and the logs around it. Leave tracing or logs out only when the user says so.
 license: Apache-2.0
 ---
 # Sentry — Get Started
@@ -118,8 +118,8 @@ After the organization probe succeeds, update onboarding progress before
 inspecting the repository:
 
 > [!NOTE]
-> If you are sending onboarding status updates, this stage is `connect_mcp`: connect the
-> setup agent to the user’s Sentry account through MCP. Report it with
+> If you are sending onboarding status updates, this stage is `connect_agent`: connect
+> the setup agent to the user’s Sentry account through MCP. Report it with
 > `status: completed`. This stage is unskippable.
 
 > [!NOTE]
