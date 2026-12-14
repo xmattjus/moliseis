@@ -132,11 +132,6 @@ cannot make post-dispose throws safe. Re-audit this when upgrading `command_it`.
 - These project rules take precedence over generic bundled Sentry skill examples.
   `test/utils/logging/sdk_boundary_test.dart` guards representative bypasses;
   it does not prove semantic correctness or payload privacy.
-- Keep distributed Sentry skills unmodified. For SDK setup, start from the
-  existing Flutter bootstrap and project reporting rules. When a bundled skill
-  names an optional workflow or a reference it does not ship, consult the
-  [official Sentry skill distribution](https://github.com/getsentry/agent-plugin/tree/main/skills)
-  as reference material when relevant to the task.
 
 ## Supabase and database contracts
 
