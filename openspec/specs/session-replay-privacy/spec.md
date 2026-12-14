@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Protect contributor identity in diagnostic recordings while preserving useful public tourism and editorial context across submission and moderation screens.
+Prevent Session Replay from collecting new recordings on Android and iOS, while remaining diagnostics keep their own privacy safeguards and previously acquired recordings are disclosed separately.
 
 ## Requirements
 
