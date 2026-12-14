@@ -10,9 +10,12 @@ thing Sentry is for.
 This skill takes an existing unreadable trace and gets the right artifact — source maps,
 or debug files — uploaded and matched, then proves it on a new event.
 
-For Molise Is, check the existing Flutter Sentry bootstrap and reporting rules in
-the repository before diagnosing missing events. For readable frames that need
-release or suspect-commit attribution, use `sentry-setup-releases`.
+**Wrong skill?** If Sentry isn’t installed and capturing events yet, start with
+`sentry-instrument` — you can’t diagnose frames you don’t have.
+(That skill and `sentry-get-started` handle this proactively during setup, using the
+same references; this skill is the symptom-driven entry point for a trace that’s already
+broken.) If frames are readable and the goal is tying them to commits and suspect PRs,
+that’s releases, not this.
 
 ## Step 1 — Read a real event before touching build config
 

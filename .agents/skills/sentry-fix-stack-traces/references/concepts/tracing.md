@@ -47,7 +47,8 @@ A span also carries its profile, the bridge down to the function level.
   names **low-cardinality and templated** (`GET /users/:id`, not `/users/12345`) with
   searchable attributes rather than baking values into the name.
   Follow Sentry’s semantic conventions for span and attribute names.
-  For example, see the upstream [HTTP span conventions](https://github.com/getsentry/agent-plugin/blob/a6b5dffbe228a87593c4678864f1c6e5a2bef085/skills/sentry-instrument/references/semantics/http.md).
+  The instrument skill lists the domain references under Semantic conventions; open only
+  the one you need (for example `references/semantics/http.md`).
 
 ## Related
 

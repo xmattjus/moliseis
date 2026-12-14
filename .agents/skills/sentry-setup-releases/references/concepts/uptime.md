@@ -78,7 +78,7 @@ Don’t wait for a later deploy step; the session may end before it.
   deleted it: look with `find_alert_rules`. If no alert covers high-priority issues,
   offer to add one.
 - **For a different destination** — Slack, PagerDuty, a specific team — use the
-  upstream [alert setup guide](https://github.com/getsentry/agent-plugin/blob/a6b5dffbe228a87593c4678864f1c6e5a2bef085/skills/sentry-create-alert/SKILL.md).
+  `sentry-create-alert` skill.
   To alert only on downtime, filter on `issue_category` `10` (Outage, which covers
   uptime and cron issues).
   The MCP’s uptime tools don’t configure alerts themselves.

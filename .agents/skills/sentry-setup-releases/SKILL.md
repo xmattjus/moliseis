@@ -14,10 +14,14 @@ The whole setup fails **silently** — every piece can be individually correct w
 producing nothing visible — so this skill’s real job is to diagnose which piece is
 missing before configuring anything.
 
-For Molise Is, start with the existing Flutter Sentry bootstrap and reporting
-rules in the repository. This skill covers release tags and their CI wiring.
-Use `sentry-fix-stack-traces` for minified or unsymbolicated frames and
-`sentry-debug-issue` to investigate a specific issue.
+**Wrong skill?** If Sentry isn’t installed and capturing events yet, start with
+`sentry-instrument` — releases decorate events you already receive.
+If the complaint is minified or unsymbolicated frames, that’s `sentry-fix-stack-traces`
+(readable frames are a prerequisite for suspect commits, so you may come back here
+after). If the goal is fixing one specific issue rather than setting up the wiring,
+that’s `sentry-debug-issue`. Note that `sentry-get-started` and `sentry-instrument` set
+the release *tag* during setup, using the same references — this skill is the entry
+point for the CI half and for a release feature that isn’t working.
 
 ## Step 1 — Establish which half exists before configuring anything
 
