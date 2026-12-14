@@ -9,40 +9,35 @@ specifications and callers outside the area's directory.
 - [UI](lib/ui/AGENTS.md) for widgets, ViewModels and command behavior, including the shared helpers in `lib/utils/`.
 - [Routing](lib/routing/AGENTS.md) for route ownership, restoration and Admin presentation, including its workspace and shared modals under `lib/ui/`.
 
-## Working agreements
+## 1. Think Before Coding
 
-- State assumptions that affect the outcome. Clarify material ambiguity and
-  raise simpler options when they change the tradeoff.
-- Prefer the smallest design that covers supported behavior and plausible
-  failures. Add abstractions or configuration for a demonstrated need.
-- Keep edits scoped, preserve unrelated working-tree changes and remove unused
-  code introduced by your changes.
-- Define observable success and verify it. Use a brief plan when multiple
-  steps need coordination and add regression coverage where it fills a gap.
+- State assumptions that affect the outcome. Ask when ambiguity changes the
+  scope or result. Raise simpler approaches when they change the tradeoff.
+- Use the user's request to set the outcome, approved plans to guide execution,
+  and applicable repository instructions to govern the work. Verify behavior
+  against relevant code, callers, tests, contracts, and authoritative docs.
+  Pause affected work and surface material contradictions for resolution.
 
-## Sources of truth and repository-first work
+## 2. Simplicity First
 
-- The user's request defines the outcome; an approved plan/specification defines
-  executable intent when present; applicable `AGENTS.md` files define repository
-  rules. Current code, tests, migrations, configuration, and authoritative
-  dependency sources establish implementation reality.
-- Stop affected execution on material contradictions. Report them for resolution
-  by the planner/reviewer before continuing; do not silently override a source or
-  redesign the task. Plan compliance alone does not establish correctness.
-- Before proposing or modifying code, inspect the relevant implementations,
-  callers, tests, and backend contracts. Identify existing patterns, abstractions,
-  ownership, and conventions; reuse or extend them before introducing alternatives.
-  Do not reproduce demonstrated defects merely for consistency.
-- A new architectural pattern, shared abstraction strategy, framework,
-  or cross-cutting convention requires explicit user authorization,
-  unless already authorized by the user's request or an approved plan.
-  Before proposing one, establish why existing approaches are
-  insufficient and identify the simplest viable alternative.
-  Stop only for architectural decisions outside the authorized scope.
-  Ordinary local implementation details do not require approval.
-- New packages require material justification.
-- Stay within authorized scope. Do not prioritize delivery time or
-  implementation cost unless requested.
+- Reuse sound patterns. Choose the smallest design that covers supported
+  behavior and plausible failures. Justify new dependencies and abstractions.
+- Get agreement for architecture, frameworks, shared abstractions, or
+  cross-cutting conventions outside the authorized scope. Resolve routine local
+  decisions independently. Prioritize delivery time or cost only when asked.
+
+## 3. Surgical Changes
+
+- Keep edits tied to the request. Preserve unrelated working-tree changes and
+  avoid incidental refactors, formatting, and cleanup.
+- Remove imports, variables, and helpers made unused by your changes.
+
+## 4. Goal-Driven Execution
+
+- Define observable success and verify it. Use a brief plan when multiple steps
+  need coordination.
+- Add a focused regression test when existing coverage misses the behavior.
+  For refactors, compare affected behavior before and after where practical.
 
 ## Delegation
 
