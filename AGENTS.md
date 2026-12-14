@@ -39,7 +39,7 @@ specifications and callers outside the area's directory.
 - Add a focused regression test when existing coverage misses the behavior.
   For refactors, compare affected behavior before and after where practical.
 
-## Delegation
+## 5. Delegation
 
 Use `.codex/agents/` role instructions when supported; keep model, sandbox, and
 prompt configuration there. Delegate selectively, not for trivial work or extra
@@ -53,7 +53,7 @@ architecture/readiness judgments. Verify material delegated conclusions rather
 than treating reports as authority. Subagents must not broaden scope; confirmed
 contradictions that make the task unsafe or impossible require escalation.
 
-## Shared architecture contracts
+## 6. Shared architecture contracts
 
 - Keep presentation, ViewModel orchestration, domain rules, persistence, and
   backend enforcement in their owning layers.
@@ -69,7 +69,7 @@ infrastructure failures at the boundary owning the error contract, preserving
 logging/reporting. Internal code and Result transformations may throw; there is
 no blanket prohibition on exceptions.
 
-## Application logging
+## 7. Application logging
 
 - Use typed events through `Logger.log(event, error: error, stackTrace: stack)`.
   Pass original causes/stacks; Debug Talker retains them and `extra` locally.
@@ -92,7 +92,7 @@ no blanket prohibition on exceptions.
   `test/utils/logging/sdk_boundary_test.dart` guards representative bypasses;
   it does not prove semantic correctness or payload privacy.
 
-## Supabase and database contracts
+## 8. Supabase and database contracts
 
 Current migrations and SQL definitions are authoritative for schema, constraints,
 RLS, transactional invariants, and RPC behavior.
@@ -107,7 +107,7 @@ RLS, transactional invariants, and RPC behavior.
 - Never expose secret values, full authorization headers, or secret-bearing
   environment contents in source, plans, logs, tests, or chat output.
 
-## Generated code and verification
+## 9. Generated code and verification
 
 - Change generator inputs rather than hand-editing generated output. For
   ObjectBox, `dart_mappable`, and Envied, use the established `build_runner`
@@ -123,7 +123,7 @@ RLS, transactional invariants, and RPC behavior.
   authoritative local source or current official documentation. Use available
   documentation tools within permissions; no particular search tool is required.
 
-## GitHub contributions and pull requests
+## 10. GitHub contributions and pull requests
 
 - `main` is an integration branch. Agent-authored changes intended for it go
   through PRs; direct pushes require an explicit user exception, regardless of
