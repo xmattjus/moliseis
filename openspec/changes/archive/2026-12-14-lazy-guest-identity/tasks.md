@@ -32,7 +32,7 @@
 
 ## 2. Website
 
-- [ ] 2.1 On `xmattjus/molise-is-webpage`, update Privacy Policy §3 so the anonymous account is created at the first contribution, not at first use, and deploy it before the app release. Verify the signed-out page on the built site.
+The Privacy Policy §3 update continues in #69 (change 7).
 
 ## 3. End-to-end acceptance
 

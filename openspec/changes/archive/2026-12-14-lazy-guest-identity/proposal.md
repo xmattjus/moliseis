@@ -11,7 +11,7 @@ The app creates an anonymous Supabase account at every startup and after every A
 - The existing Admin Auth admission moves into an application-scoped boundary on the shared Supabase client and remains the only admission for these operations. It covers exactly the operations that can install, replace or end the session: Admin login with its rejected-login cleanup, Admin logout and guest sign-in. Later changes may add session-ending operations to it.
 - A public attempt stays bound to the identity it started with: the binding is persisted before upload preparation or submit, every Supabase request of the attempt, upload preparation and submit, carries that session's token, and a different identity stops the attempt before sending the affected request.
 - A draft bound to an identity that is no longer available can be explicitly abandoned to start a new suggestion.
-- The Privacy Policy states that the anonymous account is created at the first contribution.
+- The Privacy Policy update stating that the anonymous account is created at the first contribution continues in #69 (change 7).
 
 ## Capabilities
 
@@ -28,5 +28,5 @@ The app creates an anonymous Supabase account at every startup and after every A
 
 - Flutter: bootstrap, the Admin Auth ViewModel and its admission, a domain-facing guest-session operation, the public submit attempt and the content submission form.
 - Supabase: no change; existing grants already serve `anon` reads.
-- Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): Privacy Policy §3.
+- Website [`xmattjus/molise-is-webpage`](https://github.com/xmattjus/molise-is-webpage): Privacy Policy §3, continuing in #69 (change 7).
 - Release: ships in the same app version as `delete-guest-account-data` or earlier.

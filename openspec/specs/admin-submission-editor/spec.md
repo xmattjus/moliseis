@@ -273,7 +273,7 @@ External submissions SHALL show recognizable provenance and stale-source state b
 
 #### Scenario: Secondary metadata is disclosed
 - **WHEN** the user opens contributor or technical details
-- **THEN** existing available email, identifiers and timestamps remain accessible under the same authorization and sensitive-data masking
+- **THEN** existing available email, identifiers and timestamps remain accessible under the same authorization and private-data access rules
 - **AND** disclosure does not grant editing, acknowledgement or mutation authority
 
 ### Requirement: Final submissions are readable and explicitly read-only
@@ -309,19 +309,6 @@ The workspace SHALL use established semantic colors, typography and shapes, mean
 - **WHEN** an editable photo exposes removal
 - **THEN** its labeled target meets the minimum interactive size without obscuring neighboring controls or changing deletion eligibility
 
-### Requirement: Restructured surfaces retain selective Replay classification
-Every newly composed or moved editor surface SHALL preserve the canonical session-replay-privacy classification through official masking boundaries. Protection SHALL follow the rendered values, including disclosed comparison evidence and private assets, rather than Admin access, final status or related publication alone. Deliberately public content and approved administrator account context SHALL retain their intended visibility.
-
-#### Scenario: Classified private moderation evidence is rendered
-- **WHEN** redesigned pending human, imported create/update, stale-source, recovery or finalized presentations render classified private values
-- **THEN** original contributor name/email, unpublished identity, private authored content/location, private or unpublished source snapshots, moderated values, classified private base/source/current evidence, pending-submission warnings, recovery/technical details and private asset previews retain official masking ancestors
-- **AND** adjacent deliberately public Event content and approved create-mode administrator identity retain their intended visibility
-- **AND** publication of a related Event does not by itself reclassify original or unpublished values as public
-
-#### Scenario: Masking regression coverage is assessed
-- **WHEN** focused widget tests inspect the restructured private/public boundaries
-- **THEN** they verify official application masking ancestors and authorized readability, without claiming native Replay pixel output or changing global privacy configuration
-
 ### Requirement: Remediated presentation reflects current editorial meaning
 The workspace SHALL render semantic comparisons and target identities from existing authorized state, without changing merge groups, command eligibility or validation ownership.
 
@@ -351,8 +338,8 @@ The workspace SHALL render semantic comparisons and target identities from exist
 #### Scenario: Staged thumbnail rebuilds or changes owner
 - **WHEN** ordinary edits, notifications or upload receipts rebuild the same selected-photo thumbnail
 - **THEN** the rebuild performs no repeated file integrity I/O and retains the decode target adjusted to the device pixel ratio
-- **AND** live selection, masking, validation and upload behavior remain unchanged
-- **AND** replacing the file, changing the owner or activation, or removing the photo invalidates the pending preview. An obsolete completion cannot expose another owner's media, and existing verification and masking boundaries continue to apply
+- **AND** live selection, validation and upload behavior remain unchanged
+- **AND** replacing the file, changing the owner or activation, or removing the photo invalidates the pending preview. An obsolete completion cannot expose another owner's media, and existing verification and private-media access boundaries continue to apply
 - **AND** if the selected file is unavailable, the editor shows the error state and lets the operator replace the photo by picking again, as specified by `image-presentation`
 
 #### Scenario: Finalized external update is reviewed
@@ -470,3 +457,13 @@ A fresh incompatible pending observation SHALL preserve local work and show the 
 #### Scenario: Review becomes stale
 - **WHEN** typing, a newer read or revocation invalidates the shown comparison
 - **THEN** its older choice changes neither local fields nor write authority
+
+### Requirement: Restructured surfaces preserve moderation privacy
+
+Newly composed or moved editor surfaces SHALL preserve authorized readability and existing access boundaries for private or unpublished material. Deliberately public content and approved administrator account context SHALL retain their intended visibility.
+
+#### Scenario: Private moderation evidence is rendered
+- **WHEN** the editor renders private contributor details, unpublished material, comparison evidence, recovery details or private asset previews
+- **THEN** those values remain readable only within their existing authorized scope
+- **AND** Admin access, final status or publication of a related Event alone does not make the original private values public
+- **AND** adjacent public content and approved administrator context retain their intended visibility

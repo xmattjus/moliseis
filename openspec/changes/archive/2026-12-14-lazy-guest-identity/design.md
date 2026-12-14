@@ -85,7 +85,7 @@ A valid draft saved before this change is recovered without a binding. Its first
 
 ## Migration Plan
 
-1. Update Privacy Policy §3 on the website.
+1. Update Privacy Policy §3 on the website (continues in #69, change 7).
 2. Release the app. Installations upgraded with an existing anonymous session keep it; new installations create none until they contribute.
 
 To roll back, restore bootstrap creation. No data migration is involved.

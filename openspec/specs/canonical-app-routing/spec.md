@@ -156,7 +156,24 @@ The app SHALL expose only `/admin` for Admin. Settings SHALL push it through ord
 - **WHEN** startup receives an obsolete serialized Admin Login, Editor or Progress destination from an older build, or a retired path is requested directly
 - **THEN** ordinary unknown-route behavior applies and private parameters confer no access or work admission
 
-### Requirement: Admin presentation is isolated from public navigation
+### Requirement: Restart recovers work through a fresh Admin presentation
+
+Workspace-era restoration SHALL recover Admin only through Home (Explore root) or the ordinary `/admin` entry with fresh authorization before a fresh Dashboard. Private routes, modals, decisions, execution and authority SHALL stay out of restoration. Obsolete serialized Admin destinations SHALL follow ordinary unknown-route behavior. Supported public startup and restoration and existing Sync interception and validated return SHALL remain unchanged.
+
+#### Scenario: Process restarts after private work
+- **WHEN** the app restarts after private work with supported restoration state produced by Workspace
+- **THEN** only Home or the ordinary Workspace entry is used, subject to existing Sync behavior, without reopening private history or replaying work
+- **AND** durable recovery remains available to the original account after authorization
+
+#### Scenario: Supported public startup and restoration
+- **WHEN** startup receives a supported public deep link or restores supported shell, branch or Gallery state
+- **THEN** the public destination and its supported ancestry and state remain governed by the existing routing contracts, including Sync interception and validated return
+
+#### Scenario: Process remains alive
+- **WHEN** the app resumes with Workspace present and valid authority continuous
+- **THEN** its eligible presentation remains available
+
+### Requirement: Admin Workspace presentation stays isolated from public navigation
 
 Admin authority changes SHALL stay inside the Workspace. The app SHALL preserve the four public branches, supported public destinations, public restoration and the existing Sync gate. Workspace landing Back SHALL follow `explicit-back-navigation`.
 
@@ -176,29 +193,12 @@ Admin authority changes SHALL stay inside the Workspace. The app SHALL preserve 
 - **THEN** settlement leaves the surviving Workspace, successor Dashboard or public navigation intact
 - **AND** the Navigator can admit subsequent ordinary Back and predictive gestures
 
-#### Scenario: Private surface composition and Replay masking
+#### Scenario: Private surface composition preserves authorized visibility
 - **WHEN** private dialogs, pickers, menus, recovery content or feedback move into the Workspace subtree
-- **THEN** the existing `session-replay-privacy` classification and masking ancestors are preserved for sensitive text, contributor and location information and private assets
-- **AND** deliberately public content and approved administrator context remain visible without masking the whole Workspace or changing global Replay settings
+- **THEN** sensitive text, contributor and location information and private assets remain within their existing authorized presentation scope
+- **AND** deliberately public content and approved administrator context retain their intended visibility
 
 #### Scenario: Mandatory application Sync
 - **WHEN** the existing Sync gate intercepts entry or replaces Workspace
 - **THEN** fatal Retry and validated return follow the existing Sync policy
 - **AND** a removed Workspace can return only through a fresh entry or ordinary fallback
-
-### Requirement: Restart recovers work through a fresh Admin presentation
-
-Workspace-era restoration SHALL recover Admin only through Home (Explore root) or the ordinary `/admin` entry with fresh authorization before a fresh Dashboard. Private routes, modals, decisions, execution and authority SHALL stay out of restoration. Obsolete serialized Admin destinations SHALL follow ordinary unknown-route behavior. Supported public startup and restoration and existing Sync interception and validated return SHALL remain unchanged.
-
-#### Scenario: Process restarts after private work
-- **WHEN** the app restarts after private work with supported restoration state produced by Workspace
-- **THEN** only Home or the ordinary Workspace entry is used, subject to existing Sync behavior, without reopening private history or replaying work
-- **AND** durable recovery remains available to the original account after authorization
-
-#### Scenario: Supported public startup and restoration
-- **WHEN** startup receives a supported public deep link or restores supported shell, branch or Gallery state
-- **THEN** the public destination and its supported ancestry and state remain governed by the existing routing contracts, including Sync interception and validated return
-
-#### Scenario: Process remains alive
-- **WHEN** the app resumes with Workspace present and valid authority continuous
-- **THEN** its eligible presentation remains available
