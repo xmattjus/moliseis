@@ -49,7 +49,7 @@ Reference files in this repo:
 - `lib/ui/sync/widgets/sync_screen.dart` — `if (!mounted) return;`
 - `lib/ui/post/widgets/components/post_media_slideshow.dart` — `mounted` guards
 - `lib/ui/weather/widgets/components/weather_forecast_hourly_list.dart`
-- `lib/ui/content_submission/widgets/content_submission_add_asset_form.dart`
+- `lib/ui/content_submission/widgets/content_submission_asset_list.dart`
 - `lib/ui/content_submission/widgets/content_submission_screen.dart`
 - `test/ui/search/widgets/components/app_search_anchor_test.dart` — regression
   tests for the unmount-during-exit-transition race.

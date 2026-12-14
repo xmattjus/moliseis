@@ -270,15 +270,3 @@ final repository = FakeEventRepository(
 
 Adapt the relative import depth and read the current signatures before using
 this pattern.
-
-## Historical context
-
-Read these plans when investigating why support exists or when considering a
-deduplication change:
-
-- `docs/plans/consolidate-test-fake-repositories.md`
-- `docs/plans/test-deduplication-opportunities.md`
-
-They document previous consolidation decisions and useful anti-duplication
-examples. They are historical guidance, not an API reference. Current
-`test/support/` code and current usages are the source of truth.

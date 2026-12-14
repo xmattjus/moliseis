@@ -1,8 +1,8 @@
 ---
 name: molise-is-flutter-ui-engineering
 description: >-
-  Flutter UI composition and review guidance. Use before creating or changing
-  widgets, Screens, or ViewModels and when reviewing Flutter UI code.
+  Flutter UI composition, accessibility testing and review guidance. Use before
+  creating or changing widgets, Screens, or ViewModels and when reviewing Flutter UI code.
 ---
 
 # Scope and precedence
@@ -115,6 +115,26 @@ snapshots.
 `MUST` in the test section is conditional on a material behavior or risk
 being changed: a trivial cosmetic edit does not require new ViewModel tests
 or broad end-to-end coverage.
+
+## Accessibility verification
+
+- For material accessibility changes, extend the closest existing widget test
+  or add a focused regression under `test/`. Use the real component and the
+  theme, locale, viewport and surrounding UI relevant to the risk. The existing
+  Linux PR suite runs autonomous widget tests.
+- Use `flutter_test` guidelines for the applicable target size, label and text
+  contrast checks. Assert the affected semantic behavior directly, including
+  state changes, actions and focus where relevant. For layout changes, verify
+  that essential content and actions remain reachable with larger text.
+- Use emulator or simulator checks when the risk depends on how the OS exposes
+  Flutter semantics or on native UI. Use targeted TalkBack or VoiceOver checks
+  when focus traversal, announcements, custom gestures or the usability of a
+  critical flow need observation with a screen reader. Choose the affected
+  platform and require physical hardware when the verification depends on it
+  or an approved specification requires it.
+- Read [Accessibility testing](references/accessibility-testing.md) when
+  choosing or writing these checks. Report what was verified and which
+  platform-specific behavior remains unverified.
 
 # Size-based review heuristics — not lints
 
