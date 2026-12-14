@@ -1,7 +1,24 @@
 # moliseis — AGENTS.md
 
-Repository-wide operational rules for Molise Is. More specific nested
-`AGENTS.md` files also apply.
+Repository-wide operational rules for Molise Is. Read applicable area
+instructions before changing or reviewing a contract, including work on tests,
+specifications and callers outside the area's directory.
+
+- [Data](lib/data/AGENTS.md) for repository implementations, persistence, DTOs and writes.
+- [Domain](lib/domain/AGENTS.md) for domain rules, use cases and repository contracts.
+- [UI](lib/ui/AGENTS.md) for widgets, ViewModels and command behavior, including the shared helpers in `lib/utils/`.
+- [Routing](lib/routing/AGENTS.md) for route ownership, restoration and Admin presentation, including its workspace and shared modals under `lib/ui/`.
+
+## Working agreements
+
+- State assumptions that affect the outcome. Clarify material ambiguity and
+  raise simpler options when they change the tradeoff.
+- Prefer the smallest design that covers supported behavior and plausible
+  failures. Add abstractions or configuration for a demonstrated need.
+- Keep edits scoped, preserve unrelated working-tree changes and remove unused
+  code introduced by your changes.
+- Define observable success and verify it. Use a brief plan when multiple
+  steps need coordination and add regression coverage where it fills a gap.
 
 ## Sources of truth and repository-first work
 
@@ -24,8 +41,8 @@ Repository-wide operational rules for Molise Is. More specific nested
   Stop only for architectural decisions outside the authorized scope.
   Ordinary local implementation details do not require approval.
 - New packages require material justification.
-- Preserve unrelated working-tree changes and stay within authorized scope.
-  Do not prioritize delivery time or implementation cost unless requested.
+- Stay within authorized scope. Do not prioritize delivery time or
+  implementation cost unless requested.
 
 ## Delegation
 
@@ -41,74 +58,21 @@ architecture/readiness judgments. Verify material delegated conclusions rather
 than treating reports as authority. Subagents must not broaden scope; confirmed
 contradictions that make the task unsafe or impossible require escalation.
 
-## Architecture and persistence boundaries
+## Shared architecture contracts
 
-- Keep `lib/domain/` independent of `data` and `ui`. Domain repository contracts
-  live in `lib/domain/repositories/`; implementations in `lib/data/repositories/`.
-  The data layer implements domain contracts and owns infrastructure details.
-- UI/ViewModels use domain-facing contracts. Keep presentation, ViewModel
-  orchestration, domain rules, persistence, and backend enforcement in their
-  owning layers; do not expose privileged backend details in UI.
+- Keep presentation, ViewModel orchestration, domain rules, persistence, and
+  backend enforcement in their owning layers.
 - Keep Provider/`ChangeNotifier` for state and dependency injection, with
   `lib/config/dependencies.dart` as the primary composition root. Do not introduce
   parallel state management.
-- ObjectBox entities/local data sources belong in `lib/data/data-sources/`, wire
-  DTOs in `lib/data/dtos/`, and mappings in `lib/data/mappers/`. Reuse repository
-  and write boundaries before adding direct data-source access.
 - Preserve deliberate local exceptions rather than performing unrelated
   architectural cleanup.
-
-## Flutter UI composition
-
-- Before creating or changing widgets, Screens, or ViewModels and when reviewing
-  Flutter UI code read `.agents/skills/molise-is-flutter-ui-engineering/SKILL.md`.
-  Apply its composition, ownership and review guidance together with this file.
-  It takes precedence over conflicting generic Flutter skills within its
-  specific UI scope but cannot override this file or approved specifications.
-- UI file/build lengths are review heuristics, not automatic failures. Do not
-  split code mechanically to meet a threshold or refactor unrelated legacy
-  Screens solely for size.
-
-## Navigation ownership
-
-- One root GoRouter owns public destinations, shell/branch state, restoration
-  and the Sync gate. Private Admin presentation is the `/admin` Workspace entry
-  only; its Dashboard, Editor, Progress, dialogs, pickers, menus, feedback and
-  focus belong to a local Navigator created per authority interval and entry.
-- Authority or session changes never drive global navigation, router refresh
-  or history repair. Retiring a private presentation does not decide durable
-  work: existing draft, execution and settlement owners keep that role.
-- Private callers of shared modal helpers opt into their nearest Navigator;
-  shared public callers keep their existing presentation behavior.
-
-## Result and command contracts
 
 Use `Result.success(T)` / `Result.error(Exception)` for expected recoverable
 failures across repository, use-case, and ViewModel boundaries. Translate expected
 infrastructure failures at the boundary owning the error contract, preserving
 logging/reporting. Internal code and Result transformations may throw; there is
 no blanket prohibition on exceptions.
-
-For new ViewModel async actions:
-
-- Default to `createResultCommand` / `createResultCommandNoParam` from
-  `lib/utils/result_command.dart`. They wrap `command_it.Command<P, Result<T>?>`
-  and reject concurrent invocations while running; consumer-required coalescing
-  belongs in orchestration.
-- Use `RestartableCommand<P, T>` from `lib/utils/restartable_command.dart` only
-  when newer intent must supersede older work, such as search or identity/selection
-  reads. Its child commands and `switchMap` revoke obsolete work's publication
-  authority even when physical work continues. It is not the default for actions.
-- Keep expected failures as `Result.error`; raw throws are unexpected runtime or
-  programming failures. Do not catch generic `Object` and convert it to
-  `Result.error` to bypass lifecycle or error routing. While commands remain live,
-  handled unexpected failures use the configured `command_it` global reporter.
-- Views trigger commands rather than duplicating ViewModel orchestration.
-
-`command_it 9.5.2` has a late-throw-after-dispose limitation: after deferred
-internal notifier teardown, raw async throws can fail on disposed state before
-reaching the global handler. Preserve ViewModel lifecycle guards; global reporting
-cannot make post-dispose throws safe. Re-audit this when upgrading `command_it`.
 
 ## Application logging
 
