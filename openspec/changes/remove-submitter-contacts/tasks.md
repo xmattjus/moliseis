@@ -14,9 +14,9 @@
 
 ## 3. Remove contacts from the app
 
-- [ ] 3.1 Remove the name and email fields from the Public form, the ViewModel, `ContentSubmissionFormData`, the domain model and the wire mapper. Verify with widget and mapper tests that no field is shown and the request body has none of the two keys, updating the shared fixtures and harnesses.
-- [ ] 3.2 Stop writing `author` and `email` in the Android restoration snapshot and stop reading them. When a snapshot written by the previous version is loaded, rewrite the stored entry without them. Verify with a snapshot test that such a snapshot restores its other fields and no contacts, and that the bucket entry no longer holds them.
-- [ ] 3.3 Remove contacts from the Admin model, mapper, list item and editor details. Verify with Admin mapper, editor and dashboard tests against payloads without contacts.
+- [x] 3.1 Remove the name and email fields from the Public form, the ViewModel, `ContentSubmissionFormData`, the domain model and the wire mapper. Verify with widget and mapper tests that no field is shown and the request body has none of the two keys, updating the shared fixtures and harnesses.
+- [x] 3.2 Stop writing `author` and `email` in the Android restoration snapshot and stop reading them. When a snapshot written by the previous version is loaded, rewrite the stored entry without them. Verify with a snapshot test that such a snapshot restores its other fields and no contacts, and that the bucket entry no longer holds them.
+- [x] 3.3 Remove contacts from the Admin model, mapper, list item and editor details. Verify with Admin mapper, editor and dashboard tests against payloads without contacts.
 
 ## 4. Release and cleanup
 

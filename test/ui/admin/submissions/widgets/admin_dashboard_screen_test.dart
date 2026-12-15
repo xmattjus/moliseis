@@ -43,9 +43,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final submission = sampleAdminSubmission(
-      userName: 'Synthetic contributor with a long display name',
-    );
+    final submission = sampleAdminSubmission();
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
@@ -61,11 +59,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text(submission.userName), findsOneWidget);
     final locale = Localizations.localeOf(
       tester.element(find.byType(AdminSubmissionListItem)),
     );
-    final date = find.text(' · ${submission.createdAt.formatDate(locale)}');
+    final date = find.text(submission.createdAt.formatDate(locale));
     expect(date, findsOneWidget);
   });
 
@@ -90,11 +87,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final value in [
-        submission.name,
-        submission.city,
-        submission.userName,
-      ]) {
+      for (final value in [submission.name, submission.city]) {
         expect(find.text(value), findsOneWidget);
       }
       await tester.tap(find.text(submission.name));
@@ -398,12 +391,11 @@ void main() {
         expect(find.text(submission.name), findsOneWidget);
         expect(find.text(submission.city), findsOneWidget);
         expect(find.text('Luogo · Da revisionare'), findsOneWidget);
-        expect(find.text(submission.userName), findsOneWidget);
         final locale = Localizations.localeOf(
           tester.element(find.byType(AdminSubmissionListItem)),
         );
         expect(
-          find.text(' · ${submission.createdAt.formatDate(locale)}'),
+          find.text(submission.createdAt.formatDate(locale)),
           findsOneWidget,
         );
       },

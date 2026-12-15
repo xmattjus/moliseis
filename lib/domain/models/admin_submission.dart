@@ -20,8 +20,6 @@ class AdminSubmission {
     required this.city,
     required this.name,
     required this.category,
-    required this.userName,
-    required this.userEmail,
     required this.status,
     required this.createdAt,
     required this.modifiedAt,
@@ -66,12 +64,6 @@ class AdminSubmission {
 
   /// Non-null content category required by the backend schema.
   final ContentCategory category;
-
-  /// Name of the contributor who created the submission.
-  final String userName;
-
-  /// E-mail address of the contributor who created the submission.
-  final String userEmail;
 
   /// Current moderation state.
   final AdminSubmissionStatus status;
@@ -134,8 +126,6 @@ class AdminSubmission {
         other.endDate == endDate &&
         other.allDay == allDay &&
         other.category == category &&
-        other.userName == userName &&
-        other.userEmail == userEmail &&
         other.status == status &&
         other.createdAt == createdAt &&
         other.modifiedAt == modifiedAt &&
@@ -159,8 +149,6 @@ class AdminSubmission {
     endDate,
     allDay,
     category,
-    userName,
-    userEmail,
     status,
     createdAt,
     modifiedAt,

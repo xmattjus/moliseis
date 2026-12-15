@@ -227,8 +227,6 @@ void main() {
           for (final (label, value) in [
             ('Città', 'Campobasso'),
             ('Luogo o evento', title),
-            ('E-mail', 'contributor@example.invalid'),
-            ('Autore', 'Acceptance fixture'),
           ]) {
             final field = find.widgetWithText(TextFormField, label);
             await tester.scrollUntilVisible(field, 200, scrollable: scroll);

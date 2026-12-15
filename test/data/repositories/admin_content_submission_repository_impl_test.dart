@@ -44,8 +44,6 @@ void main() {
     'start_date': null,
     'end_date': null,
     'category': 'history',
-    'user_name': 'Mario Rossi',
-    'user_email': 'mario@example.com',
     'status': 'pending',
     'created_at': '2026-08-22T10:00:00Z',
     'modified_at': '2026-08-22T11:00:00Z',

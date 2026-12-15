@@ -172,8 +172,6 @@ void main() {
                   AdminSubmissionListItem(
                     summary: sampleAdminSubmission(
                       name: 'Tourism editorial title',
-                      userName: 'Synthetic contributor',
-                      userEmail: 'synthetic@example.invalid',
                       createdAt: DateTime.utc(2026, 10, 31),
                     ),
                     onTap: () {},

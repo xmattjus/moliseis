@@ -16,8 +16,6 @@ void main() {
     'start_date': null,
     'end_date': null,
     'category': 'history',
-    'user_name': 'Mario Rossi',
-    'user_email': 'mario@example.com',
     'status': 'pending',
     'created_at': '2026-08-22T10:00:00+02:00',
     'modified_at': '2026-08-22T11:00:00+02:00',
@@ -374,7 +372,6 @@ void main() {
       final malformedValues = <Object?>[
         <Object?>[],
         <String, dynamic>{...validWire}..remove('id'),
-        <String, dynamic>{...validWire, 'user_name': 1},
         <String, dynamic>{...validWire, 'category': 'museum'},
         <String, dynamic>{...validWire, 'status': 'reviewing'},
         <String, dynamic>{...validWire, 'created_at': 'invalid'},

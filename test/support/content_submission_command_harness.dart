@@ -93,8 +93,6 @@ final class ContentSubmissionCommandFixture {
         clientSubmissionId: identity,
         city: 'Rome',
         name: 'D0',
-        userEmail: 'anna@example.test',
-        userName: 'Anna',
         boundIdentity: guest,
       ),
       restoredAssets: [

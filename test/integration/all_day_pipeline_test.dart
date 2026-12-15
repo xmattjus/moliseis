@@ -64,8 +64,6 @@ void main() {
           vm
             ..setCity('All-day E2E $nonce')
             ..setName('Event ${requests.length}')
-            ..setUserName('Local E2E')
-            ..setUserEmail('all-day-e2e-$nonce@example.test')
             ..setCategory(ContentCategory.history)
             ..setEventEnabled(enabled: true)
             ..setAllDay(allDay: fixture.allDay)

@@ -143,7 +143,6 @@ class _AdminSubmissionEditorRouteState
   void _activate() {
     if (!mounted) return;
     final owner = widget.viewModel;
-    final auth = widget.auth;
     final binding = ++_binding;
     bool sourceActive() => binding == _binding && _sourceActive();
     setState(() {
@@ -154,8 +153,6 @@ class _AdminSubmissionEditorRouteState
     final result = owner.activate(
       accountId: widget.authority.accountId,
       submissionId: widget.submissionId,
-      creatorName: auth.displayName ?? auth.email,
-      creatorEmail: auth.email,
       ownerValid: sourceActive,
     );
     if (!mounted || !sourceActive()) return;

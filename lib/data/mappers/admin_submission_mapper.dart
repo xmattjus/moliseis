@@ -47,8 +47,6 @@ AdminSubmission adminSubmissionFromWire(Object? value) {
     startDate: _nullableDateTime(object['start_date'], 'start_date'),
     endDate: _nullableDateTime(object['end_date'], 'end_date'),
     category: adminSubmissionCategoryFromWire(object['category']),
-    userName: _required<String>(object, 'user_name'),
-    userEmail: _required<String>(object, 'user_email'),
     status: adminSubmissionStatusFromWire(object['status']),
     createdAt: _requiredDateTime(object, 'created_at'),
     modifiedAt: _requiredDateTime(object, 'modified_at'),

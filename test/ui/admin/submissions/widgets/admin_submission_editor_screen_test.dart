@@ -911,8 +911,6 @@ void main() {
         viewModel = AdminSubmissionEditorViewModel(
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
-          creatorName: 'Redattore',
-          creatorEmail: 'redattore@example.com',
         );
         await tester.pumpWidget(app);
         await tester.pumpAndSettle();
@@ -943,7 +941,7 @@ void main() {
       disposeOwners: () => viewModel.dispose(),
     );
 
-    testOwnerUI('shows creator identity read-only without public fields', (
+    testOwnerUI('create mode shows no contact or public-only fields', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
@@ -951,22 +949,13 @@ void main() {
       viewModel = AdminSubmissionEditorViewModel(
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
-        creatorName: 'Redattore',
-        creatorEmail: 'redattore@example.com',
       );
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
-      await revealAdminEditorWidget(
-        tester,
-        find.text('Creato come Redattore · redattore@example.com'),
-      );
-      expect(
-        find.text('Creato come Redattore · redattore@example.com'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Creato come'), findsNothing);
       expect(find.widgetWithText(TextFormField, 'E-mail'), findsNothing);
       expect(find.widgetWithText(TextFormField, 'Autore'), findsNothing);
       expect(find.byType(CheckboxFormField), findsNothing);
@@ -984,11 +973,7 @@ void main() {
         height: 480,
       );
       repository.getByIdResults[1] = Result.success(
-        sampleAdminSubmission(
-          userName: 'Anna Bianchi',
-          userEmail: 'anna@example.com',
-          assets: <AdminSubmissionAsset>[asset],
-        ),
+        sampleAdminSubmission(assets: <AdminSubmissionAsset>[asset]),
       );
       viewModel = AdminSubmissionEditorViewModel(
         repository: repository,
@@ -1032,13 +1017,9 @@ void main() {
         ),
         findsOneWidget,
       );
-      await revealAdminEditorWidget(tester, find.text('anna@example.com'));
-      expect(find.text('Autore e dettagli tecnici'), findsOneWidget);
-      expect(find.text('Anna Bianchi'), findsOneWidget);
-      expect(find.text('anna@example.com'), findsOneWidget);
-      for (final value in ['Anna Bianchi', 'anna@example.com']) {
-        expect(find.text(value), findsOneWidget);
-      }
+      await revealAdminEditorWidget(tester, find.text('Contributo #1'));
+      expect(find.text('Dettagli tecnici'), findsOneWidget);
+      expect(find.textContaining('@'), findsNothing);
       expect(find.byType(AppNetworkImage), findsOneWidget);
     }, disposeOwners: () => viewModel.dispose());
 
@@ -1046,32 +1027,32 @@ void main() {
       AdminSubmissionStatus.accepted,
       AdminSubmissionStatus.rejected,
     ]) {
-      testOwnerUI('finalized $status shows contributor details for review', (
-        tester,
-      ) async {
-        await tester.binding.setSurfaceSize(const Size(800, 1600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(status: status),
-        );
-        viewModel = AdminSubmissionEditorViewModel(
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        await revealAdminEditorWidget(tester, find.text('mario@example.com'));
-        for (final identity in ['Mario Rossi', 'mario@example.com']) {
-          expect(find.text(identity), findsOneWidget);
-        }
-        expect(find.text('Autore e dettagli tecnici'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      }, disposeOwners: () => viewModel.dispose());
+      testOwnerUI(
+        'finalized $status shows technical details without contacts',
+        (tester) async {
+          await tester.binding.setSurfaceSize(const Size(800, 1600));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          repository.getByIdResults[1] = Result.success(
+            sampleAdminSubmission(status: status),
+          );
+          viewModel = AdminSubmissionEditorViewModel(
+            repository: repository,
+            contentSubmissionRepository: contentSubmissionRepository,
+            submissionId: 1,
+          );
+          expect(viewModel.requestLoad(), isTrue);
+          await pumpCommandTurns(tester);
+          await tester.pumpWidget(app);
+          unawaited(router.push('/editor'));
+          await tester.pumpAndSettle();
+          await showAdminEditorActions(tester);
+          await revealAdminEditorWidget(tester, find.text('Contributo #1'));
+          expect(find.textContaining('@'), findsNothing);
+          expect(find.text('Dettagli tecnici'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+        disposeOwners: () => viewModel.dispose(),
+      );
     }
 
     testOwnerUI('unfocuses the editor before opening the asset picker', (
@@ -2833,8 +2814,6 @@ void main() {
         viewModel = AdminSubmissionEditorViewModel(
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
-          creatorName: 'Redattore',
-          creatorEmail: 'redattore@example.com',
         );
         await pushEditor(tester);
 
@@ -3012,8 +2991,6 @@ void main() {
         viewModel = AdminSubmissionEditorViewModel(
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
-          creatorName: 'Redattore',
-          creatorEmail: 'redattore@example.com',
         );
         await pushEditor(tester);
         await tester.enterText(

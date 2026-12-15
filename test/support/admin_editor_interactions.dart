@@ -41,7 +41,7 @@ Future<void> revealAdminEditorWidget(WidgetTester tester, Finder finder) async {
     await tester.pumpAndSettle();
   }
   if (finder.evaluate().isEmpty) {
-    final details = find.text('Autore e dettagli tecnici', skipOffstage: false);
+    final details = find.text('Dettagli tecnici', skipOffstage: false);
     if (details.evaluate().isNotEmpty) {
       if (!ExpansibleController.of(tester.element(details)).isExpanded) {
         await tester.ensureVisible(details);

@@ -282,8 +282,6 @@ ContentSubmissionFormData makeSubmittableFormData({
   clientSubmissionId: '3b2a1c0d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
   city: 'Rome',
   name: 'Colosseum',
-  userEmail: 'jane@example.com',
-  userName: 'Jane',
   acceptedTerms: acceptedTerms,
   boundIdentity: boundIdentity,
 );

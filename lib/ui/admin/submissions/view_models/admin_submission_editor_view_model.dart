@@ -101,17 +101,10 @@ final class AdminEditorRecoveryObservation {
 
 /// Remote and moderation evidence owned by one exact installed editing target.
 final class _InstalledEditorContext {
-  _InstalledEditorContext({
-    this.activation,
-    this.authority,
-    this.contributorName,
-    this.contributorEmail,
-  });
+  _InstalledEditorContext({this.activation, this.authority});
 
   final AdminEditorActivation? activation;
   final AdminAuthority? authority;
-  String? contributorName;
-  String? contributorEmail;
   AdminSubmissionStatus? status;
   AdminSubmissionPromotion? promotion;
   DateTime? createdAt;
@@ -143,26 +136,18 @@ final class _InstalledEditorContext {
 /// Application-owned Admin editor, composed with the exact-owner local session.
 class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Creates editor state for a new submission or the supplied [submissionId].
-  ///
-  /// [creatorName] and [creatorEmail] are display-only context for create mode;
-  /// they are never included in an [AdminSubmissionInput].
   AdminSubmissionEditorViewModel({
     required AdminContentSubmissionRepository repository,
     required ContentSubmissionRepository contentSubmissionRepository,
     ImagePicker? imagePicker,
     int? submissionId,
     AdminEditorSession? editorSession,
-    String? creatorName,
-    String? creatorEmail,
   }) : _legacySubmissionId = submissionId,
        _editorSession = editorSession,
        _repository = repository,
        _contentSubmissionRepository = contentSubmissionRepository,
        _imagePicker = imagePicker ?? ImagePicker(),
-       _context = _InstalledEditorContext(
-         contributorName: creatorName,
-         contributorEmail: creatorEmail,
-       ) {
+       _context = _InstalledEditorContext() {
     _recoveryCommand = _createCommand<void>('reconcile', (snapshot) {
       if (_recoveryOwnerValid?.call() == true) _recoverySnapshot = snapshot;
       _recoveryOwnerValid = null;
@@ -301,8 +286,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   Result<void> activate({
     required String accountId,
     int? submissionId,
-    String? creatorName,
-    String? creatorEmail,
     bool Function()? ownerValid,
   }) {
     final session = _editorSession;
@@ -339,8 +322,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _context = _InstalledEditorContext(
       activation: installed,
       authority: authority,
-      contributorName: creatorName,
-      contributorEmail: creatorEmail,
     );
     _clearPresentation();
     _hydrationRevision++;
@@ -846,12 +827,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Raw editable longitude draft text.
   String get longitudeText => _longitudeText;
-
-  /// Read-only contributor name from the loaded detail or create context.
-  String? get contributorName => _context.contributorName;
-
-  /// Read-only contributor e-mail from the loaded detail or create context.
-  String? get contributorEmail => _context.contributorEmail;
 
   /// Current moderation state for an existing submission.
   AdminSubmissionStatus? get status => _context.status;
@@ -1599,8 +1574,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     bool completeAssets = true,
     bool replaceSelection = false,
   }) {
-    _context.contributorName = detail.userName;
-    _context.contributorEmail = detail.userEmail;
     _context.status = detail.status;
     _context.promotion = detail.promotion;
     _context.externalEvent = detail.externalEvent;

@@ -32,12 +32,7 @@ void main() {
   late Session guestSession;
   const guest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
-  final submission = ContentSubmission(
-    city: 'Isernia',
-    name: 'Visita guidata',
-    userEmail: 'author@example.com',
-    userName: 'Author',
-  );
+  final submission = ContentSubmission(city: 'Isernia', name: 'Visita guidata');
 
   Future<Result<void>> submit() => repository.submit(
     clientSubmissionId: '00000000-0000-4000-8000-000000000001',
@@ -139,8 +134,6 @@ void main() {
         'end_calendar_date': null,
         'start_date': null,
         'end_date': null,
-        'user_email': 'author@example.com',
-        'user_name': 'Author',
         'assets': <Map<String, dynamic>>[
           <String, dynamic>{
             'url': 'https://res.cloudinary.com/example/image/upload/a.jpg',
@@ -601,8 +594,6 @@ void main() {
         contentSubmission: ContentSubmission(
           city: 'Campobasso',
           name: 'Event',
-          userEmail: 'a@example.test',
-          userName: 'A',
           allDay: true,
           startDate: DateTime.utc(2026, 10, 11, 22),
           endDate: DateTime.utc(2026, 10, 14, 21, 59, 59, 999, 999),

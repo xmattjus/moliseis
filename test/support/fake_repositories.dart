@@ -131,8 +131,6 @@ AdminSubmission sampleAdminSubmission({
     startDate: startDate,
     endDate: endDate,
     category: category,
-    userName: userName,
-    userEmail: userEmail,
     status: status,
     createdAt: createdAt ?? timestamp,
     modifiedAt: modifiedAt ?? timestamp,

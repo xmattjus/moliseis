@@ -19,8 +19,6 @@ void main() {
       },
       {'insert': 'arena\n'},
     ],
-    userEmail: 'jane@example.com',
-    userName: 'Jane',
     acceptedTerms: true,
   );
 
@@ -152,20 +150,6 @@ void main() {
                 startCalendarDate: EventCalendarDate(2026, 1, 1),
                 startInstantUtc: DateTime.utc(2026),
               ),
-            ),
-          ),
-          (
-            'userEmail',
-            ContentSubmissionFormData(
-              clientSubmissionId: clientSubmissionId,
-              userEmail: 'a@b.com',
-            ),
-          ),
-          (
-            'userName',
-            ContentSubmissionFormData(
-              clientSubmissionId: clientSubmissionId,
-              userName: 'User',
             ),
           ),
           (
@@ -304,8 +288,6 @@ void main() {
         expect(result.name, 'Colosseum');
         expect(result.description, 'Ancient arena');
         expect(result.descriptionDelta, populatedState().descriptionDelta);
-        expect(result.userEmail, 'jane@example.com');
-        expect(result.userName, 'Jane');
         expect(result.acceptedTerms, isTrue);
         expect(result.eventDates, const EventDateDraft.disabled());
       });
@@ -320,8 +302,6 @@ void main() {
         expect(result.name, 'Colosseum');
         expect(result.description, 'Ancient arena');
         expect(result.descriptionDelta, populatedState().descriptionDelta);
-        expect(result.userEmail, 'jane@example.com');
-        expect(result.userName, 'Jane');
         expect(result.acceptedTerms, isTrue);
       });
 
@@ -333,8 +313,6 @@ void main() {
         expect(result.city, 'Rome');
         expect(result.name, 'Colosseum');
         expect(result.description, 'Ancient arena');
-        expect(result.userEmail, 'jane@example.com');
-        expect(result.userName, 'Jane');
         expect(result.acceptedTerms, isTrue);
       });
 
@@ -420,24 +398,6 @@ void main() {
         expect(state.copyWith(descriptionDelta: null).descriptionDelta, isNull);
       });
 
-      test('clears userEmail to null when null is explicitly passed', () {
-        final state = populatedState();
-        final result = state.copyWith(userEmail: null);
-
-        expect(result.userEmail, isNull);
-        expect(result.userName, 'Jane');
-        expect(result.category, ContentCategory.history);
-      });
-
-      test('clears userName to null when null is explicitly passed', () {
-        final state = populatedState();
-        final result = state.copyWith(userName: null);
-
-        expect(result.userName, isNull);
-        expect(result.userEmail, 'jane@example.com');
-        expect(result.category, ContentCategory.history);
-      });
-
       test('clears acceptedTerms to null when null is explicitly passed', () {
         final state = populatedState();
         final result = state.copyWith(acceptedTerms: null);
@@ -457,18 +417,6 @@ void main() {
         expect(result.eventDates, eventDates);
       });
 
-      test('userName fallback uses userName not userEmail', () {
-        final state = ContentSubmissionFormData(
-          userName: 'Alice',
-          userEmail: 'alice@example.com',
-        );
-
-        final result = state.copyWith();
-
-        expect(result.userName, 'Alice');
-        expect(result.userEmail, 'alice@example.com');
-      });
-
       test('clears multiple fields in a single call', () {
         final state = populatedState();
         final result = state.copyWith(category: null, city: null, name: null);
@@ -477,8 +425,6 @@ void main() {
         expect(result.city, isNull);
         expect(result.name, isNull);
         expect(result.description, 'Ancient arena');
-        expect(result.userEmail, 'jane@example.com');
-        expect(result.userName, 'Jane');
         expect(result.acceptedTerms, isTrue);
       });
 
