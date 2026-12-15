@@ -73,19 +73,19 @@ The function, its tests, its secrets and its configuration are deleted rather th
 
 ## Risks / Trade-offs
 
-- [A notification is already queued or running when the first migration runs] → The migration deletes queued requests in the same transaction that drops the trigger. Deleting the function does not stop a running invocation, so the operator waits longer than the plan's Edge Function wall-clock limit before declaring that no email is sent. The cleanup runs after that wait, so it also covers a message sent by such an invocation.
+- [A notification is already queued or running at the cutover] → The operator deletes `notify-submission-status` and its Brevo secret before the first migration, then waits longer than the plan's Edge Function wall-clock limit, so an invocation that already claimed a notification has finished before the migration. A request queued after the deletion reaches no sender, and the migration deletes what is still queued in the same transaction that drops the trigger. The Brevo cleanup uses its own access to the key, which stays valid until step 5.
 - [Copies outside the Brevo API] → Database backups and point-in-time recovery, Edge Function logs and Brevo logs the API cannot delete keep contacts until they expire. The operator records each expiry date in the change. Backups are not restored to recover contacts.
 - [An installed app shows contact fields until it is updated] → The fields have no effect on the server. The policy text is aligned in change 7.
 - [Revoking the Brevo key too early] → The key is revoked only after the cleanup is verified.
 
 ## Migration Plan
 
-1. Deploy the first migration. The current `submit-content` keeps working against it.
-2. Deploy the updated `submit-content` and `admin-content-submissions`, and delete `notify-submission-status` together with its secrets.
-3. Wait longer than the Edge Function wall-clock limit, then test a payload in the current app's format and a retry against the deployed server.
+1. Delete `notify-submission-status` together with its Brevo and monitoring secrets, then wait longer than the Edge Function wall-clock limit.
+2. Deploy the first migration. The current `submit-content` keeps working against it.
+3. Deploy the updated `submit-content` and `admin-content-submissions`, then test a payload in the current app's format and a retry against the deployed server.
 4. Run the Brevo cleanup, empty the monitoring mailbox and record the expiry of every remaining copy.
 5. Revoke the Brevo key and delete the Brevo account data no longer needed.
 6. Deploy the second migration.
-7. Release the new app at any point after step 2.
+7. Release the new app at any point after step 3.
 
-The plan is forward-only: there is no rollback. A failure at any step is fixed by deploying a correction, never by restoring the previous functions or schema. The Admin may stop working between steps 1 and 2, because no one uses it.
+The plan is forward-only: there is no rollback. A failure at any step is fixed by deploying a correction, never by restoring the previous functions or schema. The Admin may stop working between steps 2 and 3, because no one uses it.

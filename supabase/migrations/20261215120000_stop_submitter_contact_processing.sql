@@ -4,6 +4,8 @@
 
 -- No moderation result email: remove the trigger, its function, anything it
 -- already queued and its Vault configuration, in one transaction.
+-- notify-submission-status must already be deleted and drained (design.md,
+-- Migration Plan step 1): this cannot stop an invocation already running.
 drop trigger if exists "notify-submission-status" on public.content_submissions;
 drop function if exists private.notify_submission_status_webhook();
 delete from net.http_request_queue q

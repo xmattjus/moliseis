@@ -52,11 +52,10 @@ async function fixture(
 
 Deno.test("moderation never queues a status notification request", () =>
   fixture(async (sql, userId, source, eventId) => {
-    // Only notification-shaped requests can be queued by this transaction; the
-    // assertion holds even if the removed Vault names were recreated.
+    // Any request queued by this transaction counts, whatever its body.
     const queued = async () =>
-      (await sql`select count(*)::int as count from net.http_request_queue
-        where convert_from(body,'UTF8')::jsonb ? 'old_record'`)[0].count;
+      (await sql`select count(*)::int as count from net.http_request_queue`)[0]
+        .count;
     const initial = await queued();
     await sql`select * from public.link_content_submission_to_event(${
       String(source.pending_submission_id)
