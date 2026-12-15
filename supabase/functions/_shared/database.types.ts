@@ -93,9 +93,9 @@ export type Database = {
           status_email_sent_at: string | null;
           status_email_state: string | null;
           target_event_id: number | null;
-          user_email: string;
+          user_email: string | null;
           user_id: string;
-          user_name: string;
+          user_name: string | null;
         };
         Insert: {
           address?: string | null;
@@ -132,9 +132,9 @@ export type Database = {
           status_email_sent_at?: string | null;
           status_email_state?: string | null;
           target_event_id?: number | null;
-          user_email: string;
+          user_email?: string | null;
           user_id: string;
-          user_name: string;
+          user_name?: string | null;
         };
         Update: {
           address?: string | null;
@@ -171,9 +171,9 @@ export type Database = {
           status_email_sent_at?: string | null;
           status_email_state?: string | null;
           target_event_id?: number | null;
-          user_email?: string;
+          user_email?: string | null;
           user_id?: string;
-          user_name?: string;
+          user_name?: string | null;
         };
         Relationships: [
           {
@@ -511,9 +511,7 @@ export type Database = {
         Args: {
           p_client_submission_id: string;
           p_input: Json;
-          p_user_email: string;
           p_user_id: string;
-          p_user_name: string;
         };
         Returns: {
           outcome: string;
@@ -656,9 +654,9 @@ export type Database = {
           p_longitude: number;
           p_name: string;
           p_start_date: string;
-          p_user_email: string;
+          p_user_email?: string;
           p_user_id: string;
-          p_user_name: string;
+          p_user_name?: string;
         };
         Returns: {
           outcome: string;

@@ -70,8 +70,7 @@ async function create(
 ): Promise<CreateOutcome> {
   const [row] = await sql<CreateOutcome[]>`
     select * from public.admin_create_submission(
-      ${userId}::uuid, ${key}::uuid, ${`admin-save-${userId}@example.test`},
-      'Admin Save test', ${sql.json(input(name))}
+      ${userId}::uuid, ${key}::uuid, ${sql.json(input(name))}
     )
   `;
   return row;
@@ -187,8 +186,7 @@ for (const status of ["accepted", "rejected"]) {
       const associated = await add(sql, id, value);
       await sql`update public.content_submissions set status = ${status}::public.submission_status where id = ${id}`;
       const [before] = await sql`
-        select name, status::text, handled_at::text, handled_by, modified_at::text,
-               status_email_state, status_email_key
+        select name, status::text, handled_at::text, handled_by, modified_at::text
         from public.content_submissions where id = ${id}
       `;
       assertEquals(
@@ -202,8 +200,7 @@ for (const status of ["accepted", "rejected"]) {
       });
       assertEquals(
         (await sql`
-          select name, status::text, handled_at::text, handled_by, modified_at::text,
-                 status_email_state, status_email_key
+          select name, status::text, handled_at::text, handled_by, modified_at::text
           from public.content_submissions where id = ${id}
         `)[0],
         before,
@@ -226,9 +223,7 @@ Deno.test("Admin Create uses account-scoped UUID and rejects invalid or null key
         await assertRejects(() =>
           sql`
           select * from public.admin_create_submission(
-            ${userId}::uuid, ${invalid}::uuid, 'test@example.test', 'Admin', ${
-            sql.json(input())
-          }
+            ${userId}::uuid, ${invalid}::uuid, ${sql.json(input())}
           )
         `
         );
@@ -378,7 +373,7 @@ Deno.test("Admin RPC grants deny public/anon/authenticated and allow service_rol
   try {
     for (
       const signature of [
-        "public.admin_create_submission(uuid,uuid,text,text,jsonb)",
+        "public.admin_create_submission(uuid,uuid,jsonb)",
         "public.add_admin_submission_asset_once(bigint,jsonb)",
       ]
     ) {

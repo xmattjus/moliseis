@@ -203,7 +203,7 @@ Deno.test("M2 single enqueue mechanically projects canonical source and immutabl
     );
     const [snapshot] =
       await sql`select external_event_record_id, external_normalized, external_normalization_version,
-    external_moderation_hash, user_id, user_email, user_name, client_submission_id from public.content_submissions where id = ${result.pending_submission_id}`;
+    external_moderation_hash, user_id, client_submission_id from public.content_submissions where id = ${result.pending_submission_id}`;
     assertEquals(snapshot.external_event_record_id, result.record_id);
     assertEquals(snapshot.external_normalized, state);
     assertEquals(snapshot.external_normalization_version, 1);
@@ -212,8 +212,6 @@ Deno.test("M2 single enqueue mechanically projects canonical source and immutabl
       await hashNormalizedExternalEvent(state),
     );
     assertEquals(snapshot.user_id, userId);
-    assertEquals(snapshot.user_email, "importer@example.test");
-    assertEquals(snapshot.user_name, "Importer fixture");
     assertEquals(snapshot.client_submission_id, null);
   }));
 
@@ -270,55 +268,28 @@ Deno.test("M2 actual PostgREST submission coordinate projection preserves canoni
   }
 });
 
-Deno.test("M2 ingest seeds authoritative Auth identity and invalid identity rolls back source creation", () =>
+Deno.test("M2 ingest seeds the configured account without Auth contacts and a missing account rolls back source creation", () =>
   ingestFixture(async (sql) => {
     const validUser = crypto.randomUUID();
-    await sql`insert into auth.users(id, email, raw_user_meta_data) values (${validUser}, ' authoritative@example.test ', '{"display_name":"  Authoritative name  "}')`;
+    await sql`insert into auth.users(id) values (${validUser})`;
     const valid = await ingest(sql, validUser, crypto.randomUUID());
     const [row] =
-      await sql`select user_id, user_email, user_name from public.content_submissions where id = ${valid.pending_submission_id}`;
-    assertEquals(row, {
-      user_id: validUser,
-      user_email: "authoritative@example.test",
-      user_name: "Authoritative name",
-    });
-    for (
-      const options of [
-        { exists: false, email: null, metadata: {} },
-        { exists: true, email: null, metadata: { display_name: "Name" } },
-        { exists: true, email: "invalid@example.test", metadata: {} },
-        {
-          exists: true,
-          email: "blank@example.test",
-          metadata: { display_name: " " },
-        },
-        {
-          exists: true,
-          email: "number@example.test",
-          metadata: { display_name: 123 },
-        },
-      ]
-    ) {
-      const invalidUser = crypto.randomUUID();
-      if (options.exists) {
-        await sql`insert into auth.users(id, email, raw_user_meta_data) values (${invalidUser}, ${options.email}, ${
-          sql.json(options.metadata)
-        })`;
-      }
-      const externalId = crypto.randomUUID();
-      await sql`savepoint invalid_identity`;
-      const error = await assertRejects(() =>
-        ingest(sql, invalidUser, externalId)
-      );
-      assertEquals(
-        (error as Error).message,
-        "external_importer_identity_invalid",
-      );
-      await sql`rollback to savepoint invalid_identity`;
-      const [count] =
-        await sql`select count(*)::integer as count from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
-      assertEquals(count.count, 0);
-    }
+      await sql`select user_id from public.content_submissions where id = ${valid.pending_submission_id}`;
+    assertEquals(row, { user_id: validUser });
+    const missingUser = crypto.randomUUID();
+    const externalId = crypto.randomUUID();
+    await sql`savepoint invalid_identity`;
+    const error = await assertRejects(() =>
+      ingest(sql, missingUser, externalId)
+    );
+    assertEquals(
+      (error as Error).message,
+      "external_importer_identity_invalid",
+    );
+    await sql`rollback to savepoint invalid_identity`;
+    const [count] =
+      await sql`select count(*)::integer as count from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
+    assertEquals(count.count, 0);
   }));
 
 Deno.test("M2 changed configured identity seeds new workflow but existing workflow inherits history", () =>
@@ -335,23 +306,15 @@ Deno.test("M2 changed configured identity seeds new workflow but existing workfl
       name: "Future source state",
     });
     const [historical] =
-      await sql`select user_id, user_email, user_name from public.content_submissions where id = ${followup.pending_submission_id}`;
-    assertEquals(historical, {
-      user_id: userId,
-      user_email: "importer@example.test",
-      user_name: "Importer fixture",
-    });
+      await sql`select user_id from public.content_submissions where id = ${followup.pending_submission_id}`;
+    assertEquals(historical, { user_id: userId });
     const seeded = await ingest(sql, secondUser, crypto.randomUUID());
     const [newWorkflow] =
-      await sql`select user_id, user_email, user_name from public.content_submissions where id = ${seeded.pending_submission_id}`;
-    assertEquals(newWorkflow, {
-      user_id: secondUser,
-      user_email: "new-importer@example.test",
-      user_name: "New importer",
-    });
+      await sql`select user_id from public.content_submissions where id = ${seeded.pending_submission_id}`;
+    assertEquals(newWorkflow, { user_id: secondUser });
   }));
 
-Deno.test("M2 ingest RPC is service-role-only and private Auth/enqueue helpers have no API grants", () =>
+Deno.test("M2 ingest RPC is service-role-only and private enqueue helper has no API grants", () =>
   ingestFixture(async (sql, userId) => {
     const rpcSignature =
       "public.ingest_external_event(text,text,text,text,jsonb,integer,text,jsonb,integer,uuid)";
@@ -368,17 +331,10 @@ Deno.test("M2 ingest RPC is service-role-only and private Auth/enqueue helpers h
       await sql`rollback to savepoint denied_ingest`;
       await sql`reset role`;
     }
-    for (
-      const signature of [
-        "private.external_event_importer_identity(uuid)",
-        "private.enqueue_external_event_proposal_if_needed(bigint,uuid,text,text)",
-      ]
-    ) {
-      for (const role of ["anon", "authenticated", "service_role"]) {
-        const [grant] =
-          await sql`select has_function_privilege(${role}, ${signature}, 'EXECUTE') as allowed`;
-        assertEquals(grant.allowed, false);
-      }
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      const [grant] =
+        await sql`select has_function_privilege(${role}, 'private.enqueue_external_event_proposal_if_needed(bigint,uuid)', 'EXECUTE') as allowed`;
+      assertEquals(grant.allowed, false);
     }
     const [grant] =
       await sql`select has_function_privilege('service_role', ${rpcSignature}, 'EXECUTE') as allowed`;
@@ -678,7 +634,7 @@ for (const fixture of projectionFixtures) {
       }, 1, ${await hashNormalizedExternalEvent(state)}, 1) returning id`;
       await sql`select id from public.external_event_records where id = ${source.id} for update`;
       const [proposal] =
-        await sql`select * from private.enqueue_external_event_proposal_if_needed(${source.id}, ${userId}, 'importer@example.test', 'Importer fixture')`;
+        await sql`select * from private.enqueue_external_event_proposal_if_needed(${source.id}, ${userId})`;
       assertEquals(proposal.pending_created, true);
       const row = await persistedProjection(
         sql,

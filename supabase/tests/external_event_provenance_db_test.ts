@@ -110,9 +110,9 @@ async function submission(sql: Sql, externalId?: string) {
   const userId = crypto.randomUUID();
   await sql`insert into auth.users(id) values (${userId})`;
   const [row] = await sql`insert into public.content_submissions
-    (name, city, user_id, user_name, user_email, external_event_record_id,
+    (name, city, user_id, external_event_record_id,
      external_normalized, external_normalization_version, external_moderation_hash)
-    values ('Fixture event', 'Fixture city', ${userId}, 'Fixture user', 'fixture@example.test',
+    values ('Fixture event', 'Fixture city', ${userId},
       ${externalId ?? null}, ${externalId ? sql.json({}) : null}, ${
     externalId ? 1 : null
   }, ${externalId ? "a".repeat(64) : null}) returning id`;
@@ -188,9 +188,9 @@ Deno.test("M1 all-or-none provenance and accepted existing-Event target", () =>
       ];
       await failure(
         sql,
-        `insert into public.content_submissions (name, city, user_id, user_name, user_email,
+        `insert into public.content_submissions (name, city, user_id,
       external_event_record_id, external_normalized, external_normalization_version, external_moderation_hash)
-      select name, city, user_id, user_name, user_email, ${
+      select name, city, user_id, ${
           tuple.join(",")
         } from public.content_submissions where id = ${humanId}`,
       );
@@ -219,8 +219,6 @@ function clonedSubmission(id: string, overrides: Record<string, string>) {
     "name",
     "city",
     "user_id",
-    "user_name",
-    "user_email",
     "status",
     "target_event_id",
     "external_event_record_id",

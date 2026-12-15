@@ -120,13 +120,11 @@ Deno.test("M4 imported promotion creates reviewed Event, links source and immedi
     assertEquals(String(record.event_id), String(created.entity_id));
     assertEquals(record.proposed_hash, original.external_moderation_hash);
     const [pending] =
-      await sql`select user_id,user_email,user_name,external_moderation_hash from public.content_submissions where external_event_record_id=${
+      await sql`select user_id,external_moderation_hash from public.content_submissions where external_event_record_id=${
         String(source.record_id)
       } and status='pending'`;
     assertEquals(pending, {
       user_id: userId,
-      user_email: "resolution@example.test",
-      user_name: "Resolution importer",
       external_moderation_hash: hashY,
     });
     const [retry] = await sql`select * from public.promote_content_submission(${
@@ -228,7 +226,7 @@ Deno.test("M4 human Place-like/end-only cannot link; valid human Event links wit
       ]]
     ) {
       const [human] =
-        await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,end_date) values (${userId},'human@example.test','Human','Human event','City',${start}::timestamptz,${end}::timestamptz) returning id`;
+        await sql`insert into public.content_submissions(user_id,name,city,start_date,end_date) values (${userId},'Human event','City',${start}::timestamptz,${end}::timestamptz) returning id`;
       const [before] =
         await sql`select row_to_json(e) as value from public.events e where id=${eventId}`;
       const [result] =
@@ -400,7 +398,7 @@ Deno.test("M4 Apply validates imported/pending/link/base/version/active target p
     );
     await sql`rollback to savepoint invalid_apply`;
     const [human] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date) values (${userId},'human@example.test','Human','Human','City','2026-10-02') returning id`;
+      await sql`insert into public.content_submissions(user_id,name,city,start_date) values (${userId},'Human','City','2026-10-02') returning id`;
     assertEquals(
       (await apply(sql, userId, { pending_submission_id: human.id }, eventId))
         .outcome,
@@ -591,7 +589,7 @@ Deno.test("M4 Apply enqueue failure rolls back prior group and resolution writes
   fixture(async (sql, userId, source, eventId) => {
     await knownBase(sql, source, eventId);
     await sourceNewer(sql, source);
-    await sql`update public.content_submissions set name='Would apply',user_name='' where id=${
+    await sql`update public.content_submissions set name='Would apply' where id=${
       String(source.pending_submission_id)
     }`;
     const [before] =
@@ -601,10 +599,16 @@ Deno.test("M4 Apply enqueue failure rolls back prior group and resolution writes
         String(source.record_id)
       }`;
     await sql`savepoint failed_apply`;
+    // The follow-up insert is the last write; a transaction-local trigger makes
+    // it fail now that enqueue has no contact validation left to trip.
+    await sql`create function pg_temp.fail_enqueue() returns trigger language plpgsql as $$
+      begin raise exception 'enqueue_failure'; end $$`;
+    await sql`create trigger fail_enqueue before insert on public.content_submissions
+      for each row execute function pg_temp.fail_enqueue()`;
     await assertRejects(
       () => apply(sql, userId, source, eventId, ["name"]),
       Error,
-      "external_importer_identity_invalid",
+      "enqueue_failure",
     );
     await sql`rollback to savepoint failed_apply`;
     assertEquals(
@@ -666,13 +670,11 @@ Deno.test("M4 Link and Apply follow-up inherit reviewed technical identity and i
         String(source.pending_submission_id)
       },${eventId},${userId})`;
     const [pendingY] =
-      await sql`select user_id,user_email,user_name,external_moderation_hash from public.content_submissions where id=${
+      await sql`select user_id,external_moderation_hash from public.content_submissions where id=${
         linked[0].pending_submission_id
       }`;
     assertEquals(pendingY, {
       user_id: userId,
-      user_email: "resolution@example.test",
-      user_name: "Resolution importer",
       external_moderation_hash: hashY,
     });
     const pendingSource = {
@@ -692,11 +694,9 @@ Deno.test("M4 Link and Apply follow-up inherit reviewed technical identity and i
     assertEquals(applied.outcome, "applied");
     assert(applied.pending_submission_id !== null);
     const [pendingZ] =
-      await sql`select user_id,user_email,user_name,external_moderation_hash from public.content_submissions where id=${applied.pending_submission_id}`;
+      await sql`select user_id,external_moderation_hash from public.content_submissions where id=${applied.pending_submission_id}`;
     assertEquals(pendingZ, {
       user_id: userId,
-      user_email: "resolution@example.test",
-      user_name: "Resolution importer",
       external_moderation_hash: hashZ,
     });
     const [watermark] =
@@ -1095,7 +1095,7 @@ Deno.test("M4 imported Event retains Place temporal denial and first-link is lin
     const [next] =
       await sql`select * from private.enqueue_external_event_proposal_if_needed(${
         String(source.record_id)
-      },${userId},'importer@example.test','Importer')`;
+      },${userId})`;
     const result = await apply(
       sql,
       userId,
@@ -1566,10 +1566,10 @@ Deno.test("M5 actual Admin candidates separate active canonical targets from pen
       await sql`insert into public.cities(name) values (${cityName}) returning id`;
     cityId = Number(city.id);
     const [submission] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name,start_date) values (${userId},'candidate@example.test','Candidate',${cityName},${title},'2026-10-02T22:30:00Z') returning id`;
+      await sql`insert into public.content_submissions(user_id,city,name,start_date) values (${userId},${cityName},${title},'2026-10-02T22:30:00Z') returning id`;
     submissionId = Number(submission.id);
     const [warning] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name,start_date) values (${userId},'candidate@example.test','Candidate',${cityName},${title.toUpperCase()},'2026-10-03T10:00:00Z') returning id`;
+      await sql`insert into public.content_submissions(user_id,city,name,start_date) values (${userId},${cityName},${title.toUpperCase()},'2026-10-03T10:00:00Z') returning id`;
     warningId = Number(warning.id);
     for (
       const [name, city, start, deleted] of [

@@ -188,8 +188,6 @@ async function createSubmission(
   const [submission] = await sql<{ id: DbBigint }[]>`
     insert into public.content_submissions (
       user_id,
-      user_email,
-      user_name,
       city,
       name,
       description,
@@ -207,8 +205,6 @@ async function createSubmission(
     )
     values (
       ${userId},
-      ${email},
-      'Submission promotion test',
       ${overrides.city ?? "Unknowable City"},
       ${overrides.name ?? "Test submission"},
       ${overrides.description ?? null},

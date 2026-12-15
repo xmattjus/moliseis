@@ -255,7 +255,7 @@ export async function backfillVerifiedPlans(
         const [proposal] =
           await tx`select * from private.enqueue_external_event_proposal_if_needed(${
             Number(current.id)
-          },${seed.user_id}::uuid,${seed.user_email},${seed.user_name})`;
+          },${seed.user_id}::uuid)`;
         result.push({
           record_id: Number(current.id),
           pending_submission_id: proposal.pending_submission_id === null

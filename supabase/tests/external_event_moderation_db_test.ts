@@ -23,6 +23,11 @@ const state: NormalizedExternalEvent = {
   start_date: "2026-10-02T10:00:00.123456Z",
   end_date: null,
 };
+async function historyUser(sql: Sql): Promise<string> {
+  const id = crypto.randomUUID();
+  await sql`insert into auth.users(id) values (${id})`;
+  return id;
+}
 async function fixture(
   run: (
     sql: Sql,
@@ -49,7 +54,7 @@ async function enqueue(sql: Sql, recordId: unknown, userId: string) {
   const [row] =
     await sql`select * from private.enqueue_external_event_proposal_if_needed(${
       String(recordId)
-    },${userId},'importer@example.test','Importer')`;
+    },${userId})`;
   return row;
 }
 Deno.test("M3 enqueue existing, ignored, equal, new and rollback branches", () =>
@@ -140,13 +145,8 @@ Deno.test("M3 reject X atomically watermarks X and enqueues current Y with inher
       }`;
     assertEquals(record.proposed_hash, original.external_moderation_hash);
     const [pending] =
-      await sql`select user_id,user_email,user_name,external_moderation_hash from public.content_submissions where id=${result.pending_submission_id}`;
-    assertEquals(pending, {
-      user_id: userId,
-      user_email: "importer@example.test",
-      user_name: "Importer",
-      external_moderation_hash: hashY,
-    });
+      await sql`select user_id,external_moderation_hash from public.content_submissions where id=${result.pending_submission_id}`;
+    assertEquals(pending, { user_id: userId, external_moderation_hash: hashY });
     assertEquals(
       (await sql`select * from public.reject_external_event_submission(${
         String(source.pending_submission_id)
@@ -154,32 +154,12 @@ Deno.test("M3 reject X atomically watermarks X and enqueues current Y with inher
       "not_pending",
     );
   }));
-Deno.test("M3 reject ignore suppresses replacement; invalid inherited identity rolls back rejection", () =>
+Deno.test("M3 reject ignore suppresses replacement over history without contacts", () =>
   fixture(async (sql, userId, source) => {
     await observeNewer(sql, source);
-    await sql`savepoint resolution`;
-    await sql`update public.content_submissions set user_name='' where id=${
-      String(source.pending_submission_id)
+    await sql`update public.content_submissions set user_email=null,user_name=null where external_event_record_id=${
+      String(source.record_id)
     }`;
-    await assertRejects(
-      () =>
-        sql`select * from public.reject_external_event_submission(${
-          String(source.pending_submission_id)
-        },${userId},false)`,
-      Error,
-      "external_importer_identity_invalid",
-    );
-    await sql`rollback to savepoint resolution`;
-    const [unchanged] =
-      await sql`select status from public.content_submissions where id=${
-        String(source.pending_submission_id)
-      }`;
-    const [before] =
-      await sql`select proposed_hash from public.external_event_records where id=${
-        String(source.record_id)
-      }`;
-    assertEquals(unchanged.status, "pending");
-    assertEquals(before.proposed_hash, null);
     const [result] =
       await sql`select * from public.reject_external_event_submission(${
         String(source.pending_submission_id)
@@ -235,25 +215,15 @@ Deno.test("M3 acknowledgement rejects non-stale, missing and changed shown hashe
     assertEquals(watermark.proposed_hash, hashY);
   }));
 
-Deno.test("M3 un-ignore immediately enqueues newer source and missing historical identity rolls back", () =>
+Deno.test("M3 un-ignore immediately enqueues newer source over history without contacts", () =>
   fixture(async (sql, userId, source) => {
     const hashY = await observeNewer(sql, source);
     await sql`select * from public.reject_external_event_submission(${
       String(source.pending_submission_id)
     },${userId},true)`;
-    await sql`savepoint identity`;
-    await sql`update public.content_submissions set user_email='' where id=${
+    await sql`update public.content_submissions set user_email=null,user_name=null where id=${
       String(source.pending_submission_id)
     }`;
-    await assertRejects(
-      () =>
-        sql`select * from public.set_source_ignored(${
-          String(source.record_id)
-        },false)`,
-      Error,
-      "external_importer_identity_invalid",
-    );
-    await sql`rollback to savepoint identity`;
     const [ignored] =
       await sql`select ignored_at from public.external_event_records where id=${
         String(source.record_id)
@@ -277,29 +247,28 @@ Deno.test("M3 un-ignore immediately enqueues newer source and missing historical
       await hashNormalizedExternalEvent(state),
     );
   }));
-Deno.test("M3 un-ignore chooses handled_at DESC NULLS LAST then id DESC usable history", () =>
+Deno.test("M3 un-ignore chooses handled_at DESC NULLS LAST then id DESC history", () =>
   fixture(async (sql, userId, source) => {
+    const tieWinner = await historyUser(sql);
+    const nullLast = await historyUser(sql);
     await sql`select * from public.reject_external_event_submission(${
       String(source.pending_submission_id)
     },${userId},true)`;
     await observeNewer(sql, source);
-    await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
-    select user_id,'tie@example.test','Tie winner',name,city,start_date,'rejected',handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
+    await sql`insert into public.content_submissions(user_id,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
+    select ${tieWinner},name,city,start_date,'rejected',handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
       String(source.pending_submission_id)
     }`;
-    await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
-    select user_id,'null@example.test','Null last',name,city,start_date,'rejected',null,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
+    await sql`insert into public.content_submissions(user_id,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
+    select ${nullLast},name,city,start_date,'rejected',null,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
       String(source.pending_submission_id)
     }`;
     const [result] = await sql`select * from public.set_source_ignored(${
       String(source.record_id)
     },false)`;
     const [pending] =
-      await sql`select user_email,user_name from public.content_submissions where id=${result.pending_submission_id}`;
-    assertEquals(pending, {
-      user_email: "tie@example.test",
-      user_name: "Tie winner",
-    });
+      await sql`select user_id from public.content_submissions where id=${result.pending_submission_id}`;
+    assertEquals(pending, { user_id: tieWinner });
   }));
 
 Deno.test("M3 handling current source produces no follow-up and un-ignore remains a no-op", () =>
@@ -328,8 +297,8 @@ Deno.test("M3 partial UNIQUE is structural fallback even for an unsupported dupl
   fixture(async (sql, _userId, source) => {
     await sql`savepoint duplicate_pending`;
     const error = await assertRejects(() =>
-      sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
-    select user_id,user_email,user_name,name,city,start_date,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
+      sql`insert into public.content_submissions(user_id,name,city,start_date,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
+    select user_id,name,city,start_date,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
         String(source.pending_submission_id)
       }`
     );
@@ -485,8 +454,9 @@ Deno.test("M3 unsupported direct imported resolution remains blocked", () =>
 
 Deno.test("M3 reject follow-up inherits reviewed identity despite other newer history/config identity", () =>
   fixture(async (sql, userId, source) => {
-    await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
-    select user_id,'other@example.test','Other history',name,city,start_date,'rejected',clock_timestamp()+interval '1 day',external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
+    const otherHistory = await historyUser(sql);
+    await sql`insert into public.content_submissions(user_id,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
+    select ${otherHistory},name,city,start_date,'rejected',clock_timestamp()+interval '1 day',external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
       String(source.pending_submission_id)
     }`;
     await observeNewer(sql, source);
@@ -495,28 +465,20 @@ Deno.test("M3 reject follow-up inherits reviewed identity despite other newer hi
         String(source.pending_submission_id)
       },${userId},false)`;
     const [pending] =
-      await sql`select user_id,user_name,user_email from public.content_submissions where id=${result.pending_submission_id}`;
-    assertEquals(pending, {
-      user_id: userId,
-      user_name: "Importer",
-      user_email: "importer@example.test",
-    });
+      await sql`select user_id from public.content_submissions where id=${result.pending_submission_id}`;
+    assertEquals(pending, { user_id: userId });
   }));
-Deno.test("M3 un-ignore prefers newest handled timestamp and skips unusable imported history", () =>
+Deno.test("M3 un-ignore prefers newest handled timestamp over later ids", () =>
   fixture(async (sql, userId, source) => {
+    const newest = await historyUser(sql);
+    const olderTime = await historyUser(sql);
     await sql`select * from public.reject_external_event_submission(${
       String(source.pending_submission_id)
     },${userId},true)`;
     await observeNewer(sql, source);
-    for (
-      const [email, name, day] of [["new@example.test", "Newest usable", 2], [
-        "old@example.test",
-        "Later id older time",
-        1,
-      ], ["", "Unusable latest", 3]] as const
-    ) {
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
-      select user_id,${email},${name},name,city,start_date,'rejected',handled_at+${day}*interval '1 day',external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
+    for (const [historyUserId, day] of [[newest, 2], [olderTime, 1]] as const) {
+      await sql`insert into public.content_submissions(user_id,name,city,start_date,status,handled_at,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash)
+      select ${historyUserId},name,city,start_date,'rejected',handled_at+${day}*interval '1 day',external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash from public.content_submissions where id=${
         String(source.pending_submission_id)
       }`;
     }
@@ -524,11 +486,8 @@ Deno.test("M3 un-ignore prefers newest handled timestamp and skips unusable impo
       String(source.record_id)
     },false)`;
     const [pending] =
-      await sql`select user_name,user_email from public.content_submissions where id=${result.pending_submission_id}`;
-    assertEquals(pending, {
-      user_name: "Newest usable",
-      user_email: "new@example.test",
-    });
+      await sql`select user_id from public.content_submissions where id=${result.pending_submission_id}`;
+    assertEquals(pending, { user_id: newest });
   }));
 
 Deno.test("M3 ingest retains newer current and metadata but deleted linked Event suppresses enqueue and preserves watermark", () =>

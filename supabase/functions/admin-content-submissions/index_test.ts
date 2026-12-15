@@ -30,8 +30,6 @@ const record: SubmissionRecord = {
   end_date: null,
   all_day: false,
   category: "history",
-  user_name: "Contributor",
-  user_email: "contributor@example.test",
   status: "pending",
   created_at: "2026-08-21T10:00:00.000Z",
   modified_at: "2026-08-21T10:00:00.000Z",
@@ -431,8 +429,6 @@ Deno.test("maps list and detail DTOs without exposing internal fields", async ()
       "start_date",
       "status",
       "target_event_id",
-      "user_email",
-      "user_name",
     ],
   );
 
@@ -529,8 +525,6 @@ Deno.test("passes validated coordinates to the store and round-trips them", asyn
     ...persistedInput(createdInput),
     client_submission_id: "11111111-1111-4111-8111-111111111111",
     user_id: "00000000-0000-4000-8000-000000000001",
-    user_email: "admin@example.test",
-    user_name: "Plan Admin",
   });
   assertEquals(
     await responseJson(createResponse),
@@ -587,7 +581,7 @@ Deno.test("passes validated coordinates to the store and round-trips them", asyn
   );
 });
 
-Deno.test("creates with server-authoritative identity and validates the admin profile first", async () => {
+Deno.test("creates with server-authoritative identity and no admin contacts", async () => {
   const success = testHandler();
   const response = await success.handler(
     request({
@@ -602,8 +596,6 @@ Deno.test("creates with server-authoritative identity and validates the admin pr
     ...persistedInput(input()),
     client_submission_id: "11111111-1111-4111-8111-111111111111",
     user_id: "00000000-0000-4000-8000-000000000001",
-    user_email: "admin@example.test",
-    user_name: "Plan Admin",
   });
   assertEquals(
     ((await responseJson(response)).submission as Record<string, unknown>)
@@ -614,25 +606,19 @@ Deno.test("creates with server-authoritative identity and validates the admin pr
   for (
     const user of [
       adminUser({ email: undefined }),
-      adminUser({ email: "invalid" }),
-      adminUser({ user_metadata: { name: " " } }),
-      adminUser({ user_metadata: { name: "a".repeat(101) } }),
+      adminUser({ user_metadata: {} }),
     ]
   ) {
-    const incomplete = testHandler(user);
-    const incompleteResponse = await incomplete.handler(
+    const withoutProfile = testHandler(user);
+    const profileResponse = await withoutProfile.handler(
       request({
         operation: "create",
         client_submission_id: "11111111-1111-4111-8111-111111111111",
         input: input(),
       }),
     );
-    assertEquals(incompleteResponse.status, 422);
-    assertEquals(
-      (await responseJson(incompleteResponse)).code,
-      "ADMIN_PROFILE_INCOMPLETE",
-    );
-    assertEquals(incomplete.created(), 0);
+    assertEquals(profileResponse.status, 200);
+    assertEquals(withoutProfile.created(), 1);
   }
 });
 
