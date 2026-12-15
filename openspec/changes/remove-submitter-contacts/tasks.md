@@ -2,8 +2,8 @@
 
 ## 1. Operational checks
 
-- [ ] 1.1 Record in this change the Brevo transactional log retention setting, whether `DELETE /smtp/log/{identifier}` is available on the active plan, and how many messages the monitoring mailbox holds. Verify by noting the values in the PR description, without addresses.
-- [ ] 1.2 Record the retention of Supabase backups and point-in-time recovery, and of Edge Function logs, on the active plan. Verify by noting each expiry period in the PR description.
+- [x] 1.1 Record in this change the Brevo transactional log retention setting, whether `DELETE /smtp/log/{identifier}` is available on the active plan, and how many messages the monitoring mailbox holds. Verify by noting the values in the PR description, without addresses.
+- [x] 1.2 Record the retention of Supabase backups and point-in-time recovery, and of Edge Function logs, on the active plan. Verify by noting each expiry period in the PR description.
 
 ## 2. Stop contact processing on the server
 
