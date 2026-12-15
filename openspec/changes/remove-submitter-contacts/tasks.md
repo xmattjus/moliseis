@@ -8,7 +8,7 @@
 ## 2. Stop contact processing on the server
 
 - [ ] 2.1 Add the first migration. It drops the `notify-submission-status` trigger and `private.notify_submission_status_webhook()`, deletes queued `pg_net` requests to the notification URL, deletes the two Vault entries, and makes `user_name` and `user_email` nullable. Verify with a database test that accepting and rejecting a pending submission creates no `net.http_request_queue` row.
-- [ ] 2.2 In the same migration, change `submit_content`, Admin create and the external enqueue helper to stop taking or writing contacts, and remove the `auth.users` email and display name lookup. Verify by updating the idempotency, ingest, moderation and promotion database tests and tools that referenced these columns, and running them green.
+- [ ] 2.2 In the same migration, change `submit_content` to accept `p_user_email` and `p_user_name` as optional, ignored parameters, change Admin create and the external enqueue helper to stop taking contacts, stop writing contacts in all three, and remove the `auth.users` email and display name lookup. Verify by updating the idempotency, ingest, moderation and promotion database tests and tools that referenced these columns, and running them green, including a call with and one without the two parameters.
 - [ ] 2.3 Remove contact validation and forwarding from `submit-content`. Verify with function tests that a request with valid, invalid or missing `user_name` and `user_email` gets the same response, that no stored row or log line contains them, and that a retry with contacts replays the committed submission.
 - [ ] 2.4 Remove contacts from `admin-content-submissions` reads and create. Delete `notify-submission-status` with its tests and configuration, and regenerate the shared database types. Verify with `deno test` for the functions and a type check.
 
@@ -20,8 +20,8 @@
 
 ## 4. Release and cleanup
 
-- [ ] 4.1 Deploy the first migration and the updated functions, then remove the Brevo and monitoring Edge Function secrets. Verify against the deployed server that a request in the previous app's format and its retry succeed, and that a moderation change sends no email.
-- [ ] 4.2 Run the one-off Brevo cleanup by stored addresses and message IDs, printing only counts. Then empty the monitoring mailbox and its trash. Verify that a Brevo log search for a sample of stored addresses returns nothing.
+- [ ] 4.1 Deploy the first migration, then the updated functions, then delete `notify-submission-status` and remove the Brevo and monitoring secrets. Wait longer than the Edge Function wall-clock limit. Verify against the deployed server that a request in the current app's format and its retry succeed, and that a moderation change sends no email.
+- [ ] 4.2 Run the one-off Brevo cleanup by stored addresses and message IDs, printing only counts. Then empty the monitoring mailbox and its trash. Verify with the script's final search over every stored address and message ID, and record in #69 each remaining match with its expiry before going on.
 - [ ] 4.3 Revoke the Brevo API key. Verify that the key no longer appears in Brevo and that no secret references it.
-- [ ] 4.4 Add and deploy the second migration, which drops `user_name`, `user_email` and the `status_email_*` columns. Verify that the database tests pass and the columns are absent in production.
-- [ ] 4.5 Record in #69 the expiry dates of remaining copies (backups, function logs, Brevo logs the API cannot delete). Verify that the comment lists each copy with a date.
+- [ ] 4.4 Add and deploy the second migration, which drops `user_name`, `user_email` and the `status_email_*` columns. Verify that the database tests pass, and that the columns and the two parameters are absent in production.
+- [ ] 4.5 Record in #69 the expiry dates of the other remaining copies (backups, function logs). Verify that the comment lists each copy with a date.

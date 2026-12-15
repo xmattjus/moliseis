@@ -34,18 +34,25 @@ The first migration stops all new contact processing:
 - it drops the trigger and its function;
 - it deletes queued `pg_net` requests to the notification URL;
 - it removes the Vault entries;
-- `submit_content`, Admin create and the external enqueue helper stop taking contact parameters;
+- `submit_content` keeps `p_user_email` and `p_user_name` as optional parameters that it ignores, so both the current and the new `submit-content` can call it;
+- Admin create and the external enqueue helper stop taking contact parameters;
 - the contact columns become nullable.
 
-The second migration drops `user_name`, `user_email` and the `status_email_*` columns.
+The second migration drops `user_name`, `user_email`, the `status_email_*` columns and the two ignored `submit_content` parameters. It runs only after the new `submit-content` is deployed.
 
 The operator cleans Brevo and the monitoring mailbox between the two migrations, because the cleanup needs the stored addresses and message IDs.
 
 Alternative: one migration after exporting the addresses. Rejected, because the export would be one more copy to protect and delete.
 
+### Forward-only release with the current Public app
+
+The release has no rollback. The current Public app talks only to `submit-content`, which keeps accepting its payload at every step: first through the ignored RPC parameters, then through the new function. The in-app Admin has no users, so it changes with no transition.
+
+Alternative: a rollback path that restores the previous functions. Rejected, because the previous `submit-content` requires contacts and would reject the new app.
+
 ### Provider cleanup through the Brevo API
 
-Brevo can delete transactional logs by message ID or by recipient address (`DELETE /smtp/log/{identifier}`). A one-off operator script reads the stored addresses and `status_email_message_id` values from the database and deletes the matching logs. It prints only counts, never addresses. The operator then checks that a log search for a sample of addresses returns nothing.
+Brevo can delete transactional logs by message ID or by recipient address (`DELETE /smtp/log/{identifier}`). A one-off operator script reads the stored addresses and `status_email_message_id` values from the database and deletes the matching logs. It prints only counts, never addresses. It then searches the logs for every stored address and every message ID and prints how many still match. The operator records each remaining match, with its expiry, before the key is revoked.
 
 The BCC copies in the monitoring mailbox are deleted by hand, along with the mailbox trash. The script is not committed with real data and its output is not stored.
 
@@ -65,18 +72,19 @@ The function, its tests, its secrets and its configuration are deleted rather th
 
 ## Risks / Trade-offs
 
-- [A notification is already queued when the first migration runs] → The migration deletes queued requests in the same transaction that drops the trigger. The function is deleted right after, so a request already in flight fails without sending.
+- [A notification is already queued or running when the first migration runs] → The migration deletes queued requests in the same transaction that drops the trigger. Deleting the function does not stop a running invocation, so the operator waits longer than the plan's Edge Function wall-clock limit before declaring that no email is sent. The cleanup runs after that wait, so it also covers a message sent by such an invocation.
 - [Copies outside the Brevo API] → Database backups and point-in-time recovery, Edge Function logs and Brevo logs the API cannot delete keep contacts until they expire. The operator records each expiry date in the change. Backups are not restored to recover contacts.
 - [An installed app shows contact fields until it is updated] → The fields have no effect on the server. The policy text is aligned in change 7.
 - [Revoking the Brevo key too early] → The key is revoked only after the cleanup is verified.
 
 ## Migration Plan
 
-1. Deploy the first migration and the updated Edge Functions (`submit-content`, `admin-content-submissions`), and delete `notify-submission-status` together with its secrets.
-2. Test an old-client payload and a retry against the deployed server.
-3. Run the Brevo cleanup, empty the monitoring mailbox and record the expiry of the remaining copies.
-4. Revoke the Brevo key and delete the Brevo account data no longer needed.
-5. Deploy the second migration.
-6. Release the new app at any point after step 1.
+1. Deploy the first migration. The current `submit-content` keeps working against it.
+2. Deploy the updated `submit-content` and `admin-content-submissions`, and delete `notify-submission-status` together with its secrets.
+3. Wait longer than the Edge Function wall-clock limit, then test a payload in the current app's format and a retry against the deployed server.
+4. Run the Brevo cleanup, empty the monitoring mailbox and record the expiry of every remaining copy.
+5. Revoke the Brevo key and delete the Brevo account data no longer needed.
+6. Deploy the second migration.
+7. Release the new app at any point after step 2.
 
-Rollback before step 5 is possible by restoring the previous functions. After step 3 no email can be sent, which is intended.
+The plan is forward-only: there is no rollback. A failure at any step is fixed by deploying a correction, never by restoring the previous functions or schema. The Admin may stop working between steps 1 and 2, because no one uses it.
