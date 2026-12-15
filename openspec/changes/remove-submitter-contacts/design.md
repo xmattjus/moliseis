@@ -36,6 +36,7 @@ The first migration stops all new contact processing:
 - it removes the Vault entries;
 - `submit_content` keeps `p_user_email` and `p_user_name` as optional parameters that it ignores, so both the current and the new `submit-content` can call it;
 - Admin create and the external enqueue helper stop taking contact parameters;
+- the repeat-ingest and un-ignore history lookups select by `user_id` alone, because new imported history has no contacts;
 - the contact columns become nullable.
 
 The second migration drops `user_name`, `user_email`, the `status_email_*` columns and the two ignored `submit_content` parameters. It runs only after the new `submit-content` is deployed.
@@ -64,7 +65,7 @@ Alternative: wait for Brevo's log retention. Kept only as a fallback for logs th
 
 ### Clean slate for Admin and the snapshot
 
-The Admin Edge Function, the Admin model, the mapper and the screens lose the contact fields in the same release, with no transition. The Android snapshot stops writing `author` and `email`. The new parser does not read them, so a snapshot written by the previous version still restores its other fields.
+The Admin Edge Function, the Admin model, the mapper and the screens lose the contact fields in the same release, with no transition. The Android snapshot stops writing `author` and `email`. The new parser does not read them, so a snapshot written by the previous version still restores its other fields. On load, the stored entry is rewritten without them, so they do not stay in the bucket until recovery.
 
 ### Remove the notification function entirely
 
