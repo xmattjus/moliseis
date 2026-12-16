@@ -89,6 +89,8 @@ void showSnackBar({
         type,
         action,
         _snackBarDurationEnumToDuration(duration),
+        accessibleNavigation:
+            MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false,
       ),
     );
   } on Exception catch (exception, stackTrace) {
@@ -114,15 +116,8 @@ SnackBar _buildSnackBar(
   SnackBarType type,
   SnackBarAction? action,
   Duration duration, {
-  bool persist = false,
-  bool showCloseIcon = false,
+  required bool accessibleNavigation,
 }) {
-  const contentMaxLines = 2;
-  const horizontalMargin = 24.0;
-  const contentSpacing = 8.0;
-  const leadingIconSize = 20.0;
-  const fullWidthTextLength = 40;
-
   final appColors = context.appColors;
 
   final background = switch (type) {
@@ -181,95 +176,36 @@ SnackBar _buildSnackBar(
           onPressed: action.onPressed,
         );
 
+  // Screen reader users need time to reach the action, so it waits for them;
+  // the close icon keeps that persistent feedback dismissible.
+  final persist = recoloredAction != null && accessibleNavigation;
+
   return SnackBar(
-    content: Builder(
-      builder: (context) {
-        final contentStyle = context.textTheme.bodyMedium!.copyWith(
-          color: foreground,
-        );
-        // Match Text's effective accessibility style without changing the role.
-        final measuredStyle = contentStyle.copyWith(
-          fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null,
-          height: MediaQuery.maybeLineHeightScaleFactorOverrideOf(context),
-          letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
-          wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
-        );
-        final locale = Localizations.maybeLocaleOf(context);
-        final width = MediaQuery.sizeOf(context).width;
-        final textSpan = TextSpan(text: textContent, style: measuredStyle);
-        final availableWidth =
-            width - (horizontalMargin * 2) - (showCloseIcon ? 48 : 0);
-        final snackBarContentWidth = availableWidth > 1 ? availableWidth : 1.0;
-
-        final textPainter = TextPainter(
-          text: textSpan,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          locale: locale,
-          maxLines: contentMaxLines,
-        )..layout(maxWidth: snackBarContentWidth);
-
-        final contentLinesSpan = textPainter.computeLineMetrics().length;
-        textPainter.dispose();
-
-        // Keep long feedback readable below the leading icon. TextPainter may
-        // run before the app font has loaded, so the character threshold keeps
-        // this conservative.
-        final usesFullWidthText =
-            contentLinesSpan > 1 || textContent.length > fullWidthTextLength;
-
-        final leadingIcon = Icon(
-          icon,
-          color: foreground,
-          size: leadingIconSize,
-        );
-
-        final contentText = Text(
-          textContent,
-          style: contentStyle,
-          locale: locale,
-          maxLines: contentMaxLines,
-          overflow: TextOverflow.ellipsis,
-        );
-
-        final row = Row(
-          spacing: contentSpacing,
-          children: [
-            leadingIcon,
-            Expanded(child: contentText),
-            if (!usesFullWidthText && contentLinesSpan == 1) ?recoloredAction,
-          ],
-        );
-
-        return !usesFullWidthText
-            ? row
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: contentSpacing,
-                children: [
-                  row,
-                  if (recoloredAction != null)
-                    Align(
-                      alignment: AlignmentGeometry.bottomEnd,
-                      child: recoloredAction,
-                    ),
-                ],
-              );
-      },
+    // The native layout wraps the full message and moves the action below it
+    // when needed, so no text is truncated or measured here.
+    content: Row(
+      spacing: 8,
+      children: [
+        Icon(icon, color: foreground, size: 20),
+        Expanded(
+          child: Text(
+            textContent,
+            style: context.textTheme.bodyMedium!.copyWith(color: foreground),
+          ),
+        ),
+      ],
     ),
+    action: recoloredAction,
     backgroundColor: background,
     elevation: 3,
-    margin: const EdgeInsetsDirectional.symmetric(
-      horizontal: horizontalMargin,
-      vertical: 16,
-    ),
+    margin: const EdgeInsetsDirectional.symmetric(horizontal: 24, vertical: 16),
     shape: RoundedRectangleBorder(
       borderRadius: context.appShapes.circular.cornerMedium,
     ),
     behavior: SnackBarBehavior.floating,
     duration: duration,
     persist: persist,
-    showCloseIcon: showCloseIcon,
+    showCloseIcon: persist,
     closeIconColor: foreground,
   );
 }

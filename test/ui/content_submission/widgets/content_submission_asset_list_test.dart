@@ -433,8 +433,7 @@ void main() {
       expect(find.text(message), findsOneWidget);
       expect(find.text(rejectedName), findsNothing);
       final text = tester.widget<Text>(find.text(message));
-      expect(text.maxLines, 2);
-      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.maxLines, isNull);
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -474,8 +473,7 @@ void main() {
       );
       expect(find.byIcon(Symbols.add_a_photo), findsNothing);
       final text = tester.widget<Text>(find.text(message));
-      expect(text.maxLines, 2);
-      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.maxLines, isNull);
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
@@ -530,8 +528,7 @@ void main() {
       expect(find.text(sizeMessage), findsNothing);
       expect(find.text(countMessage), findsNothing);
       final text = tester.widget<Text>(find.text(combinedMessage));
-      expect(text.maxLines, 2);
-      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.maxLines, isNull);
 
       await tester.pump(const Duration(seconds: 3));
       // Expose any queued follow-up without advancing through its full timer.
