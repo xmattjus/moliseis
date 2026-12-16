@@ -10,4 +10,4 @@
 
 - [x] 2.1 Replace Cupertino widget tests with Material date, time, locale and ownership tests
 - [x] 2.2 Run the date chip, fields and Admin editor/workspace regression tests and `flutter analyze`
-- [ ] 2.3 Check the pickers manually on a real compact iOS device
+- [x] 2.3 Check the pickers manually on a real compact iOS device
