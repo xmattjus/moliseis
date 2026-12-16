@@ -1,8 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
@@ -23,7 +20,6 @@ import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/ui/event/widgets/events_screen.dart';
 import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
-import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/logging/log_event.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:provider/provider.dart';
@@ -237,18 +233,10 @@ void main() {
         );
         await tester.ensureVisible(eventCheckbox);
         await tap(eventCheckbox);
-        final cupertino =
-            Platform.isIOS && tester.element(editor).windowSizeClass.isCompact;
         final dateChip = find.text('Seleziona data di inizio');
         await tester.ensureVisible(dateChip);
         await tap(dateChip);
-        final dateDialog = cupertino
-            ? find.byWidgetPredicate(
-                (widget) =>
-                    widget is CupertinoDatePicker &&
-                    widget.mode == CupertinoDatePickerMode.date,
-              )
-            : find.byType(DatePickerDialog);
+        final dateDialog = find.byType(DatePickerDialog);
         await waitFor(
           () => dateDialog.evaluate().isNotEmpty,
           'private date picker',
@@ -258,20 +246,14 @@ void main() {
           same(privateNavigator),
         );
         await tap(
-          cupertino
-              ? find.widgetWithText(CupertinoButton, 'Annulla')
-              : find.descendant(of: dateDialog, matching: find.text('Cancel')),
+          find.descendant(of: dateDialog, matching: find.text('Cancel')),
         );
         await waitFor(() => dateDialog.evaluate().isEmpty, 'date dismissal');
         expect(editor, findsOneWidget);
 
         await tap(dateChip);
         await waitFor(() => dateDialog.evaluate().isNotEmpty, 'date selection');
-        await tap(
-          cupertino
-              ? find.widgetWithText(CupertinoButton, 'Conferma')
-              : find.descendant(of: dateDialog, matching: find.text('OK')),
-        );
+        await tap(find.descendant(of: dateDialog, matching: find.text('OK')));
         await waitFor(
           () => dateDialog.evaluate().isEmpty,
           'date confirmation dismissed',
@@ -281,13 +263,7 @@ void main() {
           'time action after date selection',
         );
         await tap(find.text('Seleziona ora di inizio'));
-        final timeDialog = cupertino
-            ? find.byWidgetPredicate(
-                (widget) =>
-                    widget is CupertinoDatePicker &&
-                    widget.mode == CupertinoDatePickerMode.time,
-              )
-            : find.byType(TimePickerDialog);
+        final timeDialog = find.byType(TimePickerDialog);
         await waitFor(
           () => timeDialog.evaluate().isNotEmpty,
           'private time picker',
@@ -297,9 +273,7 @@ void main() {
           same(privateNavigator),
         );
         await tap(
-          cupertino
-              ? find.widgetWithText(CupertinoButton, 'Annulla')
-              : find.descendant(of: timeDialog, matching: find.text('Cancel')),
+          find.descendant(of: timeDialog, matching: find.text('Cancel')),
         );
         await waitFor(() => timeDialog.evaluate().isEmpty, 'time dismissal');
         expect(editor, findsOneWidget);
