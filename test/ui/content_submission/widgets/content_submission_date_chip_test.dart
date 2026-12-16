@@ -1,227 +1,228 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_date_chip.dart';
 
+/// Material pickers on every platform, including compact iOS.
+const _platforms = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget chip, {
+  Locale locale = const Locale('en'),
+  bool use24h = false,
+}) async {
+  tester.view
+    ..physicalSize = const Size(390, 800)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      supportedLocales: const [Locale('en'), Locale('it')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24h),
+        child: child!,
+      ),
+      home: Scaffold(body: Center(child: chip)),
+    ),
+  );
+  await tester.tap(find.byType(InputChip));
+  await tester.pumpAndSettle();
+}
+
+MaterialLocalizations _l10n(WidgetTester tester) =>
+    MaterialLocalizations.of(tester.element(find.byType(Dialog)));
+
+Future<void> _confirm(WidgetTester tester) async {
+  await tester.tap(find.text(_l10n(tester).okButtonLabel));
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  testWidgets('Material date picker clamps a cross-year inverted selection', (
+  // Rome is already in 2027 at this UTC instant.
+  final romeNewYear = DateTime.utc(2026, 12, 31, 23, 30);
+
+  testWidgets('date picker seeds a five-year horizon and confirms unchanged', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ContentSubmissionDateChip.date(
-            firstDate: EventCalendarDate(2027, 1, 1),
-            selectedDate: EventCalendarDate(2026, 12, 31),
-            label: const Text('Data'),
-            onDatePicked: (_) {},
-          ),
-        ),
+    EventCalendarDate? picked;
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.date(
+        nowUtc: romeNewYear,
+        selectedDate: EventCalendarDate(2026, 8, 20),
+        label: const Text('Data'),
+        onDatePicked: (value) => picked = value,
       ),
     );
-
-    await tester.tap(find.text('Data'));
-    await tester.pump();
 
     final picker = tester.widget<DatePickerDialog>(
       find.byType(DatePickerDialog),
     );
-    expect(picker.initialDate!.isBefore(picker.firstDate), isFalse);
-    expect(picker.lastDate.isBefore(picker.firstDate), isFalse);
-    debugDefaultTargetPlatformOverride = null;
-  });
+    expect(picker.initialDate, DateTime(2026, 8, 20));
+    expect(picker.firstDate, DateTime(2026));
+    expect(picker.lastDate, DateTime(2032, 12, 31));
 
-  testWidgets('iOS date picker clamps a cross-year inverted selection', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await tester.binding.setSurfaceSize(const Size(375, 600));
-    addTearDown(() async {
-      debugDefaultTargetPlatformOverride = null;
-      await tester.binding.setSurfaceSize(null);
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(375, 600)),
-          child: Scaffold(
-            body: ContentSubmissionDateChip.date(
-              firstDate: EventCalendarDate(2027, 1, 1),
-              selectedDate: EventCalendarDate(2026, 12, 31),
-              label: const Text('Data'),
-              onDatePicked: (_) {},
-            ),
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Data'));
-    await tester.pumpAndSettle();
-
-    final picker = tester.widget<CupertinoDatePicker>(
-      find.byType(CupertinoDatePicker),
-    );
-    final minimumDate = picker.minimumDate!;
-    expect(picker.initialDateTime.isBefore(minimumDate), isFalse);
-    expect(picker.maximumDate!.isBefore(minimumDate), isFalse);
-    debugDefaultTargetPlatformOverride = null;
-    await tester.binding.setSurfaceSize(null);
-  });
-
-  testWidgets('iOS date picker seeds and emits a semantic calendar date', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await tester.binding.setSurfaceSize(const Size(375, 600));
-    addTearDown(() async {
-      debugDefaultTargetPlatformOverride = null;
-      await tester.binding.setSurfaceSize(null);
-    });
-    EventCalendarDate? picked;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(375, 600)),
-          child: Scaffold(
-            body: ContentSubmissionDateChip.date(
-              selectedDate: EventCalendarDate(2026, 8, 20),
-              label: const Text('Data'),
-              onDatePicked: (value) => picked = value,
-            ),
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Data'));
-    await tester.pumpAndSettle();
-    final picker = tester.widget<CupertinoDatePicker>(
-      find.byType(CupertinoDatePicker),
-    );
-    expect(picker.initialDateTime, DateTime(2026, 8, 20));
-    final headerFinder = find.text('Seleziona una data');
-    final header = tester.widget<Text>(headerFinder);
-    expect(
-      header.style,
-      CupertinoTheme.of(
-        tester.element(headerFinder),
-      ).textTheme.navTitleTextStyle,
-    );
-    expect(header.style!.fontFamily, isNot('system'));
-
-    await tester.tap(find.text('Conferma'));
-    await tester.pump();
-
+    await _confirm(tester);
     expect(picked, EventCalendarDate(2026, 8, 20));
-    debugDefaultTargetPlatformOverride = null;
-    await tester.binding.setSurfaceSize(null);
+  }, variant: _platforms);
+
+  testWidgets('end date can cross into the following year', (tester) async {
+    EventCalendarDate? picked;
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.date(
+        nowUtc: DateTime.utc(2026, 12, 10),
+        firstDate: EventCalendarDate(2026, 12, 20),
+        selectedDate: EventCalendarDate(2026, 12, 20),
+        label: const Text('Data'),
+        onDatePicked: (value) => picked = value,
+      ),
+    );
+
+    await tester.tap(find.byTooltip(_l10n(tester).nextMonthTooltip));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('5'));
+    await _confirm(tester);
+
+    expect(picked, EventCalendarDate(2027, 1, 5));
+  }, variant: _platforms);
+
+  testWidgets('saved far-future date reopens without clamping', (tester) async {
+    EventCalendarDate? picked;
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.date(
+        nowUtc: DateTime.utc(2026, 6),
+        selectedDate: EventCalendarDate(2040, 3, 10),
+        label: const Text('Data'),
+        onDatePicked: (value) => picked = value,
+      ),
+    );
+
+    final picker = tester.widget<DatePickerDialog>(
+      find.byType(DatePickerDialog),
+    );
+    expect(picker.initialDate, DateTime(2040, 3, 10));
+    expect(picker.lastDate, DateTime(2045, 12, 31));
+
+    await _confirm(tester);
+    expect(picked, EventCalendarDate(2040, 3, 10));
   });
 
-  testWidgets('iOS time picker seeds Rome default with rounded minutes', (
+  testWidgets('inverted saved range is clamped for presentation only', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await tester.binding.setSurfaceSize(const Size(375, 600));
-    addTearDown(() async {
-      debugDefaultTargetPlatformOverride = null;
-      await tester.binding.setSurfaceSize(null);
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(375, 600)),
-          child: Scaffold(
-            body: ContentSubmissionDateChip.time(
-              nowUtc: DateTime.utc(2026, 8, 20, 8, 2),
-              label: const Text('Ora'),
-              onTimePicked: (_) {},
-            ),
-          ),
-        ),
+    EventCalendarDate? picked;
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.date(
+        nowUtc: DateTime.utc(2026, 6),
+        firstDate: EventCalendarDate(2027, 1, 1),
+        selectedDate: EventCalendarDate(2026, 12, 31),
+        label: const Text('Data'),
+        onDatePicked: (value) => picked = value,
       ),
     );
 
-    await tester.tap(find.text('Ora'));
+    final picker = tester.widget<DatePickerDialog>(
+      find.byType(DatePickerDialog),
+    );
+    expect(picker.initialDate, DateTime(2027));
+    expect(picker.firstDate, DateTime(2027));
+    expect(picker.lastDate, DateTime(2032, 12, 31));
+
+    await tester.tap(find.text(_l10n(tester).cancelButtonLabel));
     await tester.pumpAndSettle();
-    final picker = tester.widget<CupertinoDatePicker>(
-      find.byType(CupertinoDatePicker),
-    );
-
-    expect(picker.initialDateTime, DateTime(2000, 1, 1, 10));
-    final headerFinder = find.text("Seleziona un'ora");
-    final header = tester.widget<Text>(headerFinder);
-    expect(
-      header.style,
-      CupertinoTheme.of(
-        tester.element(headerFinder),
-      ).textTheme.navTitleTextStyle,
-    );
-    expect(header.style!.fontFamily, isNot('system'));
-
-    debugDefaultTargetPlatformOverride = null;
-    await tester.binding.setSurfaceSize(null);
+    expect(picked, isNull);
   });
 
-  testWidgets('non-compact iOS keeps the Material date picker', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await tester.binding.setSurfaceSize(const Size(800, 600));
-    addTearDown(() async {
-      debugDefaultTargetPlatformOverride = null;
-      await tester.binding.setSurfaceSize(null);
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(800, 600)),
-          child: Scaffold(
-            body: ContentSubmissionDateChip.date(
-              selectedDate: EventCalendarDate(2026, 8, 20),
-              label: const Text('Data'),
-              onDatePicked: (_) {},
-            ),
-          ),
-        ),
+  testWidgets('time picker preserves arbitrary minutes', (tester) async {
+    final picked = <EventClockTime>[];
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.time(
+        selectedTime: EventClockTime(14, 32),
+        label: const Text('Ora'),
+        onTimePicked: picked.add,
       ),
     );
-
-    await tester.tap(find.text('Data'));
-    await tester.pump();
-
-    expect(find.byType(DatePickerDialog), findsOneWidget);
-    expect(find.byType(CupertinoDatePicker), findsNothing);
-    debugDefaultTargetPlatformOverride = null;
-    await tester.binding.setSurfaceSize(null);
-  });
-
-  testWidgets('Material picker uses selected semantic time', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ContentSubmissionDateChip.time(
-            selectedTime: EventClockTime(14, 35),
-            label: const Text('Ora'),
-            onTimePicked: (_) {},
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Ora'));
-    await tester.pump();
 
     expect(
       tester
           .widget<TimePickerDialog>(find.byType(TimePickerDialog))
           .initialTime,
-      const TimeOfDay(hour: 14, minute: 35),
+      const TimeOfDay(hour: 14, minute: 32),
     );
-    debugDefaultTargetPlatformOverride = null;
+    await _confirm(tester);
+
+    // Reopen, change only the minute through text input.
+    await tester.tap(find.byType(InputChip));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '07');
+    await _confirm(tester);
+
+    // Cancelling publishes nothing.
+    await tester.tap(find.byType(InputChip));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_l10n(tester).cancelButtonLabel));
+    await tester.pumpAndSettle();
+
+    expect(picked, [EventClockTime(14, 32), EventClockTime(14, 7)]);
+  }, variant: _platforms);
+
+  testWidgets('time picker seeds the Rome default with rounded minutes', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      ContentSubmissionDateChip.time(
+        nowUtc: DateTime.utc(2026, 8, 20, 8, 2),
+        label: const Text('Ora'),
+        onTimePicked: (_) {},
+      ),
+    );
+
+    expect(
+      tester
+          .widget<TimePickerDialog>(find.byType(TimePickerDialog))
+          .initialTime,
+      const TimeOfDay(hour: 10, minute: 0),
+    );
   });
+
+  for (final (locale, use24h, showsPeriod) in [
+    (const Locale('en'), false, true),
+    (const Locale('en'), true, false),
+    (const Locale('it'), false, false),
+  ]) {
+    testWidgets('time picker follows $locale (24h override: $use24h) without '
+        'changing the semantic time', (tester) async {
+      EventClockTime? picked;
+      await _pump(
+        tester,
+        ContentSubmissionDateChip.time(
+          selectedTime: EventClockTime(14, 32),
+          label: const Text('Ora'),
+          onTimePicked: (value) => picked = value,
+        ),
+        locale: locale,
+        use24h: use24h,
+      );
+
+      expect(
+        find.text(_l10n(tester).postMeridiemAbbreviation),
+        showsPeriod ? findsOneWidget : findsNothing,
+      );
+      await _confirm(tester);
+      expect(picked, EventClockTime(14, 32));
+    });
+  }
 }

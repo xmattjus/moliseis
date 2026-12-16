@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -32,7 +30,6 @@ import 'package:moliseis/ui/geo_map/widgets/geo_map_location_picker.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/ui/sync/view_models/sync_view_model.dart';
 import 'package:moliseis/ui/sync/widgets/sync_screen.dart';
-import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -647,16 +644,7 @@ void main() {
         scrollable: publicScroll,
       );
       await tap(dateChoice);
-      final cupertino =
-          Platform.isIOS &&
-          tester.element(publicForm).windowSizeClass.isCompact;
-      final dateDialog = cupertino
-          ? find.byWidgetPredicate(
-              (widget) =>
-                  widget is CupertinoDatePicker &&
-                  widget.mode == CupertinoDatePickerMode.date,
-            )
-          : find.byType(DatePickerDialog);
+      final dateDialog = find.byType(DatePickerDialog);
       await until(
         () => dateDialog.evaluate().isNotEmpty,
         'public date picker visible',
@@ -665,11 +653,7 @@ void main() {
         Navigator.of(tester.element(dateDialog)),
         same(Navigator.of(tester.element(publicForm), rootNavigator: true)),
       );
-      await tap(
-        cupertino
-            ? find.widgetWithText(CupertinoButton, 'Annulla')
-            : find.descendant(of: dateDialog, matching: find.text('Cancel')),
-      );
+      await tap(find.descendant(of: dateDialog, matching: find.text('Cancel')));
       await until(
         () => dateDialog.evaluate().isEmpty,
         'public picker dismissed',

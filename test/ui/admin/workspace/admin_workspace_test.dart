@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDatePicker;
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
@@ -863,9 +862,7 @@ void main() {
           expect(MediaQuery.sizeOf(source).width, lessThan(600));
           tester.widget<InputChip>(chip).onPressed!();
           await tester.pumpAndSettle();
-          final picker = platform == TargetPlatform.iOS
-              ? find.byType(CupertinoDatePicker)
-              : find.byType(DatePickerDialog);
+          final picker = find.byType(DatePickerDialog);
           expect(picker, findsOneWidget);
           expect(
             Navigator.of(tester.element(picker)),
