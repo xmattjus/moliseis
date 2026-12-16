@@ -89,6 +89,8 @@ class ContentSubmissionFields extends StatelessWidget {
   Widget build(BuildContext context) {
     final textStyle = context.textTheme.bodyLarge;
     final locale = Localizations.localeOf(context);
+    // Match the Material time picker's hour format.
+    final use24h = MediaQuery.alwaysUse24HourFormatOf(context);
     final issueText = _eventTimeIssueText(eventTimeIssue);
 
     return Column(
@@ -218,7 +220,8 @@ class ContentSubmissionFields extends StatelessWidget {
                   label: Text(
                     startClockTime == null
                         ? 'Seleziona ora di inizio'
-                        : 'Inizia alle ${_formatTime(startClockTime!, locale)}',
+                        : 'Inizia alle '
+                              '${_formatTime(startClockTime!, locale, use24h)}',
                   ),
                   onTimePicked: onStartTimeChanged,
                 ),
@@ -252,8 +255,14 @@ class ContentSubmissionFields extends StatelessWidget {
   String _formatDate(EventCalendarDate date, Locale locale) =>
       DateTime(date.year, date.month, date.day).formatDate(locale);
 
-  String _formatTime(EventClockTime time, Locale locale) =>
-      DateTime(2000, 1, 1, time.hour, time.minute).formatTime(locale);
+  String _formatTime(EventClockTime time, Locale locale, bool use24h) =>
+      DateTime(
+        2000,
+        1,
+        1,
+        time.hour,
+        time.minute,
+      ).formatTime(locale, alwaysUse24HourFormat: use24h);
 
   String? _eventTimeIssueText(EventTimeIssue? issue) => switch (issue) {
     EventTimeIssue.nonexistentLocalTime =>

@@ -19,13 +19,19 @@ void main() {
     ValueChanged<EventCalendarDate?>? onStartDateChanged,
     ValueChanged<EventClockTime?>? onStartTimeChanged,
     ValueChanged<EventCalendarDate?>? onEndDateChanged,
+    Locale locale = const Locale('it'),
+    bool use24h = false,
   }) => MaterialApp(
-    locale: const Locale('it'),
+    locale: locale,
     localizationsDelegates: const [
       FlutterQuillLocalizations.delegate,
       ...GlobalMaterialLocalizations.delegates,
     ],
     supportedLocales: const <Locale>[Locale('en'), Locale('it')],
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24h),
+      child: child!,
+    ),
     home: Scaffold(
       body: SingleChildScrollView(
         child: ContentSubmissionFields(
@@ -58,6 +64,26 @@ void main() {
   );
 
   group('ContentSubmissionFields', () {
+    for (final (use24h, label) in [
+      (false, 'Inizia alle 2:32 PM'),
+      (true, 'Inizia alle 14:32'),
+    ]) {
+      testWidgets('start time label follows the 24h preference ($use24h)', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          buildFields(
+            isEvent: true,
+            startDate: EventCalendarDate(2026, 3, 29),
+            startTime: EventClockTime(14, 32),
+            locale: const Locale('en'),
+            use24h: use24h,
+          ),
+        );
+        expect(find.text(label), findsOneWidget);
+      });
+    }
+
     testWidgets('date-only hides clock and toggle off leaves it unresolved', (
       tester,
     ) async {
