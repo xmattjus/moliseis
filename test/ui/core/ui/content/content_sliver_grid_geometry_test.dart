@@ -15,6 +15,7 @@ import 'package:moliseis/ui/search/widgets/components/search_anchor_suggestion_l
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_cache_manager.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/fixtures.dart';
@@ -62,19 +63,9 @@ Map<String, ContentBase> _contents({required bool withImage}) {
 }
 
 void main() {
-  late FavouriteViewModel favouriteViewModel;
   final cacheManager = FakeCacheManager();
 
-  setUpAll(() async {
-    await initializeDateFormatting('it');
-
-    favouriteViewModel = FavouriteViewModel(
-      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
-        eventRepository: FakeEventRepository(),
-        placeRepository: FakePlaceRepository(),
-      ),
-    );
-  });
+  setUpAll(() => initializeDateFormatting('it'));
 
   tearDownAll(cacheManager.dispose);
 
@@ -90,6 +81,14 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
+
+    final favouriteViewModel = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: FakeEventRepository(),
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(favouriteViewModel.dispose);
 
     final errors = <FlutterErrorDetails>[];
     final previousOnError = FlutterError.onError;
@@ -112,6 +111,8 @@ void main() {
     );
     // Restored before any expect() so the test binding stays consistent.
     FlutterError.onError = previousOnError;
+    // Settles the ViewModel's initial load so no command timers stay pending.
+    await pumpCommandTurns(tester);
     return errors;
   }
 
