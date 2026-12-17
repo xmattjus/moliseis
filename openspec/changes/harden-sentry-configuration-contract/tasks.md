@@ -4,7 +4,7 @@
 
 - [ ] 1.1 Record the baseline (Flutter/Dart and Sentry versions, current init sites, CI jobs, branch protection) in this file and verify it against the checkout
 - [ ] 1.2 Add `lib/config/sentry_configuration.dart` with the production option assignments and use it from `lib/main.dart`; verify `flutter analyze` passes
-- [ ] 1.3 Add `test/config/sentry_configuration_test.dart` with literal privacy expectations and a functional `beforeSend` check; verify it passes
+- [ ] 1.3 Add `test/config/sentry_configuration_test.dart` with a literal expectation for every protected option (including `attachScreenshot` and `attachViewHierarchy`) and a functional `beforeSend` check; verify it passes
 - [ ] 1.4 Switch `integration_test/sentry_consent_native_test.dart` to the shared configuration with only DSN, environment and transport overrides and adapt its markers; verify `flutter analyze` passes
 
 ## 2. Architecture guard
@@ -19,7 +19,7 @@
 
 ## 4. Verification campaign
 
-- [ ] 4.1 Run targeted mutations (session Replay, error Replay, removed `beforeSend`, second init, protected override in an integration test, telemetry init with consent OFF) and record the failing check for each; restore and rerun all checks
+- [ ] 4.1 Run targeted mutations (session Replay, error Replay, removed `beforeSend`, second init, protected option weakened inside the shared configuration (for example `attachScreenshot = true`), protected override in an integration test, telemetry init with consent OFF) and record the failing check for each; restore and rerun all checks
 - [ ] 4.2 Kotlin compile-error mutation fails the Android Debug build job; record and revert
 - [ ] 4.3 Inspect the Android merged manifest (including `SentryPerformanceProvider`) from a Debug build and record findings and the trigger for repeating it on SDK updates
 - [ ] 4.4 Run native acceptance OFF/ON phases on an Android device and record payload observations

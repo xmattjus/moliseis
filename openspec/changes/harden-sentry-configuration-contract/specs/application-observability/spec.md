@@ -9,7 +9,12 @@ Every Sentry SDK initialization in the application and in its native acceptance 
 #### Scenario: Effective options satisfy the privacy contract
 
 - **WHEN** the shared configuration is applied to SDK options
-- **THEN** session and error Replay sample rates are zero, default PII and print breadcrumbs are disabled, the application `beforeSend` sanitizer is installed and removes exception text from an automatic event, and tracing and profiling stay within the approved rates
+- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer is installed and removes exception text from an automatic event, and tracing and profiling stay within the approved rates
+
+#### Scenario: Protected option is weakened inside the shared configuration
+
+- **WHEN** the shared configuration itself sets any protected option to a less private value
+- **THEN** the contract check fails
 
 #### Scenario: Protected option is overridden
 
