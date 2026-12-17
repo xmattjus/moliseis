@@ -18,7 +18,7 @@ enum SnackBarType { info, warning, error }
 ///
 /// * [extrashort] - 1000ms.
 /// * [short] - 1500ms.
-/// * [medium] - 3000ms, matches current SnackBar standard duration.
+/// * [medium] - 3000ms, shorter than the 4000ms SnackBar default.
 /// * [long] - 5000ms.
 enum SnackBarDuration { extrashort, short, medium, long }
 
