@@ -13,7 +13,7 @@
 
 ## 3. CI and documentation
 
-- [ ] 3.1 Add an Android Debug build job to `.github/workflows/pull-request.yml`; verify it succeeds on the PR
+- [ ] 3.1 Add the path-gated Android Debug build job to `.github/workflows/pull-request.yml`; verify on the PR that it builds when a gated file changes and succeeds without building otherwise
 - [ ] 3.2 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests; verify the links resolve
 - [ ] 3.3 Document the required-check setting for `analyze`, `test` and the Android build for the repository owner
 

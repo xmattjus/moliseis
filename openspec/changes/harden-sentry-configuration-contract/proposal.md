@@ -10,7 +10,7 @@ The follow-up review of PR #57 showed that the native consent acceptance test bu
 - Add host contract tests that apply the shared configuration to a real `SentryFlutterOptions` and assert the privacy invariants (Replay session/error rates, PII, print breadcrumbs, sanitizing `beforeSend` behavior, tracing, profiling) with literal expectations independent of production constants.
 - Strengthen the source architecture test: one SDK initialization in production, protected options assigned only in the shared configuration, and integration tests that initialize the SDK only through it.
 - Adapt the native acceptance test's positive/negative controls to the production `beforeSend`, which strips exception messages.
-- Add an Android Debug build job to pull-request CI; contract and architecture tests already run in the existing autonomous test job. Configuring them as required checks is a repository-settings step for the owner.
+- Add an Android Debug build job to pull-request CI that builds only when native, SDK-version or bootstrap files change; contract and architecture tests already run in the existing autonomous test job. Configuring them as required checks is a repository-settings step for the owner.
 - Point `AGENTS.md` at the canonical specs and regression tests, forbidding adapting a failing privacy test without an intentional spec change.
 - Record the native (Android merged manifest, OFF/ON acceptance, payloads), iOS Profile/Release and targeted mutation campaign results in `tasks.md`.
 
