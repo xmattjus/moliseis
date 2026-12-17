@@ -143,6 +143,47 @@ void main() {
       });
     }
 
+    testWidgets('consent feedback replaces stale feedback behind a '
+        'persistent action', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      repository.crashReporting = false;
+      await tester.pumpWidget(app);
+      showSnackBar(
+        context: tester.element(find.byType(SettingsScreen)),
+        textContent: 'Aggiunto ai preferiti',
+        action: SnackBarAction(label: 'Annulla', onPressed: () {}),
+      );
+      await tester.pumpAndSettle();
+
+      for (final enable in [true, false]) {
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged!(
+          enable,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(repository.crashReporting, isFalse);
+      expect(find.text('Aggiunto ai preferiti'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(
+            'La segnalazione di nuovi errori è stata disattivata.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+
     for (final outcome in ['success', 'failure', 'timeout']) {
       testWidgets('saved opt-out owns shutdown $outcome feedback', (
         tester,

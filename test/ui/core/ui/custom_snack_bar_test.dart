@@ -165,96 +165,206 @@ void main() {
     expect(find.text('Replacement'), findsOneWidget);
   });
 
-  group('ambient typography measurement', () {
+  group('accessible layout', () {
     setUpAll(loadTypographyMeasurementFont);
 
-    for (final direction in TextDirection.values) {
-      testWidgets('visible feedback follows current inputs in $direction', (
-        tester,
-      ) async {
-        final inputs = ValueNotifier(
-          const MediaQueryData(size: Size(390, 600)),
-        );
-        addTearDown(inputs.dispose);
-        late BuildContext context;
-        const message = 'Aggiornamento pronto per tutti';
-        await tester.pumpWidget(
-          TypographyMeasurementApp(
-            mediaQuery: inputs,
-            direction: direction,
-            scaffoldMessengerKey: $scaffoldMessengerKey,
-            home: Builder(
-              builder: (innerContext) {
-                context = innerContext;
-                return const Scaffold(body: SizedBox.shrink());
-              },
+    const shortMessage = 'Aggiunto ai preferiti';
+    const longMessage =
+        "Impossibile completare l'operazione. Controlla la connessione a "
+        'Internet e riprova: le modifiche non salvate verranno conservate.';
+
+    for (final brightness in Brightness.values) {
+      for (final width in [320.0, 390.0, 600.0]) {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          testWidgets(
+            'full text and action stay reachable at ${width.toInt()} dp, '
+            '${scale}x, ${brightness.name}',
+            (tester) async {
+              final size = Size(width, 800);
+              tester.view
+                ..physicalSize = size
+                ..devicePixelRatio = 1;
+              addTearDown(tester.view.reset);
+              final inputs = ValueNotifier(
+                MediaQueryData(
+                  size: size,
+                  textScaler: TextScaler.linear(scale),
+                ),
+              );
+              addTearDown(inputs.dispose);
+              late BuildContext context;
+              await tester.pumpWidget(
+                Builder(
+                  builder: (outerContext) => TypographyMeasurementApp(
+                    mediaQuery: inputs,
+                    scaffoldMessengerKey: $scaffoldMessengerKey,
+                    theme: brightness == Brightness.light
+                        ? AppThemeData.light(context: outerContext)
+                        : AppThemeData.dark(context: outerContext),
+                    home: Builder(
+                      builder: (innerContext) {
+                        context = innerContext;
+                        return const Scaffold(body: SizedBox.shrink());
+                      },
+                    ),
+                  ),
+                ),
+              );
+
+              for (final message in [shortMessage, longMessage]) {
+                for (final withAction in [false, true]) {
+                  showSnackBar(
+                    context: context,
+                    textContent: message,
+                    type: SnackBarType.error,
+                    replaceCurrent: true,
+                    action: withAction
+                        ? SnackBarAction(label: 'Annulla', onPressed: () {})
+                        : null,
+                  );
+                  await tester.pumpAndSettle();
+
+                  final paragraph = tester.renderObject<RenderParagraph>(
+                    find.descendant(
+                      of: find.text(message),
+                      matching: find.byType(RichText),
+                    ),
+                  );
+                  expect(paragraph.didExceedMaxLines, isFalse);
+                  expect(paragraph.text.toPlainText(), message);
+                  expect(tester.takeException(), isNull);
+
+                  final screen = Offset.zero & size;
+                  final snackBar = tester.getRect(find.byType(SnackBar));
+                  expect(screen.expandToInclude(snackBar), screen);
+                  if (withAction) {
+                    final action = tester.getRect(
+                      find.widgetWithText(TextButton, 'Annulla'),
+                    );
+                    expect(snackBar.expandToInclude(action), snackBar);
+                    expect(action.height, greaterThanOrEqualTo(48));
+                  }
+                }
+              }
+              await expectLater(tester, meetsGuideline(textContrastGuideline));
+            },
+          );
+        }
+      }
+    }
+  });
+
+  group('action timing and semantics', () {
+    Future<BuildContext> pumpApp(
+      WidgetTester tester, {
+      required bool accessibleNavigation,
+    }) async {
+      late BuildContext context;
+      await tester.pumpWidget(
+        Provider<Logger>.value(
+          value: MockLogger(),
+          child: Builder(
+            builder: (outerContext) => MediaQuery(
+              data: MediaQueryData(accessibleNavigation: accessibleNavigation),
+              child: MaterialApp(
+                scaffoldMessengerKey: $scaffoldMessengerKey,
+                theme: AppThemeData.light(context: outerContext),
+                home: Builder(
+                  builder: (innerContext) {
+                    context = innerContext;
+                    return const Scaffold(body: SizedBox.shrink());
+                  },
+                ),
+              ),
             ),
           ),
-        );
+        ),
+      );
+      await tester.pump();
+      return context;
+    }
+
+    testWidgets('action feedback times out without accessible navigation', (
+      tester,
+    ) async {
+      final context = await pumpApp(tester, accessibleNavigation: false);
+      showSnackBar(
+        context: context,
+        textContent: 'Aggiunto ai preferiti',
+        action: SnackBarAction(label: 'Annulla', onPressed: () {}),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('Aggiunto ai preferiti'), findsNothing);
+    });
+
+    testWidgets(
+      'action feedback waits for accessible navigation users and can be '
+      'closed',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final context = await pumpApp(tester, accessibleNavigation: true);
         showSnackBar(
           context: context,
-          textContent: message,
-          duration: SnackBarDuration.long,
-          action: SnackBarAction(label: 'OK', onPressed: () {}),
+          textContent: 'Aggiunto ai preferiti',
+          action: SnackBarAction(label: 'Annulla', onPressed: () {}),
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 30));
 
-        for (final data in [
-          const MediaQueryData(size: Size(390, 600)),
-          const MediaQueryData(
-            size: Size(390, 600),
-            textScaler: TextScaler.linear(2),
+        expect(find.text('Aggiunto ai preferiti'), findsOneWidget);
+        expect(
+          tester.getSemantics(find.widgetWithText(TextButton, 'Annulla')),
+          isSemantics(
+            label: 'Annulla',
+            isButton: true,
+            hasTapAction: true,
+            isEnabled: true,
+            hasEnabledState: true,
+            isFocusable: true,
           ),
-          const MediaQueryData(
-            size: Size(390, 600),
-            boldText: true,
-            lineHeightScaleFactorOverride: 2,
-            letterSpacingOverride: 6,
-            wordSpacingOverride: 8,
-          ),
-          const MediaQueryData(size: Size(390, 600)),
-        ]) {
-          inputs.value = data;
-          await tester.pump();
-          final paragraph = tester.renderObject<RenderParagraph>(
-            find.descendant(
-              of: find.text(message),
-              matching: find.byType(RichText),
-            ),
-          );
-          final reference = measureRenderedText(
-            paragraph,
-            maxWidth: data.size.width - 48,
-          );
-          final lineCount = reference.computeLineMetrics().length;
-          reference.dispose();
-          final stackedAction = find.ancestor(
-            of: find.byType(SnackBarAction),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Align &&
-                  widget.alignment == AlignmentGeometry.bottomEnd,
-            ),
-          );
-          expect(stackedAction, lineCount > 1 ? findsOneWidget : findsNothing);
-          expect(paragraph.textDirection, direction);
-          expect(paragraph.locale, const Locale('en'));
-          expect(paragraph.textScaler, data.textScaler);
-          final style = paragraph.text.style!;
-          if (data.boldText) {
-            expect(style.fontWeight, FontWeight.bold);
-          }
-          if (data.lineHeightScaleFactorOverride != null) {
-            expect(style.height, data.lineHeightScaleFactorOverride);
-            expect(style.letterSpacing, data.letterSpacingOverride);
-            expect(style.wordSpacing, data.wordSpacingOverride);
-          }
-        }
-        await tester.pumpWidget(const SizedBox.shrink());
-        expect(tester.takeException(), isNull);
-      });
-    }
+        );
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+        expect(find.text('Aggiunto ai preferiti'), findsNothing);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets('pressing a persistent action dismisses it', (tester) async {
+      final context = await pumpApp(tester, accessibleNavigation: true);
+      var pressed = false;
+      showSnackBar(
+        context: context,
+        textContent: 'Aggiunto ai preferiti',
+        action: SnackBarAction(
+          label: 'Annulla',
+          onPressed: () => pressed = true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Annulla'));
+      await tester.pumpAndSettle();
+
+      expect(pressed, isTrue);
+      expect(find.text('Aggiunto ai preferiti'), findsNothing);
+    });
+
+    testWidgets('feedback without action still times out', (tester) async {
+      final context = await pumpApp(tester, accessibleNavigation: true);
+      showSnackBar(context: context, textContent: 'Salvato');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Salvato'), findsNothing);
+    });
   });
 
   group('showSnackBar action color', () {
