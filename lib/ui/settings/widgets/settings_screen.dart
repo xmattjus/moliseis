@@ -167,6 +167,9 @@ class SettingsScreen extends StatelessWidget {
                                   CrashReportingOutcome.shutdownUnconfirmed
                               ? SnackBarType.error
                               : SnackBarType.info,
+                          // Older consent feedback no longer describes the
+                          // saved preference.
+                          replaceCurrent: true,
                         );
                       } else if (result == null &&
                           !value &&
@@ -180,6 +183,7 @@ class SettingsScreen extends StatelessWidget {
                               'Preferenza salvata; arresto non confermato. '
                               'Vale dal prossimo avvio.',
                           type: SnackBarType.error,
+                          replaceCurrent: true,
                         );
                       } else if (result is Error<CrashReportingUpdate>) {
                         showSnackBar(
@@ -188,6 +192,7 @@ class SettingsScreen extends StatelessWidget {
                               'Non è stato possibile salvare la preferenza. '
                               'Riprova.',
                           type: SnackBarType.error,
+                          replaceCurrent: true,
                         );
                       }
                     },
