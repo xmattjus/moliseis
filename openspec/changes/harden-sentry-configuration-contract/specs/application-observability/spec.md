@@ -4,29 +4,48 @@
 
 ### Requirement: Telemetry privacy configuration has one verified definition
 
-Every Sentry SDK initialization in the application and in its native acceptance tests SHALL apply one shared privacy configuration. Acceptance runs MAY replace only technical values such as DSN, environment and transport. A change that weakens a protected option, adds another initialization path or bypasses the shared configuration SHALL fail an automatic pre-merge check, without changing consent or payload contracts.
+Production Sentry SDK initialization and the native consent acceptance tests SHALL apply one shared privacy configuration. Acceptance runs MAY replace only technical values such as DSN, environment and transport; production SHALL derive build-mode-dependent values from the actual build mode. Weakening a protected option, adding another production initialization path or bypassing the shared configuration SHALL fail a pre-merge check.
 
 #### Scenario: Effective options satisfy the privacy contract
 
-- **WHEN** the shared configuration is applied to SDK options
-- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer is installed and removes exception text from an automatic event, and tracing and profiling stay within the approved rates
+- **WHEN** the shared configuration is applied to SDK options in Debug and in non-Debug mode
+- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer is installed and removes exception text from an automatic event, the trace lifecycle is streaming, and tracing and profiling stay within the approved rates for that mode
 
 #### Scenario: Protected option is weakened inside the shared configuration
 
-- **WHEN** the shared configuration itself sets any protected option to a less private value
+- **WHEN** the shared configuration itself sets any protected option to a less private value or a different trace lifecycle
 - **THEN** the contract check fails
 
-#### Scenario: Protected option is overridden
+#### Scenario: Protected option is overridden or bypassed
 
-- **WHEN** production or acceptance code assigns a protected option outside the shared configuration or initializes the SDK another way
-- **THEN** the architecture check fails and names the file
+- **WHEN** production or native acceptance code assigns a protected option outside the shared configuration, overrides the production build mode, or initializes the SDK another way
+- **THEN** the source regression check fails and names the file
+- **AND** the check is described as covering representative regressions, not as a complete static proof
 
-#### Scenario: Acceptance uses production privacy
+#### Scenario: Specialized host tests keep isolated options
 
-- **WHEN** the native consent acceptance test initializes the SDK
-- **THEN** it uses the shared configuration with only technical overrides, so a production privacy regression also reaches the acceptance run
+- **WHEN** a host test needs SDK options that differ from production to exercise a single mechanism or a negative control
+- **THEN** it may build its own options, and it is not evidence of production configuration
 
 #### Scenario: Failing privacy test
 
-- **WHEN** a privacy contract test fails
-- **THEN** the expectation is changed only together with an intentional, reviewed change to the canonical spec
+- **WHEN** a change makes a privacy contract test fail
+- **THEN** the required behavior is altered or weakened only together with an intentional, reviewed change to the canonical spec
+- **AND** a test correction that restores conformance to the spec, or moves an assertion to equivalent coverage, does not require a spec change
+
+## MODIFIED Requirements
+
+### Requirement: Native reporting retains the official SDK boundary
+
+The application SHALL retain official native SDK integration and public lifecycle APIs without SDK forks, private hooks, custom native sanitization or replacement reporting/recovery/transport. Dart event filtering SHALL NOT be claimed to sanitize independently transmitted native events. Accepted SDK limitations SHALL remain accurately disclosed; native verification SHALL NOT add custom native mitigation.
+
+#### Scenario: Native event bypasses the Dart hook
+
+- **WHEN** a native-origin event follows an SDK path that does not invoke Dart `beforeSend`
+- **THEN** reporting remains SDK-owned and is not described as sanitized or verified by the Dart projection
+- **AND** no custom native pipeline is introduced to satisfy a withdrawn requirement
+
+#### Scenario: Native integration is re-verified after SDK or native changes
+
+- **WHEN** the Sentry SDK version, native Android or iOS configuration, or telemetry bootstrap changes
+- **THEN** the merged Android manifest, native OFF/ON acceptance and iOS Profile/Release behavior are re-verified on real builds and recorded separately from host test results
