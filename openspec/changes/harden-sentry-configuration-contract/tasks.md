@@ -50,3 +50,8 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
   - `bootstrapApplication` initializing telemetry regardless of consent → `bootstrap_test.dart` (three process-latch cases).
   - After restoring, the contract, boundary, Supabase reporting and bootstrap tests pass again (64 tests).
 - 4.7: after the deltas, the only stale change references in the three canonical specs (`application-observability` lines 471 and 477, "for this change" and "a withdrawn requirement") are inside the replaced native reporting requirement. The new configuration requirement overlaps the console-interception requirement on `enablePrintBreadcrumbs` without contradicting it. Out of scope and unchanged: "the accepted limitation in design" in the automatic Dart errors requirement.
+
+### CI (task 3.1, PR #77)
+
+- Build path: on `d3d036b` the gate detected native-relevant files and built. The first attempt failed before compiling, with Maven Central answering `429 Too Many Requests` for Kotlin Gradle plugin metadata; the rerun of the failed job succeeded in about 5.5 minutes.
+- Skip path: not observable on this PR, because the gate compares the whole PR against its base and the PR changes `lib/main.dart`. To verify on the next PR that touches none of the gated paths.
