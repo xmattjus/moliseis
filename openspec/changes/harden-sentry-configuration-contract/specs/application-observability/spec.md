@@ -9,7 +9,7 @@ Production Sentry SDK initialization and the native consent acceptance tests SHA
 #### Scenario: Effective options satisfy the privacy contract
 
 - **WHEN** the shared configuration is applied to SDK options in Debug and in non-Debug mode
-- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer is installed and removes exception text from an automatic event, the trace lifecycle is streaming, the tracing sample rate is `0` in Debug and `0.4` otherwise, and profiling is unset or `0`
+- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer itself is installed and returns an automatic event with its technical identity but without exception text, the trace lifecycle is streaming, the tracing sample rate is `0` in Debug and `0.4` otherwise, and profiling is unset or `0`
 
 #### Scenario: Protected option is weakened inside the shared configuration
 
@@ -48,5 +48,5 @@ The application SHALL retain official native SDK integration and public lifecycl
 #### Scenario: Native integration is re-verified after SDK or native changes
 
 - **WHEN** the Sentry SDK version, native Android or iOS configuration, or telemetry bootstrap changes
-- **THEN** the merged Android manifest and native OFF/ON acceptance are re-verified on real builds, iOS Profile and Release builds succeed and a Release launch on device is observed with consent OFF and ON
+- **THEN** the merged Android manifest and native OFF/ON acceptance are re-verified on real builds, iOS Profile and Release builds succeed and separate Release launches on device are observed with persisted consent OFF and then persisted consent ON
 - **AND** build success, host test results and on-device runtime observations are recorded separately
