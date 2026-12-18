@@ -22,25 +22,13 @@ class ContentBaseListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final minHeight = verticalTrailing != null ? 96.0 : 88.0;
-    final textScaleMinFactor = verticalTrailing != null ? 1.0 : 1.5;
-    final textScaleOffset = verticalTrailing != null ? 50.0 : 30.0;
-
-    final textScaleFactor =
-        MediaQuery.textScalerOf(
-          context,
-        ).clamp(maxScaleFactor: 3).scale(minHeight) /
-        minHeight;
-
-    // Calculates the height this widget should have based on the device text
-    // size.
-    final finalHeight = textScaleFactor > textScaleMinFactor
-        ? ((textScaleFactor - 1) * textScaleOffset) + minHeight
-        : minHeight;
 
     return InkWell(
       onTap: onPressed != null ? () => onPressed!(content) : null,
       child: Container(
-        height: finalHeight,
+        // Grows with the content (e.g. larger text); the Row keeps the image
+        // vertically centered.
+        constraints: BoxConstraints(minHeight: minHeight),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           mainAxisSize: MainAxisSize.min,

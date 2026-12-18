@@ -26,34 +26,31 @@ class ContentSliverGrid extends StatelessWidget {
       );
     }
 
-    final isCompact = context.windowSizeClass.isCompact;
-
-    var itemWidth = kGridViewCardWidth;
-    var itemHeight = kGridViewCardHeight;
-
-    if (isCompact) {
-      itemWidth = kListViewCardWidth;
-      itemHeight = kListViewCardHeight;
+    if (context.windowSizeClass.isCompact) {
+      // A list, not a fixed-extent grid, so items can grow with their content.
+      return SliverList.separated(
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (_, index) {
+          final content = items[index];
+          return ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: kListViewCardHeight),
+            child: ContentBaseListItem(
+              content,
+              key: ValueKey<String>('list-item:${content.remoteId}-$index'),
+              onPressed: onPressed,
+              horizontalTrailing: FavouriteButton(content: content),
+              verticalTrailing: content is Event
+                  ? EventFormattedDateTime(event: content)
+                  : null,
+            ),
+          );
+        },
+      );
     }
-
-    final padding = isCompact
-        ? EdgeInsets.zero
-        : const EdgeInsets.symmetric(horizontal: 16);
 
     final childrenDelegate = SliverChildBuilderDelegate((_, index) {
       final content = items[index];
-
-      if (isCompact) {
-        return ContentBaseListItem(
-          content,
-          key: ValueKey<String>('list-item:${content.remoteId}-$index'),
-          onPressed: onPressed,
-          horizontalTrailing: FavouriteButton(content: content),
-          verticalTrailing: content is Event
-              ? EventFormattedDateTime(event: content)
-              : null,
-        );
-      }
 
       if (content is Event) {
         return ContentEventCardGridItem(
@@ -75,15 +72,15 @@ class ContentSliverGrid extends StatelessWidget {
       );
     }, childCount: items.length);
 
-    final gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: itemWidth,
+    const gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: kGridViewCardWidth,
       mainAxisSpacing: 8,
       crossAxisSpacing: 8,
-      mainAxisExtent: itemHeight,
+      mainAxisExtent: kGridViewCardHeight,
     );
 
     return SliverPadding(
-      padding: padding,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverGrid(
         delegate: childrenDelegate,
         gridDelegate: gridDelegate,

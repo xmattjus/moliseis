@@ -10,6 +10,7 @@ import 'package:moliseis/domain/models/city.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/content_submission_form_data.dart';
 import 'package:moliseis/domain/models/event.dart';
+import 'package:moliseis/domain/models/media.dart';
 import 'package:moliseis/domain/models/place.dart';
 import 'package:moliseis/generated/objectbox.g.dart';
 
@@ -47,6 +48,7 @@ Event makeEvent({
   ContentCategory category = ContentCategory.unknown,
   LatLng coordinates = const LatLng(41.56, 14.66),
   City? city,
+  List<Media> media = const [],
   bool isSaved = false,
 }) => Event(
   remoteId: remoteId,
@@ -61,7 +63,7 @@ Event makeEvent({
   createdAt: _defaultDate,
   modifiedAt: _defaultDate,
   city: city ?? testCity(),
-  media: const [],
+  media: media,
   isSaved: isSaved,
 );
 
@@ -75,6 +77,7 @@ Place makePlace({
   LatLng coordinates = const LatLng(41.56, 14.66),
   DateTime? modifiedAt,
   City? city,
+  List<Media> media = const [],
   bool isSaved = false,
 }) => Place(
   remoteId: remoteId,
@@ -86,7 +89,7 @@ Place makePlace({
   createdAt: _defaultDate,
   modifiedAt: modifiedAt ?? _defaultDate,
   city: city ?? testCity(),
-  media: const [],
+  media: media,
   isSaved: isSaved,
 );
 
