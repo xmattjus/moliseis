@@ -9,7 +9,7 @@ Production Sentry SDK initialization and the native consent acceptance tests SHA
 #### Scenario: Effective options satisfy the privacy contract
 
 - **WHEN** the shared configuration is applied to SDK options in Debug and in non-Debug mode
-- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer itself is installed and returns an automatic event with its technical identity but without exception text, the trace lifecycle is streaming, the tracing sample rate is `0` in Debug and `0.4` otherwise, and profiling is unset or `0`
+- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer itself is installed and returns an automatic event with its technical identity but without exception text, the trace lifecycle is streaming, the tracing sample rate is `0` in Debug and `0.4` otherwise, and no profiling is enabled
 
 #### Scenario: Protected option is weakened inside the shared configuration
 

@@ -138,3 +138,60 @@ jobs:
             --allow-run="$(command -v deno)" \
             --reporter=dot \
             "${test_files[@]}"
+
+  android-debug-build:
+    name: Android Debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # The PR merge commit and its base parent, for the path gate.
+          fetch-depth: 2
+
+      # Required checks must always report, so gate inside the job rather than
+      # with a workflow paths filter. See .github/CI.md.
+      - name: Decide whether native-relevant files changed
+        id: gate
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! changed="$(git diff --name-only HEAD^1 HEAD)"; then
+            echo "Cannot compute the PR diff; building (fail closed)."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pattern='^(android/|lib/main\.dart$|lib/config/|pubspec\.(yaml|lock)$|\.github/workflows/pull-request\.yml$)'
+          if grep -Eq "$pattern" <<< "$changed"; then
+            echo "Native-relevant files changed; building."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No native-relevant files changed; skipping the build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Java
+        if: steps.gate.outputs.build == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter
+        if: steps.gate.outputs.build == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install locked Flutter dependencies
+        if: steps.gate.outputs.build == 'true'
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Android Debug APK
+        if: steps.gate.outputs.build == 'true'
+        run: flutter build apk --debug --no-pub

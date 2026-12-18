@@ -89,6 +89,15 @@ no blanket prohibition on exceptions.
   the local Talker viewer/observer retain their approved roles.
 - Use `runTracedResult` for existing manual Result traces; it never reports
   exceptions. Review automatic SDK integration ownership before enabling capture.
+- Configure Sentry only through `lib/config/sentry_configuration.dart`; native
+  acceptance may override only DSN, environment and transport. The contracts live in
+  [application-observability](openspec/specs/application-observability/spec.md),
+  [session-replay-privacy](openspec/specs/session-replay-privacy/spec.md) and
+  [sentry-consent-lifecycle](openspec/specs/sentry-consent-lifecycle/spec.md), and are
+  guarded by `test/config/sentry_configuration_test.dart` and
+  `test/utils/logging/sdk_boundary_test.dart`. Never adapt a failing privacy test to
+  new behavior: change required behavior only through an intentional, reviewed spec
+  change. Fixing a test to restore conformance remains allowed.
 - These project rules take precedence over generic bundled Sentry skill examples.
   `test/utils/logging/sdk_boundary_test.dart` guards representative bypasses;
   it does not prove semantic correctness or payload privacy.
