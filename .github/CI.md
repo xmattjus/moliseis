@@ -7,9 +7,8 @@ del branch: i required checks si impostano separatamente nel ruleset di `main`.
 
 ## Required checks attuali
 
-Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze` e
-`Autonomous Deno tests`. `Android Debug build` va aggiunto dal proprietario dopo
-il primo run riuscito, senza rimuovere i tre esistenti. Verificare lo stato con
+Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze`,
+`Autonomous Deno tests` e `Android Debug build`. Verificare lo stato con
 `gh api repos/xmattjus/moliseis/rules/branches/main`. I test di contratto e di
 architettura Sentry (`test/config/sentry_configuration_test.dart`,
 `test/utils/logging/sdk_boundary_test.dart`) fanno parte del job

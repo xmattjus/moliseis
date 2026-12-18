@@ -17,7 +17,7 @@
 - [ ] 3.1 Add the path-gated, fail-closed Android Debug build job with locked dependencies to `.github/workflows/pull-request.yml`; verify on the PR that it builds when a gated file changes and succeeds without building otherwise
 - [x] 3.2 Update `.github/CI.md` for the fourth job, the gate paths and the current required checks; verify it matches the workflow and the rules API
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
-- [ ] 3.4 Owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API and record the result
+- [x] 3.4 Owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API and record the result
 
 ## 4. Verification campaign
 
@@ -55,3 +55,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 - Build path: on `d3d036b` the gate detected native-relevant files and built. The first attempt failed before compiling, with Maven Central answering `429 Too Many Requests` for Kotlin Gradle plugin metadata; the rerun of the failed job succeeded in about 5.5 minutes.
 - Skip path: not observable on this PR, because the gate compares the whole PR against its base and the PR changes `lib/main.dart`. To verify on the next PR that touches none of the gated paths.
+
+### Required checks (task 3.4, 2026-12-18)
+
+- The owner added `Android Debug build` to the `main` ruleset. The rules API lists `Autonomous Flutter tests`, `Flutter analyze`, `Autonomous Deno tests` and `Android Debug build`, all bound to GitHub Actions (integration 15368), matching the app that reports the PR check runs; the three previous checks are kept.
