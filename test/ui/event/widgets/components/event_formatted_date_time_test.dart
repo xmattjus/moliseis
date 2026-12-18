@@ -4,6 +4,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart' as intl;
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/ui/event/widgets/components/event_formatted_date_time.dart';
@@ -268,6 +269,81 @@ void main() {
         find.text('${normalizedStart.day} - ${normalizedEnd.day} $month'),
         findsOneWidget,
       );
+    });
+
+    group('layout', () {
+      Future<void> pumpLayout(
+        WidgetTester tester, {
+        required double width,
+        required double scale,
+      }) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('it'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: const <Locale>[Locale('it')],
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: const Size(390, 844),
+                textScaler: TextScaler.linear(scale),
+                alwaysUse24HourFormat: true,
+              ),
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: EventFormattedDateTime(
+                      event: makeEvent(
+                        startDate: DateTime.utc(2026, 12, 8, 19),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Rect iconRect(WidgetTester tester, IconData icon) =>
+          tester.getRect(find.byIcon(icon));
+      Rect textRect(WidgetTester tester, String text) =>
+          tester.getRect(find.text(text));
+
+      for (final scale in <double>[1, 2]) {
+        testWidgets('centers each icon on its own label at ${scale}x', (
+          tester,
+        ) async {
+          await pumpLayout(tester, width: 390, scale: scale);
+
+          expect(
+            iconRect(tester, Symbols.calendar_month).center.dy,
+            moreOrLessEquals(textRect(tester, '8 dicembre').center.dy),
+          );
+          expect(
+            iconRect(tester, Symbols.schedule).center.dy,
+            moreOrLessEquals(textRect(tester, '20:00').center.dy),
+          );
+        });
+      }
+
+      testWidgets('wraps the clock icon together with the time', (
+        tester,
+      ) async {
+        await pumpLayout(tester, width: 160, scale: 2);
+
+        final calendar = iconRect(tester, Symbols.calendar_month);
+        final clock = iconRect(tester, Symbols.schedule);
+        final time = textRect(tester, '20:00');
+
+        expect(clock.top, greaterThan(calendar.bottom), reason: 'new line');
+        expect(clock.center.dy, moreOrLessEquals(time.center.dy));
+        expect(clock.right, lessThan(time.left));
+        expect(clock.left, calendar.left, reason: 'wrapped line starts left');
+        expect(tester.takeException(), isNull);
+      });
     });
   });
 }

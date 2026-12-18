@@ -2,6 +2,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/event.dart';
+import 'package:moliseis/ui/core/ui/custom_rich_text.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
 
 /// Displays a localized date and time summary for an event.
@@ -119,27 +120,23 @@ class _EventFormattedDateTimeState extends State<EventFormattedDateTime> {
             alwaysUse24HourFormat: force24HourFormat,
           );
 
+    // Each icon and label pair is one CustomRichText, like the city row, so the
+    // icon stays centered on its text and both wrap to a new line together.
     return Wrap(
-      alignment: WrapAlignment.end,
-      spacing: 4,
-      runAlignment: WrapAlignment.end,
+      spacing: 12,
       runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Icon(Symbols.calendar_month, size: 18, color: color),
-        Text(
-          date,
-          style: textStyle,
-          softWrap: false,
-          overflow: TextOverflow.fade,
+        CustomRichText(
+          Text(date, style: textStyle),
+          labelTextStyle: textStyle,
+          icon: Icon(Symbols.calendar_month, color: color),
         ),
-        if (startTime != null) const SizedBox(width: 4),
-        if (startTime != null) Icon(Symbols.schedule, size: 18, color: color),
         if (startTime != null)
-          Text(
-            startTime,
-            style: textStyle,
-            softWrap: false,
-            overflow: TextOverflow.fade,
+          CustomRichText(
+            Text(startTime, style: textStyle),
+            labelTextStyle: textStyle,
+            icon: Icon(Symbols.schedule, color: color),
           ),
       ],
     );
