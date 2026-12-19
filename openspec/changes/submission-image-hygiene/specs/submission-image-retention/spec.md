@@ -52,7 +52,7 @@ The system SHALL record a destruction before calling Cloudinary, after confirmin
 - **THEN** the cleanup sees the reference and does not record a destruction
 
 ### Requirement: Coordination transitions are fenced
-Each recorded destruction SHALL carry a generation that changes with every new reservation. A reservation SHALL NOT replace a pending destruction. A confirmation or reopening SHALL take effect only when the current generation and object still match the ones the caller observed. Otherwise it SHALL change nothing.
+Each coordination record SHALL carry a generation that changes with every new reservation or rewrite mark. Neither a reservation nor a rewrite mark SHALL replace a pending destruction. A confirmation or reopening SHALL take effect only when the current generation and object still match the ones the caller observed. Otherwise it SHALL change nothing.
 
 #### Scenario: Stale reservation
 - **GIVEN** a destruction of object B is pending
@@ -93,12 +93,17 @@ A destruction whose outcome is unknown, because of a timeout, a crash or a lost 
 - **THEN** at most the examined object is destroyed and the recorded state stays consistent
 
 ### Requirement: Destroyed images are not referenced again without a new upload
-After a destruction is recorded, a new reference to that `public_id` SHALL be accepted only when the current Cloudinary object is verified as a different object from the one destroyed, against the current generation. A URL version alone SHALL NOT prove that a new upload exists.
+After a destruction is recorded, a new reference to that `public_id` SHALL be accepted only when the current Cloudinary object is verified as a different object from the one destroyed, against the current generation, and the receipt's URL and dimensions match that object. A URL version alone SHALL NOT prove that a new upload exists.
 
 #### Scenario: Stale URL with an edited version
 - **GIVEN** an image was destroyed
 - **WHEN** a request associates its URL with a different version number and no new object exists
 - **THEN** the association is refused as unavailable
+
+#### Scenario: Old receipt after a re-upload
+- **GIVEN** object A was destroyed and the image was uploaded again as object B with different dimensions
+- **WHEN** a request associates a receipt carrying A's URL and dimensions
+- **THEN** the association is refused as unavailable, and the recovery uploads or prepares the image again
 
 #### Scenario: Valid re-upload
 - **GIVEN** an image was destroyed and later uploaded again
