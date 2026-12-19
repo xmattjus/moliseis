@@ -86,16 +86,8 @@ export type Database = {
           source_asset_import_claimed_at: string | null;
           start_date: string | null;
           status: Database["public"]["Enums"]["submission_status"];
-          status_email_attempted_at: string | null;
-          status_email_key: string | null;
-          status_email_last_error: string | null;
-          status_email_message_id: string | null;
-          status_email_sent_at: string | null;
-          status_email_state: string | null;
           target_event_id: number | null;
-          user_email: string | null;
           user_id: string;
-          user_name: string | null;
         };
         Insert: {
           address?: string | null;
@@ -125,16 +117,8 @@ export type Database = {
           source_asset_import_claimed_at?: string | null;
           start_date?: string | null;
           status?: Database["public"]["Enums"]["submission_status"];
-          status_email_attempted_at?: string | null;
-          status_email_key?: string | null;
-          status_email_last_error?: string | null;
-          status_email_message_id?: string | null;
-          status_email_sent_at?: string | null;
-          status_email_state?: string | null;
           target_event_id?: number | null;
-          user_email?: string | null;
           user_id: string;
-          user_name?: string | null;
         };
         Update: {
           address?: string | null;
@@ -164,16 +148,8 @@ export type Database = {
           source_asset_import_claimed_at?: string | null;
           start_date?: string | null;
           status?: Database["public"]["Enums"]["submission_status"];
-          status_email_attempted_at?: string | null;
-          status_email_key?: string | null;
-          status_email_last_error?: string | null;
-          status_email_message_id?: string | null;
-          status_email_sent_at?: string | null;
-          status_email_state?: string | null;
           target_event_id?: number | null;
-          user_email?: string | null;
           user_id?: string;
-          user_name?: string | null;
         };
         Relationships: [
           {
@@ -654,9 +630,7 @@ export type Database = {
           p_longitude: number;
           p_name: string;
           p_start_date: string;
-          p_user_email?: string;
           p_user_id: string;
-          p_user_name?: string;
         };
         Returns: {
           outcome: string;

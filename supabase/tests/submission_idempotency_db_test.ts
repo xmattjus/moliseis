@@ -20,7 +20,6 @@ type SubmissionInput = {
   allDay?: boolean | null;
   startDate?: string | null;
   endDate?: string | null;
-  contacts?: { email: string | null; name: string | null };
 };
 
 function localDatabaseUrl(): string {
@@ -87,11 +86,6 @@ async function submit(sql: Sql, input: SubmissionInput): Promise<Outcome> {
       ${input.category ?? null}::public.content_category,
       ${sql.json(input.assets ?? [])}
       ${input.allDay === undefined ? sql`` : sql`, ${input.allDay}::boolean`}
-      ${
-    input.contacts === undefined
-      ? sql``
-      : sql`, p_user_email => ${input.contacts.email}::text, p_user_name => ${input.contacts.name}::text`
-  }
     )
   `;
   return result;
@@ -520,9 +514,9 @@ Deno.test("keys are user-scoped and public roles cannot execute the RPC", async 
     const [privileges] = await sql<
       { anon: boolean; authenticated: boolean; service_role: boolean }[]
     >`
-      select has_function_privilege('anon', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean, text, text)', 'execute') as anon,
-             has_function_privilege('authenticated', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean, text, text)', 'execute') as authenticated,
-             has_function_privilege('service_role', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean, text, text)', 'execute') as service_role
+      select has_function_privilege('anon', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as anon,
+             has_function_privilege('authenticated', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as authenticated,
+             has_function_privilege('service_role', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as service_role
     `;
     assertEquals(privileges, {
       anon: false,
@@ -719,43 +713,27 @@ Deno.test("all-day commits atomically and replay preserves the first mode and da
   }
 });
 
-Deno.test("installed-client contacts are accepted, ignored and never stored", async () => {
+Deno.test("submitter contact columns and RPC parameters are gone", async () => {
   const sql = client();
-  const userId = await createUser(sql);
   try {
-    const key = crypto.randomUUID();
-    const withContacts = await submit(sql, {
-      userId,
-      key,
-      contacts: { email: "installed@example.test", name: "Installed app" },
-    });
-    assertEquals(withContacts.outcome, "created");
-    const replay = await submit(sql, {
-      userId,
-      key,
-      contacts: { email: "other@example.test", name: "Other" },
-    });
-    assertEquals(replay, { ...withContacts, outcome: "replayed" });
-    const withoutContacts = await submit(sql, {
-      userId,
-      key: crypto.randomUUID(),
-    });
-    assertEquals(withoutContacts.outcome, "created");
-    const invalidContacts = await submit(sql, {
-      userId,
-      key: crypto.randomUUID(),
-      contacts: { email: "", name: null },
-    });
-    assertEquals(invalidContacts.outcome, "created");
     assertEquals(
       [
-        ...await sql`select user_email, user_name from public.content_submissions
-          where user_id = ${userId} order by id`,
+        ...await sql`select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'content_submissions'
+            and (column_name in ('user_email', 'user_name')
+              or column_name like 'status\_email\_%')`,
       ],
-      Array.from({ length: 3 }, () => ({ user_email: null, user_name: null })),
+      [],
+    );
+    assertEquals(
+      [
+        ...await sql`select p.oid from pg_proc p
+          where p.proname = 'submit_content'
+            and p.proargnames && array['p_user_email', 'p_user_name']`,
+      ],
+      [],
     );
   } finally {
-    await cleanupUser(sql, userId);
     await sql.end();
   }
 });

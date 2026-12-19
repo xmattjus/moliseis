@@ -157,9 +157,6 @@ Deno.test("M3 reject X atomically watermarks X and enqueues current Y with inher
 Deno.test("M3 reject ignore suppresses replacement over history without contacts", () =>
   fixture(async (sql, userId, source) => {
     await observeNewer(sql, source);
-    await sql`update public.content_submissions set user_email=null,user_name=null where external_event_record_id=${
-      String(source.record_id)
-    }`;
     const [result] =
       await sql`select * from public.reject_external_event_submission(${
         String(source.pending_submission_id)
@@ -221,9 +218,6 @@ Deno.test("M3 un-ignore immediately enqueues newer source over history without c
     await sql`select * from public.reject_external_event_submission(${
       String(source.pending_submission_id)
     },${userId},true)`;
-    await sql`update public.content_submissions set user_email=null,user_name=null where id=${
-      String(source.pending_submission_id)
-    }`;
     const [ignored] =
       await sql`select ignored_at from public.external_event_records where id=${
         String(source.record_id)

@@ -51,8 +51,6 @@ function stableRow(row: LegacySubmission): string {
     "handled_at",
     "start_date",
     "end_date",
-    "status_email_attempted_at",
-    "status_email_sent_at",
   ]);
   return JSON.stringify(
     Object.keys(row).sort().filter((key) => !ignored.has(key)).map((key) => {
