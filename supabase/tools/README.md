@@ -119,3 +119,36 @@ percentage is accepted. Populate `external_event_cutover_report.template.json`
 with actual production evidence under M9: its counts are initially unknown and
 production audit/backfill/cut-over remain **NOT_EXECUTED** in this
 implementation.
+
+## Cloudinary image hygiene check
+
+`verify_cloudinary_image_hygiene.ts` runs tasks 1.1–1.3 of the
+`submission-image-hygiene` change against the real Cloudinary account. It
+uploads the synthetic images in `fixtures/cloudinary_hygiene/` (fake GPS,
+author, device and capture time) with today's signed contract and with the
+candidate stripping flag. It downloads each stored original and inspects it
+with ExifTool. It then destroys a test object by `asset_id` with CDN
+invalidation, re-uploads the same `public_id`, retries the stale destruction,
+and reports whether Cloudinary lists backup versions. Every object it creates
+is destroyed at the end and carries the tag `moliseis_hygiene_check`.
+
+The output contains results only: no secrets, URLs or metadata values. It
+exits with status 1 if the candidate fails any case. The `current` variant is a
+baseline and is expected to keep metadata.
+
+```sh
+export CLOUDINARY_CLOUD_NAME=… CLOUDINARY_API_KEY=… CLOUDINARY_API_SECRET=…
+export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
+deno run --allow-env --allow-net=api.cloudinary.com,res.cloudinary.com \
+  --allow-read --allow-write --allow-run=exiftool \
+  supabase/tools/verify_cloudinary_image_hygiene.ts \
+  [--flag fl_force_strip] [--cdn-wait 300] [--skip-destroy]
+deno test --allow-read --allow-write --allow-run=exiftool \
+  supabase/tools/verify_cloudinary_image_hygiene_test.ts
+```
+
+Requires ExifTool on `PATH`. `fixtures/cloudinary_hygiene/make_fixtures.sh`
+regenerates the images with ImageMagick and ExifTool. HEIC is not covered;
+check it by hand if the app can upload it. Whether backup is enabled must also
+be confirmed in the Cloudinary console, because a missing versions list does not
+prove that older backups are absent.
