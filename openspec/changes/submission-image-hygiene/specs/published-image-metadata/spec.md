@@ -30,7 +30,7 @@ Every image uploaded from the app or stored by external event import SHALL be st
 - **THEN** either the stored original has no personal metadata, or the upload counts as historical and the audit run at least one hour after the deploy finds it
 
 ### Requirement: Historical images are audited and fixed by hand
-A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each such image while keeping every reference consistent. Running it is outside this change. Invariant 19 SHALL NOT be declared satisfied until an audit run at least one hour after the deploy is clean.
+A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each Cloudinary image with personal metadata, keeping every reference consistent; running it is outside this change. Invariant 19 SHALL NOT be declared satisfied until an audit run at least one hour after the deploy finds no Cloudinary image with personal metadata.
 
 #### Scenario: Audit of referenced images
 - **WHEN** the operator runs the audit on the exported URLs
@@ -40,6 +40,15 @@ A read-only audit tool SHALL classify the personal metadata of every image refer
 - **GIVEN** a pending submission holds an image with personal metadata
 - **WHEN** an Admin removes it in the editor after the deploy and adds a clean copy, whose different bytes give it a new identity
 - **THEN** the new image has no personal metadata, and the cleanup later destroys the old object once it is unreferenced
+
+#### Scenario: Published image outside the cleanup prefix
+- **GIVEN** a published Cloudinary image outside `content_submissions/` carries personal metadata
+- **WHEN** an Admin replaces its references with a clean copy
+- **THEN** the old object is deleted by hand once unreferenced, because the cleanup never sees it
+
+#### Scenario: Third-party image
+- **WHEN** the audit reports personal metadata in an image hotlinked from another site
+- **THEN** it does not block invariant 19, because Molise Is did not upload it
 
 #### Scenario: Audit still finds personal metadata
 - **WHEN** a later audit still reports an image with personal metadata

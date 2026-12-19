@@ -117,7 +117,7 @@
 - [ ] 5.1 Add the stripping flag to the content preset. Deploy the migration, then the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and record the deploy time. Verify against production that:
   - a new upload's original has no personal metadata;
   - a Public submission and its retry from the current app's payload succeed.
-- [ ] 5.2 Document in `supabase/tools/README.md` the manual procedure for historical images from the design: when to run it, the clean copy for pending submissions, the SQL update for published `media` and its `submissions_assets` rows, and the repeated audit. Verify by review that every step uses an existing path and that no per-URL data is committed.
+- [ ] 5.2 Document in `supabase/tools/README.md` the manual procedure for historical images from the design: when to run it, the clean copy for pending submissions, the SQL update for published `media` and its `submissions_assets` rows, the manual deletion of old objects outside `content_submissions/`, the exclusion of third-party images, and the repeated audit. Verify by review that every step uses an existing path and that no per-URL data is committed.
 - [ ] 5.3 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR:
   - the counts;
   - that no destruction row was written;
@@ -132,6 +132,6 @@
 
 ## Workflow follow-up
 
-- Record in #69 that the manual procedure for historical images, ending with a clean audit, is a prerequisite of change 4. The audit of 2026-12-19 found personal metadata in 26 of 116 `media` URLs and 8 of 315 `submissions_assets` URLs.
+- Record in #69 that the manual procedure for historical images, ending with a clean audit, is a prerequisite of change 4. The audit of 2026-12-19 found personal metadata in 26 of 116 `media` URLs (11 on Cloudinary, 6 of them outside `content_submissions/`; 15 third-party, out of scope) and 8 of 315 `submissions_assets` URLs.
 - Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them, and with the expiry of any retained backup copies.
 - Archive the change after review and release.
