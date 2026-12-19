@@ -23,7 +23,7 @@ The Public form SHALL NOT show, require, validate or keep a contributor name or 
 - **THEN** the stored entry is rewritten without those keys, and an eligible restoration preserves its other supported fields under the existing session and authorization rules
 
 ### Requirement: Installed clients can still send contacts
-`submit-content` SHALL accept an otherwise-valid request that also contains `user_name` and `user_email`, whatever their values, and SHALL respond exactly as it does without them. The server SHALL NOT validate, store, forward, log or report these values. A request without them SHALL be valid when its remaining fields and authentication satisfy the existing submission contract.
+`submit-content` SHALL accept an otherwise-valid request that also contains `user_name` and `user_email`, whatever their values, and SHALL respond exactly as it does without them. The existing request body-size limit still applies to the whole request, contacts included, before they are ignored. The server SHALL NOT validate, store, forward, log or report these values. A request without them SHALL be valid when its remaining fields and authentication satisfy the existing submission contract.
 
 #### Scenario: An installed app sends the previous payload
 - **WHEN** an app released before this change sends an otherwise-valid submission with `user_name` and `user_email`
