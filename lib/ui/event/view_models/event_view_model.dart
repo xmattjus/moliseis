@@ -104,16 +104,8 @@ class EventViewModel extends ChangeNotifier {
 
   /// Returns events for [day], sorted by start date and then remote id.
   List<Event> getEventsOnDay(EventCalendarDate day) {
-    return _all.where((event) => isEventOnDay(event, day)).toList()
-      ..sort((a, b) {
-        final startDateCompare = a.startDate.compareTo(b.startDate);
-
-        if (startDateCompare != 0) {
-          return startDateCompare;
-        }
-
-        return a.remoteId.compareTo(b.remoteId);
-      });
+    // Preserves the repository order (startDate, then remoteId).
+    return _all.where((event) => isEventOnDay(event, day)).toList();
   }
 
   Future<Result<void>> _loadAll() async {

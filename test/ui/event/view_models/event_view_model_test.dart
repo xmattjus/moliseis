@@ -101,6 +101,42 @@ void main() {
         },
       );
 
+      test('keeps repository order for yearly and direct day lists', () async {
+        final date = EventCalendarDate(2026, 4, 2);
+        final ordered = [
+          makeEvent(
+            remoteId: 9,
+            startDate: DateTime.utc(2026, 4, 1, 10),
+            endDate: DateTime.utc(2026, 4, 3, 10),
+          ),
+          makeEvent(remoteId: 3, startDate: DateTime.utc(2026, 4, 2, 10)),
+          makeEvent(remoteId: 5, startDate: DateTime.utc(2026, 4, 2, 10)),
+          makeEvent(remoteId: 2, startDate: DateTime.utc(2026, 4, 2, 12)),
+        ];
+        final repository = FakeEventRepository(
+          getByCurrentYearResult: Result.success([
+            ...ordered.take(2),
+            makeEvent(remoteId: 7, startDate: DateTime.utc(2026, 4, 5, 10)),
+            ...ordered.skip(2),
+          ]),
+        );
+        final vm = await buildLoaded(repository);
+
+        vm.selectDate(date);
+        await settleEventDay(vm);
+        expect(vm.byMonth.map((event) => event.remoteId), [9, 3, 5, 2]);
+        expect(repository.getByDateCallCount, 0);
+
+        repository
+          ..getByCurrentYearResult = const Result.success([])
+          ..getByDateResult = Result.success(ordered);
+        await vm.loadAll.runAsync();
+        vm.selectDate(date);
+        await settleEventDay(vm);
+        expect(repository.getByDateCallCount, 1);
+        expect(vm.byMonth.map((event) => event.remoteId), [9, 3, 5, 2]);
+      });
+
       test(
         'recomputes and invalidates the selected-day cache after reloads',
         () async {

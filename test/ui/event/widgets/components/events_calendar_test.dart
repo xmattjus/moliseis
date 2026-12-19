@@ -157,10 +157,11 @@ void main() {
   });
 
   group('EventViewModel.getEventsOnDay', () {
-    test('returns events sorted by start date and remote id', () async {
+    test('filters the day without reordering repository results', () async {
       final repository = FakeEventRepository(
         getByCurrentYearResult: Result.success([
           makeEvent(remoteId: 2, startDate: DateTime(2026, 3, 11, 10)),
+          makeEvent(remoteId: 4, startDate: DateTime(2026, 3, 12, 8)),
           // Test readability benefits from redundant argument values.
           // ignore: avoid_redundant_argument_values
           makeEvent(remoteId: 1, startDate: DateTime(2026, 3, 11, 10)),
@@ -176,7 +177,7 @@ void main() {
             .getEventsOnDay(EventCalendarDate(2026, 3, 11))
             .map((event) => event.remoteId)
             .toList(growable: false),
-        <int>[3, 1, 2],
+        <int>[2, 1, 3],
       );
     });
   });
