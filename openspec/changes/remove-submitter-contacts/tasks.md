@@ -20,7 +20,7 @@
 
 ## 4. Release and cleanup
 
-- [ ] 4.1 Delete `notify-submission-status` and remove the Brevo and monitoring secrets, then wait longer than the Edge Function wall-clock limit. Only then deploy the first migration, then the updated functions. Verify against the deployed server that a request in the current app's format and its retry succeed, and that a moderation change sends no email.
+- [x] 4.1 Delete `notify-submission-status` and remove the Brevo and monitoring secrets, then wait longer than the Edge Function wall-clock limit. Only then deploy the first migration, then the updated functions. Verify against the deployed server that a request in the current app's format and its retry succeed, and that a moderation change sends no email.
 - [ ] 4.2 Run the one-off Brevo cleanup by stored addresses and message IDs, printing only counts. Then empty the monitoring mailbox and its trash. Verify with the script's final search over every stored address and message ID, and record in #69 each remaining match with its expiry before going on.
 - [ ] 4.3 Revoke the Brevo API key. Verify that the key no longer appears in Brevo and that no secret references it.
 - [ ] 4.4 Add and deploy the second migration, which drops `user_name`, `user_email` and the `status_email_*` columns. Verify that the database tests pass, and that the columns and the two parameters are absent in production.
