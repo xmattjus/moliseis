@@ -175,3 +175,33 @@ regenerates the images with ImageMagick and ExifTool. HEIC is not covered;
 check it by hand if the app can upload it. Whether backup is enabled must also
 be confirmed in the Cloudinary console, because a missing versions list does not
 prove that older backups are absent.
+
+## Personal metadata audit of referenced images
+
+`audit_image_metadata.ts` is read-only. It downloads each referenced image
+from the public CDN and inspects it with ExifTool. It needs no Cloudinary or
+Supabase credentials and makes no Admin API calls. It prints counts by status
+(`clean`, `personal`, `unavailable` for a 404, `error`) and by category
+(`location`, `author`, `device`, `capture_time`). The per-URL list of images
+that are not clean goes to the report file: keep it private and out of the
+repository.
+
+Export the URLs from the Supabase SQL editor as CSV, one query per table, so
+that published images are counted apart from submission images:
+
+```sql
+select distinct url from public.media;              -- media.csv, published (soft-deleted included)
+select distinct url from public.submissions_assets; -- submissions.csv
+```
+
+```sh
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  --allow-run=exiftool supabase/tools/audit_image_metadata.ts \
+  media.csv media-report.json
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  --allow-run=exiftool supabase/tools/audit_image_metadata.ts \
+  submissions.csv submissions-report.json
+```
+
+If `media` holds URLs from other hosts, widen `--allow-net` to those hosts or
+they are reported as `error`.
