@@ -1,8 +1,11 @@
 import { assertEquals } from "jsr:@std/assert@1";
 
 import {
+  destroyPassed,
   exifTool,
+  orientationByPixels,
   personalMetadataTags,
+  secondsUntilCdnStops,
   visualSize,
 } from "./verify_cloudinary_image_hygiene.ts";
 
@@ -79,3 +82,78 @@ Deno.test(
     );
   },
 );
+
+Deno.test(
+  { name: "pixel check sees the intended orientation", ignore },
+  async () => {
+    const original = await Deno.readFile(
+      new URL("jpeg_orientation.jpg", fixtures),
+    );
+    assertEquals(orientationByPixels(original, await exifTool(original)), true);
+    // Dropping the tag without rotating the pixels breaks the orientation.
+    const bare = await stripped("jpeg_orientation.jpg");
+    assertEquals(orientationByPixels(bare, await exifTool(bare)), false);
+  },
+);
+
+function fakeFetch(statuses: (number | "throw")[]): typeof fetch {
+  let call = 0;
+  return () => {
+    const status = statuses[Math.min(call++, statuses.length - 1)];
+    return status === "throw"
+      ? Promise.reject(new TypeError("network"))
+      : Promise.resolve(new Response(null, { status }));
+  };
+}
+
+Deno.test("only a 404 proves the CDN stopped serving", async () => {
+  const stopped = await secondsUntilCdnStops(
+    "https://example.test/x",
+    5,
+    fakeFetch([200, 503, "throw", 404]),
+    0,
+  );
+  assertEquals(typeof stopped.seconds, "number");
+  assertEquals(stopped.transientErrors, 2);
+  const served = await secondsUntilCdnStops(
+    "https://example.test/x",
+    0,
+    fakeFetch([200, 500]),
+    0,
+  );
+  assertEquals(served.seconds, null);
+});
+
+Deno.test("destroy check fails when any task 1.2 property fails", () => {
+  const passing = {
+    destroy_attempts: [
+      { method: "upload_api_destroy_asset_id", status: 200, result: "ok" },
+    ],
+    lookup_after_destroy: "absent",
+    cdn: { seconds: 30, transientErrors: 0 },
+    reupload_has_new_asset_id: true,
+    stale_retry: {
+      method: "upload_api_destroy_asset_id",
+      status: 200,
+      result: "not found",
+    },
+    new_object_survives_stale_retry: true,
+    new_object_downloadable: true,
+  };
+  assertEquals(destroyPassed(passing), true);
+  assertEquals(
+    destroyPassed({ ...passing, cdn: { seconds: null, transientErrors: 0 } }),
+    false,
+  );
+  assertEquals(
+    destroyPassed({
+      ...passing,
+      stale_retry: { ...passing.stale_retry, result: "ok" },
+    }),
+    false,
+  );
+  assertEquals(
+    destroyPassed({ ...passing, new_object_downloadable: false }),
+    false,
+  );
+});

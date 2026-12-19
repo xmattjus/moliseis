@@ -2,7 +2,10 @@
 // It uploads synthetic images to the real Cloudinary account, inspects the
 // stored originals with ExifTool, probes destruction by asset_id and CDN
 // invalidation, and removes every object it created. It prints results only:
-// never secrets, URLs or metadata values.
+// never secrets, URLs or metadata values. The sentinel check below only
+// detects the synthetic fixtures; it is not a general personal-data detector.
+import jpeg from "npm:jpeg-js@0.4.4";
+
 import { cloudinarySignature } from "../functions/_shared/cloudinary.ts";
 
 const SENTINEL = "MOLISEIS-SENTINEL";
@@ -62,6 +65,35 @@ export function visualSize(
       orientation <= 8
     ? { width: height, height: width }
     : { width, height };
+}
+
+/**
+ * Whether the red block of `jpeg_orientation.jpg` shows at the visual top
+ * right, as the original's Orientation 6 intends. Null when not a JPEG.
+ */
+export function orientationByPixels(
+  bytes: Uint8Array,
+  record: ExifToolRecord,
+): boolean | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  const image = jpeg.decode(bytes, { useTArray: true });
+  const orientation = Object.entries(record)
+    .find(([key]) => key.endsWith(":Orientation"))?.[1] ?? 1;
+  if (orientation !== 1 && orientation !== 6) return false;
+  const rotated = orientation === 6;
+  const visualWidth = rotated ? image.height : image.width;
+  const visualHeight = rotated ? image.width : image.height;
+  const isRed = (vx: number, vy: number) => {
+    // Orientation 6 displays the stored image rotated 90° clockwise.
+    const sx = rotated ? vy : vx;
+    const sy = rotated ? image.height - 1 - vx : vy;
+    const i = (Math.floor(sy) * image.width + Math.floor(sx)) * 4;
+    return image.data[i] > 200 && image.data[i + 1] < 80 &&
+      image.data[i + 2] < 80;
+  };
+  return isRed(visualWidth * 0.75, visualHeight * 0.25) &&
+    !isRed(visualWidth * 0.25, visualHeight * 0.25) &&
+    !isRed(visualWidth * 0.75, visualHeight * 0.75);
 }
 
 function requiredEnv(name: string): string {
@@ -125,14 +157,16 @@ async function upload(
   file: Fixture,
   publicId: string,
   transformation: string | null,
+  usePreset = true,
 ): Promise<Uploaded> {
   const signable: Record<string, string> = {
     public_id: publicId,
     timestamp: String(Math.floor(Date.now() / 1000)),
     overwrite: "false",
-    upload_preset: config.uploadPreset,
     tags: CHECK_TAG,
   };
+  // External event import uploads without the preset.
+  if (usePreset) signable.upload_preset = config.uploadPreset;
   if (transformation) signable.transformation = transformation;
   const form = new FormData();
   for (const [key, value] of Object.entries(signable)) form.set(key, value);
@@ -211,6 +245,28 @@ async function lookup(
     throw new Error(`lookup failed (${errorSummary(response.status, body)})`);
   }
   return body;
+}
+
+/** Preset settings that decide stripping for every signature, old ones included. */
+async function presetSettings(
+  config: Config,
+): Promise<Record<string, unknown>> {
+  const response = await fetch(
+    apiUrl(config, `upload_presets/${encodeURIComponent(config.uploadPreset)}`),
+    { headers: { Authorization: basicAuth(config) } },
+  );
+  const body = await readJson(response);
+  if (!response.ok || !isRecord(body) || !isRecord(body.settings)) {
+    return { error: errorSummary(response.status, body) };
+  }
+  const settings = body.settings;
+  return {
+    unsigned: body.unsigned ?? null,
+    transformation: settings.transformation ?? null,
+    allowed_formats: settings.allowed_formats ?? null,
+    overwrite: settings.overwrite ?? null,
+    folder: settings.folder ?? null,
+  };
 }
 
 type DestroyAttempt = { method: string; status: number; result: string };
@@ -292,30 +348,80 @@ async function cleanupByPublicId(
     : errorSummary(response.status, body);
 }
 
-/** Seconds until the delivery URL stops serving, or null within the limit. */
-async function secondsUntilCdnStops(
+/**
+ * Seconds until the delivery URL answers 404, or null within the limit. Other
+ * failures are transient provider errors, not proof of invalidation.
+ */
+export async function secondsUntilCdnStops(
   url: string,
   limitSeconds: number,
-): Promise<number | null> {
+  fetchImpl: typeof fetch = fetch,
+  intervalMs = 15_000,
+): Promise<{ seconds: number | null; transientErrors: number }> {
   const start = Date.now();
+  let transientErrors = 0;
   while ((Date.now() - start) / 1000 <= limitSeconds) {
-    const response = await fetch(url, { cache: "no-store" });
-    await response.body?.cancel();
-    if (!response.ok) return Math.round((Date.now() - start) / 1000);
-    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    try {
+      const response = await fetchImpl(url, { cache: "no-store" });
+      await response.body?.cancel();
+      if (response.status === 404) {
+        return {
+          seconds: Math.round((Date.now() - start) / 1000),
+          transientErrors,
+        };
+      }
+      if (!response.ok) transientErrors++;
+    } catch {
+      transientErrors++;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  return null;
+  return { seconds: null, transientErrors };
 }
 
-type Variant = { name: string; transformation: string | null };
+const DESTROYED = new Set(["ok", "deleted"]);
+const NOT_FOUND = new Set(["not found", "not_found"]);
+
+/** Every property task 1.2 needs; a CDN that still serves the object fails. */
+export function destroyPassed(report: Record<string, unknown>): boolean {
+  const attempts = Array.isArray(report.destroy_attempts)
+    ? report.destroy_attempts as DestroyAttempt[]
+    : [];
+  const cdn = report.cdn as { seconds: number | null } | undefined;
+  const stale = report.stale_retry as DestroyAttempt | undefined;
+  return attempts.some((attempt) => DESTROYED.has(attempt.result)) &&
+    report.lookup_after_destroy === "absent" &&
+    typeof cdn?.seconds === "number" &&
+    report.reupload_has_new_asset_id === true &&
+    stale !== undefined && NOT_FOUND.has(stale.result) &&
+    report.new_object_survives_stale_retry === true &&
+    report.new_object_downloadable === true;
+}
+
+type Variant = {
+  name: string;
+  transformation: string | null;
+  usePreset: boolean;
+};
 
 function variants(flag: string): Variant[] {
   return [
-    // Today's production contract with default limits.
-    { name: "current", transformation: "w_2048,h_2048,c_limit" },
-    { name: "candidate", transformation: `w_2048,h_2048,c_limit,${flag}` },
+    // Today's contract, also what signatures issued before the rollout send.
+    // It strips only if the preset itself carries the flag.
+    {
+      name: "current",
+      transformation: "w_2048,h_2048,c_limit",
+      usePreset: true,
+    },
+    {
+      name: "candidate",
+      transformation: `w_2048,h_2048,c_limit,${flag}`,
+      usePreset: true,
+    },
     // A client that nulls both limits still gets the flag.
-    { name: "candidate_no_limits", transformation: flag },
+    { name: "candidate_no_limits", transformation: flag, usePreset: true },
+    // External event import: no preset, flag signed by the server.
+    { name: "import_candidate", transformation: flag, usePreset: false },
   ];
 }
 
@@ -328,28 +434,38 @@ async function metadataChecks(
   const results = [];
   for (const variant of variants(flag)) {
     for (const fixture of FIXTURE_LIST) {
-      const publicId = `content_submissions/${await sha256Hex(
+      const folder = variant.usePreset
+        ? "content_submissions"
+        : "moliseis_hygiene_check";
+      const publicId = `${folder}/${await sha256Hex(
         `${runId}|${variant.name}|${fixture.file}`,
       )}`;
+      // Registered before the upload, so a lost response is still cleaned up.
+      created.add(publicId);
       try {
         const uploaded = await upload(
           config,
           fixture,
           publicId,
           variant.transformation,
+          variant.usePreset,
         );
-        created.add(publicId);
-        const record = await exifTool(await download(uploaded.secureUrl));
+        const bytes = await download(uploaded.secureUrl);
+        const record = await exifTool(bytes);
         const personal = personalMetadataTags(record);
         const shown = visualSize(record);
-        const expected = variant.name === "candidate_no_limits" &&
+        const expected = !variant.transformation?.includes("c_limit") &&
             fixture.file === "jpeg_large.jpg"
           ? { width: 2600, height: 1800 }
           : fixture.visual;
         // Allow one pixel of resize rounding.
-        const orientationOk = shown !== null &&
+        const sizeOk = shown !== null &&
           Math.abs(shown.width - expected.width) <= 1 &&
           Math.abs(shown.height - expected.height) <= 1;
+        const pixels = fixture.file === "jpeg_orientation.jpg"
+          ? orientationByPixels(bytes, record)
+          : true;
+        const orientationOk = sizeOk && pixels === true;
         results.push({
           variant: variant.name,
           fixture: fixture.file,
@@ -357,6 +473,7 @@ async function metadataChecks(
           stored_size: `${uploaded.width}x${uploaded.height}`,
           visual_size: shown ? `${shown.width}x${shown.height}` : "unknown",
           orientation_ok: orientationOk,
+          orientation_pixels: pixels ?? "not_jpeg",
           personal_metadata: personal,
           pass: personal.length === 0 && orientationOk,
         });
@@ -387,8 +504,8 @@ async function destroyChecks(
   )}`;
   const report: Record<string, unknown> = {};
 
-  const first = await upload(config, fixture, publicId, transformation);
   created.add(publicId);
+  const first = await upload(config, fixture, publicId, transformation);
   await download(first.secureUrl); // Warm the CDN before invalidating it.
 
   const attempts: DestroyAttempt[] = [
@@ -401,7 +518,8 @@ async function destroyChecks(
   report.lookup_after_destroy = (await lookup(config, publicId)) === null
     ? "absent"
     : "still_present";
-  report.cdn_stopped_after_seconds = await secondsUntilCdnStops(
+  // Before the re-upload: afterwards the same URL serves the new object.
+  report.cdn = await secondsUntilCdnStops(
     first.secureUrl,
     cdnLimitSeconds,
   );
@@ -410,9 +528,8 @@ async function destroyChecks(
   report.reupload_has_new_asset_id = second.assetId !== first.assetId;
 
   // A stale retry of the first destruction must not touch the new object.
-  const working = attempts.find((attempt) =>
-    attempt.result === "ok" || attempt.result === "deleted"
-  )?.method;
+  const working = attempts.find((attempt) => DESTROYED.has(attempt.result))
+    ?.method;
   const staleRetry = working === "admin_api_delete_asset_ids"
     ? await destroyByAssetIdAdminApi(config, first.assetId)
     : await destroyByAssetIdUploadApi(config, first.assetId);
@@ -420,6 +537,12 @@ async function destroyChecks(
   const afterRetry = await lookup(config, publicId);
   report.new_object_survives_stale_retry = afterRetry?.asset_id ===
     second.assetId;
+  try {
+    await download(second.secureUrl);
+    report.new_object_downloadable = true;
+  } catch {
+    report.new_object_downloadable = false;
+  }
 
   // Backup keeps earlier versions; without it the versions list is absent or empty.
   const withVersions = await lookup(config, publicId, true);
@@ -428,13 +551,7 @@ async function destroyChecks(
     ? versions.length
     : "not_reported";
 
-  report.pass =
-    attempts.some((attempt) =>
-      attempt.result === "ok" || attempt.result === "deleted"
-    ) &&
-    report.lookup_after_destroy === "absent" &&
-    report.reupload_has_new_asset_id === true &&
-    report.new_object_survives_stale_retry === true;
+  report.pass = destroyPassed(report);
   return report;
 }
 
@@ -466,7 +583,9 @@ if (import.meta.main) {
   const runId = crypto.randomUUID();
   const created = new Set<string>();
   const report: Record<string, unknown> = { flag };
+  let cleanupFailed = false;
   try {
+    report.preset = await presetSettings(config);
     report.metadata = await metadataChecks(config, runId, flag, created);
     if (!skipDestroy) {
       report.destroy = await destroyChecks(
@@ -482,12 +601,27 @@ if (import.meta.main) {
   } finally {
     const cleanup: Record<string, number> = {};
     for (const publicId of created) {
-      const result = await cleanupByPublicId(config, publicId);
+      let result: string;
+      try {
+        result = await cleanupByPublicId(config, publicId);
+      } catch {
+        result = "request_failed";
+      }
+      // "not found" is expected for objects already destroyed or never stored.
+      if (!DESTROYED.has(result) && !NOT_FOUND.has(result)) {
+        cleanupFailed = true;
+      }
       cleanup[result] = (cleanup[result] ?? 0) + 1;
     }
     report.cleanup = cleanup;
     report.cleanup_hint =
       `Objects carry the tag ${CHECK_TAG} if any must be removed by hand.`;
+  }
+  if (Array.isArray(report.metadata)) {
+    // Evidence for the rollout barrier: old signatures send `current`.
+    report.old_signatures_stripped = report.metadata
+      .filter((result) => result.variant === "current")
+      .every((result) => result.pass);
   }
   console.log(JSON.stringify(report, null, 2));
   const metadataPass = Array.isArray(report.metadata) &&
@@ -496,5 +630,7 @@ if (import.meta.main) {
       .every((result) => result.pass);
   const destroyPass = skipDestroy ||
     (isRecord(report.destroy) && report.destroy.pass === true);
-  if (report.error || !metadataPass || !destroyPass) Deno.exit(1);
+  if (report.error || !metadataPass || !destroyPass || cleanupFailed) {
+    Deno.exit(1);
+  }
 }
