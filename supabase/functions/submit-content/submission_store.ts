@@ -92,8 +92,6 @@ export function createSubmissionStore(
         p_end_date: submission.end_date,
         p_all_day: submission.all_day,
         p_category: submission.category,
-        p_user_email: submission.user_email,
-        p_user_name: submission.user_name,
         p_assets: submission.assets as Json,
       } as unknown as SubmitContentArgs;
       const { data, error } = await client.rpc("submit_content", args);

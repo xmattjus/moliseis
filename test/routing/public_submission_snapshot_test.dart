@@ -35,8 +35,6 @@ void main() {
           ],
           category: ContentCategory.history,
           eventDates: dates,
-          userName: 'Autore',
-          userEmail: 'fixture@example.test',
           acceptedTerms: true,
           boundIdentity: 'account-a',
         );

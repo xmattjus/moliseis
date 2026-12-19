@@ -20,8 +20,6 @@ void main() {
       address: 'Centro storico',
       startDate: DateTime.parse('2026-07-25T12:30:00+02:00'),
       endDate: DateTime.parse('2026-07-26T12:30:00+02:00'),
-      userEmail: 'author@example.com',
-      userName: 'Author',
       createdAt: DateTime.utc(2020),
       modifiedAt: DateTime.utc(2021),
     );
@@ -62,8 +60,6 @@ void main() {
         'end_calendar_date',
         'start_date',
         'end_date',
-        'user_email',
-        'user_name',
         'assets',
       ]),
     );
@@ -87,6 +83,8 @@ void main() {
       },
     ]);
     expect(wire, isNot(contains('user_id')));
+    expect(wire, isNot(contains('user_email')));
+    expect(wire, isNot(contains('user_name')));
     expect(wire, isNot(contains('created_at')));
     expect(wire, isNot(contains('modified_at')));
     expect(wire, isNot(contains('accepted_terms')));
@@ -98,8 +96,6 @@ void main() {
       contentSubmission: ContentSubmission(
         city: 'Isernia',
         name: 'Visita guidata',
-        userEmail: 'author@example.com',
-        userName: 'Author',
       ),
       submissionAssets: const <SubmissionAsset>[],
     );
@@ -120,8 +116,6 @@ void main() {
         contentSubmission: ContentSubmission(
           city: 'Campobasso',
           name: 'Event',
-          userEmail: 'a@example.test',
-          userName: 'A',
           allDay: true,
           startDate: DateTime.utc(2026, 3, 28, 23),
           endDate: end,

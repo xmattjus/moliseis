@@ -383,12 +383,7 @@ final class SubmissionOwnerHarness {
       logger: MockLogger(),
       contentSubmissionRepository: repository,
       guestIdentityRepository: FakeGuestIdentityRepository(),
-      restoredFields: ContentSubmissionFormData(
-        city: 'Rome',
-        name: 'D0',
-        userEmail: 'anna@example.test',
-        userName: 'Anna',
-      ),
+      restoredFields: ContentSubmissionFormData(city: 'Rome', name: 'D0'),
       restoredAssets: [(file: XFile('/picker/first.jpg'), digest: 'first')],
       imagePicker: picker,
     );

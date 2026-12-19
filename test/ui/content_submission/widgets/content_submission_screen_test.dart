@@ -188,8 +188,6 @@ void main() {
   Future<void> fillValidForm(WidgetTester tester) async {
     await enterLabeledField(tester, 'Città', 'Campobasso');
     await enterLabeledField(tester, 'Luogo o evento', 'Test Event');
-    await enterLabeledField(tester, 'E-mail', 'test@example.com');
-    await enterLabeledField(tester, 'Autore', 'Test User');
 
     final termsCheckbox = find.descendant(
       of: find.byType(CheckboxFormField),
@@ -1547,16 +1545,6 @@ void main() {
       expect(tester.widget<Checkbox>(eventCheckbox).value, isFalse);
 
       await tester.scrollUntilVisible(
-        find.widgetWithText(TextFormField, 'E-mail'),
-        200,
-        scrollable: mainScrollable,
-      );
-      expect(
-        find.widgetWithText(TextFormField, 'test@example.com'),
-        findsNothing,
-      );
-
-      await tester.scrollUntilVisible(
         find.byType(CheckboxFormField),
         200,
         scrollable: mainScrollable,
@@ -1653,8 +1641,6 @@ void main() {
       // No clear ran, so the editable draft retains the submitted values.
       expect(vm.state.city, 'Campobasso');
       expect(vm.state.name, 'Test Event');
-      expect(vm.state.userEmail, 'test@example.com');
-      expect(vm.state.userName, 'Test User');
 
       // The preserved form still shows the entered text on screen.
       await tester.scrollUntilVisible(
@@ -1674,8 +1660,6 @@ void main() {
         city: 'Isernia',
         name: 'Test',
         description: 'Descrizione di test',
-        userName: 'Mario',
-        userEmail: 'm@e.com',
         acceptedTerms: true,
       );
       final repo = ControllableSubmissionRepository();
@@ -1719,29 +1703,6 @@ void main() {
             .toPlainText(),
         'Descrizione di test\n',
       );
-      // E-mail, Autore, and the terms checkbox live in the second
-      // SliverList — scroll them into view so sliver children are built.
-      await tester.scrollUntilVisible(
-        find.widgetWithText(TextFormField, 'E-mail'),
-        200,
-        scrollable: mainScrollable,
-      );
-      expect(
-        tester
-            .widget<TextFormField>(find.widgetWithText(TextFormField, 'E-mail'))
-            .initialValue,
-        'm@e.com',
-      );
-      expect(
-        tester
-            .widget<TextFormField>(find.widgetWithText(TextFormField, 'Autore'))
-            .initialValue,
-        'Mario',
-      );
-
-      for (final label in ['E-mail', 'Autore']) {
-        expect(find.widgetWithText(TextFormField, label), findsOneWidget);
-      }
       expect(
         find.byType(ContentSubmissionDescriptionFormField),
         findsOneWidget,
@@ -1760,6 +1721,10 @@ void main() {
         ),
       );
       expect(termsCheckbox.value, isTrue);
+      // The terms checkbox closes the second SliverList: no contact field.
+      for (final label in ['E-mail', 'Autore']) {
+        expect(find.widgetWithText(TextFormField, label), findsNothing);
+      }
     }, disposeOwners: () => disposeContentSubmissionOwners(ownerDisposals));
 
     testOwnerUI(

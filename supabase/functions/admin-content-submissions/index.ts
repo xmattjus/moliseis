@@ -53,8 +53,6 @@ type AdminSubmissionWire = {
   start_date: string | null;
   end_date: string | null;
   category: ContentCategoryWire;
-  user_name: string;
-  user_email: string;
   status: "pending" | "accepted" | "rejected";
   created_at: string;
   modified_at: string;
@@ -86,7 +84,6 @@ type NamedOrLegacyKeyInput = {
   keyName: "default";
 };
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const JSON_HEADERS = {
   ...corsHeaders,
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -369,8 +366,6 @@ function toSubmissionWire(
     start_date: submission.start_date,
     end_date: submission.end_date,
     category: submission.category,
-    user_name: submission.user_name,
-    user_email: submission.user_email,
     status: submission.status,
     created_at: submission.created_at,
     modified_at: submission.modified_at,
@@ -426,20 +421,6 @@ export function resolveNamedOrLegacyKey({
     throw new Error(`Named key map requires a non-empty ${keyName} key`);
   }
   return value.trim();
-}
-
-function getCreateProfile(
-  user: User,
-): { userEmail: string; userName: string } | null {
-  const userEmail = user.email?.trim();
-  const metadataName = user.user_metadata?.name;
-  if (
-    !userEmail || userEmail.length > 320 || !EMAIL_REGEX.test(userEmail) ||
-    typeof metadataName !== "string"
-  ) return null;
-  const userName = metadataName.trim();
-  if (!userName || userName.length > 100) return null;
-  return { userEmail, userName };
 }
 
 function eventReadinessResponse(submission: SubmissionRecord): Response | null {
@@ -583,17 +564,6 @@ export function createHandler(
         return errorResponse("VALIDATION_ERROR", parsed.message, 400);
       }
 
-      const createProfile = parsed.value.operation === "create"
-        ? getCreateProfile(user)
-        : null;
-      if (parsed.value.operation === "create" && !createProfile) {
-        return errorResponse(
-          "ADMIN_PROFILE_INCOMPLETE",
-          "Administrator profile requires a valid name and email.",
-          422,
-        );
-      }
-
       const store = dependencies.createStore();
       switch (parsed.value.operation) {
         case "listIgnoredSources":
@@ -632,19 +602,10 @@ export function createHandler(
           });
         }
         case "create": {
-          if (!createProfile) {
-            return errorResponse(
-              "ADMIN_PROFILE_INCOMPLETE",
-              "Administrator profile requires a valid name and email.",
-              422,
-            );
-          }
           const result = await store.create({
             ...parsed.value.input,
             user_id: user.id,
             client_submission_id: parsed.value.client_submission_id,
-            user_email: createProfile.userEmail,
-            user_name: createProfile.userName,
           });
           return jsonResponse({
             outcome: result.outcome,

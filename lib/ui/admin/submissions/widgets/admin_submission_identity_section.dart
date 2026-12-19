@@ -60,24 +60,16 @@ class AdminSubmissionIdentitySection extends StatelessWidget {
   );
 }
 
-/// Keeps original contributor and technical source evidence in a disclosure.
+/// Keeps technical source evidence in a disclosure.
 class AdminSubmissionMetadataSection extends StatelessWidget {
   /// Contains edit-mode metadata only; administrator account context stays out.
   const AdminSubmissionMetadataSection({
-    required this.contributorName,
-    required this.contributorEmail,
     required this.submissionId,
     required this.createdAt,
     required this.modifiedAt,
     required this.externalEvent,
     super.key,
   });
-
-  /// Original contributor identity remains private after finalization too.
-  final String? contributorName;
-
-  /// Original contributor contact, never the create-mode administrator account.
-  final String? contributorEmail;
 
   /// Existing backend identifier, omitted when unavailable.
   final int? submissionId;
@@ -95,10 +87,8 @@ class AdminSubmissionMetadataSection extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 16),
     child: ExpansionTile(
-      title: const Text('Autore e dettagli tecnici'),
+      title: const Text('Dettagli tecnici'),
       children: [
-        if (contributorName case final name?) Text(name),
-        if (contributorEmail case final email?) Text(email),
         if (submissionId case final id?) Text('Contributo #$id'),
         if (createdAt case final created?)
           Text('Creato il ${_formatRomeTimestamp(created)}'),

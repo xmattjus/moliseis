@@ -391,9 +391,6 @@ verify_jwt = true
 [functions.prepare-cloudinary-upload]
 verify_jwt = true
 
-[functions.notify-submission-status]
-verify_jwt = false
-
 [functions.import-external-events]
 verify_jwt = false
 

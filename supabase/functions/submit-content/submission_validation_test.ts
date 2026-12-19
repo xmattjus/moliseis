@@ -22,8 +22,6 @@ const validSubmission = () => ({
   client_submission_id: "00000000-0000-4000-8000-000000000001",
   city: " Campobasso ",
   name: " Teatro ",
-  user_email: " author@example.com ",
-  user_name: " Autore ",
 });
 
 const validDelta = () => [
@@ -53,6 +51,28 @@ function expectInvalid(value: unknown, message: string): void {
   assert(!result.ok);
   assertEquals(result.message, message);
 }
+
+Deno.test("ignores installed-client contacts whatever their values", () => {
+  const baseline = parseContentSubmission(validSubmission());
+  assert(baseline.ok);
+  for (
+    const contacts of [
+      { user_email: " author@example.com ", user_name: " Autore " },
+      { user_email: "not-an-email", user_name: "" },
+      { user_email: 1, user_name: ["x"] },
+      { user_email: null },
+    ]
+  ) {
+    const result = parseContentSubmission({
+      ...validSubmission(),
+      ...contacts,
+    });
+    assert(result.ok);
+    assertEquals(result.value, baseline.value);
+    assertEquals("user_email" in result.value, false);
+    assertEquals("user_name" in result.value, false);
+  }
+});
 
 Deno.test("accepts absent and null legacy Delta projections", () => {
   for (const description_delta of [undefined, null]) {

@@ -71,12 +71,10 @@ async function createSubmission(sql: Sql): Promise<SubmissionFixture> {
   const [submission] = await sql<{ id: number }[]>`
     insert into public.content_submissions (
       user_id,
-      user_email,
-      user_name,
       city,
       name
     )
-    values (${userId}, ${email}, 'Asset invariants test', 'Campobasso', 'Test submission')
+    values (${userId}, 'Campobasso', 'Test submission')
     returning id
   `;
   return { submissionId: submission.id, userId };

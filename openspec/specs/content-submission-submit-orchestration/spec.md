@@ -22,7 +22,7 @@ The public Content Submission contract SHALL name the final whole-submission ope
 - **THEN** the public repository exposes no final whole-submission `upload` alias
 
 ### Requirement: Public submit wire envelope
-The final `submit-content` request SHALL contain exactly the top-level keys `client_submission_id`, `category`, `city`, `name`, `description`, `description_delta`, `latitude`, `longitude`, `address`, `start_date`, `end_date`, `all_day`, `start_calendar_date`, `end_calendar_date`, `user_email`, `user_name`, and `assets`. It SHALL carry the supplied client identity unchanged; represent nullable content values as null; send false and null civil fields for timed/non-event content and serialize every non-null timed instant as a UTC ISO-8601 string; send true, null request timestamps, and exact Rome Gregorian civil-date strings for all-day content; preserve the existing immutable JSON-compatible description Delta structure; and preserve uploaded asset order. Each nested asset SHALL use the existing wire fields `url`, `width`, `height`, nullable `mime_type`, and nullable `duration_seconds`. Authenticated database ownership SHALL continue to be derived server-side from the request's bearer identity rather than from a client-supplied `user_id`.
+The current Public form's final `submit-content` request SHALL contain exactly the top-level keys `client_submission_id`, `category`, `city`, `name`, `description`, `description_delta`, `latitude`, `longitude`, `address`, `start_date`, `end_date`, `all_day`, `start_calendar_date`, `end_calendar_date`, and `assets`. It SHALL carry the supplied client identity unchanged; represent nullable content values as null; send false and null civil fields for timed/non-event content and serialize every non-null timed instant as a UTC ISO-8601 string; send true, null request timestamps, and exact Rome Gregorian civil-date strings for all-day content; preserve the existing immutable JSON-compatible description Delta structure; and preserve uploaded asset order. Each nested asset SHALL use the existing wire fields `url`, `width`, `height`, nullable `mime_type`, and nullable `duration_seconds`. Authenticated database ownership SHALL continue to be derived server-side from the request's bearer identity rather than from a client-supplied `user_id`.
 
 #### Scenario: Complete request uses the public wire contract
 - **WHEN** final submission is invoked with content, timed event instants, and uploaded assets
@@ -34,7 +34,7 @@ The final `submit-content` request SHALL contain exactly the top-level keys `cli
 
 #### Scenario: Persistence and lifecycle fields are excluded
 - **WHEN** the final request body is constructed
-- **THEN** it contains no `user_id`, `created_at`, `modified_at`, `accepted_terms`, ObjectBox entity ID, checkpoint metadata, or other local lifecycle state
+- **THEN** it contains no `user_id`, `user_name`, `user_email`, `created_at`, `modified_at`, `accepted_terms`, ObjectBox entity ID, checkpoint metadata, or other local lifecycle state
 
 #### Scenario: Date-only attempt carries civil input from the captured draft
 - **WHEN** final submission sends an all-day immutable attempt with uploaded assets

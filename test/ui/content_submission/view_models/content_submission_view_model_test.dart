@@ -104,7 +104,6 @@ void main() {
           restoredAssets: [photo],
         );
         expect(owner.state, same(fields));
-        expect(owner.state.userEmail, isNull);
         expect(owner.assets, [photo]);
         expect(owner.hasUnsavedChanges, isTrue);
       },
@@ -353,8 +352,6 @@ void main() {
         vm
           ..setCity('Rome')
           ..setName('Draft')
-          ..setUserEmail('anna@example.test')
-          ..setUserName('Anna')
           ..setEventEnabled(enabled: true);
         expect(vm.validateEventTimeForSubmission(), isFalse);
         final capturedIssue = vm.eventTimeIssue;
@@ -836,9 +833,7 @@ void main() {
 
             vm
               ..setCity('Rome')
-              ..setName('A')
-              ..setUserEmail('anna@example.test')
-              ..setUserName('Anna');
+              ..setName('A');
             if (lane == 'remove') {
               await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
             }
@@ -912,9 +907,7 @@ void main() {
 
         vm
           ..setCity('Rome')
-          ..setName('Draft A')
-          ..setUserEmail('anna@example.test')
-          ..setUserName('Anna');
+          ..setName('Draft A');
         final identity = vm.state.clientSubmissionId;
         final submission = requestAndWait(
           vm.requestSubmit,
@@ -936,9 +929,7 @@ void main() {
           final repository = ControllableSubmissionRepository();
           final vm = buildViewModel(contentSubmissionRepository: repository)
             ..setCity('Rome')
-            ..setName('Draft A')
-            ..setUserEmail('anna@example.test')
-            ..setUserName('Anna');
+            ..setName('Draft A');
           final identity = vm.state.clientSubmissionId;
           var notifications = 0;
           vm.addListener(() => notifications++);
@@ -1043,8 +1034,6 @@ void main() {
       vm
         ..setCity('Campobasso')
         ..setName('Event')
-        ..setUserName('Anna')
-        ..setUserEmail('anna@example.test')
         ..setEventEnabled(enabled: true)
         ..setAllDay(allDay: true)
         ..setStartCalendarDate(EventCalendarDate(2026, 3, 29))
@@ -1068,8 +1057,6 @@ void main() {
       vm
         ..setCity('Campobasso')
         ..setName('Event')
-        ..setUserName('Anna')
-        ..setUserEmail('anna@example.test')
         ..setStartCalendarDate(EventCalendarDate(2026, 10, 25))
         ..setStartClockTime(EventClockTime(1, 30))
         ..setEndCalendarDate(EventCalendarDate(2026, 10, 26))
@@ -1825,21 +1812,16 @@ void main() {
         const descriptionDelta = <Map<String, dynamic>>[
           <String, dynamic>{'insert': 'Ancient arena\n'},
         ];
-        vm
-          ..setDescription(
-            description: 'Ancient arena',
-            descriptionDelta: descriptionDelta,
-          )
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+        vm.setDescription(
+          description: 'Ancient arena',
+          descriptionDelta: descriptionDelta,
+        );
 
         expect(vm.state.category, ContentCategory.history);
         expect(vm.state.city, 'Rome');
         expect(vm.state.name, 'Colosseum');
         expect(vm.state.description, 'Ancient arena');
         expect(vm.state.descriptionDelta, descriptionDelta);
-        expect(vm.state.userEmail, 'jane@example.com');
-        expect(vm.state.userName, 'Jane');
       });
 
       test('sets description projections atomically', () {
@@ -1882,8 +1864,6 @@ void main() {
               <String, dynamic>{'insert': 'Ancient arena\n'},
             ],
           )
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane')
           ..setStartCalendarDate(EventCalendarDate(2026, 7, 25))
           ..setStartClockTime(EventClockTime(10, 30))
           ..setEndCalendarDate(EventCalendarDate(2026, 7, 26));
@@ -1893,8 +1873,6 @@ void main() {
         expect(vm.state.city, 'Rome');
         expect(vm.state.name, 'Colosseum');
         expect(vm.state.description, 'Ancient arena');
-        expect(vm.state.userEmail, 'jane@example.com');
-        expect(vm.state.userName, 'Jane');
       });
 
       test('clearing one field to null preserves other fields', () {
@@ -2046,9 +2024,7 @@ void main() {
                     logger: log,
                   )
                   ..setCity('Rome')
-                  ..setName('Colosseum')
-                  ..setUserEmail('jane@example.com')
-                  ..setUserName('Jane');
+                  ..setName('Colosseum');
             addTearDown(vm.dispose);
             final identity = vm.state.clientSubmissionId;
             await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
@@ -2104,9 +2080,7 @@ void main() {
           final repository = ControllableSubmissionRepository();
           final vm = buildViewModel(contentSubmissionRepository: repository)
             ..setCity('Rome')
-            ..setName('Colosseum')
-            ..setUserEmail('jane@example.com')
-            ..setUserName('Jane');
+            ..setName('Colosseum');
 
           final submission = requestAndWait(
             vm.requestSubmit,
@@ -2165,9 +2139,7 @@ void main() {
                   ),
                 )
                 ..setCity('Rome')
-                ..setName('Colosseum')
-                ..setUserEmail('jane@example.com')
-                ..setUserName('Jane');
+                ..setName('Colosseum');
           await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
 
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
@@ -2205,9 +2177,7 @@ void main() {
                   ),
                 )
                 ..setCity('Rome')
-                ..setName('Colosseum')
-                ..setUserEmail('jane@example.com')
-                ..setUserName('Jane');
+                ..setName('Colosseum');
 
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
@@ -2223,8 +2193,6 @@ void main() {
               buildViewModel(contentSubmissionRepository: submissionRepository)
                 ..setCity('Rome')
                 ..setName('Colosseum')
-                ..setUserEmail('jane@example.com')
-                ..setUserName('Jane')
                 ..setEventEnabled(enabled: true)
                 ..setStartCalendarDate(EventCalendarDate(2026, 7, 25));
 
@@ -2272,8 +2240,6 @@ void main() {
             buildViewModel(contentSubmissionRepository: submissionRepository)
               ..setCity('Rome')
               ..setName('Colosseum')
-              ..setUserEmail('jane@example.com')
-              ..setUserName('Jane')
               ..setStartCalendarDate(EventCalendarDate(2025, 3, 30))
               ..setStartClockTime(EventClockTime(1, 30))
               ..setStartClockTime(EventClockTime(2, 30));
@@ -2304,8 +2270,6 @@ void main() {
           final error = (result! as Error<void>).error;
           expect(error.toString(), contains('city'));
           expect(error.toString(), contains('name'));
-          expect(error.toString(), contains('userEmail'));
-          expect(error.toString(), contains('userName'));
         },
       );
 
@@ -2313,12 +2277,10 @@ void main() {
         'reports only the specific missing field when one is left null',
         () async {
           final submissionRepository = FakeContentSubmissionRepository();
-          final vm =
-              buildViewModel(contentSubmissionRepository: submissionRepository)
-                ..setCity('Rome')
-                ..setName('Colosseum')
-                ..setUserEmail('jane@example.com');
-          // userName intentionally left null
+          final vm = buildViewModel(
+            contentSubmissionRepository: submissionRepository,
+          )..setCity('Rome');
+          // name intentionally left null
 
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
@@ -2326,10 +2288,8 @@ void main() {
           expect(submissionRepository.submitCalled, isFalse);
 
           final error = (vm.submitSnapshot.data! as Error<void>).error;
-          expect(error.toString(), contains('userName'));
+          expect(error.toString(), contains('required field name is missing'));
           expect(error.toString(), isNot(contains('city')));
-          expect(error.toString(), isNot(contains('name')));
-          expect(error.toString(), isNot(contains('userEmail')));
         },
       );
 
@@ -2342,13 +2302,10 @@ void main() {
         const descriptionDelta = <Map<String, dynamic>>[
           <String, dynamic>{'insert': 'Ancient arena\n'},
         ];
-        vm
-          ..setDescription(
-            description: 'Ancient arena',
-            descriptionDelta: descriptionDelta,
-          )
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+        vm.setDescription(
+          description: 'Ancient arena',
+          descriptionDelta: descriptionDelta,
+        );
 
         await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
@@ -2411,9 +2368,7 @@ void main() {
                   descriptionDelta: const <Map<String, dynamic>>[
                     <String, dynamic>{'insert': 'Captured description\n'},
                   ],
-                )
-                ..setUserEmail('jane@example.com')
-                ..setUserName('Jane');
+                );
           await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
           final identity = vm.state.clientSubmissionId;
 
@@ -2426,9 +2381,7 @@ void main() {
           }
           vm
             ..setCity('Isernia')
-            ..setName('Castello')
-            ..setUserEmail('other@example.com')
-            ..setUserName('Other');
+            ..setName('Castello');
           await requestAndWait(
             () => vm.requestRemoveAssetAt(0),
             () => vm.isRemovingAsset,
@@ -2453,8 +2406,6 @@ void main() {
           expect(captured.descriptionDelta, const <Map<String, dynamic>>[
             <String, dynamic>{'insert': 'Captured description\n'},
           ]);
-          expect(captured.userEmail, 'jane@example.com');
-          expect(captured.userName, 'Jane');
           expect(
             submissions.submittedSubmissionAssets.single.single.secureUrl,
             'https://assets.example/captured.jpg',
@@ -2483,9 +2434,7 @@ void main() {
                   ),
                 )
                 ..setCity('Rome')
-                ..setName('Colosseum')
-                ..setUserEmail('jane@example.com')
-                ..setUserName('Jane');
+                ..setName('Colosseum');
           await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
           final identity = vm.state.clientSubmissionId;
 
@@ -2515,9 +2464,7 @@ void main() {
           final repository = ControllableSubmissionRepository();
           final vm = buildViewModel(contentSubmissionRepository: repository)
             ..setCity('Rome')
-            ..setName('Colosseum')
-            ..setUserEmail('jane@example.com')
-            ..setUserName('Jane');
+            ..setName('Colosseum');
           final identity = vm.state.clientSubmissionId;
 
           final submission = requestAndWait(
@@ -2575,9 +2522,7 @@ void main() {
                     ),
                   )
                   ..setCity('Rome')
-                  ..setName('Colosseum')
-                  ..setUserEmail('jane@example.com')
-                  ..setUserName('Jane');
+                  ..setName('Colosseum');
             await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
             final identity = vm.state.clientSubmissionId;
 
@@ -2602,9 +2547,7 @@ void main() {
         );
         final vm = buildViewModel(contentSubmissionRepository: repository)
           ..setCity('Rome')
-          ..setName('Colosseum')
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+          ..setName('Colosseum');
         final state = vm.state;
         final identity = state.clientSubmissionId;
 
@@ -2628,9 +2571,7 @@ void main() {
         final repository = ControllableSubmissionRepository();
         final vm = buildViewModel(contentSubmissionRepository: repository)
           ..setCity('Rome')
-          ..setName('Colosseum')
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+          ..setName('Colosseum');
         final identity = vm.state.clientSubmissionId;
 
         final submission = requestAndWait(
@@ -2653,9 +2594,7 @@ void main() {
         final repository = ControllableSubmissionRepository();
         final vm = buildViewModel(contentSubmissionRepository: repository)
           ..setCity('Rome')
-          ..setName('Colosseum')
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+          ..setName('Colosseum');
         final identity = vm.state.clientSubmissionId;
 
         final submission = requestAndWait(
@@ -2667,9 +2606,7 @@ void main() {
         }
         vm
           ..setCity('Isernia')
-          ..setName('Castello')
-          ..setUserEmail('other@example.com')
-          ..setUserName('Other');
+          ..setName('Castello');
         repository.completeSubmission(const Result.success(null));
         await submission;
 
@@ -2679,8 +2616,6 @@ void main() {
         expect(vm.state.clientSubmissionId, isNot(identity));
         expect(vm.state.city, isNull);
         expect(vm.state.name, isNull);
-        expect(vm.state.userEmail, isNull);
-        expect(vm.state.userName, isNull);
         expect(vm.hasUnsavedChanges, isFalse);
       });
 
@@ -2745,9 +2680,7 @@ void main() {
                 ),
               )
               ..setCity('Rome')
-              ..setName('Colosseum')
-              ..setUserEmail('jane@example.com')
-              ..setUserName('Jane');
+              ..setName('Colosseum');
 
         await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
         final submittedIdentity = vm.state.clientSubmissionId;
@@ -2836,9 +2769,7 @@ void main() {
             ..setDescription(
               description: 'Da ritentare',
               descriptionDelta: descriptionDelta,
-            )
-            ..setUserEmail('jane@example.com')
-            ..setUserName('Jane');
+            );
 
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
@@ -3145,9 +3076,7 @@ void main() {
 
           vm
             ..setCity('Rome')
-            ..setName('Colosseum')
-            ..setUserEmail('jane@example.com')
-            ..setUserName('Jane');
+            ..setName('Colosseum');
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
           expect(vm.submitSnapshot.completed, isTrue);
@@ -3191,9 +3120,7 @@ void main() {
         logger.reset();
         vm
           ..setCity('Rome')
-          ..setName('Colosseum')
-          ..setUserEmail('jane@example.com')
-          ..setUserName('Jane');
+          ..setName('Colosseum');
         await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
         expect(vm.assets, isEmpty);
@@ -3217,9 +3144,7 @@ void main() {
           vm
             ..setEventEnabled(enabled: false)
             ..setCity('Rome')
-            ..setName('Colosseum')
-            ..setUserEmail('jane@example.com')
-            ..setUserName('Jane');
+            ..setName('Colosseum');
           await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
 
           expect(vm.eventTimeIssue, isNull);
@@ -3254,8 +3179,6 @@ void _fill(ContentSubmissionViewModel owner) {
   owner
     ..setCity('Campobasso')
     ..setName('Test event')
-    ..setUserEmail('test@example.test')
-    ..setUserName('Test user')
     ..setAcceptedTerms(value: true);
 }
 

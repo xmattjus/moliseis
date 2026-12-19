@@ -4,7 +4,6 @@ import {
 } from "npm:@supabase/supabase-js@2.112.3";
 import type { Database } from "../functions/_shared/database.types.ts";
 import { importSourceAssetIfEligible } from "../functions/import-external-events/index.ts";
-import { serveRequest as notifyRequest } from "../functions/notify-submission-status/index.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import postgres, { type Sql } from "npm:postgres@3.4.5";
 import {
@@ -51,16 +50,13 @@ async function fixture(
   }
 }
 
-Deno.test("M7 structural trigger suppresses imported Link/Reject queues and preserves human Link webhook", () =>
+Deno.test("moderation never queues a status notification request", () =>
   fixture(async (sql, userId, source, eventId) => {
-    // Dummy configuration exists only in the rolled-back transaction. Uncommitted
-    // pg_net queue rows cannot be delivered by its background worker.
-    await sql`delete from vault.secrets where name in ('notify_submission_status_url','notify_submission_status_webhook_secret')`;
-    const queueUrl = `http://127.0.0.1:1/fixture/${crypto.randomUUID()}`;
-    await sql`select vault.create_secret(${queueUrl},'notify_submission_status_url')`;
-    await sql`select vault.create_secret('dummy-fixture-secret','notify_submission_status_webhook_secret')`;
-    const [{ count: initial }] =
-      await sql`select count(*)::int as count from net.http_request_queue where url=${queueUrl}`;
+    // Any request queued by this transaction counts, whatever its body.
+    const queued = async () =>
+      (await sql`select count(*)::int as count from net.http_request_queue`)[0]
+        .count;
+    const initial = await queued();
     await sql`select * from public.link_content_submission_to_event(${
       String(source.pending_submission_id)
     },${eventId},${userId})`;
@@ -71,224 +67,31 @@ Deno.test("M7 structural trigger suppresses imported Link/Reject queues and pres
     await sql`select * from public.reject_external_event_submission(${
       String(second.pending_submission_id)
     },${userId})`;
+    const humans =
+      await sql`insert into public.content_submissions(user_id,city,name,start_date)
+      select ${userId},'City','Human Event','2026-10-02' from generate_series(1,3) returning id`;
+    await sql`select * from public.link_content_submission_to_event(${
+      humans[0].id
+    },${eventId},${userId})`;
+    await sql`update public.content_submissions set status='accepted' where id=${
+      humans[1].id
+    }`;
+    await sql`update public.content_submissions set status='rejected' where id=${
+      humans[2].id
+    }`;
     assertEquals(
-      (await sql`select count(*)::int as count from net.http_request_queue where url=${queueUrl}`)[
-        0
-      ]
-        .count,
-      initial,
+      (await sql`select status from public.content_submissions where id in ${
+        sql(humans.map((h) => h.id))
+      } order by id`).map((r) => r.status),
+      ["accepted", "accepted", "rejected"],
     );
-    const [human] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name,start_date) values (${userId},'human@example.test','Human','City','Human Event','2026-10-02') returning id`;
-    await sql`select * from public.link_content_submission_to_event(${human.id},${eventId},${userId})`;
+    assertEquals(await queued(), initial);
     assertEquals(
-      (await sql`select count(*)::int as count from net.http_request_queue where url=${queueUrl}`)[
-        0
-      ]
-        .count,
-      initial + 1,
+      (await sql`select count(*)::int as count from pg_trigger
+        where tgname='notify-submission-status'`)[0].count,
+      0,
     );
-    const [queued] =
-      await sql`select convert_from(body,'UTF8')::jsonb->'record' as record,convert_from(body,'UTF8')::jsonb->'old_record' as previous from net.http_request_queue where url=${queueUrl} and convert_from(body,'UTF8')::jsonb->'record'->>'id'=${
-        String(human.id)
-      }`;
-    assertEquals(queued, {
-      record: { id: Number(human.id), status: "accepted" },
-      previous: { id: Number(human.id), status: "pending" },
-    });
   }));
-
-function localNotificationEnvironment() {
-  const values: Record<string, string | undefined> = {
-    SUPABASE_URL: Deno.env.get("API_URL"),
-    SUPABASE_SERVICE_ROLE_KEY: Deno.env.get("SERVICE_ROLE_KEY"),
-    SUPABASE_SECRET_KEYS: undefined,
-    EXTERNAL_EVENTS_IMPORTER_USER_ID: crypto.randomUUID(),
-    BREVO_SENDER_EMAIL: "sender@example.test",
-    BREVO_API_KEY: "dummy-fixture-key",
-    BREVO_SENDER_NAME: "Fixture sender",
-    BREVO_REPLY_TO_EMAIL: "sender@example.test",
-    BREVO_MONITOR_EMAIL: undefined,
-  };
-  assert(
-    ["localhost", "127.0.0.1"].includes(new URL(values.SUPABASE_URL!).hostname),
-  );
-  const previous = Object.fromEntries(
-    Object.keys(values).map((key) => [key, Deno.env.get(key)]),
-  );
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) Deno.env.delete(key);
-    else Deno.env.set(key, value);
-  }
-  return () => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) Deno.env.delete(key);
-      else Deno.env.set(key, value);
-    }
-  };
-}
-
-Deno.test("M7 actual notification webhook/manual retry structurally suppress imported rows before email claim", async () => {
-  const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
-  const userId = crypto.randomUUID();
-  let source: Record<string, unknown> | undefined;
-  const restoreEnvironment = localNotificationEnvironment();
-  const originalFetch = globalThis.fetch;
-  let emails = 0;
-  globalThis.fetch = (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.startsWith("https://api.brevo.com/")) {
-      emails++;
-      return Promise.reject(new Error("Unexpected email transport"));
-    }
-    return originalFetch(input, init);
-  };
-  try {
-    await sql`insert into auth.users(id,email,raw_user_meta_data) values (${userId},'external@example.test','{"display_name":"External"}')`;
-    [source] =
-      await sql`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        sql.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
-    assert(source);
-    await sql`select * from public.reject_external_event_submission(${
-      String(source.pending_submission_id)
-    },${userId})`;
-    for (
-      const body of [{
-        action: "retry",
-        submission_id: Number(source.pending_submission_id),
-      }, {
-        type: "UPDATE",
-        schema: "public",
-        table: "content_submissions",
-        record: {
-          id: Number(source.pending_submission_id),
-          status: "rejected",
-        },
-        old_record: { status: "pending" },
-      }]
-    ) {
-      const response = await notifyRequest(
-        new Request("http://localhost", {
-          method: "POST",
-          headers: { "x-webhook-secret": "dummy-secret" },
-          body: JSON.stringify(body),
-        }),
-        "dummy-secret",
-      );
-      assertEquals(response.status, 200);
-      assertEquals(
-        (await response.json()).reason,
-        "Submission has external provenance",
-      );
-    }
-    assertEquals(emails, 0);
-    assertEquals(
-      (await sql`select status_email_state,status_email_key from public.content_submissions where id=${
-        String(source.pending_submission_id)
-      }`)[0],
-      { status_email_state: null, status_email_key: null },
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    restoreEnvironment();
-    if (source) {
-      await sql`delete from public.content_submissions where external_event_record_id=${
-        String(source.record_id)
-      }`;
-      await sql`delete from public.external_event_records where id=${
-        String(source.record_id)
-      }`;
-    }
-    await sql`delete from auth.users where id=${userId}`;
-    await sql.end();
-  }
-});
-
-Deno.test("M7 notification claim excludes verified provenance backfilled after legacy row was fetched", async () => {
-  const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
-  const userId = crypto.randomUUID();
-  let source: Record<string, unknown> | undefined,
-    humanId: string | undefined,
-    eventId: string | undefined;
-  const restoreEnvironment = localNotificationEnvironment(),
-    originalFetch = globalThis.fetch;
-  let emails = 0, backfilled = false;
-  try {
-    await sql`insert into auth.users(id,email,raw_user_meta_data) values (${userId},'legacy@example.test','{"display_name":"Legacy"}')`;
-    [source] =
-      await sql`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        sql.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
-    const [event] =
-      await sql`insert into public.events(name,start_date,latitude,longitude) values ('Human notification target','2026-10-02',41,14) returning id`;
-    eventId = String(event.id);
-    const [human] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name,start_date) values (${userId},'human@example.test','Human','City','Human Event','2026-10-02') returning id`;
-    humanId = String(human.id);
-    await sql`select * from public.link_content_submission_to_event(${humanId},${eventId},${userId})`;
-    globalThis.fetch = async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (url.startsWith("https://api.brevo.com/")) {
-        emails++;
-        throw new Error("Unexpected email transport");
-      }
-      const response = await originalFetch(input, init);
-      if (
-        !backfilled && url.includes("/rest/v1/content_submissions") &&
-        (init?.method ?? (input instanceof Request ? input.method : "GET")) ===
-          "GET"
-      ) {
-        backfilled = true;
-        await sql`update public.content_submissions set external_event_record_id=${
-          String(source!.record_id)
-        },external_normalized=${
-          sql.json(normalized)
-        },external_normalization_version=1,external_moderation_hash=${await hashNormalizedExternalEvent(
-          normalized,
-        )} where id=${humanId!}`;
-      }
-      return response;
-    };
-    const response = await notifyRequest(
-      new Request("http://localhost", {
-        method: "POST",
-        headers: { "x-webhook-secret": "dummy-secret" },
-        body: JSON.stringify({
-          action: "retry",
-          submission_id: Number(humanId),
-        }),
-      }),
-      "dummy-secret",
-    );
-    assertEquals(response.status, 200);
-    assertEquals((await response.json()).ignored, true);
-    assertEquals(backfilled, true);
-    assertEquals(emails, 0);
-    assertEquals(
-      (await sql`select status_email_state,status_email_key from public.content_submissions where id=${humanId}`)[
-        0
-      ],
-      { status_email_state: null, status_email_key: null },
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    restoreEnvironment();
-    if (source) {
-      await sql`delete from public.content_submissions where external_event_record_id=${
-        String(source.record_id)
-      }`;
-      await sql`delete from public.external_event_records where id=${
-        String(source.record_id)
-      }`;
-    } else if (humanId) {
-      await sql`delete from public.content_submissions where id=${humanId}`;
-    }
-    if (eventId) await sql`delete from public.events where id=${eventId}`;
-    await sql`delete from auth.users where id=${userId}`;
-    await sql.end();
-  }
-});
 
 Deno.test("M7 claim checks persisted imported/pending/unlinked/zero-assets state and consumes immutable budget", () =>
   fixture(async (sql, userId, source, eventId) => {
@@ -300,7 +103,7 @@ Deno.test("M7 claim checks persisted imported/pending/unlinked/zero-assets state
       "not_found",
     );
     const [human] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name) values (${userId},'human@example.test','Human','City','Human') returning id`;
+      await sql`insert into public.content_submissions(user_id,city,name) values (${userId},'City','Human') returning id`;
     assertEquals(
       (await sql`select * from public.claim_external_event_source_asset(${human.id})`)[
         0
@@ -1029,125 +832,3 @@ Deno.test("M7 existing-asset writer serializes with claim and denies fresh budge
       await Promise.all([writer.end(), claimer.end()]);
     }
   }));
-
-Deno.test("M7 human Event Link retains ordinary accepted email without promoted ID; legacy UUID skip remains distinct", async () => {
-  const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} }),
-    userId = crypto.randomUUID();
-  let humanId: string | undefined, eventId: string | undefined;
-  const restoreEnvironment = localNotificationEnvironment(),
-    originalFetch = globalThis.fetch;
-  const payloads: Array<Record<string, unknown>> = [];
-  globalThis.fetch = (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url === "https://api.brevo.com/v3/smtp/email") {
-      payloads.push(JSON.parse(String(init?.body)));
-      return Promise.resolve(
-        new Response(JSON.stringify({ messageId: "fixture-message-id" }), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    }
-    assert(["localhost", "127.0.0.1"].includes(new URL(url).hostname));
-    return originalFetch(input, init);
-  };
-  try {
-    await sql`insert into auth.users(id,email) values (${userId},'human@example.test')`;
-    const [event] =
-      await sql`insert into public.events(name,start_date,latitude,longitude) values ('Existing canonical Event','2026-10-02',41,14) returning id`;
-    eventId = String(event.id);
-    const [beforeEvent] =
-      await sql`select to_jsonb(e) as value from public.events e where id=${eventId}`;
-    const [human] =
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,city,name,start_date) values (${userId},'human@example.test','Persona & Utente','Città di Prova','Concerto & Test','2026-10-02') returning id`;
-    humanId = String(human.id);
-    const [linked] =
-      await sql`select * from public.link_content_submission_to_event(${humanId},${eventId},${userId})`;
-    assertEquals(linked.outcome, "linked");
-    assertEquals(
-      (await sql`select status,target_event_id,promoted_event_id,external_event_record_id from public.content_submissions where id=${humanId}`)[
-        0
-      ],
-      {
-        status: "accepted",
-        target_event_id: eventId,
-        promoted_event_id: null,
-        external_event_record_id: null,
-      },
-    );
-    const request = (body: unknown) =>
-      notifyRequest(
-        new Request("http://localhost", {
-          method: "POST",
-          headers: { "x-webhook-secret": "dummy-secret" },
-          body: JSON.stringify(body),
-        }),
-        "dummy-secret",
-      );
-    const sent = await request({
-      type: "UPDATE",
-      schema: "public",
-      table: "content_submissions",
-      record: { id: Number(humanId), status: "accepted" },
-      old_record: { status: "pending" },
-    });
-    assertEquals(sent.status, 200);
-    assertEquals((await sent.json()).sent, true);
-    assertEquals(payloads.length, 1);
-    const payload = payloads[0];
-    assertEquals(payload.to, [{
-      email: "human@example.test",
-      name: "Persona & Utente",
-    }]);
-    assertEquals(
-      payload.subject,
-      "La tua proposta “Concerto & Test” è stata approvata",
-    );
-    assert(String(payload.textContent).includes("Ciao Persona & Utente,"));
-    assert(String(payload.textContent).includes("comune di Città di Prova"));
-    assert(String(payload.htmlContent).includes("Concerto &amp; Test"));
-    assert(String(payload.htmlContent).includes("Persona &amp; Utente"));
-    assert(String(payload.htmlContent).includes("Città di Prova"));
-    assertEquals(payload.tags, ["content-submission", "status-accepted"]);
-    assertEquals(
-      (await sql`select status_email_state,status_email_message_id from public.content_submissions where id=${humanId}`)[
-        0
-      ],
-      {
-        status_email_state: "sent",
-        status_email_message_id: "fixture-message-id",
-      },
-    );
-    assertEquals(
-      (await sql`select to_jsonb(e) as value from public.events e where id=${eventId}`)[
-        0
-      ],
-      beforeEvent,
-    );
-    assertEquals(
-      (await sql`select count(*)::int as count from public.media where event_id=${eventId}`)[
-        0
-      ].count,
-      0,
-    );
-    Deno.env.set("EXTERNAL_EVENTS_IMPORTER_USER_ID", userId);
-    const legacy = await request({
-      action: "retry",
-      submission_id: Number(humanId),
-    });
-    assertEquals(
-      (await legacy.json()).reason,
-      "Submission belongs to the external-events importer",
-    );
-    assertEquals(payloads.length, 1);
-  } finally {
-    globalThis.fetch = originalFetch;
-    restoreEnvironment();
-    if (humanId) {
-      await sql`delete from public.content_submissions where id=${humanId}`;
-    }
-    if (eventId) await sql`delete from public.events where id=${eventId}`;
-    await sql`delete from auth.users where id=${userId}`;
-    await sql.end();
-  }
-});

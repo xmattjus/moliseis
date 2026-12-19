@@ -1642,23 +1642,13 @@ class _AdminSubmissionEditorScreenState
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: AdminSubmissionMetadataSection(
-                    contributorName: viewModel.contributorName,
-                    contributorEmail: viewModel.contributorEmail,
                     submissionId: viewModel.submissionId,
                     createdAt: viewModel.createdAt,
                     modifiedAt: viewModel.modifiedAt,
                     externalEvent: viewModel.externalEvent,
                   ),
                 ),
-              )
-            else if (viewModel.contributorName case final name?)
-              if (viewModel.contributorEmail case final email?)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text('Creato come $name · $email'),
-                  ),
-                ),
+              ),
           ],
         );
         return LayoutBuilder(
