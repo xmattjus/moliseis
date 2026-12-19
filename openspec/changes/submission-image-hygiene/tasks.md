@@ -16,7 +16,9 @@
   - that the cleanup succeeded.
 
   Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes.
-- [ ] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
+- [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
+
+  Recorded on 2026-12-19: backup disabled in the console, no copies retained; the script listed 0 versions.
 
 ## 2. Database coordination
 
