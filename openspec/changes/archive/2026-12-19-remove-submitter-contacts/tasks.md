@@ -25,3 +25,9 @@
 - [x] 4.3 Revoke the Brevo API key. Verify that the key no longer appears in Brevo and that no secret references it.
 - [x] 4.4 Add and deploy the second migration, which drops `user_name`, `user_email` and the `status_email_*` columns. Verify that the database tests pass, and that the columns and the two parameters are absent in production.
 - [x] 4.5 Record in #69 the expiry dates of the other remaining copies (backups, function logs). Verify that the comment lists each copy with a date.
+
+## Completion evidence
+
+- [PR #73](https://github.com/xmattjus/moliseis/pull/73) records tasks 1.1–1.2 and the production rollout and smoke tests for 4.1 and 4.4. The backend migrations were deployed on 2026-12-19; this evidence does not establish a Flutter app release.
+- [Issue #69, task 4.2](https://github.com/xmattjus/moliseis/issues/69#issuecomment-7867162196) records two unavoidable Brevo transactional log entries for one address, with estimated expiry by 2027-01-15, the emptied monitoring mailbox and trash, and subsequent key revocation. [Task 4.5](https://github.com/xmattjus/moliseis/issues/69#issuecomment-7867301925) records remaining-copy expiry estimates; Supabase log entries were listed as possible copies. Expiry is documented, not independently verified as deletion. Legacy installed clients may still transmit contact keys, which the deployed server accepts and ignores.
+- Task 4.4 database validation with both migrations recorded 196 passed and four failed. All four failures reproduced independently with identical assertions at the pre-change baseline (two Admin resolution tests, a Cloudinary error-message expectation and a canonical-sync wall-clock default assertion). The owner explicitly accepted these baseline failures as an exception to task 4.4's green-suite criterion; the suite was not fully green. The relevant Edge Function suite recorded 163 passed, zero failed, with passing type checks. See the task 4.4 evidence in PR #73.

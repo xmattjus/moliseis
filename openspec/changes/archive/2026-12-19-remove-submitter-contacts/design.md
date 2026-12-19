@@ -16,8 +16,8 @@ Installed Public apps keep sending contacts (#69, invariant 1). No one uses the 
 
 **Goals:**
 
-- No new contact is stored or sent from the first server deployment.
-- Stored contacts and their provider copies are erased before the Brevo key is revoked.
+- The server stores or forwards no new submission contacts from the first server deployment, including when installed Public clients still send them.
+- All removable provider copies are erased and the expiry of unavoidable residual copies is documented before the Brevo key is revoked. Historical database contacts are erased by the second migration, after key revocation.
 
 **Non-Goals:**
 
@@ -61,7 +61,7 @@ Alternative: wait for Brevo's log retention. Kept only as a fallback for logs th
 
 ### Accept and ignore contacts at the server boundary
 
-`submit-content` drops contact validation and does not pass the values on. Unknown top-level keys are already ignored, so installed clients keep working with the same response. Replay compares only the client identity, so retries are not affected.
+`submit-content` drops contact validation and does not pass the values on. Unknown top-level keys are already ignored, so installed clients keep working with the same response. After normal authentication and validation of the supported payload fields, replay remains scoped to the authenticated user and client submission identity, so the ignored contacts do not affect retries.
 
 ### Clean slate for Admin and the snapshot
 
@@ -74,7 +74,7 @@ The function, its tests, its secrets and its configuration are deleted rather th
 ## Risks / Trade-offs
 
 - [A notification is already queued or running at the cutover] → The operator deletes `notify-submission-status` and its Brevo secret before the first migration, then waits longer than the plan's Edge Function wall-clock limit, so an invocation that already claimed a notification has finished before the migration. A request queued after the deletion reaches no sender, and the migration deletes what is still queued in the same transaction that drops the trigger. The Brevo cleanup uses its own access to the key, which stays valid until step 5.
-- [Copies outside the Brevo API] → Database backups and point-in-time recovery, Edge Function logs and Brevo logs the API cannot delete keep contacts until they expire. The operator records each expiry date in the change. Backups are not restored to recover contacts.
+- [Copies outside the Brevo API] → Database backups and point-in-time recovery, Edge Function logs and Brevo logs the API cannot delete may retain contacts until they expire. The operator records each expiry date in issue #69. Backups are not restored to recover contacts.
 - [An installed app shows contact fields until it is updated] → The fields have no effect on the server. The policy text is aligned in change 7.
 - [Revoking the Brevo key too early] → The key is revoked only after the cleanup is verified.
 

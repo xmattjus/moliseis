@@ -27,7 +27,7 @@ On a logical submission identity change, the form SHALL rebuild its controls fro
 - **WHEN** Back or `Nuovo suggerimento` removes progress after the in-memory reset
 - **THEN** the revealed form presents the fresh session, including empty content fields, unchecked terms and fresh temporal controls, without an unsaved-changes indicator or additional lifecycle work
 
-#### Scenario: Recovered contact values cannot return after retirement
+#### Scenario: Recovered content values cannot return after retirement
 - **GIVEN** a recovered session originally has populated content fields
 - **WHEN** that session is submitted successfully and retired
 - **THEN** neither the next form nor its presentation reintroduces those original values

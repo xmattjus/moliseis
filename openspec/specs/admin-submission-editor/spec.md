@@ -272,8 +272,9 @@ External submissions SHALL show recognizable provenance and stale-source state b
 - **AND** preview changes, rebuilds and layout changes do not automatically scroll or execute moderation
 
 #### Scenario: Secondary metadata is disclosed
-- **WHEN** the user opens contributor or technical details
-- **THEN** existing available email, identifiers and timestamps remain accessible under the same authorization and private-data access rules
+- **WHEN** the user opens technical details
+- **THEN** existing available identifiers and timestamps remain accessible under the same authorization and private-data access rules
+- **AND** no contributor name or email is shown, because submissions no longer hold them
 - **AND** disclosure does not grant editing, acknowledgement or mutation authority
 
 ### Requirement: Final submissions are readable and explicitly read-only
