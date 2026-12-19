@@ -128,9 +128,10 @@ implementation.
 - It reports the content preset's incoming transformation and allowed formats.
 - It uploads the synthetic images in `fixtures/cloudinary_hygiene/` (fake GPS,
   author, device and capture time) in four variants:
-  - `current`: today's signed contract, which signatures issued before the
-    rollout still send. It strips metadata only if the preset itself carries
-    the flag, and `old_signatures_stripped` reports whether it does.
+  - `current` and `current_no_limits`: today's signed contracts, with and
+    without size limits, which signatures issued before the rollout still
+    send. They strip metadata only if the preset itself carries the flag, and
+    `old_signatures_stripped` reports whether it does.
   - `candidate`: the signed contract with the flag added.
   - `candidate_no_limits`: the flag alone, as a client that nulls both size
     limits gets it.
@@ -140,6 +141,9 @@ implementation.
 - It destroys a test object by `asset_id` with CDN invalidation, waits for the
   delivery URL to answer 404, re-uploads the same `public_id`, retries the
   stale destruction and downloads the new object.
+- It uploads an original with metadata, overwrites it in place with the flag
+  and `invalidate=true`, as the historical rewrite will, and requires both the
+  new URL and the old, cached URL to stop exposing the metadata.
 - It reports whether Cloudinary lists backup versions.
 
 Every object it creates is registered before upload, destroyed at the end and
@@ -147,7 +151,8 @@ tagged `moliseis_hygiene_check`. The output contains results only: no secrets,
 URLs or metadata values. It exits with status 1 if:
 
 - any candidate variant keeps personal metadata or shows the wrong orientation;
-- the CDN still serves the destroyed object within `--cdn-wait`;
+- the CDN still serves the destroyed object, or the old URL still exposes the
+  overwritten metadata, within `--cdn-wait`;
 - a task 1.2 property fails;
 - the final cleanup fails.
 

@@ -157,14 +157,16 @@ async function upload(
   file: Fixture,
   publicId: string,
   transformation: string | null,
-  usePreset = true,
+  { usePreset = true, overwrite = false } = {},
 ): Promise<Uploaded> {
   const signable: Record<string, string> = {
     public_id: publicId,
     timestamp: String(Math.floor(Date.now() / 1000)),
-    overwrite: "false",
+    overwrite: String(overwrite),
     tags: CHECK_TAG,
   };
+  // The historical rewrite overwrites in place and purges the CDN copy.
+  if (overwrite) signable.invalidate = "true";
   // External event import uploads without the preset.
   if (usePreset) signable.upload_preset = config.uploadPreset;
   if (transformation) signable.transformation = transformation;
@@ -352,28 +354,51 @@ async function cleanupByPublicId(
  * Seconds until the delivery URL answers 404, or null within the limit. Other
  * failures are transient provider errors, not proof of invalidation.
  */
-export async function secondsUntilCdnStops(
+export function secondsUntilCdnStops(
   url: string,
   limitSeconds: number,
+  fetchImpl: typeof fetch = fetch,
+  intervalMs = 15_000,
+): Promise<{ seconds: number | null; transientErrors: number }> {
+  return pollUntil(
+    url,
+    limitSeconds,
+    async (response) => {
+      await response.body?.cancel();
+      if (response.status === 404) return "done";
+      return response.ok ? "wait" : "transient";
+    },
+    fetchImpl,
+    intervalMs,
+  );
+}
+
+type PollOutcome = "done" | "wait" | "transient";
+
+/** Polls a delivery URL until `check` says done, counting transient failures. */
+export async function pollUntil(
+  url: string,
+  limitSeconds: number,
+  check: (response: Response) => Promise<PollOutcome>,
   fetchImpl: typeof fetch = fetch,
   intervalMs = 15_000,
 ): Promise<{ seconds: number | null; transientErrors: number }> {
   const start = Date.now();
   let transientErrors = 0;
   while ((Date.now() - start) / 1000 <= limitSeconds) {
+    let outcome: PollOutcome;
     try {
-      const response = await fetchImpl(url, { cache: "no-store" });
-      await response.body?.cancel();
-      if (response.status === 404) {
-        return {
-          seconds: Math.round((Date.now() - start) / 1000),
-          transientErrors,
-        };
-      }
-      if (!response.ok) transientErrors++;
+      outcome = await check(await fetchImpl(url, { cache: "no-store" }));
     } catch {
-      transientErrors++;
+      outcome = "transient";
     }
+    if (outcome === "done") {
+      return {
+        seconds: Math.round((Date.now() - start) / 1000),
+        transientErrors,
+      };
+    }
+    if (outcome === "transient") transientErrors++;
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   return { seconds: null, transientErrors };
@@ -413,6 +438,8 @@ function variants(flag: string): Variant[] {
       transformation: "w_2048,h_2048,c_limit",
       usePreset: true,
     },
+    // Today's contract when a client nulls both limits: no transformation.
+    { name: "current_no_limits", transformation: null, usePreset: true },
     {
       name: "candidate",
       transformation: `w_2048,h_2048,c_limit,${flag}`,
@@ -448,7 +475,7 @@ async function metadataChecks(
           fixture,
           publicId,
           variant.transformation,
-          variant.usePreset,
+          { usePreset: variant.usePreset },
         );
         const bytes = await download(uploaded.secureUrl);
         const record = await exifTool(bytes);
@@ -555,6 +582,65 @@ async function destroyChecks(
   return report;
 }
 
+/**
+ * The historical rewrite: overwrite in place with the flag and `invalidate`,
+ * then require that the new URL and the old, cached URL both stop exposing
+ * the original metadata.
+ */
+async function overwriteChecks(
+  config: Config,
+  runId: string,
+  flag: string,
+  created: Set<string>,
+  cdnLimitSeconds: number,
+) {
+  const fixture = FIXTURE_LIST[0];
+  const publicId = `content_submissions/${await sha256Hex(
+    `${runId}|overwrite`,
+  )}`;
+  const report: Record<string, unknown> = {};
+  created.add(publicId);
+  // Without the preset, so the original keeps its metadata even after the
+  // preset gains the flag; otherwise the check would prove nothing.
+  const first = await upload(config, fixture, publicId, null, {
+    usePreset: false,
+  });
+  const firstRecord = await exifTool(await download(first.secureUrl));
+  report.original_had_metadata = personalMetadataTags(firstRecord).length > 0;
+
+  const rewritten = await upload(config, fixture, publicId, flag, {
+    usePreset: false,
+    overwrite: true,
+  });
+  report.same_asset_id = rewritten.assetId === first.assetId;
+  report.new_url_differs = rewritten.secureUrl !== first.secureUrl;
+  report.new_url_clean = personalMetadataTags(
+    await exifTool(await download(rewritten.secureUrl)),
+  ).length === 0;
+  report.old_url = await pollUntil(
+    first.secureUrl,
+    cdnLimitSeconds,
+    async (response) => {
+      if (response.status === 404) {
+        await response.body?.cancel();
+        return "done";
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        return "transient";
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return personalMetadataTags(await exifTool(bytes)).length === 0
+        ? "done"
+        : "wait";
+    },
+  );
+  report.pass = report.original_had_metadata === true &&
+    report.new_url_clean === true &&
+    typeof (report.old_url as { seconds: number | null }).seconds === "number";
+  return report;
+}
+
 function parseArgs(args: string[]) {
   let flag = "fl_force_strip";
   let skipDestroy = false;
@@ -588,6 +674,13 @@ if (import.meta.main) {
     report.preset = await presetSettings(config);
     report.metadata = await metadataChecks(config, runId, flag, created);
     if (!skipDestroy) {
+      report.overwrite = await overwriteChecks(
+        config,
+        runId,
+        flag,
+        created,
+        cdnLimitSeconds,
+      );
       report.destroy = await destroyChecks(
         config,
         runId,
@@ -620,16 +713,17 @@ if (import.meta.main) {
   if (Array.isArray(report.metadata)) {
     // Evidence for the rollout barrier: old signatures send `current`.
     report.old_signatures_stripped = report.metadata
-      .filter((result) => result.variant === "current")
+      .filter((result) => result.variant.startsWith("current"))
       .every((result) => result.pass);
   }
   console.log(JSON.stringify(report, null, 2));
   const metadataPass = Array.isArray(report.metadata) &&
     report.metadata
-      .filter((result) => result.variant !== "current")
+      .filter((result) => !result.variant.startsWith("current"))
       .every((result) => result.pass);
   const destroyPass = skipDestroy ||
-    (isRecord(report.destroy) && report.destroy.pass === true);
+    (isRecord(report.destroy) && report.destroy.pass === true &&
+      isRecord(report.overwrite) && report.overwrite.pass === true);
   if (report.error || !metadataPass || !destroyPass || cleanupFailed) {
     Deno.exit(1);
   }
