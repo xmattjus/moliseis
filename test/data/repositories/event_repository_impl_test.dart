@@ -603,6 +603,48 @@ void main() {
         final success = result as Success<List<Event>>;
         expect(success.value, isEmpty);
       });
+
+      test('orders by start date, then remote id on equal starts', () async {
+        seedEvents([
+          makeEventEntity(remoteId: 5, startDate: DateTime(2026, 3, 15, 10)),
+          makeEventEntity(remoteId: 1, startDate: DateTime(2026, 3, 15, 18)),
+          makeEventEntity(remoteId: 3, startDate: DateTime(2026, 3, 15, 10)),
+          makeEventEntity(
+            remoteId: 4,
+            startDate: DateTime(2026, 3, 14, 9),
+            endDate: DateTime(2026, 3, 16, 9),
+          ),
+        ]);
+
+        final result = await repository.getByDate(
+          EventCalendarDate(2026, 3, 15),
+        );
+
+        expect(
+          (result as Success<List<Event>>).value.map((e) => e.remoteId),
+          <int>[4, 3, 5, 1],
+        );
+      });
+
+      test('orders pre-epoch start dates first', () async {
+        seedEvents([
+          makeEventEntity(remoteId: 1, startDate: DateTime(2026, 3, 15, 10)),
+          makeEventEntity(
+            remoteId: 2,
+            startDate: DateTime.utc(1969, 12, 31),
+            endDate: DateTime.utc(2027),
+          ),
+        ]);
+
+        final result = await repository.getByDate(
+          EventCalendarDate(2026, 3, 15),
+        );
+
+        expect(
+          (result as Success<List<Event>>).value.map((e) => e.remoteId),
+          <int>[2, 1],
+        );
+      });
     });
   });
 
@@ -624,6 +666,40 @@ void main() {
 
     tearDown(() async {
       await objectBoxEnvironment.dispose();
+    });
+
+    test('orders by start date, then remote id on equal starts', () async {
+      eventBox.putMany([
+        makeEventEntity(remoteId: 7, startDate: DateTime.utc(2026, 6, 1, 10)),
+        makeEventEntity(remoteId: 2, startDate: DateTime.utc(2026, 7, 1, 10)),
+        makeEventEntity(remoteId: 9, startDate: DateTime.utc(2026, 5, 1, 10)),
+        makeEventEntity(remoteId: 4, startDate: DateTime.utc(2026, 6, 1, 10)),
+      ]);
+
+      final result = await repository.getByCurrentYear();
+
+      expect(
+        (result as Success<List<Event>>).value.map((e) => e.remoteId),
+        <int>[9, 4, 7, 2],
+      );
+    });
+
+    test('orders pre-epoch start dates first', () async {
+      eventBox.putMany([
+        makeEventEntity(remoteId: 1, startDate: DateTime.utc(2026, 3, 15)),
+        makeEventEntity(
+          remoteId: 2,
+          startDate: DateTime.utc(1969, 12, 31),
+          endDate: DateTime.utc(2027),
+        ),
+      ]);
+
+      final result = await repository.getByCurrentYear();
+
+      expect(
+        (result as Success<List<Event>>).value.map((e) => e.remoteId),
+        <int>[2, 1],
+      );
     });
 
     test(
