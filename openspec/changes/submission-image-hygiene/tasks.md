@@ -9,13 +9,13 @@
   - whether `old_signatures_stripped` (`current` and `current_no_limits`) is true after the flag is added to the preset. If it is not, uploads with signatures issued before the deploy count as historical, and the manual audit runs at least one hour after the deploy.
 
   Any accepted format the fixtures do not cover (for example HEIC) is checked by hand and recorded.
-- [ ] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
-  - the destroy method that worked, and its `ok`/`deleted` and stale `not found` responses;
+- [x] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
+  - the destroy method that worked and its response;
   - the seconds until the CDN answered 404;
-  - that the new object survived the stale retry and was downloadable;
+  - that the re-upload created a new object that was downloadable;
   - that the cleanup succeeded.
 
-  If CDN invalidation does not work with either destroy method, stop and settle it (method or support request) before task 3.4.
+  Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes.
 - [ ] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
 
 ## 2. Database coordination
@@ -26,12 +26,15 @@
   - `private.image_destructions`, with a generation drawn from a sequence;
   - the cleanup status table;
   - the read-only per-page reference RPC;
-  - the fenced reserve and confirm RPCs.
+  - the fenced reserve and confirm RPCs, and the authorize-upload RPC that refuses a `pending` row and sets `signed_at` on a `destroyed` one.
 
   Grant them only to `service_role`. Verify with database tests that:
   - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and non-matching paths resolve to null;
   - reservation refuses a referenced image, including one referenced only by soft-deleted media or by a rejected submission;
   - a reservation does not replace a `pending` row;
+  - a reservation is refused within two hours of `signed_at`, and accepted after;
+  - authorization is refused for a `pending` row, sets `signed_at` on a `destroyed` row and creates no row when none exists;
+  - authorization and reservation of the same image, in both orders, never leave a `pending` row with a signature issued after the examined object was gone;
   - a confirmation with a stale generation or `asset_id` changes nothing.
 - [ ] 2.3 Change `add_submission_assets` to:
   - take sorted image locks after the parent lock;
@@ -53,11 +56,11 @@
 - [ ] 3.1 In `_shared/cloudinary.ts`:
   - return `asset_id` and `created_at` from lookup, keeping authoritative 404 distinct from timeout, rate limit, authentication and shape errors;
   - add paged resource listing by prefix;
-  - add the destroy method proven in 1.2, by `asset_id` with `invalidate=true`, reporting per-asset confirmation;
-  - add the stripping flag (from 1.1) to `prepareCloudinaryUploadFields`, whatever the size limits, and to `uploadRemoteImage`.
+  - make the destroy call send `invalidate=true` through the Upload API by `public_id`, as proven in 1.2, distinguishing `ok`, `not found` and uncertain outcomes;
+  - add `fl_force_strip,f_webp` (from 1.1) to `prepareCloudinaryUploadFields`, whatever the size limits, and to `uploadRemoteImage`.
 
   Verify with `deno test` on `_shared/cloudinary_test.ts`, covering null limits, pagination, each lookup error class and ambiguous destroy responses.
-- [ ] 3.2 In `prepare-cloudinary-upload`, skip the duplicate response when a destruction row exists for the `public_id`, and authorize an upload instead. Keep accepting the signed field set of installed clients. Verify with function tests for no row, a `pending` row and a `destroyed` row, and with the Flutter preparation client test against a contract that includes the stripping transformation.
+- [ ] 3.2 In `prepare-cloudinary-upload`, call the authorize-upload RPC after the lookup and before signing. Return 409 `ASSET_UNAVAILABLE` for a `pending` row. For a `destroyed` row, skip the duplicate response and authorize an upload. Keep accepting the signed field set of installed clients. Verify with function tests for no row, a `pending` row, a `destroyed` row and an RPC failure that signs nothing, and with the Flutter preparation client test against a contract that includes the stripping transformation.
 - [ ] 3.3 In `submit-content` and `admin-content-submissions`:
   - read the generation of `destroyed` rows before the lookup. Pass `verified_asset_id` and `verified_generation` only for objects found whose `secure_url`, width, height and known MIME type equal the receipt's;
   - never refuse before the RPC;
@@ -88,7 +91,8 @@
   - a timeout after a successful destroy;
   - a certain failure;
   - overlapping runs;
-  - a stale retry after a re-upload;
+  - a reconciliation that finds a different object and confirms without destroying;
+  - a reservation skipped because of a recent signature;
   - an interrupted scan that is not recorded as complete;
   - a reconciliation that keeps failing without starving the scan;
   - a `reconcile_only` run that destroys and confirms every pending row and scans nothing;
@@ -98,14 +102,15 @@
 
 - [ ] 4.1 Add a session operation that clears one staged asset's persisted upload progress. In `AdminSubmissionEditorViewModel`:
   - on `ASSET_UNAVAILABLE` from staged association, clear that progress, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`;
-  - on `ASSET_VERIFICATION_UNAVAILABLE`, keep the receipt and stop recoverably.
+  - on `ASSET_VERIFICATION_UNAVAILABLE`, keep the receipt and stop recoverably;
+  - when preparation of the re-upload is refused with `ASSET_UNAVAILABLE`, end the Save in `partialFailure`, keeping the file.
 
   Verify with ViewModel tests:
   - a successful re-upload leaves other confirmed images untouched;
   - a second refusal stops without a third upload and keeps the file;
   - a 503 keeps the receipt;
   - a restart between the two attempts resumes from the cleared receipt.
-- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_VERIFICATION_UNAVAILABLE`:
+- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` from preparation or submission and 503 `ASSET_VERIFICATION_UNAVAILABLE`:
   - keep the form and `client_submission_id`;
   - are logged as unconfirmed;
   - lead the retry to prepare and upload the image again.

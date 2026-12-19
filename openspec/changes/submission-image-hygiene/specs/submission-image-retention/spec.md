@@ -70,12 +70,22 @@ Each coordination record SHALL carry a generation that changes with every new re
 - **THEN** the association is refused as unavailable
 
 ### Requirement: Destruction targets the examined object
-A recorded destruction SHALL target the Cloudinary `asset_id` of the object the cleanup examined, never only the `public_id`. A later upload with the same `public_id` creates a different object that SHALL NOT be destroyed by an earlier destruction or its retry.
+A destruction and its retries SHALL reach only the object the cleanup examined. While a destruction is pending, no upload of that `public_id` SHALL be authorized, and a destruction SHALL NOT be reserved while an upload authorized for a destroyed image can still be used. A later upload with the same `public_id` creates a different object that SHALL NOT be destroyed by an earlier destruction or its retry.
+
+#### Scenario: Preparation during a pending destruction
+- **GIVEN** a destruction of an image is pending
+- **WHEN** a guest or Admin prepares an upload of the same content
+- **THEN** preparation refuses it recoverably and signs nothing
+
+#### Scenario: Reservation after a recent signature
+- **GIVEN** preparation signed an upload for a destroyed image less than two hours ago
+- **WHEN** the cleanup tries to reserve that image
+- **THEN** it does not reserve it in this run
 
 #### Scenario: Stale retry after a re-upload
 - **GIVEN** object A was destroyed and the same image was uploaded again as object B
-- **WHEN** a retry of the destruction of A runs
-- **THEN** B remains available
+- **WHEN** a reconciliation of the destruction of A runs
+- **THEN** it finds a different object, confirms without destroying, and B remains available
 
 ### Requirement: Uncertain destructions are reconciled
 A destruction whose outcome is unknown, because of a timeout, a crash or a lost response, SHALL stay recorded and SHALL be reconciled by a later run. It SHALL be marked destroyed only when Cloudinary confirms that the examined object is absent. Overlapping runs SHALL NOT cause an improper destruction.
