@@ -1,9 +1,25 @@
 # CI per pull request
 
-Il workflow `pull-request.yml` esegue tre job indipendenti per ogni pull request
+Il workflow `pull-request.yml` esegue quattro job indipendenti per ogni pull request
 verso `main` (apertura, aggiornamento dei commit e riapertura), anche senza modifiche
 a file Dart. Non effettua build release, deploy o merge e non configura protezioni
-del branch: gli eventuali required checks vanno impostati separatamente su GitHub.
+del branch: i required checks si impostano separatamente nel ruleset di `main`.
+
+## Required checks attuali
+
+Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze` e
+`Autonomous Deno tests`. `Android Debug build` diventa obbligatorio solo dopo che
+il job è arrivato su `main`, senza rimuovere i tre esistenti. Verificare lo stato con
+`gh api repos/xmattjus/moliseis/rules/branches/main`. I test di contratto e di
+architettura Sentry (`test/config/sentry_configuration_test.dart`,
+`test/utils/logging/sdk_boundary_test.dart`) fanno parte del job
+`Autonomous Flutter tests` e sono quindi già obbligatori per il merge.
+
+Un nuovo job va reso obbligatorio solo dopo il merge su `main` del workflow che
+lo definisce. GitHub esegue il workflow delle PR dal loro merge commit con `main`:
+finché il job esiste solo in un branch, le altre PR non lo eseguono e il required
+check resta in attesa, bloccando il merge. Le PR aperte prima del merge del job lo
+eseguono solo dopo un aggiornamento del branch.
 
 ## Controlli automatici
 
@@ -22,22 +38,31 @@ del branch: gli eventuali required checks vanno impostati separatamente su GitHu
   Concede solo gli accessi Deno necessari ai test correnti: variabili d'ambiente
   nominate, lettura del runbook e di `/tmp`, scrittura su `/tmp` e
   avvio del binario Deno per il test CLI che crea un subprocesso.
+- **Android Debug build**: `flutter build apk --debug` con Java 17 e dipendenze
+  bloccate dal lockfile, solo quando la PR modifica `android/**`,
+  `lib/main.dart`, `lib/config/**`, `pubspec.yaml`, `pubspec.lock` o il workflow
+  stesso. Negli altri casi il job termina con successo in pochi secondi senza
+  build. Il filtro è nel job e non in `paths:` del workflow, perché un required
+  check che non parte resta in attesa e blocca il merge. Se il diff non si può
+  calcolare, il job esegue la build. Intercetta errori di compilazione nativa e
+  di manifest; non sostituisce le verifiche sul dispositivo (merged manifest,
+  acceptance nativa OFF/ON, iOS Profile/Release), che restano manuali.
 
 I job sono indipendenti: un fallimento di analyze non impedisce l'esecuzione dei
 test. Nessun `continue-on-error`, esclusione per nome di test fallito o neutralizzazione
 degli exit code. Gli skip già dichiarati nei test restano visibili nel reporter;
 questa CI non li rimuove e non equivale a copertura di quei casi.
 
-Tutti e tre i job usano `ubuntu-latest`, `permissions: contents: read`
-e checkout v6. I due job Flutter usano flutter-action v2, Flutter **3.47.5**,
+Tutti i job usano `ubuntu-latest`, `permissions: contents: read`
+e checkout v6. I job Flutter usano flutter-action v2, Flutter **3.47.5**,
 canale stable e cache come `build-release.yml`. Dart è quello incluso in
 Flutter (3.13.4 nella verifica locale), senza un'installazione indipendente.
 Il job Deno usa `denoland/setup-deno@v2` con versione esplicita **2.9.7**.
 La cache Deno non è abilitata, dato che attualmente non è presente un lockfile
 Deno nel repository. Nei soli job Flutter, le dipendenze vengono installate con
 `flutter pub get --enforce-lockfile`: un lockfile non valido fallisce invece di
-risolvere nuove versioni. Java e Xcode del workflow release non servono a questi
-controlli. `build-release.yml` rimane invariato.
+risolvere nuove versioni. Java 17 serve solo al job Android Debug build; Xcode del
+workflow release non serve a questi controlli. `build-release.yml` rimane invariato.
 
 Il job test imposta `TZ=Europe/Rome`: alcune fixture esistenti costruiscono
 `DateTime` locali e li confrontano con istanti/orari della policy Roma. Sul runner
@@ -85,12 +110,14 @@ Un futuro job per lo stack locale dovrà predisporre esplicitamente servizi,
 migration e fixture e lasciare propagare i fallimenti.
 
 Restano fuori i test SQL/migration/RLS e gli altri test Deno con servizi
-sotto `supabase/tests/`, i test su device o emulatori, build Android/iOS,
-signing, verifica dei generatori, coverage e deploy. Nessuno di questi controlli è dichiarato coperto dalla prima CI.
+sotto `supabase/tests/`, i test su device o emulatori, build iOS e build Android
+release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
+controlli è dichiarato coperto dalla CI delle PR.
 
-## Verifica iniziale
+## Verifica iniziale (storico)
 
-Questa è la prima fase dell'introduzione della CI automatica, non la configurazione
+Questa sezione descrive l'introduzione della CI e non lo stato attuale; per i
+required checks vedere sopra. Questa è stata la prima fase dell'introduzione della CI automatica, non la configurazione
 definitiva. La baseline verificata contiene **0 error, 4 warning e 287 info**:
 `Flutter analyze` resta inizialmente rosso con il comportamento nativo e non sarà
 un required status check per il merge su `main`. Le diagnostiche saranno affrontate

@@ -1,0 +1,38 @@
+# Proposal
+
+## Why
+
+The follow-up review of PR #57 showed that the native consent acceptance test builds its own Sentry options, so it can keep passing while the production configuration regresses. The remaining guards are regex checks on `lib/main.dart` that do not prove the options the SDK actually receives. Before public release, accidental privacy or consent regressions introduced by developers, agents or SDK updates must fail an automatic check (TASK-64).
+
+## What Changes
+
+- Move the production Sentry option assignments out of `lib/main.dart` into one shared configuration function used by production and by the native acceptance test; the acceptance test may override only technical values (DSN, environment, transport). Specialized host tests keep their own isolated options.
+- Add host contract tests that apply the shared configuration to a real `SentryFlutterOptions`, in both Debug and non-Debug mode, and assert every protected option (Replay session/error rates, PII, print breadcrumbs, attachments, sanitizing `beforeSend` behavior, trace lifecycle, tracing, profiling) with literal expectations independent of production constants.
+- Strengthen the existing source architecture test: one SDK initialization in production that uses the shared configuration without overriding the build mode, protected options assigned only in the shared configuration, and native acceptance tests that initialize the SDK only through it.
+- Move the Sentry configuration assertion of `test/utils/logging/supabase_reporting_test.dart` into the contract test, keep its `SentrySupabaseClient(enableErrors: false)` check and retire the regex helper `productionSentryPrivacyConfigured`.
+- Rework the native acceptance markers so they survive the production `beforeSend` (which strips exception messages) while still identifying the specific pre- and post-revocation events.
+- Add an Android Debug build job to pull-request CI that builds only when native, SDK-version or bootstrap/configuration files change; add it to the `main` ruleset's required checks without removing the existing ones; update `.github/CI.md`.
+- Point `AGENTS.md` at the canonical specs and privacy regression tests.
+- Record the native (Android merged manifest, OFF/ON acceptance, payloads), iOS Profile/Release and targeted mutation campaign results in `tasks.md`.
+
+No consent, Replay or payload behavior changes.
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `application-observability`: adds a requirement that the telemetry privacy configuration has one verified definition; rewords the native reporting requirement so its historical acceptance note does not conflict with this change's native verification.
+- `sentry-consent-lifecycle`: native consent acceptance uses the production privacy configuration and identifies specific events across revocation.
+- `session-replay-privacy`: adds a pre-merge regression scenario for both Replay sample rates.
+
+## Impact
+
+- `lib/main.dart`, new `lib/config/sentry_configuration.dart`.
+- `integration_test/sentry_consent_native_test.dart`.
+- `test/utils/logging/sdk_boundary_test.dart`, `test/support/sdk_boundary_source.dart`, `test/utils/logging/supabase_reporting_test.dart`, new `test/config/sentry_configuration_test.dart`.
+- `.github/workflows/pull-request.yml`, `.github/CI.md`, `AGENTS.md`, the `main` branch ruleset (owner action).
+- No backend, dependency, Kotlin or consent state-machine changes.
