@@ -132,6 +132,6 @@
 
 ## Workflow follow-up
 
-- Record in #69 that the manual procedure for historical images, ending with a clean audit, is a prerequisite of change 4. The audit of 2026-12-19 found 26 of 116 referenced URLs with personal metadata.
+- Record in #69 that the manual procedure for historical images, ending with a clean audit, is a prerequisite of change 4. The audit of 2026-12-19 found personal metadata in 26 of 116 `media` URLs and 8 of 315 `submissions_assets` URLs.
 - Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them, and with the expiry of any retained backup copies.
 - Archive the change after review and release.
