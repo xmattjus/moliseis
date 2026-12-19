@@ -157,16 +157,14 @@ async function upload(
   file: Fixture,
   publicId: string,
   transformation: string | null,
-  { usePreset = true, overwrite = false } = {},
+  { usePreset = true } = {},
 ): Promise<Uploaded> {
   const signable: Record<string, string> = {
     public_id: publicId,
     timestamp: String(Math.floor(Date.now() / 1000)),
-    overwrite: String(overwrite),
+    overwrite: "false",
     tags: CHECK_TAG,
   };
-  // The historical rewrite overwrites in place and purges the CDN copy.
-  if (overwrite) signable.invalidate = "true";
   // External event import uploads without the preset.
   if (usePreset) signable.upload_preset = config.uploadPreset;
   if (transformation) signable.transformation = transformation;
@@ -582,65 +580,6 @@ async function destroyChecks(
   return report;
 }
 
-/**
- * The historical rewrite: overwrite in place with the flag and `invalidate`,
- * then require that the new URL and the old, cached URL both stop exposing
- * the original metadata.
- */
-async function overwriteChecks(
-  config: Config,
-  runId: string,
-  flag: string,
-  created: Set<string>,
-  cdnLimitSeconds: number,
-) {
-  const fixture = FIXTURE_LIST[0];
-  const publicId = `content_submissions/${await sha256Hex(
-    `${runId}|overwrite`,
-  )}`;
-  const report: Record<string, unknown> = {};
-  created.add(publicId);
-  // Without the preset, so the original keeps its metadata even after the
-  // preset gains the flag; otherwise the check would prove nothing.
-  const first = await upload(config, fixture, publicId, null, {
-    usePreset: false,
-  });
-  const firstRecord = await exifTool(await download(first.secureUrl));
-  report.original_had_metadata = personalMetadataTags(firstRecord).length > 0;
-
-  const rewritten = await upload(config, fixture, publicId, flag, {
-    usePreset: false,
-    overwrite: true,
-  });
-  report.same_asset_id = rewritten.assetId === first.assetId;
-  report.new_url_differs = rewritten.secureUrl !== first.secureUrl;
-  report.new_url_clean = personalMetadataTags(
-    await exifTool(await download(rewritten.secureUrl)),
-  ).length === 0;
-  report.old_url = await pollUntil(
-    first.secureUrl,
-    cdnLimitSeconds,
-    async (response) => {
-      if (response.status === 404) {
-        await response.body?.cancel();
-        return "done";
-      }
-      if (!response.ok) {
-        await response.body?.cancel();
-        return "transient";
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      return personalMetadataTags(await exifTool(bytes)).length === 0
-        ? "done"
-        : "wait";
-    },
-  );
-  report.pass = report.original_had_metadata === true &&
-    report.new_url_clean === true &&
-    typeof (report.old_url as { seconds: number | null }).seconds === "number";
-  return report;
-}
-
 function parseArgs(args: string[]) {
   let flag = "fl_force_strip";
   let skipDestroy = false;
@@ -674,13 +613,6 @@ if (import.meta.main) {
     report.preset = await presetSettings(config);
     report.metadata = await metadataChecks(config, runId, flag, created);
     if (!skipDestroy) {
-      report.overwrite = await overwriteChecks(
-        config,
-        runId,
-        flag,
-        created,
-        cdnLimitSeconds,
-      );
       report.destroy = await destroyChecks(
         config,
         runId,
@@ -711,7 +643,8 @@ if (import.meta.main) {
       `Objects carry the tag ${CHECK_TAG} if any must be removed by hand.`;
   }
   if (Array.isArray(report.metadata)) {
-    // Evidence for the rollout barrier: old signatures send `current`.
+    // Old signatures send `current`; if they keep metadata, the manual audit
+    // must run at least one hour after the deploy.
     report.old_signatures_stripped = report.metadata
       .filter((result) => result.variant.startsWith("current"))
       .every((result) => result.pass);
@@ -722,8 +655,7 @@ if (import.meta.main) {
       .filter((result) => !result.variant.startsWith("current"))
       .every((result) => result.pass);
   const destroyPass = skipDestroy ||
-    (isRecord(report.destroy) && report.destroy.pass === true &&
-      isRecord(report.overwrite) && report.overwrite.pass === true);
+    (isRecord(report.destroy) && report.destroy.pass === true);
   if (report.error || !metadataPass || !destroyPass || cleanupFailed) {
     Deno.exit(1);
   }

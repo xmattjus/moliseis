@@ -14,15 +14,15 @@ Images uploaded from the app stay in Cloudinary forever when no row references t
 - `submit-content` and `admin-content-submissions` return a new recoverable error, `ASSET_UNAVAILABLE` (409), when an image is refused for this reason. If the verification lookup itself failed, they return the retryable `ASSET_VERIFICATION_UNAVAILABLE` (503). Installed Public apps already treat both as unconfirmed: they keep the form and upload again on retry.
 - The Admin editor invalidates only the unusable upload receipt for that image, uploads the image again once, and stops recoverably if the server refuses it again.
 - Personal metadata is stripped from the stored original by a server-side incoming transformation, set in the content preset and in the signed contract, and in the import upload (candidate: `fl_force_strip`, decided by an empirical check).
-- After a rollout barrier, every object under `content_submissions/`, referenced or not, and every image used by import is rewritten in place without metadata. Every reference to each one is updated in both tables, after the owner confirms that no Admin Save is pending.
-- Initial operator checks gate the rest of the change. They cover whether Cloudinary backup is enabled and whether it holds copies, and the behavior of metadata stripping (through the preset too), `asset_id` destruction and CDN invalidation on the real account.
+- A read-only audit tool classifies the personal metadata of every referenced image, and a documented procedure lets an Admin fix the historical ones by hand. Running that procedure is outside this change: it is a prerequisite of change 4. On 2026-12-19 the audit found 26 of 116 referenced URLs with personal metadata.
+- Initial operator checks gate the rest of the change. They cover whether Cloudinary backup is enabled and whether it holds copies, and the behavior of metadata stripping, `asset_id` destruction and CDN invalidation on the real account.
 
 ## Capabilities
 
 ### New Capabilities
 
 - `submission-image-retention`: lifecycle of app-uploaded Cloudinary images without references. Covers reference identity, the grace period, safe destruction coordinated with new associations, reconciliation, dry run and operational reporting.
-- `published-image-metadata`: published images and their publicly reachable originals expose no personal metadata, including historical images and images published after this change.
+- `published-image-metadata`: new uploads are stored without personal metadata, and historical images can be audited and fixed by hand.
 
 ### Modified Capabilities
 
@@ -35,5 +35,5 @@ Images uploaded from the app stay in Cloudinary forever when no row references t
 - Database: one migration with the coordination table, the shared `public_id` extraction, the lock and checks in `add_submission_assets`, and RPCs to reserve, confirm and reconcile destructions. A review of every other writer of `submissions_assets` and `media`. Database tests on real PostgreSQL for concurrency.
 - Edge Functions: a new cleanup function; `_shared/cloudinary.ts` (resource listing, destroy by `asset_id` with invalidation, stripping transformation); `prepare-cloudinary-upload`; `submit-content` and `admin-content-submissions` for the new error and the verification of re-uploads.
 - Flutter: `AdminSubmissionEditorViewModel` for receipt invalidation and one re-upload. Public needs no code change, only a test of the retry path.
-- Operations: Cloudinary checks as a gate, the preset flag, the historical rewrite with its final audit, a dry run, an operator-managed cron with its own secret verified in production, and a manual status check in the runbook.
+- Operations: Cloudinary checks as a gate, the preset flag, the documented manual procedure for historical images, a dry run, an operator-managed cron with its own secret verified in production, and a manual status check in the runbook.
 - Contracts with later changes: change 3 decides when withdrawn references disappear and whether residual uses are legitimate. Change 4 triggers destruction through this mechanism within the deletion request deadline. This change only provides the safe mechanism.

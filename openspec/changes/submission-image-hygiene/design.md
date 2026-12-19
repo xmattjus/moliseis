@@ -27,6 +27,7 @@ See proposal.md for motivation. The current state that shapes the approach:
 - Deciding whether a remaining reference is a legitimate use (change 3), or the deadline of a deletion request (change 4).
 - Removing references of rejected submissions (change 5).
 - Automatic alerting. The operator checks the status manually (decided by the owner).
+- Sanitizing images already on Cloudinary. An Admin does it by hand, outside this change, with the read-only audit and the procedure below (decided by the owner).
 
 ## Decisions
 
@@ -42,24 +43,22 @@ A table, `private.image_destructions`, holds at most one row per `public_id`, wi
 
 - `generation`: a bigint taken from a sequence and changed by every new reservation;
 - `asset_id`: the Cloudinary object examined;
-- `state`: `pending`, `destroyed`, or `rewritten` (the object was overwritten by the historical rewrite, so receipts issued before it are stale);
+- `state`: `pending` or `destroyed`;
 - timestamps and an attempt count.
 
 Only `service_role` can reach it. Every function below takes `pg_advisory_xact_lock` on a hash of the `public_id` first. The lock is never held during a Cloudinary call.
 
 | Transition | Allowed only when | Effect |
 |---|---|---|
-| reserve(public_id, asset_id) | no reference exists, and the row is absent, `destroyed` or `rewritten` | row becomes `pending` with a new generation |
+| reserve(public_id, asset_id) | no reference exists, and the row is absent or `destroyed` | row becomes `pending` with a new generation |
 | confirm(public_id, generation, asset_id) | the row is `pending` with that generation and `asset_id` | row becomes `destroyed`, same generation |
-| mark_rewritten(public_id, asset_id) | the row is absent, `destroyed` or `rewritten` | row becomes `rewritten` with a new generation |
-| reopen in an association (public_id, generation, verified_asset_id) | the row is `destroyed` with that generation and `verified_asset_id` differs from the row's `asset_id`, or the row is `rewritten` with that generation; in both cases the receipt matched the current object (see the preflight) | row is deleted, the insert proceeds |
+| reopen in an association (public_id, generation, verified_asset_id) | the row is `destroyed` with that generation, `verified_asset_id` differs from the row's `asset_id`, and the receipt matched the current object (see the preflight) | row is deleted, the insert proceeds |
 
 Any other call is a no-op that reports `stale`. In particular:
 
 - a reservation never replaces a `pending` row, even for another object;
 - a confirmation from an older reservation never changes a newer one;
-- a verification made before the current generation never reopens the image;
-- marking a rewrite never touches a pending destruction.
+- a verification made before the current generation never reopens the image.
 
 A worker with an old observation of object A therefore cannot overwrite `pending(B)`, and a resumed association that verified B cannot pass a later `destroyed(C)`.
 
@@ -75,7 +74,7 @@ Alternative: a lock held during the HTTP call. Rejected, because an Edge Functio
 
 - **no row:** the insert proceeds;
 - **`pending` row:** the batch is refused with outcome `asset_unavailable`;
-- **`destroyed` or `rewritten` row:** the batch is refused with `asset_unavailable`, unless the asset carries a `verified_asset_id` and a `verified_generation` that satisfy the reopen transition.
+- **`destroyed` row:** the batch is refused with `asset_unavailable`, unless the asset carries a `verified_asset_id` and a `verified_generation` that satisfy the reopen transition.
 
 The cleanup holds one image lock at a time and no row locks. Associations take the parent lock, then sorted image locks. So there is no lock cycle.
 
@@ -85,7 +84,7 @@ The cleanup holds one image lock at a time and no row locks. Associations take t
 
 ### Preflight verification of a re-upload
 
-Before calling the RPC, `submit-content` and `admin-content-submissions` read the rows for the request's `public_id`s. Only for `destroyed` and `rewritten` rows, they record the generation and then look up the current Cloudinary object. The lookup ends in one of three ways:
+Before calling the RPC, `submit-content` and `admin-content-submissions` read the rows for the request's `public_id`s. Only for `destroyed` rows, they record the generation and then look up the current Cloudinary object. The lookup ends in one of three ways:
 
 - **an object exists and the receipt matches it:** the receipt's URL equals the object's `secure_url`, and its width and height (and MIME type, when known) equal the object's. They pass the object's `asset_id` with the recorded generation. A receipt that does not match, such as one from an earlier object or an earlier version, gets nothing, and the RPC refuses it as `asset_unavailable`. The existing recovery then applies: Public prepares again, Admin uploads that image again;
 - **an authoritative 404:** they pass nothing, and the RPC refuses a new association as `asset_unavailable`;
@@ -123,53 +122,28 @@ A dry run is cheaper than a real run, because it skips reservations, destruction
 
 Monitoring does not depend on the job running. The operator runbook includes a manual check of `last_complete_scan` and of the pending count, at least weekly. A `last_complete_scan` older than three days is treated as an incident.
 
-### Metadata stripping and the rollout barrier
+### Metadata stripping
 
-The stripping flag (candidate `fl_force_strip`, chosen by task 1.1) is applied in two places:
+The stripping flag (candidate `fl_force_strip`, chosen by task 1.1) is applied in three places:
 
-- **The content preset's incoming transformation**, so that signatures issued before the rollout, which name the preset, are stripped too. Task 1.1 reports whether the preset flag also applies when a signed `transformation` is present (`old_signatures_stripped`).
+- **The content preset's incoming transformation**, so that signatures issued before the rollout, which name the preset, are stripped too where Cloudinary applies it.
 - **The signed contract**, added to the size limit when one is present, as defense in depth.
+- **`uploadRemoteImage`**, used by import.
 
-`uploadRemoteImage`, used by import, signs the same flag. An import invocation that started before the deploy can still run the old code, so the importer's cron is paused and its running invocations are drained before the deploy. It is resumed only after the historical rewrite and its final pass.
+Uploads made in the hour after the deploy with an old signature, or by an import invocation that started before the deploy, may still keep metadata. They count as historical images: the manual procedure below runs later and finds them through its audit.
 
-If the preset cannot carry the flag, the barrier is the rollout time plus one hour, after which every old signature has expired.
+### Historical images: manual procedure outside this change
 
-### Historical sanitization
+The read-only audit (`supabase/tools/audit_image_metadata.ts`) downloads every referenced image from the CDN and classifies its metadata. On 2026-12-19 it found 26 of 116 referenced URLs with personal metadata (4 with location, 7 with author) and one download error. The owner decided that an Admin fixes these by hand, with this procedure documented in `supabase/tools/`:
 
-The privileged operator tool runs after the barrier and before destruction is enabled. It runs over the whole population, with no metadata classifier, because the sentinel check only detects synthetic fixtures:
+1. Run it after the cleanup is enabled and at least one hour after the deploy. Orphans older than 48 hours are then already destroyed, so only referenced images remain.
+2. **Pending submissions.** Download a clean copy of the photo through a delivery URL with the stripping flag (for example `…/image/upload/fl_force_strip/v…/content_submissions/<sha256>.jpg`). In the Admin editor, delete the photo and add the clean copy. Re-adding the original file would not work: the app names uploads by the SHA-256 of their bytes, so the same file would reuse the old object. The clean copy has different bytes, and so a new `public_id`. The old object loses its last reference, and the cleanup destroys it.
+3. **Published images (`media`).** Today there is no Admin path to edit them. For each one: upload the clean copy from step 2, update that row's URL, width and height with the SQL editor, which also bumps `modified_at` so that Sync propagates the change, and leave the old object to the cleanup. Do the same for the `submissions_assets` rows of the same image, so that later promotions copy clean values.
+4. Run the audit again until it reports no personal metadata, and check the URLs reported as `error`.
 
-- every resource under `content_submissions/`, referenced or not, because `prepare` can reuse an orphan as a duplicate before the cleanup destroys it;
-- every image used by import.
+The procedure is a prerequisite of change 4, recorded in #69, not a gate of this change. Invariant 19 is declared satisfied only when the last audit is clean.
 
-A preliminary inventory classifies every `media` URL into these populations. Any URL outside them is checked and handled before invariant 19 is declared operational.
-
-**Rewriting.** For each object, the tool rewrites it in place with the stripping transformation (`overwrite=true`, `invalidate=true`) and re-reads it with ExifTool. Task 1.1 proves that the old, cached URL stops exposing the metadata. A local, untracked manifest records the objects already rewritten, with their new URL and dimensions, so that an interrupted run resumes without rewriting them again. A second rewrite would create another version, consume transformations, add backup copies if backup is on, and re-encode lossy images.
-
-**References.** Then, in one transaction that holds the image lock, the tool:
-
-- marks the object `rewritten`;
-- updates the URL (new version), width and height in every `submissions_assets` and `media` row that resolves to it.
-
-Updating `media` bumps `modified_at`, so devices fetch the clean image through Sync. One policy for both tables keeps promotion consistent when orientation swaps the dimensions.
-
-**Late receipts.** A receipt issued before the rewrite can still arrive after it:
-
-- from a Public attempt that was suspended in the background for hours;
-- from a persisted Admin receipt.
-
-The `rewritten` row makes every new association of that object go through the preflight. A receipt that does not match the current object is refused and taken through the existing recovery, so no new row can carry the old URL or dimensions. The first matching association deletes the row. A rewritten orphan keeps its row until the cleanup reserves it.
-
-A maintenance window that pauses Public writers was considered and rejected. No time bound covers an app suspended in the background, and the `rewritten` row already protects late receipts.
-
-**Writers during the run.**
-
-- Promotion copies `submissions_assets` values without the image lock. So the owner does not save, promote or otherwise write in the Admin from before the run until the final pass. The Admin has no other users. Exact replay of a persisted Admin receipt with the old URL would also no longer match, so the owner confirms that no Admin Save is pending before the run.
-- Public replay keys on `client_submission_id` and is unaffected.
-- The importer stays paused, as described in the rollout barrier.
-
-**Final pass.** After the run, the tool compares every row that resolves to a rewritten object with the manifest, fixes any row that still differs, and re-reads a sample of the rewritten objects. It also confirms that every object created before the barrier was rewritten. Only then do the owner's Admin use and the importer resume, and invariant 19 is declared operational.
-
-Alternative: a sanitized copy under a new `public_id`. Rejected, because it breaks content addressing.
+Residual risk: an app suspended in the background with a receipt issued before step 2 can associate the old object again before the cleanup destroys it. It is rare, it can only reach publication through an Admin promotion, and the final audit catches it.
 
 ### Contract with changes 3 and 4
 
@@ -177,26 +151,26 @@ This change only destroys images without references. Change 3 removes or withdra
 
 ## Risks / Trade-offs
 
-- [The empirical check shows that the flag does not strip every format, breaks orientation, or does not apply through the preset] → The transformation and the barrier are chosen in task 1, before any code depends on them. If no flag works, the fallback is an explicit format re-encode, decided then.
-- [Cloudinary backup keeps destroyed or overwritten copies] → Task 1.3 is a gate. If backups keep copies that cannot be deleted, or have no expiry compatible with invariants 15 and 18, destruction and sanitization stop. The design is revised before release.
+- [The empirical check shows that the flag does not strip every format or breaks orientation] → The transformation is chosen in task 1, before any code depends on it. If no flag works, the fallback is an explicit format re-encode, decided then.
+- [Cloudinary backup keeps destroyed copies] → Task 1.3 is a gate. If backups keep copies that cannot be deleted, or have no expiry compatible with invariants 15 and 18, destruction stops and the design is revised before release.
 - [CDN invalidation is unavailable for the chosen destroy method] → Task 1.2 fails the gate. The destroy method or a support request is settled before task 3.4.
-- [Admin API rate limit (500/h on the Free plan)] → One listing call and one reference RPC per 500 images. Destructions are batched. Sanitization runs once and is paced. The dry run measures the real volume.
+- [Admin API rate limit (500/h on the Free plan)] → One listing call and one reference RPC per 500 images. Destructions are batched. The dry run measures the real volume.
 - [A `pending` row blocks a re-upload for up to a day] → It only affects an image that was orphaned and older than 48 hours. Reconciliation clears it, and the refusal is recoverable.
 - [A writer of `submissions_assets` or `media` outside `add_submission_assets` creates a reference without the lock] → Task 2.1 audits every writer. Copies within the same transaction as an existing reference are safe, and any other writer takes the lock.
 
 ## Migration Plan
 
-1. Run the verification script on the real account. It covers stripping through the preset and the signed contract, the import path, orientation by pixels, destroy by `asset_id` with CDN invalidation, and backup. Record the results. A failed gate stops the plan.
-2. Pause the importer's cron and drain its running invocations. Add the stripping flag to the content preset. Deploy the migration and the updated Edge Functions. The coordination table starts empty, so association behavior is unchanged until the first reservation or rewrite mark. Note the barrier time.
-3. After the barrier, with the owner's confirmation that no Admin Save is pending and that the Admin stays unused, run the inventory, the historical sanitization and its final pass. Record the counts in the PR. Then resume the importer and the owner's Admin use.
-4. Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts and the estimated cost of a real run.
-5. Enable destruction and configure the daily cron. Observe one complete production run. Add the manual status check to the operator runbook.
+1. Run the verification script on the real account. It covers stripping in the signed contract and the import path, orientation by pixels, destroy by `asset_id` with CDN invalidation, and backup. Record the results. A failed gate stops the plan.
+2. Add the stripping flag to the content preset. Deploy the migration and the updated Edge Functions. The coordination table starts empty, so association behavior is unchanged until the first reservation.
+3. Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts and the estimated cost of a real run.
+4. Enable destruction and configure the daily cron. Observe one complete production run. Add the manual status check to the operator runbook.
+
+The manual procedure for historical images follows, outside this change.
 
 Rollback is forward-only and operational:
 
 1. Unschedule the cron.
 2. Wait longer than the Edge Function wall-clock limit, so that running invocations finish.
 3. Run the cleanup once in `reconcile_only` mode, with no scan. A `pending` row is always an unreferenced image that new associations already refuse, so finishing its destruction is safe. Rows whose object is already absent are confirmed; rows whose object still exists are destroyed and confirmed. No row stays `pending`.
-4. If sanitization was interrupted, resume it from its manifest, then run its final pass.
 
 Images with personal metadata are never restored.
