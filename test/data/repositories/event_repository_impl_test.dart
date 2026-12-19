@@ -625,6 +625,26 @@ void main() {
           <int>[4, 3, 5, 1],
         );
       });
+
+      test('orders pre-epoch start dates first', () async {
+        seedEvents([
+          makeEventEntity(remoteId: 1, startDate: DateTime(2026, 3, 15, 10)),
+          makeEventEntity(
+            remoteId: 2,
+            startDate: DateTime.utc(1969, 12, 31),
+            endDate: DateTime.utc(2027),
+          ),
+        ]);
+
+        final result = await repository.getByDate(
+          EventCalendarDate(2026, 3, 15),
+        );
+
+        expect(
+          (result as Success<List<Event>>).value.map((e) => e.remoteId),
+          <int>[2, 1],
+        );
+      });
     });
   });
 
@@ -661,6 +681,24 @@ void main() {
       expect(
         (result as Success<List<Event>>).value.map((e) => e.remoteId),
         <int>[9, 4, 7, 2],
+      );
+    });
+
+    test('orders pre-epoch start dates first', () async {
+      eventBox.putMany([
+        makeEventEntity(remoteId: 1, startDate: DateTime.utc(2026, 3, 15)),
+        makeEventEntity(
+          remoteId: 2,
+          startDate: DateTime.utc(1969, 12, 31),
+          endDate: DateTime.utc(2027),
+        ),
+      ]);
+
+      final result = await repository.getByCurrentYear();
+
+      expect(
+        (result as Success<List<Event>>).value.map((e) => e.remoteId),
+        <int>[2, 1],
       );
     });
 

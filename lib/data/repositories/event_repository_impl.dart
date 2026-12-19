@@ -79,7 +79,7 @@ class EventRepositoryImpl extends BaseSyncRepository<EventDto, EventEntity>
 
       final builder = _box
           .query(condition)
-          .order(EventEntity_.startDate, flags: Order.unsigned)
+          .order(EventEntity_.startDate)
           .order(EventEntity_.remoteId, flags: Order.unsigned);
 
       query = builder.build();
@@ -211,7 +211,7 @@ class EventRepositoryImpl extends BaseSyncRepository<EventDto, EventEntity>
 
       final builder = _box
           .query(multiDayCondition.or(singleDayCondition).and(_isNotDeleted))
-          .order(EventEntity_.startDate, flags: Order.unsigned)
+          .order(EventEntity_.startDate)
           .order(EventEntity_.remoteId, flags: Order.unsigned);
 
       query = builder.build();
