@@ -7,12 +7,19 @@ del branch: i required checks si impostano separatamente nel ruleset di `main`.
 
 ## Required checks attuali
 
-Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze`,
-`Autonomous Deno tests` e `Android Debug build`. Verificare lo stato con
+Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze` e
+`Autonomous Deno tests`. `Android Debug build` diventa obbligatorio solo dopo che
+il job è arrivato su `main`, senza rimuovere i tre esistenti. Verificare lo stato con
 `gh api repos/xmattjus/moliseis/rules/branches/main`. I test di contratto e di
 architettura Sentry (`test/config/sentry_configuration_test.dart`,
 `test/utils/logging/sdk_boundary_test.dart`) fanno parte del job
 `Autonomous Flutter tests` e sono quindi già obbligatori per il merge.
+
+Un nuovo job va reso obbligatorio solo dopo il merge su `main` del workflow che
+lo definisce. GitHub esegue il workflow delle PR dal loro merge commit con `main`:
+finché il job esiste solo in un branch, le altre PR non lo eseguono e il required
+check resta in attesa, bloccando il merge. Le PR aperte prima del merge del job lo
+eseguono solo dopo un aggiornamento del branch.
 
 ## Controlli automatici
 
