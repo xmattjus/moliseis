@@ -32,9 +32,7 @@ void main() {
 
         before.viewModel
           ..setCity('Campobasso')
-          ..setName('Test event')
-          ..setUserEmail('test@example.com')
-          ..setUserName('Test User');
+          ..setName('Test event');
         final oldIdentity = before.viewModel.state.clientSubmissionId;
 
         // Begin the submit before pushing Progress, as the form does.

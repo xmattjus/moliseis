@@ -101,8 +101,6 @@ final class AdminNativeTransport {
           'description_delta': [
             {'insert': 'Disposable description\n'},
           ],
-          'user_name': 'Fixture contributor',
-          'user_email': 'contributor@example.invalid',
           'status': 'pending',
           'assets': <Object>[],
           'created_at': cursor,

@@ -34,8 +34,6 @@ export type SubmissionRecord =
     | "end_date"
     | "all_day"
     | "category"
-    | "user_name"
-    | "user_email"
     | "status"
     | "created_at"
     | "modified_at"
@@ -65,8 +63,6 @@ export type SubmissionAssetRecord = Pick<
 export type AdminSubmissionCreateValues = ValidatedAdminSubmissionInput & {
   user_id: string;
   client_submission_id: string;
-  user_email: string;
-  user_name: string;
 };
 
 export type AdminSubmissionDetail = {
@@ -261,7 +257,7 @@ export class AdminSubmissionStoreError extends Error {
 }
 
 export const SUBMISSION_SELECT =
-  "id,city,name,description,description_delta,start_date,end_date,all_day,category,user_name,user_email,status,created_at,modified_at,latitude,longitude,promoted_place_id,promoted_event_id,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash,target_event_id";
+  "id,city,name,description,description_delta,start_date,end_date,all_day,category,status,created_at,modified_at,latitude,longitude,promoted_place_id,promoted_event_id,external_event_record_id,external_normalized,external_normalization_version,external_moderation_hash,target_event_id";
 export const ASSET_SELECT = "id,url,width,height";
 
 function throwOnError(error: unknown): void {
@@ -595,13 +591,10 @@ export function createAdminSubmissionStore(
     },
 
     async create(values): Promise<CreateStoreResult> {
-      const { user_id, client_submission_id, user_email, user_name, ...input } =
-        values;
+      const { user_id, client_submission_id, ...input } = values;
       const { data, error } = await client.rpc("admin_create_submission", {
         p_user_id: user_id,
         p_client_submission_id: client_submission_id,
-        p_user_email: user_email,
-        p_user_name: user_name,
         p_input: input as Json,
       });
       throwOnError(error);

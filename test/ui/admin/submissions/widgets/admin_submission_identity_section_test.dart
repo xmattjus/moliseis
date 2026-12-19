@@ -10,8 +10,6 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AdminSubmissionMetadataSection(
-            contributorName: null,
-            contributorEmail: null,
             submissionId: 1,
             createdAt: DateTime.utc(2026, 8, 20, 0, 30, 17).toLocal(),
             modifiedAt: DateTime.utc(2026, 1, 20, 0, 30, 49).toLocal(),
@@ -20,7 +18,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Autore e dettagli tecnici'));
+    await tester.tap(find.text('Dettagli tecnici'));
     await tester.pumpAndSettle();
     expect(
       find.text('Creato il 20/08/2026 02:30:17 (UTC+02:00)'),
@@ -53,8 +51,6 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: AdminSubmissionMetadataSection(
-              contributorName: null,
-              contributorEmail: null,
               submissionId: null,
               createdAt: day.add(const Duration(minutes: 30)),
               modifiedAt: day.add(const Duration(hours: 1, minutes: 30)),
@@ -63,7 +59,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Autore e dettagli tecnici'));
+      await tester.tap(find.text('Dettagli tecnici'));
       await tester.pumpAndSettle();
       expect(find.text('Creato il $firstDisplay'), findsOneWidget);
       expect(find.text('Modificato il $secondDisplay'), findsOneWidget);

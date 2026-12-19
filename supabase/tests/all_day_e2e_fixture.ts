@@ -31,7 +31,7 @@ let userId: string | undefined;
 let cityId: string | undefined;
 try {
   const { data, error } = await client.auth.admin.createUser({
-    email: requests[0].user_email,
+    email: `all-day-e2e-${crypto.randomUUID()}@example.test`,
     password: `Local-E2E-${crypto.randomUUID()}`,
     email_confirm: true,
   });

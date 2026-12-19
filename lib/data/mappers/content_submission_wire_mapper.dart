@@ -37,7 +37,5 @@ Map<String, dynamic> contentSubmissionToWireMap({
             .calendarDateForUtc(contentSubmission.endDate!)
             .toString()
       : null,
-  'user_email': contentSubmission.userEmail,
-  'user_name': contentSubmission.userName,
   'assets': submissionAssets.map((asset) => asset.toDto().toMap()).toList(),
 };

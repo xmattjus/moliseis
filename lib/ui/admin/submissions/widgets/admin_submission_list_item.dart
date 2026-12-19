@@ -33,12 +33,7 @@ class AdminSubmissionListItem extends StatelessWidget {
           children: <Widget>[
             Text(summary.city),
             Text('$type · ${summary.status.label}'),
-            Wrap(
-              children: <Widget>[
-                Text(summary.userName),
-                Text(' · ${summary.createdAt.formatDate(locale)}'),
-              ],
-            ),
+            Text(summary.createdAt.formatDate(locale)),
           ],
         ),
       ),

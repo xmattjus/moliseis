@@ -20,7 +20,7 @@ import 'package:provider/provider.dart';
 
 /// Main content submission form screen.
 ///
-/// Composes shared fields, an asset list, and author/contact details into a
+/// Composes shared fields, an asset list, and the terms acceptance into a
 /// scrollable form driven by [ContentSubmissionViewModel]. Handles form
 /// validation and the handoff to the
 /// progress screen.
@@ -516,55 +516,6 @@ class _ContentSubmissionScreenState extends State<ContentSubmissionScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  TextFormField(
-                                    autovalidateMode:
-                                        AutovalidateMode.onUserInteraction,
-                                    initialValue: viewModel.state.userEmail,
-                                    decoration: const InputDecoration(
-                                      labelText: 'E-mail',
-                                      hintText: 'mario.rossi@gmail.com',
-                                    ),
-                                    onChanged: (value) => edit(
-                                      () => viewModel.setUserEmail(value),
-                                    ),
-                                    validator: (value) {
-                                      if (value != null) {
-                                        if (!viewModel.validateEmail(value)) {
-                                          return 'Inserisci un '
-                                              'indirizzo e-mail valido';
-                                        } else if (value.length > 320) {
-                                          return "L'indirizzo e-mail "
-                                              'inserito è troppo lungo';
-                                        }
-                                      }
-                                      return null;
-                                    },
-                                  ),
-                                  const SizedBox(height: 12),
-                                  TextFormField(
-                                    initialValue: viewModel.state.userName,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Autore',
-                                      hintText: 'Mario Rossi',
-                                    ),
-                                    onChanged: (value) => edit(
-                                      () => viewModel.setUserName(value),
-                                    ),
-                                    validator: (value) {
-                                      if (value != null) {
-                                        if (value.isEmpty) {
-                                          return 'Inserisci il tuo nome';
-                                        } else if (value.length > 100) {
-                                          return 'Il nome inserito è troppo '
-                                              'lungo.';
-                                        }
-                                      }
-                                      return null;
-                                    },
-                                    autovalidateMode:
-                                        AutovalidateMode.onUserInteraction,
-                                  ),
-                                  const SizedBox(height: 16),
                                   CheckboxFormField(
                                     initialValue:
                                         viewModel.state.acceptedTerms ?? false,

@@ -84,8 +84,6 @@ async function submit(sql: Sql, input: SubmissionInput): Promise<Outcome> {
       ${input.startDate ?? null}::text::timestamptz,
       ${input.endDate ?? null}::text::timestamptz,
       ${input.category ?? null}::public.content_category,
-      ${`idempotency-${input.userId}@example.test`},
-      ${"Idempotency test user"},
       ${sql.json(input.assets ?? [])}
       ${input.allDay === undefined ? sql`` : sql`, ${input.allDay}::boolean`}
     )
@@ -169,34 +167,34 @@ Deno.test("nullable legacy keys and user-scoped canonical UUID-v4 constraints", 
   const key = crypto.randomUUID();
   try {
     await sql`
-      insert into public.content_submissions (user_id, user_email, user_name, city, name)
-      values (${firstUser}, ${`idempotency-${firstUser}@example.test`}, 'Legacy import', 'Campobasso', 'Legacy row')
+      insert into public.content_submissions (user_id, city, name)
+      values (${firstUser}, 'Campobasso', 'Legacy row')
     `;
     await assertPostgresError(() =>
       sql`
-        insert into public.content_submissions (user_id, client_submission_id, user_email, user_name, city, name)
-        values (${firstUser}, '11111111-1111-3111-8111-111111111111'::uuid, ${`idempotency-${firstUser}@example.test`}, 'Admin', 'Campobasso', 'Wrong version')
+        insert into public.content_submissions (user_id, client_submission_id, city, name)
+        values (${firstUser}, '11111111-1111-3111-8111-111111111111'::uuid, 'Campobasso', 'Wrong version')
       `
     );
     await assertPostgresError(() =>
       sql`
-        insert into public.content_submissions (user_id, client_submission_id, user_email, user_name, city, name)
-        values (${firstUser}, '11111111-1111-4111-7111-111111111111'::uuid, ${`idempotency-${firstUser}@example.test`}, 'Admin', 'Campobasso', 'Wrong variant')
+        insert into public.content_submissions (user_id, client_submission_id, city, name)
+        values (${firstUser}, '11111111-1111-4111-7111-111111111111'::uuid, 'Campobasso', 'Wrong variant')
       `
     );
     await sql`
-      insert into public.content_submissions (user_id, client_submission_id, user_email, user_name, city, name)
-      values (${firstUser}, ${key}::uuid, ${`idempotency-${firstUser}@example.test`}, 'Admin', 'Campobasso', 'Keyed row')
+      insert into public.content_submissions (user_id, client_submission_id, city, name)
+      values (${firstUser}, ${key}::uuid, 'Campobasso', 'Keyed row')
     `;
     await assertPostgresError(() =>
       sql`
-        insert into public.content_submissions (user_id, client_submission_id, user_email, user_name, city, name)
-        values (${firstUser}, ${key}::uuid, ${`idempotency-${firstUser}@example.test`}, 'Admin', 'Campobasso', 'Duplicate key')
+        insert into public.content_submissions (user_id, client_submission_id, city, name)
+        values (${firstUser}, ${key}::uuid, 'Campobasso', 'Duplicate key')
       `
     );
     await sql`
-      insert into public.content_submissions (user_id, client_submission_id, user_email, user_name, city, name)
-      values (${secondUser}, ${key}::uuid, ${`idempotency-${secondUser}@example.test`}, 'Admin', 'Campobasso', 'Other owner key')
+      insert into public.content_submissions (user_id, client_submission_id, city, name)
+      values (${secondUser}, ${key}::uuid, 'Campobasso', 'Other owner key')
     `;
     assertEquals(await submissionCount(sql, firstUser), 2);
     assertEquals(await submissionCount(sql, secondUser), 1);
@@ -516,9 +514,9 @@ Deno.test("keys are user-scoped and public roles cannot execute the RPC", async 
     const [privileges] = await sql<
       { anon: boolean; authenticated: boolean; service_role: boolean }[]
     >`
-      select has_function_privilege('anon', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, text, text, jsonb, boolean)', 'execute') as anon,
-             has_function_privilege('authenticated', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, text, text, jsonb, boolean)', 'execute') as authenticated,
-             has_function_privilege('service_role', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, text, text, jsonb, boolean)', 'execute') as service_role
+      select has_function_privilege('anon', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as anon,
+             has_function_privilege('authenticated', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as authenticated,
+             has_function_privilege('service_role', 'public.submit_content(uuid, uuid, text, text, text, jsonb, double precision, double precision, text, timestamp with time zone, timestamp with time zone, public.content_category, jsonb, boolean)', 'execute') as service_role
     `;
     assertEquals(privileges, {
       anon: false,
@@ -711,6 +709,31 @@ Deno.test("all-day commits atomically and replay preserves the first mode and da
     assertEquals(identities.count, 1);
   } finally {
     await cleanupUser(sql, userId);
+    await sql.end();
+  }
+});
+
+Deno.test("submitter contact columns and RPC parameters are gone", async () => {
+  const sql = client();
+  try {
+    assertEquals(
+      [
+        ...await sql`select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'content_submissions'
+            and (column_name in ('user_email', 'user_name')
+              or column_name like 'status\_email\_%')`,
+      ],
+      [],
+    );
+    assertEquals(
+      [
+        ...await sql`select p.oid from pg_proc p
+          where p.proname = 'submit_content'
+            and p.proargnames && array['p_user_email', 'p_user_name']`,
+      ],
+      [],
+    );
+  } finally {
     await sql.end();
   }
 });

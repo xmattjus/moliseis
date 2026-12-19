@@ -185,7 +185,7 @@ Deno.test("local route withdrawal drains queued/manual legacy writes before T0; 
     if (activeLegacy === 2) entered();
     try {
       await sourceBarrier;
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date) values(${userId},'rollout@example.test','Rollout','Legacy fixture','City','2026-10-02T12:00:00Z')`;
+      await sql`insert into public.content_submissions(user_id,name,city,start_date) values(${userId},'Legacy fixture','City','2026-10-02T12:00:00Z')`;
       return new Response("legacy request finished");
     } finally {
       activeLegacy--;

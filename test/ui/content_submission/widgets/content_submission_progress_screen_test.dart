@@ -44,9 +44,7 @@ void main() {
             imagePicker: imagePicker ?? FakeImagePicker(),
           )
           ..setCity('Campobasso')
-          ..setName('Test event')
-          ..setUserEmail('test@example.com')
-          ..setUserName('Test User');
+          ..setName('Test event');
     ownerDisposals.add(owner.dispose);
     return owner;
   }
@@ -191,8 +189,6 @@ void main() {
           clientSubmissionId: a.state.clientSubmissionId,
           city: 'B city',
           name: 'B name',
-          userEmail: 'b@example.test',
-          userName: 'B',
         ),
       );
 
@@ -837,9 +833,7 @@ void main() {
 
         vm
           ..setCity('Campobasso')
-          ..setName('Second test event')
-          ..setUserEmail('second@example.com')
-          ..setUserName('Second Test User');
+          ..setName('Second test event');
 
         await pushProgress(tester, router);
         vm.requestSubmit();

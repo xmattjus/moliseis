@@ -17,7 +17,6 @@ const ALLOWED_CONTENT_CATEGORIES = [
   "experience",
 ] as const satisfies readonly Database["public"]["Enums"]["content_category"][];
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CLIENT_SUBMISSION_ID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -47,8 +46,6 @@ export type ValidatedContentSubmission = {
   start_date: string | null;
   end_date: string | null;
   category: Database["public"]["Enums"]["content_category"] | null;
-  user_email: string;
-  user_name: string;
   assets: ValidatedSubmissionAsset[];
 };
 
@@ -424,8 +421,6 @@ export function parseContentSubmission(
     start_calendar_date,
     end_calendar_date,
     category,
-    user_email,
-    user_name,
     assets,
   } = value;
 
@@ -487,15 +482,6 @@ export function parseContentSubmission(
   ) {
     return invalid("category is not valid");
   }
-  if (typeof user_email !== "string" || !user_email.trim()) {
-    return invalid("user_email is required");
-  }
-  if (!EMAIL_REGEX.test(user_email.trim())) {
-    return invalid("user_email is not valid");
-  }
-  if (typeof user_name !== "string" || !user_name.trim()) {
-    return invalid("user_name is required");
-  }
 
   if (
     description !== null && description !== undefined &&
@@ -513,8 +499,6 @@ export function parseContentSubmission(
   const normalizedLengthChecks: Array<[string, number, string]> = [
     [name, 150, "name"],
     [city, 100, "city"],
-    [user_name, 100, "user_name"],
-    [user_email, 320, "user_email"],
   ];
   for (const [fieldValue, maxLength, fieldName] of normalizedLengthChecks) {
     if (fieldValue.trim().length > maxLength) {
@@ -540,8 +524,6 @@ export function parseContentSubmission(
     start_date: parsedDates.value.start_date,
     end_date: parsedDates.value.end_date,
     category: category ?? null,
-    user_email: user_email.trim(),
-    user_name: user_name.trim(),
     assets: parsedAssets.value,
   });
 }

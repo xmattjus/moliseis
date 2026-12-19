@@ -101,8 +101,6 @@ void main() {
   Future<void> fillValidForm(WidgetTester tester) async {
     await enterLabeledField(tester, 'Città', 'Campobasso');
     await enterLabeledField(tester, 'Luogo o evento', 'Test Event');
-    await enterLabeledField(tester, 'E-mail', 'test@example.com');
-    await enterLabeledField(tester, 'Autore', 'Test User');
     final termsCheckbox = find.descendant(
       of: find.byType(CheckboxFormField),
       matching: find.byType(Checkbox),
@@ -279,7 +277,7 @@ void main() {
       testOwnerUI(
         action == 'Torna alla home'
             ? 'successful Home performs no additional lifecycle work'
-            : 'submitted contacts stay retired through $action',
+            : 'submitted values stay retired through $action',
         (tester) async {
           final harness = createHarness();
           await harness.pumpForm(tester, withGallerySentinel: true);
@@ -288,11 +286,11 @@ void main() {
           final oldForms = tester
               .stateList<FormState>(find.byType(Form))
               .toList();
-          for (final label in ['E-mail', 'Autore']) {
+          for (final label in ['Città', 'Luogo o evento']) {
             final field = find.widgetWithText(TextFormField, label);
             await tester.scrollUntilVisible(
               field,
-              200,
+              -200,
               scrollable: mainScrollable,
             );
             expect(
@@ -305,7 +303,7 @@ void main() {
                   )
                   .controller!
                   .text,
-              label == 'E-mail' ? recovered.userEmail : recovered.userName,
+              label == 'Città' ? recovered.city : recovered.name,
             );
           }
           for (final form in tester.stateList<FormState>(find.byType(Form))) {
@@ -354,16 +352,11 @@ void main() {
           } else {
             expect(find.byType(ContentSubmissionProgressScreen), findsNothing);
             expect(find.byType(ContentSubmissionScreen), findsOneWidget);
-            for (final label in [
-              'E-mail',
-              'Autore',
-              'Città',
-              'Luogo o evento',
-            ]) {
+            for (final label in ['Città', 'Luogo o evento']) {
               final field = find.widgetWithText(TextFormField, label);
               await tester.scrollUntilVisible(
                 field,
-                label == 'Città' || label == 'Luogo o evento' ? -200 : 200,
+                -200,
                 scrollable: mainScrollable,
               );
               expect(
@@ -532,8 +525,6 @@ void main() {
       expect(harness.viewModel.state.name, isNull);
       expect(harness.viewModel.state.description, isNull);
       expect(harness.viewModel.state.descriptionDelta, isNull);
-      expect(harness.viewModel.state.userEmail, isNull);
-      expect(harness.viewModel.state.userName, isNull);
       expect(harness.viewModel.state.acceptedTerms, isNull);
       expect(
         harness.viewModel.state.eventDates,
@@ -1247,9 +1238,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ContentSubmissionScreen), findsOneWidget);
 
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Invia'))
-          .onPressed!();
+      final submit = find.widgetWithText(FilledButton, 'Invia');
+      await tester.scrollUntilVisible(submit, 200, scrollable: mainScrollable);
+      tester.widget<FilledButton>(submit).onPressed!();
       await tester.pump(Duration.zero);
       await tester.pump(Duration.zero);
 

@@ -54,9 +54,9 @@ async function fixture(
       await sql`insert into public.events(name,start_date,latitude,longitude) values('Canonical untouched','2026-10-02',41,14) returning id`;
     eventId = String(event.id);
     if (handled) {
-      await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,status,handled_at,promoted_event_id,start_date,internal_notes) values(${userId},'migration@example.test','Migration','Moderator-owned','City','accepted','2026-10-01T12:00:00.000001Z',${eventId},${normalized.start_date}::timestamptz,${notes})`;
+      await sql`insert into public.content_submissions(user_id,name,city,status,handled_at,promoted_event_id,start_date,internal_notes) values(${userId},'Moderator-owned','City','accepted','2026-10-01T12:00:00.000001Z',${eventId},${normalized.start_date}::timestamptz,${notes})`;
     }
-    await sql`insert into public.content_submissions(user_id,user_email,user_name,name,city,start_date,internal_notes) values(${userId},'migration@example.test','Migration','Pending edited','City',${normalized.start_date}::timestamptz,${notes})`;
+    await sql`insert into public.content_submissions(user_id,name,city,start_date,internal_notes) values(${userId},'Pending edited','City',${normalized.start_date}::timestamptz,${notes})`;
     const entries =
       await sql`select to_jsonb(s) as row from public.content_submissions s where user_id=${userId} order by id`;
     const rows = entries.map((entry) => entry.row as LegacySubmission);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -459,7 +460,7 @@ void main() {
       await tester.pumpAndSettle();
       await _openForm(tester);
       // Measure the encoded UTF-8 bytes rather than the string length.
-      final owner = _owner(tester)..setUserEmail('è' * 34000);
+      final owner = _owner(tester)..setName('è' * 34000);
       const warning = 'perderai tutte le modifiche';
       if (legal) {
         final response = Completer<Result<void>>();
@@ -494,7 +495,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(_snapshot(tester), isNull);
-      expect(owner.state.userEmail?.length, 34000);
+      expect(owner.state.name?.length, 34000);
     });
   }
 
@@ -515,6 +516,65 @@ void main() {
     expect(fixture.external.launchedUrls, hasLength(1));
     expect(_snapshot(tester), isNull);
     expect(_form, findsNothing);
+  });
+
+  androidTest('a previous-version snapshot drops contacts when loaded', (
+    tester,
+  ) async {
+    final fixture = _Fixture(account: 'account-a');
+    await tester.pumpWidget(fixture.app);
+    await tester.pumpAndSettle();
+    await _openForm(tester);
+    final fields =
+        (_owner(tester)
+              ..setName('Documento')
+              ..setCity('Termoli'))
+            .state;
+    await _openLegal(tester, terms);
+    final record = _snapshot(tester)! as Map<Object?, Object?>;
+    final payload =
+        jsonDecode(record['payload']! as String) as Map<String, dynamic>;
+    _bucket(tester).write(PublicSubmissionSnapshot.bucketKey, {
+      ...record,
+      'payload': jsonEncode({
+        ...payload,
+        'author': 'Anna',
+        'email': 'anna@example.test',
+      }),
+    });
+    tester.binding.restorationManager.flushData();
+    await tester.pump();
+
+    // A failed Sync without cache holds the restore, so the loaded entry stays
+    // observable before the form takes it.
+    final attempts = List.generate(
+      2,
+      (_) => Completer<Result<List<CityDto>>>(),
+    );
+    var nextAttempt = 0;
+    final startup = SyncHarness(
+      gated: false,
+      settings: FakeSettingsRepository(),
+      prepareCity: () => attempts[nextAttempt++].future,
+    );
+    attempts[0].complete(Result.error(Exception('offline at startup')));
+    await tester.pumpAndSettle();
+    fixture.syncAtRestart = startup;
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+
+    final stored = _snapshot(tester)! as Map<Object?, Object?>;
+    final storedPayload = jsonDecode(stored['payload']! as String) as Map;
+    expect(storedPayload, isNot(contains('author')));
+    expect(storedPayload, isNot(contains('email')));
+    expect(storedPayload['name'], 'Documento');
+
+    await tester.tap(find.text('Riprova'));
+    await pumpSyncRedirects(tester);
+    attempts[1].complete(const Result.success([]));
+    await tester.pumpAndSettle();
+    expect(_owner(tester).state, fields);
+    expect(_snapshot(tester), isNull);
   });
 
   for (final outcome in ['unreadable', 'account']) {

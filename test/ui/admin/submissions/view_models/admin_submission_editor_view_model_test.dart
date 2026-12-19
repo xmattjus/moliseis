@@ -719,8 +719,6 @@ void main() {
           ],
           startDate: DateTime.utc(2026, 8, 20, 10),
           endDate: DateTime.utc(2026, 8, 20, 12),
-          userName: 'Anna Bianchi',
-          userEmail: 'anna@example.com',
           status: AdminSubmissionStatus.accepted,
           assets: <AdminSubmissionAsset>[asset],
         );
@@ -748,8 +746,6 @@ void main() {
         expect(viewModel.startDate!.isUtc, isTrue);
         expect(viewModel.endDate, DateTime.utc(2026, 8, 20, 12));
         expect(viewModel.endDate!.isUtc, isTrue);
-        expect(viewModel.contributorName, 'Anna Bianchi');
-        expect(viewModel.contributorEmail, 'anna@example.com');
         expect(viewModel.status, AdminSubmissionStatus.accepted);
         expect(viewModel.assets, <AdminSubmissionAsset>[asset]);
         expect(viewModel.hasLoadedDetail, isTrue);
@@ -809,8 +805,6 @@ void main() {
         final viewModel = AdminSubmissionEditorViewModel(
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
-          creatorName: 'Redattore',
-          creatorEmail: 'redattore@example.com',
         );
         addTearDown(viewModel.dispose);
         viewModel

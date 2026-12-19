@@ -20,8 +20,6 @@ const record: SubmissionRecord = {
   end_date: null,
   all_day: false,
   category: "history",
-  user_name: "Contributor",
-  user_email: "contributor@example.test",
   status: "pending",
   created_at: "2026-08-21T10:00:00.000Z",
   modified_at: "2026-08-21T10:00:00.000Z",
@@ -653,8 +651,6 @@ Deno.test("Admin create/update/read carry normalized all-day mode with the dates
         ...values,
         user_id: "00000000-0000-4000-8000-000000000002",
         client_submission_id: "11111111-1111-4111-8111-111111111111",
-        user_email: "test@example.test",
-        user_name: "Test",
       }),
       {
         outcome: "created",
@@ -1215,12 +1211,9 @@ Deno.test("Create replay fetches current authoritative final detail and assets w
   const store = createAdminSubmissionStore(
     client as unknown as SupabaseClient<Database>,
   );
-  const { user_name, user_email } = record;
   const result = await store.create({
     client_submission_id: "11111111-1111-4111-8111-111111111111",
     user_id: "00000000-0000-4000-8000-000000000001",
-    user_email,
-    user_name,
     category: record.category,
     city: record.city,
     name: "Changed replay input",
@@ -1361,8 +1354,6 @@ Deno.test("Create rejects malformed replay results and missing authoritative det
   const values = {
     client_submission_id: "11111111-1111-4111-8111-111111111111",
     user_id: "00000000-0000-4000-8000-000000000001",
-    user_email: "admin@example.test",
-    user_name: "Admin",
     category: "history" as const,
     city: "Campobasso",
     name: "A",

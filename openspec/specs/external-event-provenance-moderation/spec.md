@@ -119,20 +119,20 @@ Creating a pending proposal SHALL NOT advance `proposed_*`. Successful reject, l
 
 ### Requirement: Source proposals use one database insertion path
 
-Every automatic imported pending SHALL be created by one private database helper, conceptually `enqueue_external_event_proposal_if_needed`, while its external record row lock is held. A partial unique index SHALL enforce at most one pending per non-null `external_event_record_id` as structural fallback. The helper SHALL mechanically project already-canonical record state without recanonicalizing or uploading media; store current normalized/hash/version as immutable submission provenance; set `client_submission_id = NULL`; and provide all required non-null contributor identity fields.
+Every automatic imported pending SHALL be created by one private database helper, conceptually `enqueue_external_event_proposal_if_needed`, while its external record row lock is held. A partial unique index SHALL enforce at most one pending per non-null `external_event_record_id` as structural fallback. The helper SHALL mechanically project already-canonical record state without recanonicalizing or uploading media; store current normalized/hash/version as immutable submission provenance; set `client_submission_id = NULL`; and provide the required non-null `user_id`.
 
 For every supported normalized-v1 fixture, TypeScript canonicalizeSubmission of the persisted enqueue-created row SHALL reproduce normalized exactly before any Admin load/Save, including microseconds, temporal mode/range, coordinate string/double round-trip, nulls, category, description/delta, city and name. This SHALL be verified separately from the Admin no-op Save regression.
 
 The helper SHALL return without insertion for ignored records, linked soft-deleted Events, or equal current/proposed hash and version; SHALL return an existing pending if present; and otherwise SHALL insert exactly one current-state pending and return its ID.
 
-Ingest SHALL seed a new source workflow using configured `EXTERNAL_EVENTS_IMPORTER_USER_ID`; its service-role-only RPC SHALL resolve and validate authoritative `auth.users` email/display name through a private tightly permissioned helper. Admin request bodies SHALL NOT supply importer identity. Follow-up proposals after reject/link/apply/promotion SHALL copy `user_id`, `user_email`, and `user_name` from the imported submission just handled. Changing importer configuration SHALL NOT rewrite historical identities.
+Ingest SHALL seed a new source workflow using configured `EXTERNAL_EVENTS_IMPORTER_USER_ID`; its service-role-only RPC SHALL use that user ID without reading an email or display name from `auth.users`. Admin request bodies SHALL NOT supply importer identity. Follow-up proposals after reject/link/apply/promotion SHALL copy `user_id` from the imported submission just handled. Changing importer configuration SHALL NOT rewrite historical identities.
 
 #### Scenario: Follow-up proposal after rejection
 
 - **GIVEN** an imported pending is rejected while a newer source state already exists
 - **WHEN** enqueue creates the newer pending
 - **THEN** it SHALL have the same required database shape as a proposal created by ingest
-- **AND** its contributor identity SHALL be inherited from the handled imported submission
+- **AND** its `user_id` SHALL be inherited from the handled imported submission
 
 #### Scenario: SQL enqueue projection reproduces normalized v1 before Admin edits
 
@@ -338,26 +338,6 @@ The existing Admin dashboard SHALL expose a minimal “Fonti ignorate” filter/
 - **WHEN** Admin rejects an imported pending
 - **THEN** the UI SHALL explain revision-level discard and offer ignore_source
 - **AND** selecting it SHALL explain suppression until un-ignore and transmit the option through the repository/handler without a caller-controlled handled_by
-
-### Requirement: Imported submissions do not emit contributor status email
-
-The database status trigger SHALL suppress webhook enqueue whenever `external_event_record_id IS NOT NULL`. `notify-submission-status` SHALL also skip structurally external submissions, including manual retries, and retain the configured importer-UUID check as defense in depth for legacy/pre-backfill rows. This structural filter SHALL deploy in the schema/notification-compatibility stage before backfill/cut-over.
-
-#### Scenario: Imported proposal is accepted or rejected
-
-- **WHEN** an imported pending transitions to accepted or rejected
-- **THEN** the status webhook SHALL not be enqueued for that transition
-
-### Requirement: Human Event link retains accepted notification behavior
-
-A human Event-like pending accepted through link with target_event_id and no promoted_event_id SHALL retain ordinary status notification and a valid accepted-email payload using user_name, user_email, name, city and status. The notification workflow SHALL NOT require promoted IDs for this path. The existing template SHALL remain unchanged unless implementation-time evidence demonstrates a real regression. Structurally imported submissions SHALL remain suppressed, with the legacy importer-UUID check as defense in depth.
-
-#### Scenario: Human Event link produces ordinary accepted email
-
-- **GIVEN** a human pending Event submission with valid contributor and content data
-- **WHEN** link to an existing Event sets accepted status and the ordinary notification workflow processes it
-- **THEN** it SHALL produce the normal valid accepted-email payload for that user's email/name and submission name/city despite null promoted_event_id
-- **AND** canonical Event fields/media SHALL remain unchanged
 
 ### Requirement: Source image import is at-most-once per submission
 
@@ -651,13 +631,19 @@ A newer pending SHALL retain its own verified immutable snapshot without advanci
 
 ### Requirement: Rollout provides complete Admin moderation before provenance cut-over
 
-Deployment SHALL proceed in this order: (1) additive schema, DB guards and notification compatibility; (2) compatible Admin Edge/backend; (3) updated Admin Flutter client; (4) legacy EventiMolise freeze, quiescence and T0; (5) identity audit/shadow/classification/remediation; (6) verified backfill and final gates; (7) provenance cut-over and permanent legacy-writer retirement; (8) provenance-aware EventiMolise importer activation. The updated client with normal update-mode Link/Apply and ignore/stale paths SHALL be available before any external update-mode pending can appear in production, including via backfill. Legacy Promote conflict handling protects integrity but SHALL NOT substitute for rollout readiness. Existing same-Rome-date and irreversible legacy retirement constraints SHALL remain authoritative.
+The original provenance rollout SHALL proceed in this order: (1) additive schema and DB guards; (2) compatible Admin Edge/backend; (3) updated Admin Flutter client; (4) legacy EventiMolise freeze, quiescence and T0; (5) identity audit/shadow/classification/remediation; (6) verified backfill and final gates; (7) provenance cut-over and permanent legacy-writer retirement; (8) provenance-aware EventiMolise importer activation. The updated client with normal update-mode Link/Apply and ignore/stale paths SHALL be available before any external update-mode pending can appear in production, including via backfill. Legacy Promote conflict handling protects integrity but SHALL NOT substitute for rollout readiness. Existing same-Rome-date and irreversible legacy retirement constraints SHALL remain authoritative.
 
 #### Scenario: Updated Admin client is unavailable before backfill
 
 - **WHEN** rollout readiness is checked and the updated client is not yet available for ordinary external update moderation
 - **THEN** legacy freeze/backfill/cut-over and new ingest activation SHALL not proceed
 - **AND** serving PROMOTION_SOURCE_ALREADY_LINKED to legacy clients SHALL not satisfy the readiness gate
+
+#### Scenario: Earlier rollout notification compatibility is superseded
+
+- **GIVEN** the original provenance rollout included notification compatibility in its additive-schema step
+- **WHEN** later work changes the provenance or moderation workflow after submitter-contact removal
+- **THEN** the historical compatibility step SHALL NOT authorize restoration of contributor status email processing
 
 ### Requirement: EventiMolise freeze and legacy retirement have explicit boundaries
 
@@ -759,13 +745,13 @@ The importer SHALL distinguish pre-upload claim failure, upload failure, confirm
 
 ### Requirement: Technical identity and client closure remain enforced
 
-Ingest, asset-claim, and resolution RPCs SHALL be service-role-only; private enqueue and authoritative auth-user lookup helpers SHALL be tightly permissioned and inaccessible to direct client execution. Admin identity SHALL come from verified JWTs, never request-provided actor IDs. Un-ignore SHALL preserve historical imported identity selection rather than use newly configured identity.
+Ingest, asset-claim, and resolution RPCs SHALL be service-role-only; the private enqueue helper SHALL be tightly permissioned and inaccessible to direct client execution. Importer identity SHALL use the configured or historical technical `user_id` without looking up contributor email or display name. Admin identity SHALL come from verified JWTs, never request-provided actor IDs. Un-ignore SHALL preserve historical imported identity selection rather than use newly configured identity.
 
 #### Scenario: Un-ignore has no usable historical identity
 
-- **GIVEN** an ignored record has no usable prior imported submission identity
+- **GIVEN** an ignored record has no usable prior imported submission `user_id`
 - **WHEN** un-ignore requests immediate enqueue
-- **THEN** the operation SHALL fail without manufacturing contributor identity
+- **THEN** the operation SHALL fail without manufacturing a technical user identity
 
 #### Scenario: Anonymous or authenticated client accesses external records
 

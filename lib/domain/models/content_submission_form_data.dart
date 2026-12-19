@@ -18,8 +18,6 @@ class ContentSubmissionFormData {
     this.description,
     List<Map<String, dynamic>>? descriptionDelta,
     this.eventDates = const EventDateDraft.disabled(),
-    this.userEmail,
-    this.userName,
     this.acceptedTerms,
     this.boundIdentity,
   }) : clientSubmissionId = clientSubmissionId == null
@@ -68,9 +66,6 @@ class ContentSubmissionFormData {
 
   final EventDateDraft eventDates;
 
-  final String? userName;
-  final String? userEmail;
-
   final bool? acceptedTerms;
 
   /// Account the first submit attempt of [clientSubmissionId] was bound to;
@@ -90,8 +85,6 @@ class ContentSubmissionFormData {
           descriptionDelta,
         ) &&
         other.eventDates == eventDates &&
-        other.userEmail == userEmail &&
-        other.userName == userName &&
         other.acceptedTerms == acceptedTerms &&
         other.boundIdentity == boundIdentity;
   }
@@ -105,8 +98,6 @@ class ContentSubmissionFormData {
     description,
     const DeepCollectionEquality().hash(descriptionDelta),
     eventDates,
-    userEmail,
-    userName,
     acceptedTerms,
     boundIdentity,
   );
@@ -117,8 +108,7 @@ class ContentSubmissionFormData {
       'name: $name, description (length): ${description?.length}, '
       'descriptionDelta (operation count): ${descriptionDelta?.length}, '
       'eventDates: $eventDates, '
-      'userEmail (length): ${userEmail?.length}, '
-      'userName (length): ${userName?.length}, acceptedTerms: $acceptedTerms, '
+      'acceptedTerms: $acceptedTerms, '
       'bound: ${boundIdentity != null},';
 
   static const _unset = Object();
@@ -130,8 +120,6 @@ class ContentSubmissionFormData {
     Object? description = _unset,
     Object? descriptionDelta = _unset,
     Object? eventDates = _unset,
-    Object? userEmail = _unset,
-    Object? userName = _unset,
     Object? acceptedTerms = _unset,
     Object? boundIdentity = _unset,
   }) => ContentSubmissionFormData(
@@ -150,10 +138,6 @@ class ContentSubmissionFormData {
     eventDates: identical(eventDates, _unset)
         ? this.eventDates
         : eventDates! as EventDateDraft,
-    userEmail: identical(userEmail, _unset)
-        ? this.userEmail
-        : userEmail as String?,
-    userName: identical(userName, _unset) ? this.userName : userName as String?,
     acceptedTerms: identical(acceptedTerms, _unset)
         ? this.acceptedTerms
         : acceptedTerms as bool?,

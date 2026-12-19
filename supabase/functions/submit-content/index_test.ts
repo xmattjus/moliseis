@@ -19,8 +19,6 @@ const validSubmission = () => ({
   client_submission_id: "00000000-0000-4000-8000-000000000001",
   city: "Campobasso",
   name: "Teatro",
-  user_email: "author@example.test",
-  user_name: "Author",
 });
 
 function user(): User {
@@ -287,6 +285,33 @@ Deno.test("created and replayed acknowledgements make exactly one store call", a
         assets: [],
       },
     }]);
+  }
+});
+
+Deno.test("installed-client contacts are ignored for created and replayed submissions", async () => {
+  const contactVariants: Array<Record<string, unknown>> = [
+    {},
+    { user_email: "author@example.test", user_name: "Author" },
+    { user_email: "not-an-email", user_name: "" },
+    { user_email: 42, user_name: null },
+  ];
+  for (const outcome of ["created", "replayed"] as const) {
+    const responses: Array<[number, unknown]> = [];
+    for (const contacts of contactVariants) {
+      const harness = createHarness();
+      harness.store.result = { outcome, submissionId: 7 };
+      const response = await harness.handler(
+        request({ ...validSubmission(), ...contacts }),
+      );
+      responses.push([response.status, await responseJson(response)]);
+      assertEquals(harness.store.calls.length, 1);
+      const stored = JSON.stringify(harness.store.calls[0].submission);
+      assertEquals(stored.includes("user_email"), false);
+      assertEquals(stored.includes("user_name"), false);
+      assertEquals(stored.includes("author@example.test"), false);
+      assertEquals(harness.calls.logs, []);
+    }
+    for (const response of responses) assertEquals(response, responses[0]);
   }
 });
 

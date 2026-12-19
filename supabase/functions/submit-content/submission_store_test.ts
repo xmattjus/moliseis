@@ -40,8 +40,6 @@ function submission(): ValidatedContentSubmission {
     end_date: null,
     all_day: false,
     category: null,
-    user_email: "contributor@example.test",
-    user_name: "Contributor",
     assets: [
       {
         url:
@@ -101,8 +99,6 @@ Deno.test("submission store forwards the exact submit_content argument allowlist
       p_end_date: null,
       p_all_day: false,
       p_category: null,
-      p_user_email: "contributor@example.test",
-      p_user_name: "Contributor",
       p_assets: submission().assets,
     },
   }]);

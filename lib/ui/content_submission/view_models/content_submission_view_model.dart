@@ -18,7 +18,6 @@ import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
-import 'package:moliseis/utils/string_validator.dart';
 import 'package:moliseis/utils/submission_image_intake.dart';
 
 /// Pairs a user selected [XFile] asset with its SHA-1 [String] digest for
@@ -574,16 +573,6 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     return false;
   }
 
-  void setUserEmail(String? userEmail) {
-    _state = _state.copyWith(userEmail: userEmail);
-    _emit();
-  }
-
-  void setUserName(String? userName) {
-    _state = _state.copyWith(userName: userName);
-    _emit();
-  }
-
   void setAcceptedTerms({required bool? value}) {
     _state = _state.copyWith(acceptedTerms: value);
     _emit();
@@ -607,14 +596,10 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     }
     final city = form.city;
     final name = form.name;
-    final email = form.userEmail;
-    final author = form.userName;
-    if (city == null || name == null || email == null || author == null) {
+    if (city == null || name == null) {
       final missing = <String>[
         if (city == null) 'city',
         if (name == null) 'name',
-        if (email == null) 'userEmail',
-        if (author == null) 'userName',
       ];
       return Result.error(
         Exception(
@@ -662,8 +647,6 @@ class ContentSubmissionViewModel extends ChangeNotifier {
         allDay: form.eventDates.allDay,
         startDate: form.eventDates.startInstantUtc,
         endDate: form.eventDates.endInstantUtc,
-        userEmail: email,
-        userName: author,
       ),
       submissionAssets: List<SubmissionAsset>.unmodifiable(uploaded),
       identity: identity,
@@ -671,6 +654,4 @@ class ContentSubmissionViewModel extends ChangeNotifier {
     if (result is Success<void> && _owns(id)) _reset();
     return result;
   }
-
-  bool validateEmail(String? text) => StringValidator.isValidEmail(text);
 }

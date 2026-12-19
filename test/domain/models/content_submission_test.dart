@@ -9,8 +9,6 @@ void main() {
     name: 'Visita guidata',
     description: 'Visita guidata',
     descriptionDelta: descriptionDelta,
-    userEmail: 'author@example.com',
-    userName: 'Author',
   );
 
   group('ContentSubmission', () {

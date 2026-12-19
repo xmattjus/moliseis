@@ -67,8 +67,6 @@ async function insertSubmission(
   const [submission] = await sql<{ id: DbBigint }[]>`
     insert into public.content_submissions (
       user_id,
-      user_email,
-      user_name,
       city,
       name,
       start_date,
@@ -76,8 +74,6 @@ async function insertSubmission(
     )
     values (
       ${userId},
-      ${`event-temporal-${userId}@example.test`},
-      'Event temporal invariant test',
       'Campobasso',
       'Test submission',
       ${startDate}::timestamptz,
@@ -183,8 +179,6 @@ Deno.test("content submission date checks reject invalid inserts and updates", a
         sql`
         insert into public.content_submissions (
           user_id,
-          user_email,
-          user_name,
           city,
           name,
           start_date,
@@ -192,8 +186,6 @@ Deno.test("content submission date checks reject invalid inserts and updates", a
         )
         values (
           ${userId},
-          ${`event-temporal-${userId}@example.test`},
-          'Event temporal invariant test',
           'Campobasso',
           'Microsecond-inverted submission',
           '2026-09-01 10:00:00.000001+00'::timestamptz,
@@ -389,13 +381,13 @@ Deno.test("all-day defaults preserve real midnight and require submission start 
     );
     await assertPostgresError(() =>
       sql`
-      insert into public.content_submissions (user_id, user_email, user_name, city, name, all_day)
-      values (${userId}, 'all-day@example.test', 'Test', 'Campobasso', 'Test', true)
+      insert into public.content_submissions (user_id, city, name, all_day)
+      values (${userId}, 'Campobasso', 'Test', true)
     `, "23514");
     await assertPostgresError(() =>
       sql`
-      insert into public.content_submissions (user_id, user_email, user_name, city, name, all_day)
-      values (${userId}, 'all-day@example.test', 'Test', 'Campobasso', 'Test', null)
+      insert into public.content_submissions (user_id, city, name, all_day)
+      values (${userId}, 'Campobasso', 'Test', null)
     `, "23502");
     await sql`update public.content_submissions set all_day = true, start_date = '2026-10-11T22:00:00Z' where id = ${submissionId}`;
     await assertPostgresError(

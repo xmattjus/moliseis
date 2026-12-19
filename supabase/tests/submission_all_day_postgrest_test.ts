@@ -59,8 +59,6 @@ Deno.test("actual PostgREST dispatch supports omitted and explicit mode; public 
       p_start_date: null,
       p_end_date: null,
       p_category: null,
-      p_user_email: email,
-      p_user_name: "Local smoke",
       p_assets: [],
     };
     const rpc = (

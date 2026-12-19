@@ -47,9 +47,12 @@ final class PublicSubmissionRestoration {
     if (identical(_bucket, bucket)) return;
     _bucket = bucket;
     _startup = _Startup.initial;
-    _restored = PublicSubmissionSnapshot.read(
-      bucket?.read<Object>(PublicSubmissionSnapshot.bucketKey),
-    );
+    final stored = bucket?.read<Object>(PublicSubmissionSnapshot.bucketKey);
+    final record = PublicSubmissionSnapshot.withoutLegacyContacts(stored);
+    if (!identical(record, stored)) {
+      bucket?.write(PublicSubmissionSnapshot.bucketKey, record);
+    }
+    _restored = PublicSubmissionSnapshot.read(record);
     if (_restored == null) {
       bucket?.remove<Object>(PublicSubmissionSnapshot.bucketKey);
     }

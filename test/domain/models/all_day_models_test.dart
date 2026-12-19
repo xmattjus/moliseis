@@ -20,17 +20,10 @@ void main() {
     );
   });
   test('captured submission equality includes source-owned mode', () {
-    final timed = ContentSubmission(
-      city: 'Campobasso',
-      name: 'Event',
-      userEmail: 'a@example.test',
-      userName: 'A',
-    );
+    final timed = ContentSubmission(city: 'Campobasso', name: 'Event');
     final allDay = ContentSubmission(
       city: 'Campobasso',
       name: 'Event',
-      userEmail: 'a@example.test',
-      userName: 'A',
       allDay: true,
     );
     expect(timed.allDay, isFalse);

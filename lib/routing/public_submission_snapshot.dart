@@ -51,8 +51,6 @@ final class PublicSubmissionSnapshot {
         'description': fields.description,
         'delta': fields.descriptionDelta,
         'category': fields.category?.name,
-        'author': fields.userName,
-        'email': fields.userEmail,
         'terms': fields.acceptedTerms,
         'event': dates.enabled,
         'allDay': dates.allDay,
@@ -74,6 +72,28 @@ final class PublicSubmissionSnapshot {
 
   static List<int>? _day(EventCalendarDate? day) =>
       day == null ? null : [day.year, day.month, day.day];
+
+  /// Returns [record] without the contact keys written by earlier versions,
+  /// or [record] itself when it holds none.
+  static Object? withoutLegacyContacts(Object? record) {
+    if (record is! Map<Object?, Object?>) return record;
+    final payload = record['payload'];
+    if (payload is! String) return record;
+    final Object? data;
+    try {
+      data = jsonDecode(payload);
+    } on FormatException {
+      return record;
+    }
+    if (data is! Map<String, dynamic> ||
+        !data.containsKey('author') && !data.containsKey('email')) {
+      return record;
+    }
+    data
+      ..remove('author')
+      ..remove('email');
+    return {...record, 'payload': jsonEncode(data)};
+  }
 
   static PublicSubmissionSnapshot? read(Object? record) {
     if (record is! Map<Object?, Object?> ||
@@ -125,8 +145,6 @@ final class PublicSubmissionSnapshot {
         description: _optional<String>(data['description']),
         descriptionDelta: delta?.map(_required<Map<String, dynamic>>).toList(),
         eventDates: _dates(data),
-        userName: _optional<String>(data['author']),
-        userEmail: _optional<String>(data['email']),
         acceptedTerms: _optional<bool>(data['terms']),
       );
       final rawPhotos = _required<List<Object?>>(data['photos']);

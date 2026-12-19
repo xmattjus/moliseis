@@ -10,8 +10,6 @@ class ContentSubmission {
   ContentSubmission({
     required this.city,
     required this.name,
-    required this.userEmail,
-    required this.userName,
     this.description,
     List<Map<String, dynamic>>? descriptionDelta,
     this.latitude,
@@ -48,10 +46,6 @@ class ContentSubmission {
 
   final ContentCategory? category;
 
-  final String userEmail;
-
-  final String userName;
-
   final DateTime? createdAt;
 
   final DateTime? modifiedAt;
@@ -73,8 +67,6 @@ class ContentSubmission {
         other.endDate == endDate &&
         other.allDay == allDay &&
         other.category == category &&
-        other.userEmail == userEmail &&
-        other.userName == userName &&
         other.createdAt == createdAt &&
         other.modifiedAt == modifiedAt;
   }
@@ -92,8 +84,6 @@ class ContentSubmission {
     endDate,
     allDay,
     category,
-    userEmail,
-    userName,
     createdAt,
     modifiedAt,
   );
