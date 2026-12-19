@@ -271,34 +271,6 @@ async function presetSettings(
 
 type DestroyAttempt = { method: string; status: number; result: string };
 
-/** Upload API destroy addressed by asset_id, with CDN invalidation. */
-async function destroyByAssetIdUploadApi(
-  config: Config,
-  assetId: string,
-): Promise<DestroyAttempt> {
-  const signable = {
-    asset_id: assetId,
-    invalidate: "true",
-    timestamp: String(Math.floor(Date.now() / 1000)),
-  };
-  const form = new FormData();
-  for (const [key, value] of Object.entries(signable)) form.set(key, value);
-  form.set("api_key", config.apiKey);
-  form.set("signature", await cloudinarySignature(signable, config.apiSecret));
-  const response = await fetch(apiUrl(config, "image/destroy"), {
-    method: "POST",
-    body: form,
-  });
-  const body = await readJson(response);
-  return {
-    method: "upload_api_destroy_asset_id",
-    status: response.status,
-    result: isRecord(body) && typeof body.result === "string"
-      ? body.result
-      : errorSummary(response.status, body),
-  };
-}
-
 /** Admin API bulk delete addressed by asset_id, with CDN invalidation. */
 async function destroyByAssetIdAdminApi(
   config: Config,
@@ -324,7 +296,7 @@ async function destroyByAssetIdAdminApi(
   };
 }
 
-/** Upload API destroy by public_id, used only to remove this script's objects. */
+/** Upload API destroy by public_id, with CDN invalidation. */
 async function cleanupByPublicId(
   config: Config,
   publicId: string,
@@ -412,12 +384,16 @@ export function destroyPassed(report: Record<string, unknown>): boolean {
     : [];
   const cdn = report.cdn as { seconds: number | null } | undefined;
   const stale = report.stale_retry as DestroyAttempt | undefined;
+  const byAssetId = attempts.some((attempt) =>
+    attempt.method === "admin_api_delete_asset_ids" &&
+    DESTROYED.has(attempt.result)
+  );
   return attempts.some((attempt) => DESTROYED.has(attempt.result)) &&
     report.lookup_after_destroy === "absent" &&
     typeof cdn?.seconds === "number" &&
     report.reupload_has_new_asset_id === true &&
-    stale !== undefined && NOT_FOUND.has(stale.result) &&
-    report.new_object_survives_stale_retry === true &&
+    (!byAssetId || (stale !== undefined && NOT_FOUND.has(stale.result) &&
+      report.new_object_survives_stale_retry === true)) &&
     report.new_object_downloadable === true;
 }
 
@@ -487,9 +463,17 @@ async function metadataChecks(
         const sizeOk = shown !== null &&
           Math.abs(shown.width - expected.width) <= 1 &&
           Math.abs(shown.height - expected.height) <= 1;
-        const pixels = fixture.file === "jpeg_orientation.jpg"
-          ? orientationByPixels(bytes, record)
-          : true;
+        let pixels: boolean | null = true;
+        if (fixture.file === "jpeg_orientation.jpg") {
+          pixels = orientationByPixels(bytes, record);
+          if (pixels === null) {
+            // Stored in another format: check the pixels of a JPEG delivery.
+            const jpg = await download(
+              uploaded.secureUrl.replace("/upload/", "/upload/f_jpg/"),
+            );
+            pixels = orientationByPixels(jpg, await exifTool(jpg));
+          }
+        }
         const orientationOk = sizeOk && pixels === true;
         results.push({
           variant: variant.name,
@@ -533,10 +517,13 @@ async function destroyChecks(
   const first = await upload(config, fixture, publicId, transformation);
   await download(first.secureUrl); // Warm the CDN before invalidating it.
 
-  const attempts: DestroyAttempt[] = [
-    await destroyByAssetIdUploadApi(config, first.assetId),
-  ];
-  if (attempts[0].result !== "ok") {
+  // The Upload API rejects asset_id; by public_id it invalidates by default.
+  const attempts: DestroyAttempt[] = [{
+    method: "upload_api_destroy_public_id",
+    status: 200,
+    result: await cleanupByPublicId(config, publicId),
+  }];
+  if (!DESTROYED.has(attempts[0].result)) {
     attempts.push(await destroyByAssetIdAdminApi(config, first.assetId));
   }
   report.destroy_attempts = attempts;
@@ -552,16 +539,16 @@ async function destroyChecks(
   const second = await upload(config, fixture, publicId, transformation);
   report.reupload_has_new_asset_id = second.assetId !== first.assetId;
 
-  // A stale retry of the first destruction must not touch the new object.
+  // A stale retry by asset_id must not touch the new object. By public_id
+  // it would; the design then forbids signing while a destruction is pending.
   const working = attempts.find((attempt) => DESTROYED.has(attempt.result))
     ?.method;
-  const staleRetry = working === "admin_api_delete_asset_ids"
-    ? await destroyByAssetIdAdminApi(config, first.assetId)
-    : await destroyByAssetIdUploadApi(config, first.assetId);
-  report.stale_retry = staleRetry;
-  const afterRetry = await lookup(config, publicId);
-  report.new_object_survives_stale_retry = afterRetry?.asset_id ===
-    second.assetId;
+  if (working === "admin_api_delete_asset_ids") {
+    report.stale_retry = await destroyByAssetIdAdminApi(config, first.assetId);
+    const afterRetry = await lookup(config, publicId);
+    report.new_object_survives_stale_retry = afterRetry?.asset_id ===
+      second.assetId;
+  }
   try {
     await download(second.secureUrl);
     report.new_object_downloadable = true;
@@ -590,7 +577,11 @@ function parseArgs(args: string[]) {
     else if (args[i] === "--cdn-wait") cdnLimitSeconds = Number(args[++i]);
     else throw new Error(`Unknown argument ${args[i]}`);
   }
-  if (!/^fl_[a-z_]+$/.test(flag)) throw new Error("--flag must be fl_<name>");
+  if (!/^[a-z]+_[a-z0-9_]+(,[a-z]+_[a-z0-9_]+)*$/.test(flag)) {
+    throw new Error(
+      "--flag must be a transformation such as fl_force_strip,f_webp",
+    );
+  }
   if (!Number.isSafeInteger(cdnLimitSeconds) || cdnLimitSeconds < 0) {
     throw new Error("--cdn-wait must be a whole number of seconds");
   }

@@ -138,9 +138,12 @@ implementation.
   - `import_candidate`: the external event import path, without the preset.
 - It downloads each stored original, inspects it with ExifTool and checks the
   orientation by pixels.
-- It destroys a test object by `asset_id` with CDN invalidation, waits for the
-  delivery URL to answer 404, re-uploads the same `public_id`, retries the
-  stale destruction and downloads the new object.
+- It destroys a test object through the Upload API by `public_id` with CDN
+  invalidation (the Upload API rejects `asset_id`), falling back to the Admin
+  API by `asset_id`. It waits for the delivery URL to answer 404, re-uploads
+  the same `public_id` and downloads the new object. After an Admin API
+  destruction it also retries it and requires the new object to survive.
+- `--flag` takes any transformation, for example `fl_force_strip,f_webp`.
 - It reports whether Cloudinary lists backup versions.
 
 Every object it creates is registered before upload, destroyed at the end and
