@@ -14,6 +14,10 @@ When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL i
 - **WHEN** the association of the re-uploaded image is refused as unavailable again
 - **THEN** the Save stops in a recoverable state with the file kept, and no further upload starts until the Admin saves again
 
+#### Scenario: Verification unavailable
+- **WHEN** staged association fails with `ASSET_VERIFICATION_UNAVAILABLE`
+- **THEN** the editor keeps the receipt and stops recoverably, without a new upload
+
 #### Scenario: Association committed before the destruction
 - **GIVEN** an association committed but its response was lost
 - **WHEN** the same receipt replays

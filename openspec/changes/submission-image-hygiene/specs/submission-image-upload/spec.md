@@ -25,14 +25,18 @@ Both editors SHALL use the existing Cloudinary preparation and direct upload pat
 ## ADDED Requirements
 
 ### Requirement: Upload preparation strips personal metadata server-side
-Every signed upload contract SHALL include the server-chosen transformation that removes personal metadata from the stored original. A client request SHALL NOT be able to remove or replace it.
+Every signed upload contract SHALL include the server-chosen transformation that removes personal metadata from the stored original, and the content preset SHALL apply it too. A client request SHALL NOT be able to remove or replace it.
 
 #### Scenario: Client asks for no transformation
 - **WHEN** a preparation request omits or nulls its size limits
 - **THEN** the signed contract still includes the metadata-stripping transformation
 
 ### Requirement: Unavailable images are refused recoverably
-When a new association names an image that is being destroyed or was destroyed without a verified new upload, the server SHALL refuse it with the recoverable code `ASSET_UNAVAILABLE` and SHALL write nothing for that request. A new upload and a new attempt SHALL be able to succeed.
+When a new association names an image that is being destroyed, or was destroyed without a new upload verified against the current generation, the server SHALL refuse it with the recoverable code `ASSET_UNAVAILABLE` (409) and write nothing for that request. If the verification lookup failed rather than finding the object absent, it SHALL use the retryable `ASSET_VERIFICATION_UNAVAILABLE` (503). A new upload or attempt SHALL be able to succeed.
+
+#### Scenario: Verification lookup times out
+- **WHEN** a new association names a destroyed image and the lookup of its current object times out or is rate limited
+- **THEN** the server responds with `ASSET_VERIFICATION_UNAVAILABLE`, writes nothing, and does not treat the timeout as proof of absence or presence
 
 #### Scenario: Public submission with an unavailable image
 - **WHEN** a new Public submission includes an unavailable image

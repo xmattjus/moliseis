@@ -6,15 +6,16 @@ Images uploaded from the app stay in Cloudinary forever when no row references t
 
 ## What Changes
 
-- A daily job destroys app-uploaded Cloudinary images (`content_submissions/<sha256>`) that no row references and that were uploaded more than 48 hours ago. It invalidates the CDN copy. A dry-run mode reports the same results without destroying anything.
+- A daily job, authorized by a dedicated cron secret, destroys app-uploaded Cloudinary images (`content_submissions/<sha256>`) that no row references and that were uploaded more than 48 hours ago. It invalidates the CDN copy. A dry-run mode reports the same results without destroying anything.
 - References are counted by canonical identity, the Cloudinary `public_id` taken from the URL, not by literal URL equality. All rows in `submissions_assets` and in `media` count, including soft-deleted media and assets of rejected submissions.
-- A small persistent coordination table records each image being destroyed. A destruction is reserved under a per-`public_id` database lock, targets the exact Cloudinary `asset_id` that was examined, and is reconciled when its outcome is uncertain.
-- `add_submission_assets`, the one insertion point shared by Public submit and Admin association, refuses an image that is being destroyed or was destroyed. It accepts the image again only after the current Cloudinary object has been verified as a new upload. Replay of an already committed submission or association still returns its original outcome first.
+- A small persistent coordination table records each image being destroyed. A destruction is reserved under a per-`public_id` database lock and targets the exact Cloudinary `asset_id` that was examined. Every transition is fenced by a generation number, so a stale reservation, confirmation or verification cannot change newer state. Uncertain outcomes are reconciled.
+- `add_submission_assets`, the one insertion point shared by Public submit and Admin association, refuses an image that is being destroyed or was destroyed. It accepts the image again only after the current Cloudinary object has been verified as a new upload, against the generation the verification observed. Replay of an already committed submission or association still returns its original outcome first.
 - `prepare-cloudinary-upload` no longer returns a duplicate for an image that is being destroyed or was destroyed. It authorizes a new upload instead.
-- `submit-content` and `admin-content-submissions` return a new recoverable error, `ASSET_UNAVAILABLE`, when an image is refused for this reason. Installed Public apps already treat an unknown error as unconfirmed: they keep the form and upload again on retry.
+- `submit-content` and `admin-content-submissions` return a new recoverable error, `ASSET_UNAVAILABLE` (409), when an image is refused for this reason. If the verification lookup itself failed, they return the retryable `ASSET_VERIFICATION_UNAVAILABLE` (503). Installed Public apps already treat both as unconfirmed: they keep the form and upload again on retry.
 - The Admin editor invalidates only the unusable upload receipt for that image, uploads the image again once, and stops recoverably if the server refuses it again.
-- Upload preparation adds a server-side incoming transformation that strips personal metadata from the stored original (candidate: `fl_force_strip`, decided by an empirical check). Historical app-uploaded images that can still be published, and the images of external event imports, are checked. Those that expose personal metadata are reprocessed, and every reference to them is updated.
-- Initial operator checks: whether Cloudinary backup is enabled, and whether it holds historical copies; and the behavior of metadata stripping, `asset_id` destruction and CDN invalidation on the real account.
+- Personal metadata is stripped from the stored original by a server-side incoming transformation, set in the content preset and in the signed contract, and in the import upload (candidate: `fl_force_strip`, decided by an empirical check).
+- After a rollout barrier, every object under `content_submissions/`, referenced or not, and every image used by import is rewritten in place without metadata. Every reference to each one is updated in both tables, after the owner confirms that no Admin Save is pending.
+- Initial operator checks gate the rest of the change. They cover whether Cloudinary backup is enabled and whether it holds copies, and the behavior of metadata stripping (through the preset too), `asset_id` destruction and CDN invalidation on the real account.
 
 ## Capabilities
 
@@ -26,13 +27,13 @@ Images uploaded from the app stay in Cloudinary forever when no row references t
 ### Modified Capabilities
 
 - `submission-image-upload`: preparation does not reuse an image that is being destroyed or was destroyed, uploads strip personal metadata, and association can fail with a recoverable `ASSET_UNAVAILABLE` that leads to a new upload.
-- `admin-submission-save-idempotency`: a staged receipt refused as unavailable is invalidated and uploaded again, without repeating confirmed work. Exact replay of a committed association still wins.
-- `content-submission-server-idempotency`: replay of a committed Public submission is resolved before any image availability check.
+- `admin-submission-save-idempotency`: a staged receipt refused as unavailable is invalidated and uploaded again, without repeating confirmed work. Exact replay of a committed association still wins. A failed verification keeps the receipt.
+- `content-submission-server-idempotency`: replay of a committed Public submission is resolved before any image availability check, even when the verification lookup fails.
 
 ## Impact
 
 - Database: one migration with the coordination table, the shared `public_id` extraction, the lock and checks in `add_submission_assets`, and RPCs to reserve, confirm and reconcile destructions. A review of every other writer of `submissions_assets` and `media`. Database tests on real PostgreSQL for concurrency.
 - Edge Functions: a new cleanup function; `_shared/cloudinary.ts` (resource listing, destroy by `asset_id` with invalidation, stripping transformation); `prepare-cloudinary-upload`; `submit-content` and `admin-content-submissions` for the new error and the verification of re-uploads.
 - Flutter: `AdminSubmissionEditorViewModel` for receipt invalidation and one re-upload. Public needs no code change, only a test of the retry path.
-- Operations: Cloudinary preset and backup checks, a dry run, a historical metadata audit and reprocessing, and an operator-managed cron verified in production.
+- Operations: Cloudinary checks as a gate, the preset flag, the historical rewrite with its final audit, a dry run, an operator-managed cron with its own secret verified in production, and a manual status check in the runbook.
 - Contracts with later changes: change 3 decides when withdrawn references disappear and whether residual uses are legitimate. Change 4 triggers destruction through this mechanism within the deletion request deadline. This change only provides the safe mechanism.
