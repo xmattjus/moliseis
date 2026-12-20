@@ -56,8 +56,8 @@ A read-only audit tool SHALL classify the personal metadata of every image refer
 
 #### Scenario: Final audit
 - **GIVEN** a complete cleanup scan started more than 49 hours after the deploy, and the replacements are done
-- **WHEN** the audit runs on the referenced Cloudinary URLs, on every pre-deploy object under `content_submissions/`, referenced or not, and on the replaced URLs
-- **THEN** invariant 19 is declared satisfied only if the first two are all clean and every replaced URL is unavailable
+- **WHEN** the audit runs on the referenced Cloudinary URLs and on every object created before the end of the legacy upload window, referenced or not, and requests every retired URL exactly as stored
+- **THEN** invariant 19 is declared satisfied only if the first two are all clean and every retired URL answers 404
 
 #### Scenario: URL that cannot be checked
 - **WHEN** the final audit cannot download or inspect a referenced Cloudinary image, or the URL is invalid

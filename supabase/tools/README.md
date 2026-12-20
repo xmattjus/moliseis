@@ -210,3 +210,13 @@ deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
 
 If `media` holds URLs from other hosts, widen `--allow-net` to those hosts or
 they are reported as `error`.
+
+With `--retired`, the tool requests each URL of a list of retired URLs exactly
+as stored, transformations included, and inspects nothing. Each URL is
+`unavailable` (404), `served` or `error`; `verified` is true only when every
+URL is `unavailable`.
+
+```sh
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  supabase/tools/audit_image_metadata.ts --retired retired.csv retired-report.json
+```

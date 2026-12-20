@@ -2,6 +2,7 @@ import { assertEquals } from "jsr:@std/assert@1";
 
 import {
   auditUrls,
+  checkRetiredUrls,
   originalUrl,
   parseUrlList,
   personalMetadataCategories,
@@ -93,6 +94,37 @@ Deno.test("Cloudinary URLs are audited on the stored original", () => {
     originalUrl("https://res.cloudinary.com/c/image/upload/w_400/a.jpg"),
     null,
   );
+});
+
+Deno.test("retired URLs are requested exactly as stored", async () => {
+  const requested: string[] = [];
+  const transformed =
+    "https://res.cloudinary.com/demo/image/upload/c_fill,w_200/v1/content_submissions/a.jpg";
+  const fake = ((url: string) => {
+    requested.push(url);
+    const status = url.includes("served")
+      ? 200
+      : url.includes("down")
+      ? 503
+      : 404;
+    return Promise.resolve(new Response(null, { status }));
+  }) as unknown as typeof fetch;
+  const entries = await checkRetiredUrls(
+    [
+      transformed,
+      "https://example.test/served.jpg",
+      "https://example.test/down.jpg",
+    ],
+    fake,
+  );
+  assertEquals(requested[0], transformed);
+  assertEquals(entries.map((entry) => entry.status), [
+    "unavailable",
+    "served",
+    "error",
+  ]);
+  assertEquals(summarize(entries, "unavailable").verified, false);
+  assertEquals(summarize(entries.slice(0, 1), "unavailable").verified, true);
 });
 
 Deno.test("URL list ignores header, blanks and duplicates", () => {

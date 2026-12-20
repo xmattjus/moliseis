@@ -68,7 +68,13 @@ export function personalMetadataCategories(
 
 export type AuditEntry = {
   url: string;
-  status: "clean" | "personal" | "unavailable" | "unverified" | "error";
+  status:
+    | "clean"
+    | "personal"
+    | "unavailable"
+    | "unverified"
+    | "served"
+    | "error";
   categories: Category[];
 };
 
@@ -130,7 +136,34 @@ export async function auditUrls(
   return entries;
 }
 
-export function summarize(entries: AuditEntry[]) {
+/**
+ * Requests each retired URL exactly as it was stored, transformations
+ * included: a 404 proves only that this URL is no longer served.
+ */
+export async function checkRetiredUrls(
+  urls: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<AuditEntry[]> {
+  const entries: AuditEntry[] = [];
+  for (const url of urls) {
+    let status: AuditEntry["status"] = "error";
+    try {
+      const response = await fetchImpl(url, { cache: "no-store" });
+      await response.body?.cancel();
+      if (response.status === 404) status = "unavailable";
+      else if (response.ok) status = "served";
+    } catch {
+      // Unknown: not proof of removal.
+    }
+    entries.push({ url, status, categories: [] });
+  }
+  return entries;
+}
+
+export function summarize(
+  entries: AuditEntry[],
+  expected: AuditEntry["status"] = "clean",
+) {
   const byCategory: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
   for (const entry of entries) {
@@ -141,8 +174,9 @@ export function summarize(entries: AuditEntry[]) {
   }
   return {
     total: entries.length,
-    // Final verification needs every URL checked and none personal.
-    verified: entries.every((entry) => entry.status === "clean"),
+    // Final verification needs every URL checked and none personal, or,
+    // for retired URLs, every one unavailable.
+    verified: entries.every((entry) => entry.status === expected),
     by_status: byStatus,
     by_category: byCategory,
   };
@@ -161,21 +195,25 @@ export function parseUrlList(text: string): string[] {
 }
 
 if (import.meta.main) {
-  const [input, output] = Deno.args;
+  const retired = Deno.args[0] === "--retired";
+  const [input, output] = Deno.args.slice(retired ? 1 : 0);
   if (!input || !output) {
     throw new Error(
-      "Usage: audit_image_metadata.ts <urls.csv> <private-report.json>",
+      "Usage: audit_image_metadata.ts [--retired] <urls.csv> <private-report.json>",
     );
   }
   const urls = parseUrlList(await Deno.readTextFile(input));
-  const entries = await auditUrls(urls);
+  const expected = retired ? "unavailable" : "clean";
+  const entries = retired
+    ? await checkRetiredUrls(urls)
+    : await auditUrls(urls);
   await Deno.writeTextFile(
     output,
     JSON.stringify(
-      entries.filter((entry) => entry.status !== "clean"),
+      entries.filter((entry) => entry.status !== expected),
       null,
       2,
     ),
   );
-  console.log(JSON.stringify(summarize(entries), null, 2));
+  console.log(JSON.stringify(summarize(entries, expected), null, 2));
 }
