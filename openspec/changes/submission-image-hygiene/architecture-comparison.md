@@ -54,3 +54,18 @@ Kept from the work done so far:
 ## Decision criteria
 
 B is preferred if the measurement shows that a full 5-image submission can be copied within a few seconds (p95 of the parallel batch well under the 20 s Cloudinary timeout), with no failures. Otherwise, the copy cannot sit in the request path. Copying after the RPC would leave rows pointing at staging names, which brings back the race of A, so the fallback is A with a smaller scope, decided after the numbers.
+
+## Measurement (2026-12-20)
+
+`measure_cloudinary_copy_latency.ts` on the real account, run from the operator's machine with a 5.3 MB phone photo (staged as 64 KB WebP by the preset), 10 runs, no failures, every object destroyed:
+
+| Step | p50 | p95 |
+|---|---|---|
+| Network round trip with no image work (baseline) | 0.80 s | 0.82 s |
+| Staging upload, as the app does it | 2.03 s | 2.88 s |
+| One copy by URL | 1.23 s | 1.53 s |
+| 5-image submission, copies in parallel | 1.54 s | 1.70 s |
+| 5-image submission, copies in sequence | 5.73 s | 6.31 s |
+
+A copy costs about 0.4–0.7 s over the baseline round trip. From an Edge Function the round trip should be shorter. A full submission with parallel copies adds under 2 s, against the 20 s Cloudinary timeout and the 150 s wall-clock limit. The decision criterion is met: alternative B is preferred.
+
