@@ -148,7 +148,7 @@ The stripping transformation is `fl_force_strip,f_webp`, chosen by task 1.1. `fl
 - **The signed contract**, added to the size limit when one is present, as defense in depth.
 - **`uploadRemoteImage`**, used by import.
 
-The guarantee covers only formats that were verified. The preset accepts every format today (`allowed_formats` null), so task 1.1 ends by setting `allowed_formats` on the preset, and in the import upload, to exactly the verified list: today JPEG, PNG and WebP, plus HEIC and GIF if their checks pass. A refused format is a 400 at upload, which installed apps already report without persisting the image; task 1.1 checks which formats the app's picker can produce, so that no common photo is refused.
+The guarantee covers only formats that were verified. The preset accepts every format today (`allowed_formats` null), so task 1.1 ends by setting `allowed_formats` on the preset, and in the import upload, to exactly the verified list: JPEG, PNG, WebP, HEIC and GIF (`jpg,png,webp,heic,gif`), all verified on 2026-12-20. A refused format is a 400 at upload, which installed apps already report without persisting the image; task 1.1 checks which formats the app's picker can produce, so that no common photo is refused.
 
 Uploads made in the hour after the deploy with an old signature, or by an import invocation that started before the deploy, may still keep metadata. They count as historical images: the manual procedure below runs later and finds them through its audit.
 

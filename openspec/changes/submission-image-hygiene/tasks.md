@@ -11,6 +11,8 @@
   - the verified list of formats.
 
   Done when every format the preset and the import will accept is verified, and the list to set as `allowed_formats` is recorded. Whether signatures issued before the rollout are stripped is a rollout check, in 5.1.
+
+  Recorded on 2026-12-20: JPEG, PNG, WebP, HEIC and GIF are clean in every candidate variant, stored as WebP with orientation correct by pixels, so `allowed_formats` is `jpg,png,webp,heic,gif`. Both editors use `image_picker` without filtering formats, so a gallery file in another format (for example AVIF, DNG or TIFF) will be refused at upload. Still open: which formats the picker returns on real Android and iOS devices.
 - [x] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
   - the destroy method that worked and its response;
   - the seconds until the CDN answered 404;
@@ -117,6 +119,8 @@
   - keep the form and `client_submission_id`;
   - are logged as unconfirmed;
   - lead the retry to prepare and upload the image again.
+
+  Also verify that a Cloudinary 400 for a format outside `allowed_formats` is reported at the upload boundary without persisting the image, in both editors.
 
   No production change is expected. Run `flutter analyze` and the affected tests.
 
