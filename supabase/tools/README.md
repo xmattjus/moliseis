@@ -225,3 +225,22 @@ URL is `unavailable`.
 deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
   supabase/tools/audit_image_metadata.ts --retired retired.csv retired-report.json
 ```
+
+## Cloudinary copy latency
+
+`measure_cloudinary_copy_latency.ts` measures the server-side copy of
+alternative B in `openspec/changes/submission-image-hygiene/architecture-comparison.md`.
+It stages one image five times through the content preset, as an installed app
+does. Then it copies by URL into unique public IDs with `fl_force_strip,f_webp`:
+one at a time, then as a batch of five, both in parallel and sequentially. It
+also measures a no-op round trip as the network baseline from where it runs.
+It prints timings only, and destroys every object it created (tag
+`moliseis_copy_latency_check`). Pass a real phone photo, so that the staged
+size is realistic.
+
+```sh
+export CLOUDINARY_CLOUD_NAME=… CLOUDINARY_API_KEY=… CLOUDINARY_API_SECRET=…
+export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
+deno run --allow-env --allow-net=api.cloudinary.com --allow-read \
+  supabase/tools/measure_cloudinary_copy_latency.ts --image photo.jpg [--runs 10]
+```
