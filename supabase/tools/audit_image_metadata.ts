@@ -148,7 +148,11 @@ export async function checkRetiredUrls(
   for (const url of urls) {
     let status: AuditEntry["status"] = "error";
     try {
-      const response = await fetchImpl(url, { cache: "no-store" });
+      // A redirect is not proof that this exact URL stopped being served.
+      const response = await fetchImpl(url, {
+        cache: "no-store",
+        redirect: "manual",
+      });
       await response.body?.cancel();
       if (response.status === 404) status = "unavailable";
       else if (response.ok) status = "served";

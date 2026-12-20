@@ -100,8 +100,14 @@ Deno.test("retired URLs are requested exactly as stored", async () => {
   const requested: string[] = [];
   const transformed =
     "https://res.cloudinary.com/demo/image/upload/c_fill,w_200/v1/content_submissions/a.jpg";
-  const fake = ((url: string) => {
+  const fake = ((url: string, init?: RequestInit) => {
+    assertEquals(init?.redirect, "manual");
     requested.push(url);
+    if (url.includes("moved")) {
+      return Promise.resolve(
+        new Response(null, { status: 302, headers: { location: "/gone" } }),
+      );
+    }
     const status = url.includes("served")
       ? 200
       : url.includes("down")
@@ -114,6 +120,7 @@ Deno.test("retired URLs are requested exactly as stored", async () => {
       transformed,
       "https://example.test/served.jpg",
       "https://example.test/down.jpg",
+      "https://example.test/moved.jpg",
     ],
     fake,
   );
@@ -121,6 +128,7 @@ Deno.test("retired URLs are requested exactly as stored", async () => {
   assertEquals(entries.map((entry) => entry.status), [
     "unavailable",
     "served",
+    "error",
     "error",
   ]);
   assertEquals(summarize(entries, "unavailable").verified, false);

@@ -116,5 +116,6 @@
 ## Workflow follow-up
 
 - In #69, record that invariant 19 holds for new references by construction. Historical references (to upload names, and 6 root objects; the audit of 2026-12-19 found personal metadata in 11 Cloudinary `media` URLs and 8 `submissions_assets` URLs) need a separate change, a prerequisite of change 4. That change replaces them through the copy step and verifies with the audit tool, including `--retired`. Third-party images are excluded.
+- Carry into the historical-images change, from the CodeRabbit review of 5b7df1b: a replacement must take the parent lock that promotion takes, so a promotion cannot copy an old URL into `media` after the replacement; and the retired URLs must be recorded durably before each replacement or deletion, then reconciled after a restart.
 - Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them.
 - Archive the change after review and release.
