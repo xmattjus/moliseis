@@ -1,12 +1,48 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Staged association replay uses an exact uploaded receipt
+For Admin staged Save, one parent plus an identical staged receipt (URL, dimensions, MIME, duration) SHALL identify one association, which references the server copy of the receipt's image. Under parent serialization, matching replay SHALL return the existing lowest-ID match before pending/capacity rejection and without a new copy. Same receipt URL with conflicting metadata SHALL fail without insertion. It SHALL NOT impose global URL uniqueness or alter Public batch behavior.
+
+#### Scenario: Association response lost then parent moderated
+- **GIVEN** the exact receipt was associated before its response was lost
+- **WHEN** the same receipt replays after the parent became final
+- **THEN** the existing association and its copy are returned without changing the final submission
+
+#### Scenario: Concurrent same receipt at capacity
+- **GIVEN** four associations exist and two requests carry the same new receipt
+- **WHEN** they run concurrently
+- **THEN** exactly one additional association is created and replay returns it rather than consuming a sixth slot
+
+#### Scenario: Conflicting metadata or legacy duplicates
+- **WHEN** the receipt URL exists with different metadata or multiple identical legacy rows exist
+- **THEN** conflicting metadata causes no insert, and exact replay returns the lowest matching row without legacy cleanup
+
+#### Scenario: Receipt associated before this change
+- **GIVEN** a receipt was associated before receipts were recorded, so the row stores the receipt's URL
+- **WHEN** the same receipt replays
+- **THEN** the existing association is returned without a copy
+
 ## ADDED Requirements
+
+### Requirement: The editor acknowledges the server copy
+The Admin editor SHALL accept, as the confirmed association of a staged receipt, the server copy that the response returns, whose URL and dimensions may differ from the receipt. It SHALL persist the confirmed copy with the receipt, and SHALL recognize the association in later asset lists by its identifier and confirmed values.
+
+#### Scenario: Association returns a copy
+- **WHEN** staged association succeeds and returns a copy with a different URL from the receipt
+- **THEN** the editor records the association as confirmed and does not upload or associate the image again
+
+#### Scenario: Progress saved before this change
+- **GIVEN** a persisted association progress without confirmed copy values
+- **WHEN** the editor checks it against the current asset list
+- **THEN** it compares the receipt's URL and dimensions, as before
 
 ### Requirement: An unavailable staged receipt is uploaded again once
 When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL invalidate, persistently, only that image's upload receipt. It SHALL keep the local file and the Admin session, upload the image again, and retry its association. It SHALL NOT repeat confirmed uploads or associations of other images. A second `ASSET_UNAVAILABLE` for the same image in the same Save SHALL stop the Save recoverably, without another upload.
 
-#### Scenario: Receipt destroyed between attempts
-- **GIVEN** a confirmed receipt was kept after an earlier association failure, and the cleanup has since destroyed its image
+#### Scenario: Upload destroyed between attempts
+- **GIVEN** a confirmed receipt was kept after an earlier association failure, and the cleanup has since destroyed its upload
 - **WHEN** the Admin retries the Save
 - **THEN** the editor uploads that image again, associates the new receipt, and leaves the other images unchanged
 
@@ -14,11 +50,11 @@ When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL i
 - **WHEN** the association of the re-uploaded image is refused as unavailable again
 - **THEN** the Save stops in a recoverable state with the file kept, and no further upload starts until the Admin saves again
 
-#### Scenario: Verification unavailable
-- **WHEN** staged association fails with `ASSET_VERIFICATION_UNAVAILABLE`
+#### Scenario: Copy unavailable
+- **WHEN** staged association fails with `ASSET_COPY_UNAVAILABLE`
 - **THEN** the editor keeps the receipt and stops recoverably, without a new upload
 
-#### Scenario: Association committed before the destruction
+#### Scenario: Association committed before the upload was destroyed
 - **GIVEN** an association committed but its response was lost
-- **WHEN** the same receipt replays
-- **THEN** exact replay returns the existing association, because a referenced image is never destroyed
+- **WHEN** the same receipt replays after the cleanup destroyed the upload
+- **THEN** exact replay returns the existing association, because replay is resolved before any copy

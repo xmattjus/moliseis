@@ -146,8 +146,7 @@ implementation.
 - `--flag` takes any transformation; the default is `fl_force_strip,f_webp`, the preset's.
 - It reports whether Cloudinary lists backup versions.
 - It signs uploads with timestamps 55, 65 and 120 minutes old and requires
-  only the first to be accepted, the others refused as stale: the cleanup and
-  the legacy upload window assume a signature is valid for at most one hour.
+  only the first to be accepted, the others refused as stale (task 1.4).
   `--signature-only` runs this check alone.
 
 Every object it creates is registered before upload, destroyed at the end and

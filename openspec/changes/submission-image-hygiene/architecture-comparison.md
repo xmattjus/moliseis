@@ -1,6 +1,6 @@
 # Architecture comparison: shared names vs server-owned copies
 
-Decision input for change 2 of #69 (invariants 18 and 19). Not a planning artifact yet: if alternative B is chosen, the proposal, design, specs and tasks are rewritten from it.
+Decision input for change 2 of #69 (invariants 18 and 19). The owner chose alternative B on 2026-12-20, and the proposal, design, specs and tasks were rewritten from it.
 
 ## Why the current plan does not converge
 

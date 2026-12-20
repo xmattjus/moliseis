@@ -19,146 +19,102 @@
   - that the re-upload created a new object that was downloadable;
   - that the cleanup succeeded.
 
-  Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API at `/image/destroy` rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes. On 2026-12-20 the Upload API destroy by `asset_id` failed at `/destroy` (HTTP 404) and at `/image/destroy` (HTTP 400), so the design destroys by `public_id` under an exclusive claim; by `public_id` the CDN again answered 404 at the first check.
+  Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API at `/image/destroy` rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes. On 2026-12-20 the Upload API destroy by `asset_id` failed at `/destroy` (HTTP 404) and at `/image/destroy` (HTTP 400), so the cleanup destroys by `public_id`; by `public_id` the CDN again answered 404 at the first check.
 - [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
 
   Recorded on 2026-12-19: backup disabled in the console, no copies retained; the script listed 0 versions.
-- [x] 1.4 Verify on the real account that an upload signature is valid for at most one hour, which the quarantine's `absent_verified_at` and the legacy upload window rely on: run the verification script with `--signature-only`, which signs uploads 55, 65 and 120 minutes old. Record in the PR that only the first was accepted and the others were refused as stale. Any other result blocks tasks 5.3 and 5.4 until the design is revised.
+- [x] 1.4 Verify on the real account that an upload signature is valid for at most one hour (relied on by the earlier draft; the copy design does not depend on it): run the verification script with `--signature-only`, which signs uploads 55, 65 and 120 minutes old. Record in the PR that only the first was accepted and the others were refused as stale. 
 
   Recorded on 2026-12-20: 55 minutes accepted; 65 and 120 minutes refused with HTTP 400 `Stale request … more than 1 hour ago`; cleanup complete.
+- [x] 1.5 Measure the copy step on the real account with `supabase/tools/measure_cloudinary_copy_latency.ts` and a real phone photo. Verify by recording in the PR the p50 and p95 of one copy and of a 5-image batch, and that no copy failed.
 
-## 2. Database coordination
+  Recorded on 2026-12-20: one copy p50 1.23 s, p95 1.53 s; 5 copies in parallel p50 1.54 s, p95 1.70 s; network baseline 0.80 s; no failures; cleanup complete.
 
-- [ ] 2.1 Audit every writer of `submissions_assets` and `media` in the current migrations, RPCs and Edge Functions. Verify by listing each writer in the PR, either as a copy of a reference that already exists in the same transaction, or as a path that must take the image lock (handled in 2.3).
-- [ ] 2.2 Add a migration with:
-  - the canonical `public_id` SQL function, with expression indexes on both tables;
-  - `private.image_destructions`, with a generation drawn from a sequence;
-  - the cleanup status table;
-  - the read-only per-page reference RPC;
-  - the claim columns and the fenced reserve, confirm, quarantine, release and take-over RPCs;
-  - the progress marker in the status row, and `absent_verified_at` on quarantined rows;
-  - `private.replace_image_reference(old_url, new_url, width, height, mime_type)` for the manual procedure.
+## 2. Database
 
-  Grant them only to `service_role`. Verify with database tests that:
-  - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and non-matching paths resolve to null;
-  - reservation refuses a referenced image, including one referenced only by soft-deleted media or by a rejected submission;
-  - a reservation does not replace a `pending` row;
-  - a take-over is refused before the claim lifetime and accepted after, and it quarantines a `pending` row whose claim expired unreleased;
-  - a take-over of a released claim is accepted at once and does not quarantine;
-  - a confirmation or quarantine with a stale generation or a superseded claim changes nothing;
-  - a `quarantined` row is never reserved, confirmed or reopened;
-  - `replace_image_reference` updates every `media` and `submissions_assets` row of the old image and bumps `modified_at`; it refuses a `pending`, `quarantined` or `destroyed` row for the new image, and accepts no row or a `reopened` row with the same URL, width and height.
-- [ ] 2.3 Change `add_submission_assets` to:
-  - take sorted image locks after the parent lock;
-  - return `asset_unavailable` for a `pending` or `quarantined` row, or for a `destroyed` row without a `verified_asset_id` and `verified_generation` that satisfy the reopen transition;
-  - mark the row `reopened` with the receipt's `secure_url`, width and height when the reopen succeeds;
-  - accept a `reopened` row only for an asset whose URL, width and height equal the row's.
+- [ ] 2.1 Audit every writer of `submissions_assets.url` and `media.url` in migrations, Edge Functions and the app. Confirm that new rows come only from `add_submission_assets` (Public, Admin, import) and from promotion inside a transaction that already references the URL. Verify by recording the list in the PR; any other writer is changed to one of these paths in 2.2.
+- [ ] 2.2 Add a first migration with:
+  - the canonical identity function for `content_submissions/<64 hex>` and `submissions/<uuid>`, with expression indexes on both tables;
+  - `submissions_assets.source_receipt` (jsonb);
+  - in `add_submission_assets`, the window check: a `submissions/` URL is accepted only with a `copy_created_at` less than one hour before `clock_timestamp()`, checked as the last step before the insert under the parent lock;
+  - in `add_admin_submission_asset_once`, replay matching on `source_receipt`, or on URL and metadata for rows without it, and storage of the receipt on insert;
+  - read-only replay lookups for Public (user and client submission identity) and Admin (parent and receipt), granted only to `service_role`;
+  - the cleanup status table, per prefix, and the read-only per-page RPC that returns which listed `public_id`s past their grace period have no reference.
 
-  Change `submit_content` to roll back and return `asset_unavailable` instead of raising. Add the lock to any writer found in 2.1. Verify with real-PostgreSQL tests:
-  - reservation against Public and Admin association, in both orders;
-  - a multi-image batch against two reservations, without deadlock;
-  - a stale verification: generation G observed, then the state changed to H, then the RPC resumed. It is refused;
-  - a `destroyed` row: a matching verification reopens it, and a missing verification is refused;
-  - after a reopen to B, a stale receipt of the destroyed A is refused and B's receipt is accepted;
-  - a stale reservation over `pending(B)` and a stale confirmation of A while B is pending. Both leave B intact;
-  - replay of a committed submission and of a committed Admin receipt with an unavailable URL, still returning the original outcome;
-  - no quota consumed on refusal.
+  Verify with database tests that:
+  - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and other paths resolve to null;
+  - a copy older than one hour is refused, and one within the hour is accepted;
+  - the per-page RPC treats as referenced an image referenced only by soft-deleted media or by a rejected submission, and applies 48 hours to uploads and 24 hours to copies;
+  - Admin replay returns the same row for the same receipt, a legacy row matched by URL, and `metadata_conflict` for the same URL with other metadata;
+  - concurrent same-receipt requests at capacity create one row.
+- [ ] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
 - [ ] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
 
 ## 3. Edge Functions
 
 - [ ] 3.1 In `_shared/cloudinary.ts`:
-  - return `asset_id` and `created_at` from lookup, keeping authoritative 404 distinct from timeout, rate limit, authentication and shape errors;
+  - add the copy: a signed upload by URL with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`;
   - add paged resource listing by prefix;
-  - make the destroy call send `invalidate=true` through the Upload API, by `public_id`, with a 30-second request timeout, distinguishing `ok`, `not found`, definite errors and unknown outcomes (timeout, network error, unreadable response);
-  - add `allowed_formats` (from 1.1) to `uploadRemoteImage`;
-  - add `fl_force_strip,f_webp` (from 1.1) to `prepareCloudinaryUploadFields`, whatever the size limits, and to `uploadRemoteImage`.
+  - make the destroy send `invalidate=true` through the Upload API, by `public_id`, distinguishing `ok`, `not found`, definite errors and unknown outcomes;
+  - add `allowed_formats` and `fl_force_strip,f_webp` (from 1.1) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
 
-  Verify with `deno test` on `_shared/cloudinary_test.ts`, covering null limits, pagination, each lookup error class and ambiguous destroy responses.
-- [ ] 3.2 In `prepare-cloudinary-upload`, return 409 `ASSET_UNAVAILABLE` for a `quarantined` row; for any other destruction row, skip the duplicate response and authorize an upload. Sign only after a lookup that found the object absent, or when a row exists; on a lookup timeout, rate limit, authentication error or unreadable response, return a retryable 503 and sign nothing. Keep accepting the signed field set of installed clients. Verify with function tests for no row, a `pending` row, a `destroyed` row, a `quarantined` row, and a lookup failure for an existing image old enough for the cleanup, which signs nothing, and with the Flutter preparation client test against a contract that includes the stripping transformation.
-- [ ] 3.3 In `submit-content` and `admin-content-submissions`:
-  - read the generation of `destroyed` rows before the lookup. Pass `verified_asset_id` and `verified_generation` only for objects found whose `secure_url`, width, height and known MIME type equal the receipt's;
-  - never refuse before the RPC;
-  - map `asset_unavailable` to 409 `ASSET_UNAVAILABLE`, or to 503 `ASSET_VERIFICATION_UNAVAILABLE` when a lookup for that request failed.
-
-  Verify with function tests for:
-  - a refusal;
-  - a verified re-upload;
-  - an old receipt whose URL or dimensions differ from the current object, refused with 409;
-  - an authoritative 404;
-  - a lookup timeout, rate limit or provider error on a new association, giving 503;
-  - the same three failures on a replay, returning the original acknowledgement.
+  Verify with `deno test` on `_shared/cloudinary_test.ts`, covering the copy request and response shape, null limits, pagination, and each destroy outcome.
+- [ ] 3.2 In `submit-content`: resolve replay with the read-only lookup before copying; copy every image in parallel from the server-built source URL; on any copy failure, look up the upload and answer 409 `ASSET_UNAVAILABLE` on an authoritative 404, otherwise 503 `ASSET_COPY_UNAVAILABLE`, without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:
+  - a replay that copies nothing, also when the upload is gone;
+  - a new submission whose rows hold the copies, with server dimensions;
+  - a destroyed upload (409, no quota consumed);
+  - a copy timeout with a failing lookup (503);
+  - a concurrent duplicate whose RPC replays.
+- [ ] 3.3 In `admin-content-submissions`: validate that a receipt is an upload URL of the configured cloud; resolve replay before copying; copy and associate as in 3.2; return the stored copy for `created` and `replayed`. Verify with function tests for a replay without a copy, a legacy replay, a new association with a copy, a refused non-upload URL, and the 409 and 503 cases.
 - [ ] 3.4 Add `cleanup-submission-images` with:
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
-  - dry run;
-  - reconciliation with the row's generation, capped at half of the time budget, and a `reconcile_only` mode;
-  - per-page scanning with a 48-hour grace period, resumed from the persisted progress marker;
-  - a lookup before each destroy: a `pending` row destroys only the reserved `asset_id`; a `quarantined` row destroys any object found, until a lookup more than one hour after the quarantine sets `absent_verified_at`;
-  - release of the claim after a definite error;
-  - fenced reserve, destroy, confirm and quarantine: any destroy call without an answer quarantines the row before anything else;
-  - a time budget;
-  - the status row;
-  - a summary log line with counts only.
+  - per-page scanning of both prefixes, with their grace periods, resumed from the per-prefix progress marker;
+  - destroy of each candidate, counting `ok` and `not found` as destroyed and anything else as failed;
+  - dry run, time budget, the status row and a summary log line with counts only.
 
   Verify with function tests using fake Cloudinary and store dependencies:
   - a missing, wrong or user-token caller, unauthorized with no state read;
-  - a recent and an old orphan;
-  - a shared image;
-  - a reference check failure;
-  - a timeout after a successful destroy, which quarantines the row;
-  - a certain failure, which releases the claim, so the next reconciliation retries without quarantining;
-  - a stale listing: the reserved object was replaced by a fresh re-upload, which is not destroyed and the row is confirmed;
-  - overlapping runs;
-  - with a fake Cloudinary whose destroy requests can stay pending after the client times out and take effect later: worker A reserves X and sends a destroy that times out, or pauses before sending it; its claim expires; worker B takes over and reconciles; X is uploaded again as X′; A's request then takes effect. The image is quarantined, no association of X′ was ever accepted, and no referenced object is destroyed;
-  - a claimant that dies after sending a destroy, so that the take-over quarantines the row;
-  - a reconciliation that destroys the remaining object of a quarantined row and leaves it quarantined;
-  - a quarantined row whose original is gone and whose successor, uploaded with an older signature, is present: the successor is destroyed, and `absent_verified_at` is set only by a lookup more than one hour after the quarantine;
-  - a scan candidate whose `public_id` is quarantined, skipped;
-  - a destroy path call for an object younger than 48 hours, as change 4 makes it, which proceeds on a matching `asset_id`;
-  - an interrupted scan that is not recorded as complete, and the next run that resumes from the marker and records the complete scan with the first run's start time;
-  - a reconciliation that keeps failing without starving the scan;
-  - a `reconcile_only` run that takes over every expired claim, destroys every remaining object and scans nothing;
-  - a dry run that writes nothing.
+  - a recent and an old orphan in each prefix;
+  - a shared upload and a promoted copy referenced from two tables;
+  - a reference check failure, which destroys nothing;
+  - a destroy timeout, counted as failed and retried by the next run;
+  - an interrupted scan, not recorded as complete, resumed by the next run, which records the first run's start time;
+  - a dry run that destroys nothing.
 
 ## 4. Flutter
 
-- [ ] 4.1 Add a session operation that clears one staged asset's persisted upload progress. In `AdminSubmissionEditorViewModel`:
-  - on `ASSET_UNAVAILABLE` from staged association, clear that progress, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`;
-  - on `ASSET_VERIFICATION_UNAVAILABLE`, keep the receipt and stop recoverably;
-  - when preparation of the re-upload is refused with `ASSET_UNAVAILABLE` (a quarantined image), end the Save in `partialFailure`, keeping the file.
+- [ ] 4.1 In the Admin repository, accept a staged association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL, without requiring the receipt's URL or dimensions. In `AdminSubmissionEditorViewModel`:
+  - persist the confirmed copy with the receipt, and recognize the association by its `id` and confirmed values, falling back to the receipt for progress saved before this change;
+  - add a session operation that clears one staged asset's progress, and on `ASSET_UNAVAILABLE` clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
+  - on `ASSET_COPY_UNAVAILABLE`, keep the receipt and stop recoverably.
 
-  Verify with ViewModel tests:
+  Verify with repository and ViewModel tests:
+  - a copy with another URL is confirmed and survives a restart;
+  - legacy progress still matches by receipt;
   - a successful re-upload leaves other confirmed images untouched;
-  - a second refusal stops without a third upload and keeps the file;
-  - a 503 keeps the receipt;
-  - a restart between the two attempts resumes from the cleared receipt.
-- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` from preparation or submission and 503 `ASSET_VERIFICATION_UNAVAILABLE`:
+  - a second refusal stops without a third upload;
+  - a 503 keeps the receipt.
+
+  Run `flutter analyze` and the affected tests.
+- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_COPY_UNAVAILABLE` from submission:
   - keep the form and `client_submission_id`;
   - are logged as unconfirmed;
   - lead the retry to prepare and upload the image again.
 
-  Also verify that a Cloudinary 400 for a format outside `allowed_formats` is reported at the upload boundary without persisting the image, in both editors.
-
-  No production change is expected. Run `flutter analyze` and the affected tests.
+  Also verify that a Cloudinary 400 for a format outside `allowed_formats` is reported at the upload boundary without persisting the image, in both editors. No production change is expected.
 
 ## 5. Release
 
-- [ ] 5.1 Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the migration, then the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and record the deploy time. Verify against production that:
-  - a new upload's original has no personal metadata;
-  - a Public submission and its retry from the current app's payload succeed;
-  - `old_signatures_stripped` from the verification script, run again after the preset change.
-- [ ] 5.2 Document in `supabase/tools/README.md` the manual procedure for historical images from the design: when to run it, the clean copy for pending submissions, the SQL update for published `media` and its `submissions_assets` rows, the manual deletion of old objects outside `content_submissions/`, the exclusion of third-party images, the start condition (a complete scan started more than 49 hours after the deploy, no `pending` row, every quarantined row with `absent_verified_at`), grouping by canonical identity, the replacement with `private.replace_image_reference`, including groups referenced only by accepted or rejected submissions, the helper's refusals and the different clean copy that resolves them, the private list of retired URLs, the repeated audit until `verified: true` on the referenced URLs and on the listing of every object created before the end of the legacy upload window, and the `--retired` check with every retired URL `unavailable`. Verify by review that every step uses an existing path and that no per-URL data is committed.
-- [ ] 5.3 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR:
-  - the counts;
-  - that no destruction row was written;
-  - the estimated real-run time: dry-run time plus candidates times the measured cost of one reserve, lookup, destroy and confirm.
-- [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback procedure from the design (unschedule, wait for claims to expire, repeat `reconcile_only` until the SQL check, including `absent_verified_at`, passes, keep the table). Verify by recording in the PR:
-  - one complete production run with its counts;
-  - the `last_complete_scan` time;
-  - zero destructions left pending after reconciliation.
+- [ ] 5.1 Release the Admin app with 4.1, and record in the PR that the Admins confirmed the update.
+- [ ] 5.2 Deploy the migration from 2.2. Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`. Then deploy the migration from 2.3. Verify against production that:
+  - a new Public submission stores a copy under `submissions/` with no personal metadata, checked with the audit tool;
+  - its retry with the same payload is a replay;
+  - an Admin association returns a copy and its replay returns the same one.
+- [ ] 5.3 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR the counts per prefix and that nothing was destroyed.
+- [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback from the design. Verify by recording in the PR one complete production run with its counts and the `last_complete_scan` of both prefixes.
 
 ## Workflow follow-up
 
-- Record in #69 the scope of invariant 19 (Cloudinary images; third-party images excluded) and that the manual procedure for historical images, ending with an audit that reports `verified: true`, is a prerequisite of change 4. The audit of 2026-12-19 found personal metadata in 26 of 116 `media` URLs (11 on Cloudinary, 6 of them outside `content_submissions/`; 15 third-party, out of scope) and 8 of 315 `submissions_assets` URLs.
-- Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them, and with the expiry of any retained backup copies.
+- In #69, record that invariant 19 holds for new references by construction. Historical references (to upload names, and 6 root objects; the audit of 2026-12-19 found personal metadata in 11 Cloudinary `media` URLs and 8 `submissions_assets` URLs) need a separate change, a prerequisite of change 4. That change replaces them through the copy step and verifies with the audit tool, including `--retired`. Third-party images are excluded.
+- Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them.
 - Archive the change after review and release.
