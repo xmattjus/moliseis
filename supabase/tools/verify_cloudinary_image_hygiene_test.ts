@@ -6,6 +6,8 @@ import {
   orientationByPixels,
   personalMetadataTags,
   secondsUntilCdnStops,
+  SIGNATURE_AGES_SECONDS,
+  signatureValidityPassed,
   visualSize,
 } from "./verify_cloudinary_image_hygiene.ts";
 
@@ -200,4 +202,24 @@ Deno.test("destroy check fails when any task 1.2 property fails", () => {
   );
   const { stale_retry: _, ...withoutRetry } = byAssetId;
   assertEquals(destroyPassed(withoutRetry), false);
+});
+
+Deno.test("signature validity passes only for a one-hour limit", () => {
+  const results = (accepted: boolean[]) =>
+    SIGNATURE_AGES_SECONDS.map((age_seconds, i) => ({
+      age_seconds,
+      accepted: accepted[i],
+      ...(accepted[i] ? {} : { error: "upload failed (401 Stale request)" }),
+    }));
+  assertEquals(signatureValidityPassed(results([true, false, false])), true);
+  assertEquals(signatureValidityPassed(results([true, true, false])), false);
+  assertEquals(signatureValidityPassed(results([false, false, false])), false);
+  assertEquals(
+    signatureValidityPassed([
+      { age_seconds: 3300, accepted: true },
+      { age_seconds: 3900, accepted: false, error: "request_failed" },
+      { age_seconds: 7200, accepted: false, error: "request_failed" },
+    ]),
+    false,
+  );
 });

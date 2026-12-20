@@ -145,6 +145,10 @@ implementation.
   it retries it and requires the new object to survive.
 - `--flag` takes any transformation; the default is `fl_force_strip,f_webp`, the preset's.
 - It reports whether Cloudinary lists backup versions.
+- It signs uploads with timestamps 55, 65 and 120 minutes old and requires
+  only the first to be accepted, the others refused as stale: the cleanup and
+  the legacy upload window assume a signature is valid for at most one hour.
+  `--signature-only` runs this check alone.
 
 Every object it creates is registered before upload, destroyed at the end and
 tagged `moliseis_hygiene_check`. The output contains results only: no secrets,
@@ -153,6 +157,7 @@ URLs or metadata values. It exits with status 1 if:
 - any candidate variant keeps personal metadata or shows the wrong orientation;
 - the CDN still serves the destroyed object within `--cdn-wait`;
 - a task 1.2 property fails;
+- a signature older than one hour is accepted, or one of 55 minutes is refused;
 - the final cleanup fails.
 
 The sentinel check only detects the synthetic fixtures; it is not a policy for
@@ -164,7 +169,7 @@ export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
 deno run --allow-env --allow-net=api.cloudinary.com,res.cloudinary.com \
   --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene.ts \
-  [--flag fl_force_strip,f_webp] [--cdn-wait 300] [--skip-destroy]
+  [--flag fl_force_strip,f_webp] [--cdn-wait 300] [--skip-destroy] [--signature-only]
 deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene_test.ts
 ```

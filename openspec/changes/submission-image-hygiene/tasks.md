@@ -23,6 +23,7 @@
 - [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
 
   Recorded on 2026-12-19: backup disabled in the console, no copies retained; the script listed 0 versions.
+- [ ] 1.4 Verify on the real account that an upload signature is valid for at most one hour, which the quarantine's `absent_verified_at` and the legacy upload window rely on: run the verification script with `--signature-only`, which signs uploads 55, 65 and 120 minutes old. Record in the PR that only the first was accepted and the others were refused as stale. Any other result blocks tasks 5.3 and 5.4 until the design is revised.
 
 ## 2. Database coordination
 

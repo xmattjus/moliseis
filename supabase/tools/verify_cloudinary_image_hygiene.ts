@@ -162,11 +162,11 @@ async function upload(
   file: Fixture,
   publicId: string,
   transformation: string | null,
-  { usePreset = true } = {},
+  { usePreset = true, ageSeconds = 0 } = {},
 ): Promise<Uploaded> {
   const signable: Record<string, string> = {
     public_id: publicId,
-    timestamp: String(Math.floor(Date.now() / 1000)),
+    timestamp: String(Math.floor(Date.now() / 1000) - ageSeconds),
     overwrite: "false",
     tags: CHECK_TAG,
   };
@@ -595,13 +595,70 @@ async function destroyChecks(
   return report;
 }
 
+/** Signature ages tried: the plan assumes Cloudinary refuses any older than one hour. */
+export const SIGNATURE_AGES_SECONDS = [3300, 3900, 7200];
+
+export type SignatureResult = {
+  age_seconds: number;
+  accepted: boolean;
+  error?: string;
+};
+
+/** Valid for at most one hour: accepted at 55 minutes, refused as stale past 60. */
+export function signatureValidityPassed(results: SignatureResult[]): boolean {
+  return results.length === SIGNATURE_AGES_SECONDS.length &&
+    results.every((result) =>
+      result.accepted === (result.age_seconds < 3600) &&
+      // A refusal counts only when Cloudinary names the stale timestamp.
+      (result.accepted || /stale/i.test(result.error ?? ""))
+    );
+}
+
+async function signatureChecks(
+  config: Config,
+  runId: string,
+  flag: string,
+  created: Set<string>,
+): Promise<SignatureResult[]> {
+  const results: SignatureResult[] = [];
+  for (const ageSeconds of SIGNATURE_AGES_SECONDS) {
+    const publicId = `content_submissions/${await sha256Hex(
+      `${runId}|signature|${ageSeconds}`,
+    )}`;
+    created.add(publicId);
+    try {
+      await upload(
+        config,
+        FIXTURE_LIST[0],
+        publicId,
+        `w_2048,h_2048,c_limit,${flag}`,
+        { ageSeconds },
+      );
+      results.push({ age_seconds: ageSeconds, accepted: true });
+    } catch (error) {
+      // Cloudinary's refusal text ("Stale request ...") carries no secret.
+      const message = error instanceof Error ? error.message : "";
+      results.push({
+        age_seconds: ageSeconds,
+        accepted: false,
+        error: message.startsWith("upload failed") ? message : "request_failed",
+      });
+    }
+  }
+  return results;
+}
+
+class SignatureOnly extends Error {}
+
 function parseArgs(args: string[]) {
   let flag = "fl_force_strip,f_webp";
   let skipDestroy = false;
+  let signatureOnly = false;
   let cdnLimitSeconds = 300;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--flag") flag = args[++i] ?? "";
     else if (args[i] === "--skip-destroy") skipDestroy = true;
+    else if (args[i] === "--signature-only") signatureOnly = true;
     else if (args[i] === "--cdn-wait") cdnLimitSeconds = Number(args[++i]);
     else throw new Error(`Unknown argument ${args[i]}`);
   }
@@ -613,11 +670,13 @@ function parseArgs(args: string[]) {
   if (!Number.isSafeInteger(cdnLimitSeconds) || cdnLimitSeconds < 0) {
     throw new Error("--cdn-wait must be a whole number of seconds");
   }
-  return { flag, skipDestroy, cdnLimitSeconds };
+  return { flag, skipDestroy, signatureOnly, cdnLimitSeconds };
 }
 
 if (import.meta.main) {
-  const { flag, skipDestroy, cdnLimitSeconds } = parseArgs(Deno.args);
+  const { flag, skipDestroy, signatureOnly, cdnLimitSeconds } = parseArgs(
+    Deno.args,
+  );
   const config: Config = {
     cloudName: requiredEnv("CLOUDINARY_CLOUD_NAME"),
     apiKey: requiredEnv("CLOUDINARY_API_KEY"),
@@ -629,6 +688,11 @@ if (import.meta.main) {
   const report: Record<string, unknown> = { flag };
   let cleanupFailed = false;
   try {
+    report.signatures = await signatureChecks(config, runId, flag, created);
+    report.signature_valid_at_most_one_hour = signatureValidityPassed(
+      report.signatures as SignatureResult[],
+    );
+    if (signatureOnly) throw new SignatureOnly();
     report.preset = await presetSettings(config);
     report.metadata = await metadataChecks(config, runId, flag, created);
     if (!skipDestroy) {
@@ -641,7 +705,9 @@ if (import.meta.main) {
       );
     }
   } catch (error) {
-    report.error = error instanceof Error ? error.message : "unknown error";
+    if (!(error instanceof SignatureOnly)) {
+      report.error = error instanceof Error ? error.message : "unknown error";
+    }
   } finally {
     const cleanup: Record<string, number> = {};
     for (const publicId of created) {
@@ -669,13 +735,17 @@ if (import.meta.main) {
       .every((result) => result.pass);
   }
   console.log(JSON.stringify(report, null, 2));
-  const metadataPass = Array.isArray(report.metadata) &&
-    report.metadata
-      .filter((result) => !result.variant.startsWith("current"))
-      .every((result) => result.pass);
-  const destroyPass = skipDestroy ||
+  const signaturePass = report.signature_valid_at_most_one_hour === true;
+  const metadataPass = signatureOnly || Array.isArray(report.metadata) &&
+      report.metadata
+        .filter((result) => !result.variant.startsWith("current"))
+        .every((result) => result.pass);
+  const destroyPass = skipDestroy || signatureOnly ||
     (isRecord(report.destroy) && report.destroy.pass === true);
-  if (report.error || !metadataPass || !destroyPass || cleanupFailed) {
+  if (
+    report.error || !signaturePass || !metadataPass || !destroyPass ||
+    cleanupFailed
+  ) {
     Deno.exit(1);
   }
 }
