@@ -52,7 +52,7 @@ The system SHALL record a destruction before calling Cloudinary, after confirmin
 - **THEN** the cleanup sees the reference and does not record a destruction
 
 ### Requirement: Coordination transitions are fenced
-Each coordination record SHALL carry a generation that changes with every new reservation. A reservation SHALL NOT replace a pending destruction. A confirmation or reopening SHALL take effect only when the current generation and object still match the ones the caller observed. Otherwise it SHALL change nothing.
+Each coordination record SHALL carry a generation that changes with every new reservation. A reservation SHALL NOT replace a pending destruction. A confirmation or reopening SHALL take effect only when the current generation and object still match the ones the caller observed. Otherwise it SHALL change nothing. A reopened image SHALL keep its record, so a receipt for an earlier object stays refused.
 
 #### Scenario: Stale reservation
 - **GIVEN** a destruction of object B is pending

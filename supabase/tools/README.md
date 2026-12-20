@@ -143,7 +143,7 @@ implementation.
   `public_id`. It waits for the delivery URL to answer 404, re-uploads the same
   `public_id` and downloads the new object. After a destruction by `asset_id`
   it retries it and requires the new object to survive.
-- `--flag` takes any transformation, for example `fl_force_strip,f_webp`.
+- `--flag` takes any transformation; the default is `fl_force_strip,f_webp`, the preset's.
 - It reports whether Cloudinary lists backup versions.
 
 Every object it creates is registered before upload, destroyed at the end and
@@ -164,7 +164,7 @@ export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
 deno run --allow-env --allow-net=api.cloudinary.com,res.cloudinary.com \
   --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene.ts \
-  [--flag fl_force_strip] [--cdn-wait 300] [--skip-destroy]
+  [--flag fl_force_strip,f_webp] [--cdn-wait 300] [--skip-destroy]
 deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene_test.ts
 ```

@@ -29,6 +29,9 @@ const TAGS: Record<Exclude<Category, "unreviewed">, RegExp> = {
 // Technical metadata that a stripped image keeps. Anything else that is not a
 // known personal tag is "unreviewed": unknown is never treated as clean.
 const TECHNICAL_GROUPS = /^(File|Composite|JFIF|RIFF|GIF|ICC.*)$/;
+// Human text inside ICC profiles can name a person; it is reviewed by hand.
+const ICC_TEXT =
+  /^(ProfileCopyright|ProfileDescription|ProfileCreator|DeviceManufacturer|DeviceModel|DeviceMfgDesc|DeviceModelDesc|ViewingCondDesc)$/;
 const TECHNICAL_PNG =
   /^(ImageWidth|ImageHeight|BitDepth|ColorType|Compression|Filter|Interlace|Gamma|SRGBRendering|PixelsPerUnitX|PixelsPerUnitY|PixelUnits|Palette|Transparency|BackgroundColor|WhitePointX|WhitePointY|RedX|RedY|GreenX|GreenY|BlueX|BlueY)$/;
 
@@ -52,7 +55,9 @@ export function personalMetadataCategories(
     const matched = tags.filter((category) => TAGS[category].test(name));
     for (const category of matched) found.add(category);
     if (
-      matched.length === 0 && !TECHNICAL_GROUPS.test(group) &&
+      matched.length === 0 &&
+      (!TECHNICAL_GROUPS.test(group) ||
+        (group.startsWith("ICC") && ICC_TEXT.test(name))) &&
       !(group === "PNG" && TECHNICAL_PNG.test(name))
     ) {
       found.add("unreviewed");

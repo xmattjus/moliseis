@@ -59,10 +59,22 @@ Deno.test("categories cover location, author, device and capture time", () => {
       "PNG:ColorType": 2,
       "JFIF:XResolution": 72,
       "GIF:GIFVersion": "89a",
-      "ICC_Profile:ProfileDescription": "sRGB",
+      "ICC_Profile:ColorSpaceData": "RGB",
+      "ICC-header:ProfileVersion": "2.1.0",
     }),
     [],
   );
+  // Human text in an ICC profile is reviewed, not trusted.
+  for (
+    const key of [
+      "ICC_Profile:ProfileCopyright",
+      "ICC_Profile:ProfileDescription",
+    ]
+  ) {
+    assertEquals(personalMetadataCategories({ [key]: "Mario Rossi" }), [
+      "unreviewed",
+    ], key);
+  }
 });
 
 Deno.test("Cloudinary URLs are audited on the stored original", () => {

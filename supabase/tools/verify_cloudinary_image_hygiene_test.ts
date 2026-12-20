@@ -138,6 +138,21 @@ Deno.test("only a 404 proves the CDN stopped serving", async () => {
   assertEquals(served.seconds, null);
 });
 
+Deno.test("a 404 answered after the deadline does not count", async () => {
+  const late =
+    (() =>
+      new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(new Response(null, { status: 404 })), 120)
+      )) as unknown as typeof fetch;
+  const result = await secondsUntilCdnStops(
+    "https://example.test/x",
+    0.05,
+    late,
+    0,
+  );
+  assertEquals(result.seconds, null);
+});
+
 Deno.test("destroy check fails when any task 1.2 property fails", () => {
   const byPublicId = {
     destroy_attempts: [

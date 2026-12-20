@@ -366,22 +366,28 @@ export async function pollUntil(
   intervalMs = 15_000,
 ): Promise<{ seconds: number | null; transientErrors: number }> {
   const start = Date.now();
+  const deadline = start + limitSeconds * 1000;
   let transientErrors = 0;
-  while ((Date.now() - start) / 1000 <= limitSeconds) {
+  while (Date.now() <= deadline) {
     let outcome: PollOutcome;
     try {
-      outcome = await check(await fetchImpl(url, { cache: "no-store" }));
+      // A response after the deadline must not count as within it.
+      const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+      outcome = await check(
+        await fetchImpl(url, { cache: "no-store", signal }),
+      );
     } catch {
       outcome = "transient";
     }
-    if (outcome === "done") {
+    if (outcome === "done" && Date.now() <= deadline) {
       return {
         seconds: Math.round((Date.now() - start) / 1000),
         transientErrors,
       };
     }
     if (outcome === "transient") transientErrors++;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    const pause = Math.min(intervalMs, deadline - Date.now());
+    if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
   }
   return { seconds: null, transientErrors };
 }
@@ -590,7 +596,7 @@ async function destroyChecks(
 }
 
 function parseArgs(args: string[]) {
-  let flag = "fl_force_strip";
+  let flag = "fl_force_strip,f_webp";
   let skipDestroy = false;
   let cdnLimitSeconds = 300;
   for (let i = 0; i < args.length; i++) {

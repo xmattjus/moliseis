@@ -32,25 +32,31 @@
   - `private.image_destructions`, with a generation drawn from a sequence;
   - the cleanup status table;
   - the read-only per-page reference RPC;
-  - the claim columns and the fenced reserve, confirm, quarantine and take-over RPCs.
+  - the claim columns and the fenced reserve, confirm, quarantine, release and take-over RPCs;
+  - the progress marker in the status row;
+  - `private.replace_image_reference(old_url, new_url, width, height, mime_type)` for the manual procedure.
 
   Grant them only to `service_role`. Verify with database tests that:
   - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and non-matching paths resolve to null;
   - reservation refuses a referenced image, including one referenced only by soft-deleted media or by a rejected submission;
   - a reservation does not replace a `pending` row;
-  - a take-over is refused before the claim lifetime and accepted after, and it quarantines a `pending` row;
+  - a take-over is refused before the claim lifetime and accepted after, and it quarantines a `pending` row whose claim expired unreleased;
+  - a take-over of a released claim is accepted at once and does not quarantine;
   - a confirmation or quarantine with a stale generation or a superseded claim changes nothing;
-  - a `quarantined` row is never reserved, confirmed or reopened.
+  - a `quarantined` row is never reserved, confirmed or reopened;
+  - `replace_image_reference` updates every `media` and `submissions_assets` row of the old image, bumps `modified_at`, and refuses when a destruction row exists for the new image.
 - [ ] 2.3 Change `add_submission_assets` to:
   - take sorted image locks after the parent lock;
   - return `asset_unavailable` for a `pending` or `quarantined` row, or for a `destroyed` row without a `verified_asset_id` and `verified_generation` that satisfy the reopen transition;
-  - delete the row when the reopen succeeds.
+  - mark the row `reopened` with the receipt's `secure_url`, width and height when the reopen succeeds;
+  - accept a `reopened` row only for an asset whose URL, width and height equal the row's.
 
   Change `submit_content` to roll back and return `asset_unavailable` instead of raising. Add the lock to any writer found in 2.1. Verify with real-PostgreSQL tests:
   - reservation against Public and Admin association, in both orders;
   - a multi-image batch against two reservations, without deadlock;
   - a stale verification: generation G observed, then the state changed to H, then the RPC resumed. It is refused;
   - a `destroyed` row: a matching verification reopens it, and a missing verification is refused;
+  - after a reopen to B, a stale receipt of the destroyed A is refused and B's receipt is accepted;
   - a stale reservation over `pending(B)` and a stale confirmation of A while B is pending. Both leave B intact;
   - replay of a committed submission and of a committed Admin receipt with an unavailable URL, still returning the original outcome;
   - no quota consumed on refusal.
@@ -83,7 +89,9 @@
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
   - dry run;
   - reconciliation with the row's generation, capped at half of the time budget, and a `reconcile_only` mode;
-  - per-page scanning with a 48-hour grace period;
+  - per-page scanning with a 48-hour grace period, resumed from the persisted progress marker;
+  - a lookup before each destroy, destroying only the reserved `asset_id` created more than 48 hours ago;
+  - release of the claim after a definite error;
   - fenced reserve, destroy, confirm and quarantine: any destroy call without an answer quarantines the row before anything else;
   - a time budget;
   - the status row;
@@ -95,12 +103,13 @@
   - a shared image;
   - a reference check failure;
   - a timeout after a successful destroy, which quarantines the row;
-  - a certain failure;
+  - a certain failure, which releases the claim, so the next reconciliation retries without quarantining;
+  - a stale listing: the reserved object was replaced by a fresh re-upload, which is not destroyed and the row is confirmed;
   - overlapping runs;
   - with a fake Cloudinary whose destroy requests can stay pending after the client times out and take effect later: worker A reserves X and sends a destroy that times out, or pauses before sending it; its claim expires; worker B takes over and reconciles; X is uploaded again as X′; A's request then takes effect. The image is quarantined, no association of X′ was ever accepted, and no referenced object is destroyed;
   - a claimant that dies after sending a destroy, so that the take-over quarantines the row;
   - a reconciliation that destroys the remaining object of a quarantined row and leaves it quarantined;
-  - an interrupted scan that is not recorded as complete;
+  - an interrupted scan that is not recorded as complete, and the next run that resumes from the marker and records the complete scan with the first run's start time;
   - a reconciliation that keeps failing without starving the scan;
   - a `reconcile_only` run that takes over every expired claim, destroys every remaining object and scans nothing;
   - a dry run that writes nothing.
@@ -132,15 +141,12 @@
   - a new upload's original has no personal metadata;
   - a Public submission and its retry from the current app's payload succeed;
   - `old_signatures_stripped` from the verification script, run again after the preset change.
-- [ ] 5.2 Document in `supabase/tools/README.md` the manual procedure for historical images from the design: when to run it, the clean copy for pending submissions, the SQL update for published `media` and its `submissions_assets` rows, the manual deletion of old objects outside `content_submissions/`, the exclusion of third-party images, the start condition (a complete scan started more than 49 hours after the deploy), grouping by canonical identity, the `mime_type` update, and the repeated audit until `verified: true`. Verify by review that every step uses an existing path and that no per-URL data is committed.
+- [ ] 5.2 Document in `supabase/tools/README.md` the manual procedure for historical images from the design: when to run it, the clean copy for pending submissions, the SQL update for published `media` and its `submissions_assets` rows, the manual deletion of old objects outside `content_submissions/`, the exclusion of third-party images, the start condition (a complete scan started more than 49 hours after the deploy), grouping by canonical identity, the replacement with `private.replace_image_reference`, including groups referenced only by accepted or rejected submissions, the private list of retired URLs, and the repeated audit until `verified: true` on the referenced URLs and on the listing of pre-deploy objects under `content_submissions/`, with every retired URL `unavailable`. Verify by review that every step uses an existing path and that no per-URL data is committed.
 - [ ] 5.3 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR:
   - the counts;
   - that no destruction row was written;
-  - the estimated real-run time: dry-run time plus candidates times the measured cost of one reserve, destroy and confirm.
-
-  If the estimate exceeds the budget, add the persisted progress marker from the design, with a test, before 5.4.
+  - the estimated real-run time: dry-run time plus candidates times the measured cost of one reserve, lookup, destroy and confirm.
 - [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback procedure from the design (unschedule, wait for claims to expire, repeat `reconcile_only` until the SQL check passes, keep the table). Verify by recording in the PR:
-  - that every destructive run until the job is declared operational recorded a complete scan. If any did not, add the persisted progress marker, with a test, before declaring it operational;
   - one complete production run with its counts;
   - the `last_complete_scan` time;
   - zero destructions left pending after reconciliation.

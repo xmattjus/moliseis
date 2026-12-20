@@ -34,7 +34,7 @@ Every image uploaded from the app or stored by external event import SHALL be st
 - **THEN** either the stored original has no personal metadata, or the upload counts as historical and the manual procedure, which starts after a complete scan begun more than 49 hours after the deploy, finds it
 
 ### Requirement: Historical images are audited and fixed by hand
-A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each Cloudinary image with personal metadata, keeping every reference consistent; running it is outside this change. Invariant 19 SHALL NOT be declared satisfied until a complete cleanup scan has started more than 49 hours after the deploy and a later audit verifies every referenced Cloudinary image as clean.
+A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each Cloudinary image with personal metadata, keeping every reference consistent; running it is outside this change. Invariant 19 SHALL NOT be declared satisfied before the final audit described below passes.
 
 #### Scenario: Audit of referenced images
 - **WHEN** the operator runs the audit on the exported URLs
@@ -53,6 +53,11 @@ A read-only audit tool SHALL classify the personal metadata of every image refer
 #### Scenario: Third-party image
 - **WHEN** the audit reports personal metadata in an image hotlinked from another site
 - **THEN** it does not block invariant 19, because Molise Is did not upload it
+
+#### Scenario: Final audit
+- **GIVEN** a complete cleanup scan started more than 49 hours after the deploy, and the replacements are done
+- **WHEN** the audit runs on the referenced Cloudinary URLs, on every pre-deploy object under `content_submissions/`, referenced or not, and on the replaced URLs
+- **THEN** invariant 19 is declared satisfied only if the first two are all clean and every replaced URL is unavailable
 
 #### Scenario: URL that cannot be checked
 - **WHEN** the final audit cannot download or inspect a referenced Cloudinary image, or the URL is invalid
