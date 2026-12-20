@@ -32,17 +32,18 @@
   - `private.image_destructions`, with a generation drawn from a sequence;
   - the cleanup status table;
   - the read-only per-page reference RPC;
-  - the fenced reserve and confirm RPCs, the claim columns and the take-over RPC.
+  - the claim columns and the fenced reserve, confirm, quarantine and take-over RPCs.
 
   Grant them only to `service_role`. Verify with database tests that:
   - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and non-matching paths resolve to null;
   - reservation refuses a referenced image, including one referenced only by soft-deleted media or by a rejected submission;
   - a reservation does not replace a `pending` row;
-  - a take-over is refused before the claim lifetime and accepted after, and a confirmation with a superseded claim changes nothing;
-  - a confirmation with a stale generation or `asset_id` changes nothing.
+  - a take-over is refused before the claim lifetime and accepted after, and it quarantines a `pending` row;
+  - a confirmation or quarantine with a stale generation or a superseded claim changes nothing;
+  - a `quarantined` row is never reserved, confirmed or reopened.
 - [ ] 2.3 Change `add_submission_assets` to:
   - take sorted image locks after the parent lock;
-  - return `asset_unavailable` for a `pending` row, or for a `destroyed` row without a `verified_asset_id` and `verified_generation` that satisfy the reopen transition;
+  - return `asset_unavailable` for a `pending` or `quarantined` row, or for a `destroyed` row without a `verified_asset_id` and `verified_generation` that satisfy the reopen transition;
   - delete the row when the reopen succeeds.
 
   Change `submit_content` to roll back and return `asset_unavailable` instead of raising. Add the lock to any writer found in 2.1. Verify with real-PostgreSQL tests:
@@ -60,12 +61,12 @@
 - [ ] 3.1 In `_shared/cloudinary.ts`:
   - return `asset_id` and `created_at` from lookup, keeping authoritative 404 distinct from timeout, rate limit, authentication and shape errors;
   - add paged resource listing by prefix;
-  - make the destroy call send `invalidate=true` through the Upload API, by `public_id`, with a 30-second request timeout, distinguishing `ok`, `not found` and uncertain outcomes;
+  - make the destroy call send `invalidate=true` through the Upload API, by `public_id`, with a 30-second request timeout, distinguishing `ok`, `not found`, definite errors and unknown outcomes (timeout, network error, unreadable response);
   - add `allowed_formats` (from 1.1) to `uploadRemoteImage`;
   - add `fl_force_strip,f_webp` (from 1.1) to `prepareCloudinaryUploadFields`, whatever the size limits, and to `uploadRemoteImage`.
 
   Verify with `deno test` on `_shared/cloudinary_test.ts`, covering null limits, pagination, each lookup error class and ambiguous destroy responses.
-- [ ] 3.2 In `prepare-cloudinary-upload`, skip the duplicate response when a destruction row exists for the `public_id`, and authorize an upload instead. Sign only after a lookup that found the object absent, or when a row exists; on a lookup timeout, rate limit, authentication error or unreadable response, return a retryable 503 and sign nothing. Keep accepting the signed field set of installed clients. Verify with function tests for no row, a `pending` row, a `destroyed` row, and a lookup failure for an existing image old enough for the cleanup, which signs nothing, and with the Flutter preparation client test against a contract that includes the stripping transformation.
+- [ ] 3.2 In `prepare-cloudinary-upload`, return 409 `ASSET_UNAVAILABLE` for a `quarantined` row; for any other destruction row, skip the duplicate response and authorize an upload. Sign only after a lookup that found the object absent, or when a row exists; on a lookup timeout, rate limit, authentication error or unreadable response, return a retryable 503 and sign nothing. Keep accepting the signed field set of installed clients. Verify with function tests for no row, a `pending` row, a `destroyed` row, a `quarantined` row, and a lookup failure for an existing image old enough for the cleanup, which signs nothing, and with the Flutter preparation client test against a contract that includes the stripping transformation.
 - [ ] 3.3 In `submit-content` and `admin-content-submissions`:
   - read the generation of `destroyed` rows before the lookup. Pass `verified_asset_id` and `verified_generation` only for objects found whose `secure_url`, width, height and known MIME type equal the receipt's;
   - never refuse before the RPC;
@@ -83,7 +84,7 @@
   - dry run;
   - reconciliation with the row's generation, capped at half of the time budget, and a `reconcile_only` mode;
   - per-page scanning with a 48-hour grace period;
-  - fenced reserve, destroy and confirm;
+  - fenced reserve, destroy, confirm and quarantine: any destroy call without an answer quarantines the row before anything else;
   - a time budget;
   - the status row;
   - a summary log line with counts only.
@@ -93,29 +94,30 @@
   - a recent and an old orphan;
   - a shared image;
   - a reference check failure;
-  - a timeout after a successful destroy;
+  - a timeout after a successful destroy, which quarantines the row;
   - a certain failure;
   - overlapping runs;
-  - a reconciliation that finds a different object and confirms without destroying;
-  - the interleaving from the design: worker A reserves X and pauses before its destroy call, worker B finishes the destruction, X is uploaded again as X′ and associated, A resumes, and X′ survives; a variant where A's destroy timed out with an unknown outcome;
-  - a claimant that stops when too little of its claim remains;
+  - with a fake Cloudinary whose destroy requests can stay pending after the client times out and take effect later: worker A reserves X and sends a destroy that times out, or pauses before sending it; its claim expires; worker B takes over and reconciles; X is uploaded again as X′; A's request then takes effect. The image is quarantined, no association of X′ was ever accepted, and no referenced object is destroyed;
+  - a claimant that dies after sending a destroy, so that the take-over quarantines the row;
+  - a reconciliation that destroys the remaining object of a quarantined row and leaves it quarantined;
   - an interrupted scan that is not recorded as complete;
   - a reconciliation that keeps failing without starving the scan;
-  - a `reconcile_only` run that destroys and confirms every pending row and scans nothing;
+  - a `reconcile_only` run that takes over every expired claim, destroys every remaining object and scans nothing;
   - a dry run that writes nothing.
 
 ## 4. Flutter
 
 - [ ] 4.1 Add a session operation that clears one staged asset's persisted upload progress. In `AdminSubmissionEditorViewModel`:
   - on `ASSET_UNAVAILABLE` from staged association, clear that progress, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`;
-  - on `ASSET_VERIFICATION_UNAVAILABLE`, keep the receipt and stop recoverably.
+  - on `ASSET_VERIFICATION_UNAVAILABLE`, keep the receipt and stop recoverably;
+  - when preparation of the re-upload is refused with `ASSET_UNAVAILABLE` (a quarantined image), end the Save in `partialFailure`, keeping the file.
 
   Verify with ViewModel tests:
   - a successful re-upload leaves other confirmed images untouched;
   - a second refusal stops without a third upload and keeps the file;
   - a 503 keeps the receipt;
   - a restart between the two attempts resumes from the cleared receipt.
-- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_VERIFICATION_UNAVAILABLE`:
+- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` from preparation or submission and 503 `ASSET_VERIFICATION_UNAVAILABLE`:
   - keep the form and `client_submission_id`;
   - are logged as unconfirmed;
   - lead the retry to prepare and upload the image again.
@@ -137,7 +139,7 @@
   - the estimated real-run time: dry-run time plus candidates times the measured cost of one reserve, destroy and confirm.
 
   If the estimate exceeds the budget, add the persisted progress marker from the design, with a test, before 5.4.
-- [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback procedure from the design (pause, drain, `reconcile_only` run). Verify by recording in the PR:
+- [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback procedure from the design (unschedule, wait for claims to expire, repeat `reconcile_only` until the SQL check passes, keep the table). Verify by recording in the PR:
   - that every destructive run until the job is declared operational recorded a complete scan. If any did not, add the persisted progress marker, with a test, before declaring it operational;
   - one complete production run with its counts;
   - the `last_complete_scan` time;

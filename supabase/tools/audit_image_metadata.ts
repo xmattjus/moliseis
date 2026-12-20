@@ -8,10 +8,11 @@ type Category =
   | "author"
   | "device"
   | "capture_time"
-  | "description";
+  | "description"
+  | "unreviewed";
 
 // Tag names (after the ExifTool group) that reveal each category.
-const TAGS: Record<Category, RegExp> = {
+const TAGS: Record<Exclude<Category, "unreviewed">, RegExp> = {
   location:
     /^(GPS.*|City|Country|CountryCode|Location|LocationCreated|LocationShown|Sub-location|Province-State|State)$/,
   author:
@@ -25,12 +26,20 @@ const TAGS: Record<Category, RegExp> = {
     /^(UserComment|ImageDescription|Description|Caption-Abstract|Comment|Title|ObjectName|Headline|Keywords|Subject|XPComment|XPTitle|XPSubject|XPKeywords|XPAuthor)$/,
 };
 
+// Technical metadata that a stripped image keeps. Anything else that is not a
+// known personal tag is "unreviewed": unknown is never treated as clean.
+const TECHNICAL_GROUPS = /^(File|Composite|JFIF|RIFF|GIF|ICC.*)$/;
+const TECHNICAL_PNG =
+  /^(ImageWidth|ImageHeight|BitDepth|ColorType|Compression|Filter|Interlace|Gamma|SRGBRendering|PixelsPerUnitX|PixelsPerUnitY|PixelUnits|Palette|Transparency|BackgroundColor|WhitePointX|WhitePointY|RedX|RedY|GreenX|GreenY|BlueX|BlueY)$/;
+
 /** Categories of personal metadata present in an ExifTool record. */
 export function personalMetadataCategories(
   record: Record<string, unknown>,
 ): Category[] {
+  const tags = Object.keys(TAGS) as Exclude<Category, "unreviewed">[];
   const found = new Set<Category>();
   for (const [key, value] of Object.entries(record)) {
+    if (key === "SourceFile") continue;
     const [group, name] = key.includes(":") ? key.split(":", 2) : ["", key];
     // A GIF or JPEG comment is reported under File; the rest of File is not metadata.
     if (
@@ -40,8 +49,13 @@ export function personalMetadataCategories(
       continue;
     }
     if (value === "" || value === null) continue;
-    for (const category of Object.keys(TAGS) as Category[]) {
-      if (TAGS[category].test(name)) found.add(category);
+    const matched = tags.filter((category) => TAGS[category].test(name));
+    for (const category of matched) found.add(category);
+    if (
+      matched.length === 0 && !TECHNICAL_GROUPS.test(group) &&
+      !(group === "PNG" && TECHNICAL_PNG.test(name))
+    ) {
+      found.add("unreviewed");
     }
   }
   return [...found].sort();
@@ -49,16 +63,23 @@ export function personalMetadataCategories(
 
 export type AuditEntry = {
   url: string;
-  status: "clean" | "personal" | "unavailable" | "error";
+  status: "clean" | "personal" | "unavailable" | "unverified" | "error";
   categories: Category[];
 };
 
 /**
  * The stored original of a Cloudinary delivery URL: transformations between
  * `/upload/` and the version are dropped, since a derived copy can be clean
- * while the original is not. Other URLs are returned unchanged.
+ * while the original is not. Null when a transformation has no version after
+ * it, so the original cannot be told apart. Other URLs are returned unchanged.
  */
-export function originalUrl(url: string): string {
+export function originalUrl(url: string): string | null {
+  const match = url.match(
+    /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/([^/]+)\//,
+  );
+  if (match && /^[a-z]{1,3}_/.test(match[1]) && !/\/v\d+\//.test(url)) {
+    return null;
+  }
   return url.replace(
     /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?:[^/]+\/)+?(v\d+\/)/,
     "$1$2",
@@ -74,7 +95,12 @@ export async function auditUrls(
   const entries: AuditEntry[] = [];
   for (const url of urls) {
     try {
-      const response = await fetchImpl(originalUrl(url), { cache: "no-store" });
+      const original = originalUrl(url);
+      if (original === null) {
+        entries.push({ url, status: "unverified", categories: [] });
+        continue;
+      }
+      const response = await fetchImpl(original, { cache: "no-store" });
       if (!response.ok) {
         await response.body?.cancel();
         entries.push({

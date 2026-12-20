@@ -182,8 +182,10 @@ from the public CDN and inspects it with ExifTool. It needs no Cloudinary or
 Supabase credentials and makes no Admin API calls. It prints counts by status
 (`clean`, `personal`, `unavailable` for a 404, `error`, which includes invalid
 URLs) and by category (`location`, `author`, `device`, `capture_time`, and
-`description` for free-text fields, which need a manual look). Cloudinary URLs
-are audited on the stored original, without their delivery transformations.
+`description` for free-text fields, which need a manual look). Any other tag
+that is not known technical metadata counts as `unreviewed`: unknown is never
+clean. Cloudinary URLs are audited on the stored original, without their
+delivery transformations; a transformed URL without a version is `unverified`.
 `verified` is true only when every URL was checked and found clean: use the
 first run for discovery, and require `verified` for the final check. The per-URL list of images
 that are not clean goes to the report file: keep it private and out of the

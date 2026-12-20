@@ -43,8 +43,8 @@ A table, `private.image_destructions`, holds at most one row per `public_id`, wi
 
 - `generation`: a bigint taken from a sequence and changed by every new reservation;
 - `asset_id`: the Cloudinary object examined;
-- `state`: `pending` or `destroyed`;
-- `claim_id` and `claimed_at`: the current holder of the right to call Cloudinary for a `pending` row (see Destruction identity);
+- `state`: `pending`, `destroyed` or `quarantined` (see Destruction identity);
+- `claim_id` and `claimed_at`: the current holder of the right to call Cloudinary for the row;
 - timestamps and an attempt count.
 
 Only `service_role` can reach it. Every function below takes `pg_advisory_xact_lock` on a hash of the `public_id` first. The lock is never held during a Cloudinary call.
@@ -52,8 +52,9 @@ Only `service_role` can reach it. Every function below takes `pg_advisory_xact_l
 | Transition | Allowed only when | Effect |
 |---|---|---|
 | reserve(public_id, asset_id) | no reference exists, and the row is absent or `destroyed` | row becomes `pending` with a new generation and a new claim |
-| confirm(public_id, generation, asset_id) | the row is `pending` with that generation and `asset_id` | row becomes `destroyed`, same generation |
-| take over (public_id, generation) | the row is `pending` with that generation and its claim is older than the claim lifetime | new `claim_id`, `claimed_at = now()` |
+| confirm(public_id, generation, claim_id) | the row is `pending` with that generation and claim | row becomes `destroyed`, same generation |
+| quarantine (public_id, generation, claim_id) | the row is `pending` with that generation and claim | row becomes `quarantined` |
+| take over (public_id, generation) | the row is `pending` or `quarantined` with that generation, and its claim is older than the claim lifetime | new `claim_id`, `claimed_at = now()`; a `pending` row becomes `quarantined` |
 | reopen in an association (public_id, generation, verified_asset_id) | the row is `destroyed` with that generation, `verified_asset_id` differs from the row's `asset_id`, and the receipt matched the current object (see the preflight) | row is deleted, the insert proceeds |
 
 Any other call is a no-op that reports `stale`. In particular:
@@ -68,13 +69,19 @@ A worker with an old observation of object A therefore cannot overwrite `pending
 
 A destroy authorized for one incarnation of an image must never reach a later one. Generations fence the database state, but not a Cloudinary call already on its way: a worker that reserved object X and paused before calling Cloudinary could otherwise resume after another worker destroyed X, a re-upload created X′ and an association reopened it.
 
-A destroy by `asset_id` would make this automatic, but on the real account the Upload API refused it at both endpoints the documentation suggests (`/destroy`: HTTP 404; `/image/destroy`: HTTP 400, `public_id` required; task 1.2, 2026-12-20), and the Admin API by `asset_ids` does not invalidate the CDN. So the destroy names the `public_id`, under an exclusive, time-bounded claim:
+A destroy by `asset_id` would make this automatic, but on the real account the Upload API refused it at both endpoints the documentation suggests (`/destroy`: HTTP 404; `/image/destroy`: HTTP 400, `public_id` required; task 1.2, 2026-12-20), and the Admin API by `asset_ids` does not invalidate the CDN. So the destroy names the `public_id`.
 
-- Reserve and take-over give the caller a claim. Only the current claimant calls Cloudinary or confirms; confirm requires its `claim_id`.
-- A claim lasts 15 minutes. That exceeds twice the Edge Function wall-clock limit (400 seconds) plus the Cloudinary request timeout (30 seconds), so when another worker takes over, the earlier claimant's process, and any request it sent, has ended. Before each destroy call the claimant checks that more than its request timeout remains of its claim; otherwise it stops.
-- Within its claim, the worker looks up the object and destroys only if the `asset_id` is still the examined one. Uploads use `overwrite=false`, so no other incarnation can appear while the examined object exists, and only the claimant can remove it.
+The design does not rely on when a remote request ends: a client timeout does not prove that Cloudinary stopped processing a request, and Cloudinary documents no bound. Instead, a request whose answer the database did not record can only reach an image that will never be referenced again:
 
-A row leaves `pending` only through its current claimant, so no earlier destroy can arrive after the confirmation. Only preparation signs uploads under `content_submissions/`; task 2.1 confirms that no other writer does. Change 4 uses the same reserve, claim and destroy path.
+- **Claims.** Reserve and take-over give the caller a claim. Only the current claimant calls Cloudinary, confirms or quarantines. A claim lasts 15 minutes, so two live workers do not destroy the same image at once; safety does not depend on this duration.
+- **Answered calls.** A destroy call whose answer the claimant received (`ok`, `not found` or a definite error) is finished: Cloudinary processed it before answering. Only a claim whose every call was answered can confirm to `destroyed`.
+- **Unanswered calls.** On a timeout, a lost or unreadable response, or any other unknown outcome, the claimant quarantines the row before doing anything else. If the claimant dies first, its claim expires, and the take-over quarantines the row, because the earlier claimant's calls are unknown. This also covers a worker that paused before calling and sends its request late.
+- **Quarantine is terminal.** Reopen accepts only `destroyed`, so no association can reference a quarantined `public_id` again, and preparation refuses it with 409 `ASSET_UNAVAILABLE`. A late request can therefore destroy only the examined object or an unreferenced re-upload made with an older signature, and the invariant holds.
+- **Deletion still completes.** Reconciliation takes over expired claims of quarantined rows, looks up the object and destroys it until a lookup finds it absent. The row stays `quarantined`.
+
+The cost: the exact bytes of a quarantined image can no longer be submitted. Public and Admin get the recoverable refusal and can remove the image, or add a re-saved copy, whose different bytes give a new `public_id`. This needs a Cloudinary timeout or a crashed worker on an orphan older than 48 hours, followed by a re-upload of identical bytes, so it should be rare. The status row counts quarantined rows. A quarantine never lifts: lifting it would need a guarantee from Cloudinary on when a destroy request ends.
+
+Only preparation signs uploads under `content_submissions/`; task 2.1 confirms that no other writer does. Change 4 uses the same reserve, claim and destroy path.
 
 Alternative: Admin API delete by `asset_ids`, with invalidation enabled by Cloudinary support. Rejected by the owner, to avoid depending on support and on the plan.
 
@@ -90,6 +97,7 @@ Alternative: a lock held during the HTTP call. Rejected, because an Edge Functio
 
 - **no row:** the insert proceeds;
 - **`pending` row:** the batch is refused with outcome `asset_unavailable`;
+- **`quarantined` row:** the batch is always refused with `asset_unavailable`;
 - **`destroyed` row:** the batch is refused with `asset_unavailable`, unless the asset carries a `verified_asset_id` and a `verified_generation` that satisfy the reopen transition.
 
 The cleanup holds one image lock at a time and no row locks. Associations take the parent lock, then sorted image locks. So there is no lock cycle.
@@ -106,7 +114,7 @@ Before calling the RPC, `submit-content` and `admin-content-submissions` read th
 - **an authoritative 404:** they pass nothing, and the RPC refuses a new association as `asset_unavailable`;
 - **timeout, rate limit, authentication error or unreadable response:** they pass nothing and call the RPC anyway, so that replay resolves. If the RPC then refuses a new association as `asset_unavailable`, the function answers HTTP 503 `ASSET_VERIFICATION_UNAVAILABLE` instead of 409. That is retryable, and it does not make the Admin discard its receipt.
 
-`prepare-cloudinary-upload` skips the duplicate response when any row exists for the `public_id` and authorizes an upload instead. If the row is still `pending` and the object still exists, Cloudinary keeps the existing object (`overwrite=false`), and the later association is refused as unavailable. This lasts only until the next reconciliation.
+`prepare-cloudinary-upload` returns 409 `ASSET_UNAVAILABLE` for a `quarantined` row. For any other row it skips the duplicate response and authorizes an upload. If the row is still `pending` and the object still exists, Cloudinary keeps the existing object (`overwrite=false`), and the later association is refused as unavailable. This lasts only until the next reconciliation.
 
 Preparation fails closed. It signs only when the lookup found the object absent, or a row authorizes an upload. A lookup timeout, rate limit, authentication error or unreadable response returns a retryable 503 and signs nothing.
 
@@ -116,7 +124,7 @@ Both functions map `asset_unavailable` to HTTP 409 `ASSET_UNAVAILABLE`, except a
 
 ### Admin recovery
 
-On `ASSET_UNAVAILABLE` from staged association, the ViewModel clears that asset's persisted progress, keeping the file and the session. Then it runs the existing upload and association step again, once per asset per Save. A second refusal ends the Save in the `partialFailure` phase, so the Admin can retry later. On 503 it keeps the receipt and stops recoverably, as for other unconfirmed failures. This needs one new session operation to clear an asset's progress.
+On `ASSET_UNAVAILABLE` from staged association, the ViewModel clears that asset's persisted progress, keeping the file and the session. Then it runs the existing upload and association step again, once per asset per Save. A second refusal, from preparation (a quarantined image) or from association, ends the Save in the `partialFailure` phase, so the Admin can retry later. On 503 it keeps the receipt and stops recoverably, as for other unconfirmed failures. This needs one new session operation to clear an asset's progress.
 
 ### The cleanup function
 
@@ -128,9 +136,9 @@ A new Edge Function, `cleanup-submission-images`, is invoked daily by an operato
 
 A `dry_run` flag reads but never writes. A `reconcile_only` flag runs step 1 alone, for rollback. Each run does three things:
 
-1. **Reconcile.** For each `pending` row, it looks up the object by `public_id`. If the object is absent, or its `asset_id` differs, it confirms with the row's generation. If the same object is still there, it takes over the claim and destroys it again by `public_id`.
+1. **Reconcile.** For each `pending` or `quarantined` row whose claim expired, it takes over the claim (which quarantines a `pending` row) and looks up the object by `public_id`. A `quarantined` row whose object is present is destroyed again, until a lookup finds it absent.
 2. **Scan.** It lists `image/upload` resources with prefix `content_submissions/`, 500 per page. For each page, one read-only RPC returns which `public_id`s created more than 48 hours ago have no reference.
-3. **Destroy.** For each candidate it calls reserve, then destroys through the Upload API with `invalidate=true` as described under Destruction identity, then confirms with the generation (and claim) reserve returned. Only a confirmed absence (`ok` or `not found`) leads to a confirm call. Any other outcome stays `pending` for the next run.
+3. **Destroy.** For each candidate it calls reserve, then destroys through the Upload API with `invalidate=true` as described under Destruction identity, then confirms with the generation (and claim) reserve returned. Only a confirmed absence (`ok` or `not found`) leads to a confirm call. A definite error leaves the row `pending` for the next run; an unknown outcome quarantines it.
 
 A one-row status table records the last run, the last complete scan, the counts (examined, kept, destroyed, failed, pending) and consecutive failures. A run that stops on its time budget or on a rate limit does not set `last_complete_scan`. Each run logs one summary line with counts only.
 
@@ -158,10 +166,10 @@ The read-only audit (`supabase/tools/audit_image_metadata.ts`) downloads every r
 
 The owner decided that the invariant covers images stored on Cloudinary, which Molise Is uploaded and can strip. Third-party images are out of scope: their metadata belongs to the source site, which Molise Is cannot strip without rehosting, and an author field there is often the attribution the licence requires. An Admin fixes the Cloudinary images by hand, with this procedure documented in `supabase/tools/`:
 
-1. Start only when old upload paths are exhausted: the cleanup has recorded a `last_complete_scan` that started more than 49 hours after the deploy. Every object uploaded before the deploy, or with a signature issued before it, is then either destroyed or referenced, so no unreferenced historical image can be reused later through deduplication. Export every `media` row and every `submissions_assets` row, whatever the submission status, and group them by canonical identity (the SQL function), not by URL text.
+1. Start only when old upload paths are exhausted: the cleanup has recorded a `last_complete_scan` that started more than 49 hours after the deploy, and no row is `pending`. Every object uploaded before the deploy, or with a signature issued before it, is then either destroyed or referenced, so no unreferenced historical image can be reused later through deduplication. Export every `media` row and every `submissions_assets` row, whatever the submission status, and group them by canonical identity (the SQL function), not by URL text. Images outside `content_submissions/` have no canonical identity; group them by URL without transformations. Rows of accepted and rejected submissions are included.
 2. **Pending submissions.** Download a clean copy of the photo through a delivery URL with the stripping flag (for example `…/image/upload/fl_force_strip/v…/content_submissions/<sha256>.jpg`). In the Admin editor, delete the photo and add the clean copy. Re-adding the original file would not work: the app names uploads by the SHA-256 of their bytes, so the same file would reuse the old object. The clean copy has different bytes, and so a new `public_id`. The old object loses its last reference, and the cleanup destroys it.
 3. **Published images (`media`).** Today there is no Admin path to edit them. For each one: upload a clean copy obtained as in step 2, update that row's URL, width and height with the SQL editor, which also bumps `modified_at` so that Sync propagates the change. Do the same for the `submissions_assets` rows of the same image, including `mime_type` (`image/webp`), so that later promotions copy clean values. An old object under `content_submissions/` is left to the cleanup. An old object outside it is never seen by the cleanup: once no row references its URL any more, the Admin deletes it in the Cloudinary console with CDN invalidation.
-4. Run the audit again on the Cloudinary URLs until it reports `verified: true`: every URL checked, on its stored original, and none with personal metadata or free-text fields left unreviewed. A URL that cannot be checked blocks the result.
+4. After the replacements and the manual deletions are finished, and once the cleanup has destroyed the replaced objects under `content_submissions/` (no row `pending`), run the audit again on the Cloudinary URLs until it reports `verified: true`: every URL checked, on its stored original, and none with personal metadata or free-text fields left unreviewed. A URL that cannot be checked blocks the result.
 
 The procedure is a prerequisite of change 4, recorded in #69, not a gate of this change. Invariant 19 is declared satisfied only when the last audit of the Cloudinary URLs reports `verified: true`. #69 is updated to record this scope (Cloudinary images, third-party images excluded) and the gate, so that archiving this change is not read as satisfying invariant 19.
 
@@ -175,7 +183,8 @@ This change only destroys images without references. Change 3 removes or withdra
 
 - [The empirical check shows that the flag does not strip every format or breaks orientation] → The transformation is chosen in task 1, before any code depends on it. If no flag works, the fallback is an explicit format re-encode, decided then.
 - [Cloudinary backup keeps destroyed copies] → Task 1.3 is a gate. If backups keep copies that cannot be deleted, or have no expiry compatible with invariants 15 and 18, destruction stops and the design is revised before release.
-- [A stale destroy reaches a newer incarnation] → The exclusive claim. A deterministic test pauses a worker before its destroy call, lets another finish the destruction, re-uploads and associates the image, resumes the first worker and requires the new object to survive; a variant does the same after an ambiguous timeout.
+- [A stale or late destroy reaches a newer incarnation] → Any unanswered call quarantines the image, which is never referenced again. Tests use a fake Cloudinary whose destroy requests can stay pending after the client times out and take effect later, after a take-over, a reconciliation and a re-upload.
+- [Quarantine refuses an image a user wants to submit] → Rare, recoverable, and avoidable with a re-saved copy. The status row counts quarantined rows.
 - [Converting to WebP recompresses every new upload] → Accepted: the app already serves WebP, and the size limit already recompresses large images.
 - [Admin API rate limit (500/h on the Free plan)] → One listing call and one reference RPC per 500 images. Destructions are batched. The dry run measures the real volume.
 - [A `pending` row blocks a re-upload for up to a day] → It only affects an image that was orphaned and older than 48 hours. Reconciliation clears it, and the refusal is recoverable.
@@ -193,7 +202,8 @@ The manual procedure for historical images follows, outside this change.
 Rollback is forward-only and operational:
 
 1. Unschedule the cron.
-2. Wait longer than the Edge Function wall-clock limit, so that running invocations finish.
-3. Run the cleanup once in `reconcile_only` mode, with no scan. A `pending` row is always an unreferenced image that new associations already refuse, so finishing its destruction is safe. Rows whose object is already absent are confirmed; rows whose object still exists are destroyed and confirmed. No row stays `pending`.
+2. Wait longer than the claim lifetime (15 minutes), so that every claim has expired.
+3. Run the cleanup in `reconcile_only` mode, with no scan, and repeat it until a SQL check shows no `pending` row and no `quarantined` row whose object a lookup still finds. Take-overs quarantine the `pending` rows left by the stopped job, which is safe: they are unreferenced images.
+4. Keep the coordination table and the association checks. They never go away, so quarantined and destroyed images stay refused.
 
 Images with personal metadata are never restored.

@@ -70,24 +70,28 @@ Each coordination record SHALL carry a generation that changes with every new re
 - **THEN** the association is refused as unavailable
 
 ### Requirement: Destruction targets the examined object
-A destruction and its retries SHALL reach only the incarnation the cleanup examined. A destroy authorized for one incarnation SHALL NOT reach a later upload with the same `public_id`, whatever the timing of workers, timeouts or retries.
+A destroy authorized for one incarnation SHALL NOT reach a later upload with the same `public_id` that is or can become referenced, whatever the timing of workers, timeouts, retries or remote processing. Safety SHALL NOT depend on when Cloudinary finishes a request: an image with a destroy call whose answer was not recorded SHALL be quarantined, and a quarantined `public_id` SHALL never be referenced again.
 
 #### Scenario: Paused worker after another finished the destruction
 - **GIVEN** worker A reserved object X and paused before calling Cloudinary
-- **WHEN** worker B destroys X and confirms, the image is uploaded again as X′ and associated, and A resumes
-- **THEN** X′ remains available
+- **WHEN** A's claim expires and worker B takes it over
+- **THEN** the image is quarantined, so no re-upload of it can be associated, and A's late request cannot reach a referenced object
 
-#### Scenario: Ambiguous timeout
-- **GIVEN** a destroy of X timed out with an unknown outcome
-- **WHEN** a later run reconciles it after the image was uploaded again as X′
-- **THEN** it finds a different object, confirms without destroying, and X′ remains available
+#### Scenario: Request processed after the client gave up
+- **GIVEN** a destroy of X timed out, and Cloudinary may still process it later
+- **WHEN** the image is re-uploaded as X′ and the late request takes effect
+- **THEN** X′ was never associated, because the image was quarantined on the timeout
+
+#### Scenario: Quarantined image submitted again
+- **WHEN** a guest or Admin prepares or associates the exact bytes of a quarantined image
+- **THEN** the request is refused with the recoverable `ASSET_UNAVAILABLE` (409)
 
 ### Requirement: Uncertain destructions are reconciled
-A destruction whose outcome is unknown, because of a timeout, a crash or a lost response, SHALL stay recorded and SHALL be reconciled by a later run. It SHALL be marked destroyed only when Cloudinary confirms that the examined object is absent. Overlapping runs SHALL NOT cause an improper destruction.
+A destruction whose outcome is unknown, because of a timeout, a crash or a lost response, SHALL stay recorded as quarantined, and later runs SHALL destroy its object until a lookup finds it absent. It SHALL be marked destroyed only when every destroy call of its claim was answered. Overlapping runs SHALL NOT cause an improper destruction.
 
 #### Scenario: Timeout after a successful destroy
 - **WHEN** Cloudinary destroyed the object but the response was lost
-- **THEN** a later run finds the object absent and marks the destruction complete
+- **THEN** the image is quarantined, and a later run finds the object absent and leaves it quarantined
 
 #### Scenario: Certain failure
 - **WHEN** Cloudinary reports that the destroy failed

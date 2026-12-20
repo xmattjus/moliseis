@@ -11,8 +11,12 @@ Both editors SHALL use the existing Cloudinary preparation and direct upload pat
 - **THEN** the editor uses the returned metadata without a direct upload, while requiring its own backend acknowledgement of the association
 
 #### Scenario: Preparation finds a destroyed or destroying image
-- **WHEN** a destruction is recorded for the image content
+- **WHEN** a pending or completed destruction is recorded for the image content
 - **THEN** preparation returns a signed upload contract instead of the existing metadata
+
+#### Scenario: Preparation finds a quarantined image
+- **WHEN** the image content is quarantined after a destroy with an unknown outcome
+- **THEN** preparation refuses it with the recoverable `ASSET_UNAVAILABLE` (409) and signs nothing
 
 #### Scenario: Preparation cannot confirm the image
 - **WHEN** the lookup of the image content times out, is rate limited or fails
@@ -36,7 +40,7 @@ Every signed upload contract SHALL include the server-chosen transformation that
 - **THEN** the signed contract still includes the metadata-stripping transformation
 
 ### Requirement: Unavailable images are refused recoverably
-When a new association names an image that is being destroyed, or was destroyed without a matching receipt verified against the current generation, the server SHALL refuse it with the recoverable code `ASSET_UNAVAILABLE` (409) and write nothing for that request. If the verification lookup failed rather than finding the object absent, it SHALL use the retryable `ASSET_VERIFICATION_UNAVAILABLE` (503). A new upload or attempt SHALL be able to succeed.
+When a new association names an image that is being destroyed or is quarantined, or was destroyed without a matching receipt verified against the current generation, the server SHALL refuse it with the recoverable code `ASSET_UNAVAILABLE` (409) and write nothing for that request. If the verification lookup failed rather than finding the object absent, it SHALL use the retryable `ASSET_VERIFICATION_UNAVAILABLE` (503). A new upload or attempt SHALL be able to succeed.
 
 #### Scenario: Verification lookup times out
 - **WHEN** a new association names a destroyed image and the lookup of its current object times out or is rate limited

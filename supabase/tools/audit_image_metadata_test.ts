@@ -22,7 +22,6 @@ Deno.test("categories cover location, author, device and capture time", () => {
       "IFD0:Model": "Phone",
       "ExifIFD:DateTimeOriginal": "2024:05:01 10:00:00",
       "File:FileName": "x.jpg",
-      "IFD0:Software": "Editor",
     }),
     ["author", "capture_time", "device", "location"],
   );
@@ -41,6 +40,29 @@ Deno.test("categories cover location, author, device and capture time", () => {
     personalMetadataCategories({ "File:Comment": "Mario", "File:FileSize": 1 }),
     ["description"],
   );
+  // A tag nobody classified is never clean.
+  assertEquals(
+    personalMetadataCategories({
+      "XMP-iptcCore:CreatorWorkEmail": "mario@example.org",
+    }),
+    ["unreviewed"],
+  );
+  assertEquals(personalMetadataCategories({ "IFD0:Software": "Editor" }), [
+    "unreviewed",
+  ]);
+  // What a stripped WebP, PNG, JPEG or GIF keeps is technical.
+  assertEquals(
+    personalMetadataCategories({
+      "File:ImageWidth": 10,
+      "Composite:ImageSize": "10 10",
+      "RIFF:VP8Version": 0,
+      "PNG:ColorType": 2,
+      "JFIF:XResolution": 72,
+      "GIF:GIFVersion": "89a",
+      "ICC_Profile:ProfileDescription": "sRGB",
+    }),
+    [],
+  );
 });
 
 Deno.test("Cloudinary URLs are audited on the stored original", () => {
@@ -54,6 +76,11 @@ Deno.test("Cloudinary URLs are audited on the stored original", () => {
   assertEquals(originalUrl(plain), plain);
   const other = "https://example.org/upload/w_1/v1/a.jpg";
   assertEquals(originalUrl(other), other);
+  // Without a version the original cannot be told apart.
+  assertEquals(
+    originalUrl("https://res.cloudinary.com/c/image/upload/w_400/a.jpg"),
+    null,
+  );
 });
 
 Deno.test("URL list ignores header, blanks and duplicates", () => {
@@ -88,14 +115,21 @@ Deno.test("audit separates personal, clean, unavailable and failed URLs", async 
       "https://a/missing.jpg",
       "https://a/broken.jpg",
       "not a url",
+      "https://res.cloudinary.com/c/image/upload/w_400/a.jpg",
     ],
     fakeFetch,
     (bytes) => Promise.resolve(records[new TextDecoder().decode(bytes)]),
   );
   assertEquals(summarize(entries), {
-    total: 5,
+    total: 6,
     verified: false,
-    by_status: { personal: 1, clean: 1, unavailable: 1, error: 2 },
+    by_status: {
+      personal: 1,
+      clean: 1,
+      unavailable: 1,
+      error: 2,
+      unverified: 1,
+    },
     by_category: { location: 1 },
   });
   // Unchecked URLs alone also block verification.
@@ -115,6 +149,40 @@ Deno.test(
       "description",
       "device",
       "location",
+      "unreviewed",
     ]);
+  },
+);
+
+Deno.test(
+  { name: "fixtures stripped by ExifTool are clean", ignore },
+  async () => {
+    // HEIC keeps container tags, but stored images are WebP.
+    for (
+      const file of [
+        "jpeg_small.jpg",
+        "png_meta.png",
+        "webp_meta.webp",
+        "gif_meta.gif",
+      ]
+    ) {
+      const path = await Deno.makeTempFile({
+        suffix: file.slice(file.indexOf(".")),
+      });
+      try {
+        await Deno.copyFile(new URL(file, fixtures), path);
+        const result = await new Deno.Command("exiftool", {
+          args: ["-q", "-overwrite_original", "-all=", path],
+        }).output();
+        assertEquals(result.success, true, file);
+        assertEquals(
+          personalMetadataCategories(await exifTool(await Deno.readFile(path))),
+          [],
+          file,
+        );
+      } finally {
+        await Deno.remove(path);
+      }
+    }
   },
 );
