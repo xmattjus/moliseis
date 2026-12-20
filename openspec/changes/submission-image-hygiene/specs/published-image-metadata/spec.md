@@ -25,12 +25,16 @@ Every image uploaded from the app or stored by external event import SHALL be st
 - **WHEN** a PNG or another format the preset accepts carrying personal metadata is uploaded
 - **THEN** the stored original has no personal metadata
 
+#### Scenario: Format that was not verified
+- **WHEN** an app upload or an import names a format outside the verified list
+- **THEN** Cloudinary refuses the upload and nothing is stored
+
 #### Scenario: Signature issued before the rollout
 - **WHEN** an app upload uses a signature issued before the stripping rule was deployed
-- **THEN** either the stored original has no personal metadata, or the upload counts as historical and the audit run at least one hour after the deploy finds it
+- **THEN** either the stored original has no personal metadata, or the upload counts as historical and the manual procedure, which starts after a complete scan begun more than 49 hours after the deploy, finds it
 
 ### Requirement: Historical images are audited and fixed by hand
-A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each Cloudinary image with personal metadata, keeping every reference consistent; running it is outside this change. Invariant 19 SHALL NOT be declared satisfied until an audit run at least one hour after the deploy finds no Cloudinary image with personal metadata.
+A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`. A documented manual procedure SHALL let an Admin replace each Cloudinary image with personal metadata, keeping every reference consistent; running it is outside this change. Invariant 19 SHALL NOT be declared satisfied until a complete cleanup scan has started more than 49 hours after the deploy and a later audit verifies every referenced Cloudinary image as clean.
 
 #### Scenario: Audit of referenced images
 - **WHEN** the operator runs the audit on the exported URLs
@@ -49,6 +53,10 @@ A read-only audit tool SHALL classify the personal metadata of every image refer
 #### Scenario: Third-party image
 - **WHEN** the audit reports personal metadata in an image hotlinked from another site
 - **THEN** it does not block invariant 19, because Molise Is did not upload it
+
+#### Scenario: URL that cannot be checked
+- **WHEN** the final audit cannot download or inspect a referenced Cloudinary image, or the URL is invalid
+- **THEN** the audit is not verified, and invariant 19 is not declared satisfied
 
 #### Scenario: Audit still finds personal metadata
 - **WHEN** a later audit still reports an image with personal metadata

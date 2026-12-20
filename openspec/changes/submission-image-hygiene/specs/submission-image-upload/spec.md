@@ -10,13 +10,13 @@ Both editors SHALL use the existing Cloudinary preparation and direct upload pat
 - **WHEN** preparation confirms that the image content already exists and no destruction is recorded for it
 - **THEN** the editor uses the returned metadata without a direct upload, while requiring its own backend acknowledgement of the association
 
-#### Scenario: Preparation finds a destroyed image
-- **WHEN** a completed destruction is recorded for the image content
+#### Scenario: Preparation finds a destroyed or destroying image
+- **WHEN** a destruction is recorded for the image content
 - **THEN** preparation returns a signed upload contract instead of the existing metadata
 
-#### Scenario: Preparation finds an image being destroyed
-- **WHEN** a pending destruction is recorded for the image content
-- **THEN** preparation refuses it with the recoverable `ASSET_UNAVAILABLE` (409) and signs nothing
+#### Scenario: Preparation cannot confirm the image
+- **WHEN** the lookup of the image content times out, is rate limited or fails
+- **THEN** preparation returns a retryable error and signs nothing
 
 #### Scenario: Preparation requires a direct upload
 - **WHEN** preparation returns a valid signed upload contract

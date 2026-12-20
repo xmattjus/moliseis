@@ -152,12 +152,12 @@ Deno.test("destroy check fails when any task 1.2 property fails", () => {
     ...byPublicId,
     destroy_attempts: [
       ...byPublicId.destroy_attempts.map((a) => ({ ...a, result: "error" })),
-      { method: "admin_api_delete_asset_ids", status: 200, result: "deleted" },
+      { method: "upload_api_asset_id:destroy", status: 200, result: "ok" },
     ],
     stale_retry: {
-      method: "admin_api_delete_asset_ids",
+      method: "upload_api_asset_id:destroy",
       status: 200,
-      result: "not_found",
+      result: "not found",
     },
     new_object_survives_stale_retry: true,
   };
@@ -165,7 +165,7 @@ Deno.test("destroy check fails when any task 1.2 property fails", () => {
   assertEquals(
     destroyPassed({
       ...byAssetId,
-      stale_retry: { ...byAssetId.stale_retry, result: "deleted" },
+      stale_retry: { ...byAssetId.stale_retry, result: "ok" },
     }),
     false,
   );

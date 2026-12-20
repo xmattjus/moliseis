@@ -70,22 +70,17 @@ Each coordination record SHALL carry a generation that changes with every new re
 - **THEN** the association is refused as unavailable
 
 ### Requirement: Destruction targets the examined object
-A destruction and its retries SHALL reach only the object the cleanup examined. While a destruction is pending, no upload of that `public_id` SHALL be authorized, and a destruction SHALL NOT be reserved while an upload authorized for a destroyed image can still be used. A later upload with the same `public_id` creates a different object that SHALL NOT be destroyed by an earlier destruction or its retry.
+A destruction and its retries SHALL reach only the incarnation the cleanup examined. A destroy authorized for one incarnation SHALL NOT reach a later upload with the same `public_id`, whatever the timing of workers, timeouts or retries.
 
-#### Scenario: Preparation during a pending destruction
-- **GIVEN** a destruction of an image is pending
-- **WHEN** a guest or Admin prepares an upload of the same content
-- **THEN** preparation refuses it recoverably and signs nothing
+#### Scenario: Paused worker after another finished the destruction
+- **GIVEN** worker A reserved object X and paused before calling Cloudinary
+- **WHEN** worker B destroys X and confirms, the image is uploaded again as X′ and associated, and A resumes
+- **THEN** X′ remains available
 
-#### Scenario: Reservation after a recent signature
-- **GIVEN** preparation signed an upload for a destroyed image less than two hours ago
-- **WHEN** the cleanup tries to reserve that image
-- **THEN** it does not reserve it in this run
-
-#### Scenario: Stale retry after a re-upload
-- **GIVEN** object A was destroyed and the same image was uploaded again as object B
-- **WHEN** a reconciliation of the destruction of A runs
-- **THEN** it finds a different object, confirms without destroying, and B remains available
+#### Scenario: Ambiguous timeout
+- **GIVEN** a destroy of X timed out with an unknown outcome
+- **WHEN** a later run reconciles it after the image was uploaded again as X′
+- **THEN** it finds a different object, confirms without destroying, and X′ remains available
 
 ### Requirement: Uncertain destructions are reconciled
 A destruction whose outcome is unknown, because of a timeout, a crash or a lost response, SHALL stay recorded and SHALL be reconciled by a later run. It SHALL be marked destroyed only when Cloudinary confirms that the examined object is absent. Overlapping runs SHALL NOT cause an improper destruction.

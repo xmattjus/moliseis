@@ -271,27 +271,34 @@ async function presetSettings(
 
 type DestroyAttempt = { method: string; status: number; result: string };
 
-/** Admin API bulk delete addressed by asset_id, with CDN invalidation. */
-async function destroyByAssetIdAdminApi(
+/**
+ * Upload API destroy by asset_id with CDN invalidation. The docs give
+ * `POST /:destroy` but show `/image/destroy` in the example; both are tried.
+ */
+async function destroyByAssetIdUploadApi(
   config: Config,
   assetId: string,
+  path: "destroy" | "image/destroy",
 ): Promise<DestroyAttempt> {
-  const query = new URLSearchParams();
-  query.append("asset_ids[]", assetId);
-  query.set("invalidate", "true");
-  const response = await fetch(apiUrl(config, `resources?${query}`), {
-    method: "DELETE",
-    headers: { Authorization: basicAuth(config) },
+  const signable = {
+    asset_id: assetId,
+    invalidate: "true",
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(signable)) form.set(key, value);
+  form.set("api_key", config.apiKey);
+  form.set("signature", await cloudinarySignature(signable, config.apiSecret));
+  const response = await fetch(apiUrl(config, path), {
+    method: "POST",
+    body: form,
   });
   const body = await readJson(response);
-  const deleted = isRecord(body) && isRecord(body.deleted)
-    ? body.deleted[assetId]
-    : undefined;
   return {
-    method: "admin_api_delete_asset_ids",
+    method: `upload_api_asset_id:${path}`,
     status: response.status,
-    result: typeof deleted === "string"
-      ? deleted
+    result: isRecord(body) && typeof body.result === "string"
+      ? body.result
       : errorSummary(response.status, body),
   };
 }
@@ -385,8 +392,7 @@ export function destroyPassed(report: Record<string, unknown>): boolean {
   const cdn = report.cdn as { seconds: number | null } | undefined;
   const stale = report.stale_retry as DestroyAttempt | undefined;
   const byAssetId = attempts.some((attempt) =>
-    attempt.method === "admin_api_delete_asset_ids" &&
-    DESTROYED.has(attempt.result)
+    attempt.method.includes("asset_id") && DESTROYED.has(attempt.result)
   );
   return attempts.some((attempt) => DESTROYED.has(attempt.result)) &&
     report.lookup_after_destroy === "absent" &&
@@ -517,14 +523,19 @@ async function destroyChecks(
   const first = await upload(config, fixture, publicId, transformation);
   await download(first.secureUrl); // Warm the CDN before invalidating it.
 
-  // The Upload API rejects asset_id; by public_id it invalidates by default.
-  const attempts: DestroyAttempt[] = [{
-    method: "upload_api_destroy_public_id",
-    status: 200,
-    result: await cleanupByPublicId(config, publicId),
-  }];
-  if (!DESTROYED.has(attempts[0].result)) {
-    attempts.push(await destroyByAssetIdAdminApi(config, first.assetId));
+  // asset_id first: it names one incarnation, so a stale retry cannot reach a
+  // re-upload. public_id is the fallback that invalidated on 2026-12-19.
+  const attempts: DestroyAttempt[] = [];
+  for (const path of ["destroy", "image/destroy"] as const) {
+    attempts.push(await destroyByAssetIdUploadApi(config, first.assetId, path));
+    if (DESTROYED.has(attempts.at(-1)!.result)) break;
+  }
+  if (!attempts.some((attempt) => DESTROYED.has(attempt.result))) {
+    attempts.push({
+      method: "upload_api_destroy_public_id",
+      status: 200,
+      result: await cleanupByPublicId(config, publicId),
+    });
   }
   report.destroy_attempts = attempts;
   report.lookup_after_destroy = (await lookup(config, publicId)) === null
@@ -539,12 +550,18 @@ async function destroyChecks(
   const second = await upload(config, fixture, publicId, transformation);
   report.reupload_has_new_asset_id = second.assetId !== first.assetId;
 
-  // A stale retry by asset_id must not touch the new object. By public_id
-  // it would; the design then forbids signing while a destruction is pending.
+  // A stale retry by asset_id must not touch the new object; by public_id it
+  // would, so no retry is attempted.
   const working = attempts.find((attempt) => DESTROYED.has(attempt.result))
     ?.method;
-  if (working === "admin_api_delete_asset_ids") {
-    report.stale_retry = await destroyByAssetIdAdminApi(config, first.assetId);
+  if (working?.startsWith("upload_api_asset_id:")) {
+    report.stale_retry = await destroyByAssetIdUploadApi(
+      config,
+      first.assetId,
+      working.slice("upload_api_asset_id:".length) as
+        | "destroy"
+        | "image/destroy",
+    );
     const afterRetry = await lookup(config, publicId);
     report.new_object_survives_stale_retry = afterRetry?.asset_id ===
       second.assetId;

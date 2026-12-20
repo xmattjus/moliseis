@@ -138,11 +138,11 @@ implementation.
   - `import_candidate`: the external event import path, without the preset.
 - It downloads each stored original, inspects it with ExifTool and checks the
   orientation by pixels.
-- It destroys a test object through the Upload API by `public_id` with CDN
-  invalidation (the Upload API rejects `asset_id`), falling back to the Admin
-  API by `asset_id`. It waits for the delivery URL to answer 404, re-uploads
-  the same `public_id` and downloads the new object. After an Admin API
-  destruction it also retries it and requires the new object to survive.
+- It destroys a test object through the Upload API by `asset_id` with CDN
+  invalidation, trying `/destroy` and then `/image/destroy`, and falls back to
+  `public_id`. It waits for the delivery URL to answer 404, re-uploads the same
+  `public_id` and downloads the new object. After a destruction by `asset_id`
+  it retries it and requires the new object to survive.
 - `--flag` takes any transformation, for example `fl_force_strip,f_webp`.
 - It reports whether Cloudinary lists backup versions.
 
@@ -180,8 +180,12 @@ prove that older backups are absent.
 `audit_image_metadata.ts` is read-only. It downloads each referenced image
 from the public CDN and inspects it with ExifTool. It needs no Cloudinary or
 Supabase credentials and makes no Admin API calls. It prints counts by status
-(`clean`, `personal`, `unavailable` for a 404, `error`) and by category
-(`location`, `author`, `device`, `capture_time`). The per-URL list of images
+(`clean`, `personal`, `unavailable` for a 404, `error`, which includes invalid
+URLs) and by category (`location`, `author`, `device`, `capture_time`, and
+`description` for free-text fields, which need a manual look). Cloudinary URLs
+are audited on the stored original, without their delivery transformations.
+`verified` is true only when every URL was checked and found clean: use the
+first run for discovery, and require `verified` for the final check. The per-URL list of images
 that are not clean goes to the report file: keep it private and out of the
 repository.
 

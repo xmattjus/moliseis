@@ -3,7 +3,12 @@
 // the per-URL list for manual work goes to a local file that must stay private.
 import { exifTool } from "./verify_cloudinary_image_hygiene.ts";
 
-type Category = "location" | "author" | "device" | "capture_time";
+type Category =
+  | "location"
+  | "author"
+  | "device"
+  | "capture_time"
+  | "description";
 
 // Tag names (after the ExifTool group) that reveal each category.
 const TAGS: Record<Category, RegExp> = {
@@ -15,6 +20,9 @@ const TAGS: Record<Category, RegExp> = {
     /^(Make|Model|SerialNumber|BodySerialNumber|LensSerialNumber|InternalSerialNumber|CameraSerialNumber|LensModel|LensMake)$/,
   capture_time:
     /^(DateTimeOriginal|CreateDate|DateCreated|DigitalCreationDate|DateTimeDigitized|SubSecDateTimeOriginal)$/,
+  // Free text can hold anything; flagged for manual review.
+  description:
+    /^(UserComment|ImageDescription|Description|Caption-Abstract|Comment|Title|ObjectName|Headline|Keywords|Subject|XPComment|XPTitle|XPSubject|XPKeywords|XPAuthor)$/,
 };
 
 /** Categories of personal metadata present in an ExifTool record. */
@@ -41,6 +49,18 @@ export type AuditEntry = {
   categories: Category[];
 };
 
+/**
+ * The stored original of a Cloudinary delivery URL: transformations between
+ * `/upload/` and the version are dropped, since a derived copy can be clean
+ * while the original is not. Other URLs are returned unchanged.
+ */
+export function originalUrl(url: string): string {
+  return url.replace(
+    /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?:[^/]+\/)+?(v\d+\/)/,
+    "$1$2",
+  );
+}
+
 /** Audits each URL in turn; a download or ExifTool failure never aborts the run. */
 export async function auditUrls(
   urls: string[],
@@ -50,7 +70,7 @@ export async function auditUrls(
   const entries: AuditEntry[] = [];
   for (const url of urls) {
     try {
-      const response = await fetchImpl(url, { cache: "no-store" });
+      const response = await fetchImpl(originalUrl(url), { cache: "no-store" });
       if (!response.ok) {
         await response.body?.cancel();
         entries.push({
@@ -86,17 +106,22 @@ export function summarize(entries: AuditEntry[]) {
   }
   return {
     total: entries.length,
+    // Final verification needs every URL checked and none personal.
+    verified: entries.every((entry) => entry.status === "clean"),
     by_status: byStatus,
     by_category: byCategory,
   };
 }
 
-/** One URL per line; blank lines, a `url` header and duplicates are ignored. */
+/**
+ * One URL per line; blank lines, a `url` header and duplicates are ignored.
+ * Any other line is kept, so an invalid URL is reported as an error.
+ */
 export function parseUrlList(text: string): string[] {
   const urls = text.split(/\r?\n/).map((line) =>
     line.trim().replace(/^"|"$/g, "")
   )
-    .filter((line) => line.startsWith("https://"));
+    .filter((line) => line !== "" && line !== "url");
   return [...new Set(urls)];
 }
 
