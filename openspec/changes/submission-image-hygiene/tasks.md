@@ -7,7 +7,7 @@
   - the chosen stripping flag;
   - that every `candidate`, `candidate_no_limits` and `import_candidate` case shows no personal metadata, with orientation correct by pixels;
   - which formats the app's image picker can produce on Android and iOS;
-  - HEIC and GIF, checked by hand with the chosen transformation;
+  - HEIC and GIF, now fixtures of the verification script;
   - the verified list of formats.
 
   Done when every format the preset and the import will accept is verified, and the list to set as `allowed_formats` is recorded. Whether signatures issued before the rollout are stripped is a rollout check, in 5.1.

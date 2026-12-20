@@ -32,6 +32,8 @@ const FIXTURE_LIST: Fixture[] = [
   { file: "jpeg_orientation.jpg", visual: { width: 200, height: 300 } },
   { file: "png_meta.png", visual: { width: 640, height: 480 } },
   { file: "webp_meta.webp", visual: { width: 640, height: 480 } },
+  { file: "heic_meta.heic", visual: { width: 640, height: 480 } },
+  { file: "gif_meta.gif", visual: { width: 640, height: 480 } },
 ];
 
 type ExifToolRecord = Record<string, unknown>;
@@ -41,8 +43,11 @@ export function personalMetadataTags(record: ExifToolRecord): string[] {
   return Object.entries(record)
     .filter(([key, value]) => {
       if (key === "SourceFile" || key.startsWith("System:")) return false;
-      if (key.startsWith("File:") || key.startsWith("ExifTool:")) return false;
       const text = String(value);
+      // ExifTool reports a GIF comment under File; only the sentinel counts there.
+      if (key.startsWith("File:") || key.startsWith("ExifTool:")) {
+        return text.includes(SENTINEL);
+      }
       return text.includes(SENTINEL) || text.includes(SENTINEL_DATE) ||
         key.split(":").pop()!.startsWith("GPS");
     })

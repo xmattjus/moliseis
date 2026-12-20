@@ -170,8 +170,8 @@ deno test --allow-read --allow-write --allow-run=exiftool \
 ```
 
 Requires ExifTool on `PATH`. `fixtures/cloudinary_hygiene/make_fixtures.sh`
-regenerates the images with ImageMagick and ExifTool. HEIC is not covered;
-check it by hand if the app can upload it. Whether backup is enabled must also
+regenerates the images (JPEG, PNG, WebP, HEIC and GIF) with ImageMagick,
+ExifTool and Python with `pillow-heif`. Whether backup is enabled must also
 be confirmed in the Cloudinary console, because a missing versions list does not
 prove that older backups are absent.
 

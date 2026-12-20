@@ -32,7 +32,11 @@ export function personalMetadataCategories(
   const found = new Set<Category>();
   for (const [key, value] of Object.entries(record)) {
     const [group, name] = key.includes(":") ? key.split(":", 2) : ["", key];
-    if (group === "System" || group === "File" || group === "ExifTool") {
+    // A GIF or JPEG comment is reported under File; the rest of File is not metadata.
+    if (
+      group === "System" || group === "ExifTool" ||
+      (group === "File" && name !== "Comment")
+    ) {
       continue;
     }
     if (value === "" || value === null) continue;

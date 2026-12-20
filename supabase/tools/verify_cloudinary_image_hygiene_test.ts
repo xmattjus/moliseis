@@ -19,6 +19,8 @@ const files = [
   "jpeg_orientation.jpg",
   "png_meta.png",
   "webp_meta.webp",
+  "heic_meta.heic",
+  "gif_meta.gif",
 ];
 
 async function stripped(file: string): Promise<Uint8Array> {
@@ -46,13 +48,25 @@ Deno.test({
       await exifTool(await Deno.readFile(new URL(file, fixtures))),
     );
     assertEquals(tags.some((tag) => tag.includes("GPS")), true, file);
-    assertEquals(tags.some((tag) => tag.endsWith(":Artist")), true, file);
+    // GIF holds no EXIF, so its author is XMP Creator.
+    assertEquals(
+      tags.some((tag) => /:(Artist|Creator)$/.test(tag)),
+      true,
+      file,
+    );
     assertEquals(
       tags.some((tag) => tag.endsWith(":DateTimeOriginal")),
       true,
       file,
     );
   }
+});
+
+Deno.test({ name: "a GIF comment counts as metadata", ignore }, async () => {
+  const tags = personalMetadataTags(
+    await exifTool(await Deno.readFile(new URL("gif_meta.gif", fixtures))),
+  );
+  assertEquals(tags.includes("File:Comment"), true);
 });
 
 Deno.test({

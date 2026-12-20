@@ -37,6 +37,10 @@ Deno.test("categories cover location, author, device and capture time", () => {
     }),
     ["description"],
   );
+  assertEquals(
+    personalMetadataCategories({ "File:Comment": "Mario", "File:FileSize": 1 }),
+    ["description"],
+  );
 });
 
 Deno.test("Cloudinary URLs are audited on the stored original", () => {
