@@ -2,7 +2,7 @@
 
 ## 1. Cloudinary checks on the real account (gate)
 
-- [ ] 1.1 Run `supabase/tools/verify_cloudinary_image_hygiene.ts` against the real account. Verify by recording in the PR:
+- [x] 1.1 Run `supabase/tools/verify_cloudinary_image_hygiene.ts` against the real account. Verify by recording in the PR:
   - the content preset's transformation and allowed formats;
   - the chosen stripping flag;
   - that every `candidate`, `candidate_no_limits` and `import_candidate` case shows no personal metadata, with orientation correct by pixels;
@@ -12,7 +12,7 @@
 
   Done when every format the preset and the import will accept is verified, and the list to set as `allowed_formats` is recorded. Whether signatures issued before the rollout are stripped is a rollout check, in 5.1.
 
-  Recorded on 2026-12-20: JPEG, PNG, WebP, HEIC and GIF are clean in every candidate variant, stored as WebP with orientation correct by pixels, so `allowed_formats` is `jpg,png,webp,heic,gif`. Both editors use `image_picker` without filtering formats, so a gallery file in another format (for example AVIF, DNG or TIFF) will be refused at upload. Still open: which formats the picker returns on real Android and iOS devices.
+  Recorded on 2026-12-20: JPEG, PNG, WebP, HEIC and GIF are clean in every candidate variant, stored as WebP with orientation correct by pixels, so `allowed_formats` is `jpg,png,webp,heic,gif`. Both editors use `image_picker` without filtering formats, so a gallery file in another format (for example AVIF, DNG or TIFF) will be refused at upload. Picker check on 2026-12-20: a Pixel (Android 17) returned a JPEG photo as JPEG and a screenshot as PNG; the iOS 27.2 simulator returned a HEIC from the library as JPEG and a screenshot as PNG; all four uploads succeeded. A photo taken on a physical iPhone is not checked, but HEIC is in the verified list either way.
 - [x] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
   - the destroy method that worked and its response;
   - the seconds until the CDN answered 404;
