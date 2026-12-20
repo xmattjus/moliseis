@@ -44,16 +44,16 @@ A table, `private.image_destructions`, holds at most one row per `public_id`, wi
 - `generation`: a bigint taken from a sequence and changed by every new reservation;
 - `asset_id`: the Cloudinary object examined;
 - `state`: `pending` or `destroyed`;
-- `claim_id` and `claimed_at`: the current holder of the right to call Cloudinary for a `pending` row (used only by the fallback below);
+- `claim_id` and `claimed_at`: the current holder of the right to call Cloudinary for a `pending` row (see Destruction identity);
 - timestamps and an attempt count.
 
 Only `service_role` can reach it. Every function below takes `pg_advisory_xact_lock` on a hash of the `public_id` first. The lock is never held during a Cloudinary call.
 
 | Transition | Allowed only when | Effect |
 |---|---|---|
-| reserve(public_id, asset_id) | no reference exists, and the row is absent or `destroyed` | row becomes `pending` with a new generation (and, in the fallback, a new claim) |
+| reserve(public_id, asset_id) | no reference exists, and the row is absent or `destroyed` | row becomes `pending` with a new generation and a new claim |
 | confirm(public_id, generation, asset_id) | the row is `pending` with that generation and `asset_id` | row becomes `destroyed`, same generation |
-| take over (public_id, generation), fallback only | the row is `pending` with that generation and its claim is older than the claim lifetime | new `claim_id`, `claimed_at = now()` |
+| take over (public_id, generation) | the row is `pending` with that generation and its claim is older than the claim lifetime | new `claim_id`, `claimed_at = now()` |
 | reopen in an association (public_id, generation, verified_asset_id) | the row is `destroyed` with that generation, `verified_asset_id` differs from the row's `asset_id`, and the receipt matched the current object (see the preflight) | row is deleted, the insert proceeds |
 
 Any other call is a no-op that reports `stale`. In particular:
@@ -68,9 +68,7 @@ A worker with an old observation of object A therefore cannot overwrite `pending
 
 A destroy authorized for one incarnation of an image must never reach a later one. Generations fence the database state, but not a Cloudinary call already on its way: a worker that reserved object X and paused before calling Cloudinary could otherwise resume after another worker destroyed X, a re-upload created X′ and an association reopened it.
 
-**Preferred: destroy by `asset_id`.** The Upload API documents a destroy by `asset_id` with `invalidate=true`. The 2026-12-19 run sent it to `/image/destroy` and got HTTP 400; the documentation's syntax is `POST /:destroy`, so task 1.2 tries `/destroy` too. If either invalidates the CDN, every destroy and retry names the examined `asset_id`, and a stale call can only answer `not found`. Nothing else is needed.
-
-**Fallback: destroy by `public_id` under an exclusive, time-bounded claim.** Only if no `asset_id` destroy invalidates the CDN:
+A destroy by `asset_id` would make this automatic, but on the real account the Upload API refused it at both endpoints the documentation suggests (`/destroy`: HTTP 404; `/image/destroy`: HTTP 400, `public_id` required; task 1.2, 2026-12-20), and the Admin API by `asset_ids` does not invalidate the CDN. So the destroy names the `public_id`, under an exclusive, time-bounded claim:
 
 - Reserve and take-over give the caller a claim. Only the current claimant calls Cloudinary or confirms; confirm requires its `claim_id`.
 - A claim lasts 15 minutes. That exceeds twice the Edge Function wall-clock limit (400 seconds) plus the Cloudinary request timeout (30 seconds), so when another worker takes over, the earlier claimant's process, and any request it sent, has ended. Before each destroy call the claimant checks that more than its request timeout remains of its claim; otherwise it stops.
@@ -130,7 +128,7 @@ A new Edge Function, `cleanup-submission-images`, is invoked daily by an operato
 
 A `dry_run` flag reads but never writes. A `reconcile_only` flag runs step 1 alone, for rollback. Each run does three things:
 
-1. **Reconcile.** For each `pending` row, it looks up the object by `public_id`. If the object is absent, or its `asset_id` differs, it confirms with the row's generation. If the same object is still there, it destroys it again, by `asset_id` or, in the fallback, by `public_id` after taking over the claim.
+1. **Reconcile.** For each `pending` row, it looks up the object by `public_id`. If the object is absent, or its `asset_id` differs, it confirms with the row's generation. If the same object is still there, it takes over the claim and destroys it again by `public_id`.
 2. **Scan.** It lists `image/upload` resources with prefix `content_submissions/`, 500 per page. For each page, one read-only RPC returns which `public_id`s created more than 48 hours ago have no reference.
 3. **Destroy.** For each candidate it calls reserve, then destroys through the Upload API with `invalidate=true` as described under Destruction identity, then confirms with the generation (and claim) reserve returned. Only a confirmed absence (`ok` or `not found`) leads to a confirm call. Any other outcome stays `pending` for the next run.
 
@@ -177,7 +175,7 @@ This change only destroys images without references. Change 3 removes or withdra
 
 - [The empirical check shows that the flag does not strip every format or breaks orientation] → The transformation is chosen in task 1, before any code depends on it. If no flag works, the fallback is an explicit format re-encode, decided then.
 - [Cloudinary backup keeps destroyed copies] → Task 1.3 is a gate. If backups keep copies that cannot be deleted, or have no expiry compatible with invariants 15 and 18, destruction stops and the design is revised before release.
-- [A stale destroy reaches a newer incarnation] → Destroy by `asset_id`, or the exclusive claim of the fallback. A deterministic test pauses a worker before its destroy call, lets another finish the destruction, re-uploads and associates the image, resumes the first worker and requires the new object to survive; a variant does the same after an ambiguous timeout.
+- [A stale destroy reaches a newer incarnation] → The exclusive claim. A deterministic test pauses a worker before its destroy call, lets another finish the destruction, re-uploads and associates the image, resumes the first worker and requires the new object to survive; a variant does the same after an ambiguous timeout.
 - [Converting to WebP recompresses every new upload] → Accepted: the app already serves WebP, and the size limit already recompresses large images.
 - [Admin API rate limit (500/h on the Free plan)] → One listing call and one reference RPC per 500 images. Destructions are batched. The dry run measures the real volume.
 - [A `pending` row blocks a re-upload for up to a day] → It only affects an image that was orphaned and older than 48 hours. Reconciliation clears it, and the refusal is recoverable.

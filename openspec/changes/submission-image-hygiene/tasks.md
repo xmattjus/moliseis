@@ -11,13 +11,13 @@
   - the verified list of formats.
 
   Done when every format the preset and the import will accept is verified, and the list to set as `allowed_formats` is recorded. Whether signatures issued before the rollout are stripped is a rollout check, in 5.1.
-- [ ] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
+- [x] 1.2 From the same run, verify that the destroy check passes. Record in the PR:
   - the destroy method that worked and its response;
   - the seconds until the CDN answered 404;
   - that the re-upload created a new object that was downloadable;
   - that the cleanup succeeded.
 
-  Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API at `/image/destroy` rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes. Still to run: the Upload API destroy by `asset_id` at `/destroy`, with its stale retry. Its outcome selects the preferred or the fallback design under Destruction identity.
+  Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API at `/image/destroy` rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes. On 2026-12-20 the Upload API destroy by `asset_id` failed at `/destroy` (HTTP 404) and at `/image/destroy` (HTTP 400), so the design destroys by `public_id` under an exclusive claim; by `public_id` the CDN again answered 404 at the first check.
 - [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
 
   Recorded on 2026-12-19: backup disabled in the console, no copies retained; the script listed 0 versions.
@@ -30,13 +30,13 @@
   - `private.image_destructions`, with a generation drawn from a sequence;
   - the cleanup status table;
   - the read-only per-page reference RPC;
-  - the fenced reserve and confirm RPCs, and, only for the fallback design, the claim columns and the take-over RPC.
+  - the fenced reserve and confirm RPCs, the claim columns and the take-over RPC.
 
   Grant them only to `service_role`. Verify with database tests that:
   - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and non-matching paths resolve to null;
   - reservation refuses a referenced image, including one referenced only by soft-deleted media or by a rejected submission;
   - a reservation does not replace a `pending` row;
-  - in the fallback, a take-over is refused before the claim lifetime and accepted after, and a confirmation with a superseded claim changes nothing;
+  - a take-over is refused before the claim lifetime and accepted after, and a confirmation with a superseded claim changes nothing;
   - a confirmation with a stale generation or `asset_id` changes nothing.
 - [ ] 2.3 Change `add_submission_assets` to:
   - take sorted image locks after the parent lock;
@@ -58,7 +58,7 @@
 - [ ] 3.1 In `_shared/cloudinary.ts`:
   - return `asset_id` and `created_at` from lookup, keeping authoritative 404 distinct from timeout, rate limit, authentication and shape errors;
   - add paged resource listing by prefix;
-  - make the destroy call send `invalidate=true` through the Upload API, by `asset_id` if 1.2 proves it, else by `public_id`, with a 30-second request timeout, distinguishing `ok`, `not found` and uncertain outcomes;
+  - make the destroy call send `invalidate=true` through the Upload API, by `public_id`, with a 30-second request timeout, distinguishing `ok`, `not found` and uncertain outcomes;
   - add `allowed_formats` (from 1.1) to `uploadRemoteImage`;
   - add `fl_force_strip,f_webp` (from 1.1) to `prepareCloudinaryUploadFields`, whatever the size limits, and to `uploadRemoteImage`.
 
@@ -96,7 +96,7 @@
   - overlapping runs;
   - a reconciliation that finds a different object and confirms without destroying;
   - the interleaving from the design: worker A reserves X and pauses before its destroy call, worker B finishes the destruction, X is uploaded again as X′ and associated, A resumes, and X′ survives; a variant where A's destroy timed out with an unknown outcome;
-  - in the fallback, a claimant that stops when too little of its claim remains;
+  - a claimant that stops when too little of its claim remains;
   - an interrupted scan that is not recorded as complete;
   - a reconciliation that keeps failing without starving the scan;
   - a `reconcile_only` run that destroys and confirms every pending row and scans nothing;
