@@ -4,11 +4,19 @@
 
 See proposal.md for motivation and `architecture-comparison.md` for the alternative this design replaces. The current state that shapes the approach:
 
-- **Upload names.** App uploads use a content-addressed `public_id`, `content_submissions/<sha256>`, with `overwrite=false`. `prepare-cloudinary-upload` returns an existing object as a duplicate, so one object can serve several submissions, from different guests or from Admin. Installed clients refuse any other `public_id` in the signed contract.
+- **Upload names.** App uploads use a content-addressed `public_id`, `content_submissions/<sha256>`, with `overwrite=false`. The digest is declared by the client and not verified by the server (`prepare-cloudinary-upload`): the name is a deduplication key, not proof of the bytes, and the preset can change what is stored for the same file. `prepare-cloudinary-upload` returns an existing object as a duplicate, so one object can serve several submissions, from different guests or from Admin. Installed clients refuse any other `public_id` in the signed contract.
 - **References.** References are only URL text, in `submissions_assets.url` and `media.url`. Promotion copies submission URLs into `media` in the same transaction, while the submission asset row stays.
-- **Insertion points.** Public submit (`submit_content`), Admin association (`add_admin_submission_asset_once`) and external event import all insert through `add_submission_assets`. The first two resolve replay before calling it. Public replay is keyed by the client submission identity. Admin replay is keyed by the parent plus the receipt's exact URL, dimensions, MIME and duration.
+- **Writers of image references.** Five paths write `submissions_assets` or `media`:
+
+  | Writer | Path | Replay |
+  |---|---|---|
+  | Public submit | `submit-content` → `submit_content` → `add_submission_assets` | client submission identity |
+  | Admin staged Save | `associateStagedAsset` → `add_admin_submission_asset_once` → `add_submission_assets` | parent plus the receipt's exact URL, dimensions, MIME and duration |
+  | Admin add to a saved submission | `addAsset` → `add_submission_assets` directly (`admin_submission_store.ts`) | none |
+  | External event import | `import-external-events` → `add_submission_assets` | its own provenance |
+  | Promotion | `promote_content_submission` copies submission URLs into `media` | per submission |
 - **Public client.** The Public ViewModel prepares and uploads every image again on each attempt. Installed apps treat any error other than 400, 401, 405 and 429 as unconfirmed and keep the form. The `submit-content` response carries only the submission identifier.
-- **Admin client.** The Admin editor keeps a persisted upload receipt after a failed association and reuses it on the next Save. Installed Admin builds reject an association response whose URL, width or height differs from the receipt (`admin_content_submission_repository_impl.dart`), and compare later asset lists with the receipt's URL. Today the editor has no way to discard a receipt.
+- **Admin client.** The Admin editor keeps a persisted upload receipt after a failed association and reuses it on the next Save. Its staged association rejects a response whose URL, width or height differs from the receipt (`admin_content_submission_repository_impl.dart`), and compares later asset lists with the receipt's URL; `addAsset` accepts the returned asset as it is. Today the editor has no way to discard a receipt. #69 records that the in-app Admin has no users, so Admin and server change together, without compatibility with older builds.
 - **Signing and import.** Upload preparation signs only `w_*,h_*,c_limit`, plus the preset. External event import uploads by URL, at the root of the account under a random `public_id`, without a preset or transformation.
 - **Edge Function limits.** They run for at most 150 seconds on Free plans and 400 seconds on paid plans. `import-external-events` authorizes its cron caller with a dedicated secret header checked by `safeEqual`. Cron jobs are managed by the operator, not by migrations.
 - **Destroy and invalidation, measured on the real account (task 1).**
@@ -42,8 +50,18 @@ See proposal.md for motivation and `architecture-comparison.md` for the alternat
 
 All the safety of the cleanup comes from two properties:
 
-1. **No new reference to a staging name.** After the second migration, `add_submission_assets` refuses a URL whose canonical identity is a staging name. Promotion copies a URL only inside a transaction that already holds a reference to it. So references to staging names form the fixed historical set, which can only shrink. If the cleanup destroys a staging name without references, the only object it can reach is a staging upload. When that upload is a fresh re-upload of the same bytes, the effect is that its copy fails and the association is refused recoverably.
+1. **No new reference to a staging name.** After the second migration, `add_submission_assets` refuses a URL whose canonical identity is a staging name, and promotion refuses a submission with such an asset (see Promotion of historical images). So references to staging names form the fixed historical set, which can only shrink. If the cleanup destroys a staging name without references, the only object it can reach is a staging upload. When that upload is a fresh re-upload of the same bytes, the effect is that its copy fails and the association is refused recoverably.
 2. **A copy is referenced within one hour of its creation, or never.** `add_submission_assets` accepts a copy only when the `created_at` that Cloudinary returned for it is less than one hour before `clock_timestamp()`. The check is the last step before the insert, and it is made under the parent lock. Promotion again needs an existing reference. So a copy without references and older than one hour stays unreferenced forever, and destroying it needs no lock, claim or fence. A late or repeated destroy can only reach that same dead object, because its name is never reused.
+
+The second property rests on stated premises, each covered by a task:
+
+- every writer is one of the five above (task 2.1);
+- `created_at` comes from the Cloudinary copy response, and the check also refuses a value more than five minutes in the future, so clock skew cannot stretch the window;
+- an association transaction ends long before 24 hours: the Edge Function wall-clock limit bounds the request, and task 2.1 records the `statement_timeout` that applies to `service_role` in production;
+- the per-page reference RPC reads all its candidates in one statement, so it sees one snapshot;
+- the cleanup is enabled only after the second migration, so no transaction of the old contract is still running.
+
+**The boundary is permanent.** Once a destructive cleanup run has started, the second migration is never reverted and staging references are never accepted again, even with the cleanup unscheduled: a destroy that timed out can still take effect later, and it would reach a staging object that a reopened path had just referenced. A problem in the copy step is fixed forward, or associations are suspended, but they never fall back to staging names.
 
 Alternative: keep referencing staging names and fence destruction with a coordination table (the earlier draft). Rejected: Cloudinary destroys only by name and bounds no request, so every fence left a new interleaving.
 
@@ -60,9 +78,9 @@ Alternative: literal URL comparison. Rejected, because URLs of the same object c
 
 ### The copy step
 
-`submit-content` and `admin-content-submissions` copy each new image after validating the request and resolving replay, and before the insert RPC:
+One shared helper in `_shared/cloudinary.ts` copies each new image for the three writers that receive uploads: Public submit, Admin staged Save and Admin `addAsset`. It runs after the request is validated and replay is resolved, and before the insert RPC:
 
-1. **Source.** The server builds the source URL from the validated staging `public_id` and its own cloud name: `https://res.cloudinary.com/<cloud>/image/upload/<public_id>`, without version, transformation or extension. It never fetches a URL chosen by the client. Any incarnation of a staging name holds the same source bytes, so any of them is a valid source.
+1. **Source.** The server builds the source URL from the validated staging `public_id`, the receipt's validated version and its own cloud name: `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, without transformation or extension. It never fetches a URL chosen by the client. The version keeps the CDN from serving an earlier incarnation cached under an unversioned URL. If the object was destroyed and uploaded again since the receipt, Cloudinary still delivers the current object, whose source may differ from the receipt; the copy is stripped either way, and the row stores the copy's own dimensions. A client that declared a false digest can make other users' duplicates resolve to its bytes. That is the existing, accepted risk of client-declared deduplication, not something this change introduces or fixes.
 2. **Copy.** A signed upload by URL, as in `uploadRemoteImage`, with:
    - `public_id` `submissions/<uuid>` and `overwrite=false`;
    - the transformation `fl_force_strip,f_webp`;
@@ -82,11 +100,10 @@ A copy made before a request that then turns out to be a replay, or whose RPC re
 ### Replay stays first
 
 - **Public.** Replay is keyed by the authenticated user and the client submission identity. `submit-content` first calls a read-only replay lookup. If a submission is committed for that identity, it returns the replay without copying anything. `submit_content` still resolves replay first under its own lock, so a concurrent duplicate that copied too gets the replay, and its copies become orphans.
-- **Admin.** A new association stores its staged receipt in `submissions_assets.source_receipt` (jsonb: URL, width, height, MIME, duration). Before copying, `admin-content-submissions` looks for the replay match under the existing rules:
-  - the same parent, and a `source_receipt` equal to the request's receipt;
-  - or, for rows created before this change, which have no `source_receipt`, the same parent and URL, dimensions, MIME and duration equal to the receipt.
+- **Admin staged Save.** The logical association is one image in one submission, so replay is keyed by the parent plus the canonical upload identity of the receipt's URL, not by its exact URL. A re-uploaded image has the same `public_id` but may have another version; it must still find the association that a concurrent or earlier request committed. A new association stores its receipt in `submissions_assets.source_receipt` (jsonb: URL, width, height, MIME, duration). The replay match is a row of the same parent whose canonical upload identity is the receipt's, taken from `source_receipt.url`, or from `url` for rows created before this change. Before copying, `admin-content-submissions` looks for that match. A match returns the existing row without copying; `add_admin_submission_asset_once` repeats it under the parent lock. A match whose recorded width, height, MIME or duration differ from the receipt's is a `metadata_conflict`, as before.
 
-  A match returns the existing row without copying. `add_admin_submission_asset_once` repeats the match under the parent lock. Same parent and source URL with different metadata is a `metadata_conflict`, as before.
+  Example: request A copies and commits; request B, with the same receipt, found no match before A committed, and its copy fails because the cleanup destroyed the upload. B answers `ASSET_UNAVAILABLE`, the editor uploads the same file again, and the new receipt's canonical identity finds A's row: one association, no duplicate.
+- **Admin `addAsset`.** It keeps its current semantics, without replay, and goes through the copy helper.
 - **Lookup failure.** If the replay lookup fails, the function answers with its existing retryable error and copies nothing.
 
 ### Server responses
@@ -94,13 +111,17 @@ A copy made before a request that then turns out to be a replay, or whose RPC re
 - **Public.** `submit-content` returns the existing submission identifier for a replay, `ASSET_UNAVAILABLE` (409) when a staging object is gone, and `ASSET_COPY_UNAVAILABLE` (503) for other copy failures. A refusal writes nothing and consumes no quota.
 - **Admin.** `admin-content-submissions` returns the stored copy (`id`, `url`, `width`, `height`) for both `created` and `replayed`.
 
+### Promotion of historical images
+
+Promotion copies submission URLs into `media`. A submission still pending when this change ships can hold an asset whose URL is a staging name, uploaded before stripping existed, so promoting it would publish personal metadata. `promote_content_submission` therefore refuses a submission with any asset whose canonical identity is a staging name, with a new outcome, `asset_not_sanitized`, and writes nothing. The Admin editor reports it and keeps the submission pending. The historical-images change lifts the block by replacing those references with copies. An Admin can also lift it for one submission by deleting the photo and adding it again, which creates a copy. Promotion of submissions whose assets are copies, or images outside both prefixes such as import uploads, is unchanged.
+
 ### Admin client
 
 The Admin repository accepts an association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL. It no longer requires the receipt's URL or dimensions. The ViewModel persists the confirmed copy with the receipt, and recognizes an association in later asset lists by its `id` and the confirmed values. A persisted progress without confirmed values, from before this change, keeps the old comparison with the receipt.
 
 On `ASSET_UNAVAILABLE`, the ViewModel discards that asset's receipt, keeping the file and the session. Then it runs the upload and association again, once per asset per Save. A second refusal ends the Save in the `partialFailure` phase, so the Admin can retry later. On `ASSET_COPY_UNAVAILABLE` it keeps the receipt and stops recoverably, as for other unconfirmed failures. This needs one new session operation to clear an asset's progress.
 
-Installed Admin builds would reject the copy's URL. So the Admin app is released, and the Admins update, before the Edge Functions are deployed (see Migration Plan).
+The editor also handles `ASSET_UNAVAILABLE` and `ASSET_COPY_UNAVAILABLE` from `addAsset`, without automatic re-upload, and `asset_not_sanitized` from promotion. Because the in-app Admin has no users (#69), the Admin app and the server ship together.
 
 ### The cleanup function
 
@@ -110,30 +131,44 @@ A new Edge Function, `cleanup-submission-images`, is invoked daily by an operato
 - The secret is distinct from the importer's.
 - JWT verification is off in `config.toml`, as for the importer, so a Public or Admin session token grants nothing.
 
-Each run scans two prefixes, staging first:
+Each run scans two prefixes:
 
 | Prefix | Candidate when |
 |---|---|
 | `content_submissions/` | created more than 48 hours ago, and no row references its canonical identity |
 | `submissions/` | created more than 24 hours ago, and no row references its canonical identity |
 
-For each listing page of 500, one read-only RPC returns the candidates. Each candidate is destroyed through the Upload API by `public_id` with `invalidate=true` (task 1.2). There is no lock, reservation or confirmation: the two properties above make a destroy of a candidate safe at any time. The cleanup does not distinguish the outcomes:
+Each prefix is listed through the Admin API resource listing, oldest first (`direction=asc` by creation time), 100 per page, with Cloudinary's `next_cursor`. For each page, one read-only RPC returns the candidates, and the run destroys them through the Upload API by `public_id` with `invalidate=true` (task 1.2), at most 10 at a time, so a page fits well within the budget. There is no lock, reservation or confirmation: the two properties above make a destroy of a candidate safe at any time. Outcomes:
 
-- `ok` and `not found` count as destroyed;
-- a definite error or an unknown outcome counts as failed, and the next run evaluates the object again.
+- `ok` and `not found` count as destroyed. `not found` cannot invalidate cached CDN copies left by an earlier call whose answer was lost; task 1.7 checks which delivered URL forms an invalidating destroy clears;
+- a definite error or an unknown outcome counts as failed, and the next scan evaluates the object again.
+
+Progress:
+
+- **Cursor.** The run saves a prefix's `next_cursor` only after every candidate of the page was attempted. A run that stops mid-page repeats that page next time, which is harmless because destroys are idempotent and destroyed objects leave the listing. Objects added later appear after the cursor, because the listing is oldest first. If Cloudinary refuses a saved cursor, the prefix restarts from the beginning and the restart is counted. Task 1.8 checks that a cursor saved one day earlier still works.
+- **Early end.** The listing is oldest first, so the first object younger than the prefix's grace period ends the scan: everything after it is too young.
+- **Budget.** Each prefix gets half of the run's time budget, and a prefix that finishes early leaves its time to the other, so neither can starve. The listing makes at most a fixed number of Admin API calls per run, leaving room in the hourly Admin API limit for preparation lookups.
+- **Completion and failures.** A prefix's scan is complete when it reaches the early end. A complete scan records the number of candidates it left undestroyed and the creation time of the oldest of them, so a completed scan cannot hide failed destroys.
 
 The 48-hour staging grace lets a prepared or uploaded image be submitted within two days without a second upload. The 24-hour copy grace is a margin well beyond the one-hour window and any clock skew.
 
 A `dry_run` flag reads but never destroys. A one-row status table holds, per prefix:
 
 - the last run and the last complete scan;
-- the progress marker;
-- the counts (examined, kept, destroyed, failed);
+- the saved cursor and the start time of the scan in progress;
+- the counts (examined, kept, destroyed, failed) and the cursor restarts;
+- the undestroyed candidates of the last complete scan and the creation time of the oldest;
 - the number of consecutive failed runs.
 
-A run that stops on its time budget or a rate limit does not set the last complete scan. The next run resumes from the marker, the last scanned `public_id`, so referenced images at the start of the listing cannot starve the rest. When a scan that began in an earlier run reaches the end, `last_complete_scan` is the start time of that scan's first run. Each run logs one summary line with counts only.
+When a scan that began in an earlier run completes, `last_complete_scan` is the start time of that scan's first run. Each run logs one summary line with counts only.
 
-Monitoring does not depend on the job running. The operator runbook includes a manual check, at least weekly, of `last_complete_scan` for both prefixes and of the failed counts. A `last_complete_scan` older than three days is treated as an incident.
+Monitoring does not depend on the job running. The operator runbook includes a manual check, at least weekly, of both prefixes. Each of these is an incident:
+
+- a `last_complete_scan` older than three days;
+- undestroyed candidates in two consecutive complete scans;
+- an oldest undestroyed candidate created more than 14 days ago.
+
+The response is to find the cause of the failures and run the cleanup by hand until the backlog clears. With a 48-hour grace, a daily run and a weekly check, an image is destroyed within a month unless such an incident stays open.
 
 ### Metadata stripping
 
@@ -149,7 +184,7 @@ The guarantee covers only formats that were verified. `allowed_formats` is set o
 
 The read-only audit (`supabase/tools/audit_image_metadata.ts`) downloads every referenced image from its host and classifies its metadata.
 
-- **Statuses:** clean, personal, unavailable, unverified (a transformed URL without a version) or error. `verified` is true only when every URL is clean.
+- **Statuses:** clean, personal, unavailable, unverified or error. Unverified covers a transformed URL without a version, a file ExifTool does not read as an image, and an ExifTool error or warning. `verified` is true only when the list is not empty and every URL is clean; the operator compares `total` with a SQL count of the same export.
 - **`--retired` mode:** requests each URL exactly as stored, transformations included. A retired URL must be `unavailable`.
 
 On 2026-12-19 it found personal metadata in 26 of 116 `media` URLs and in 8 of 315 `submissions_assets` URLs.
@@ -164,33 +199,37 @@ Fixing those references is the historical-images change. It can replace each old
 This change only destroys images without references. Change 3 removes or withdraws references, and decides what counts as a legitimate residual use. Change 4 meets the deletion request deadline:
 
 - **After removing an account's rows**, it may destroy the account's copies without waiting for the daily run, as long as each copy is older than one hour, or the account can no longer associate images. Staging objects are shared by content, so change 4 leaves them to the cleanup, which destroys them once unreferenced. Destroying one earlier is safe too: at worst, someone's pending association is refused recoverably.
-- **The historical-images change** must create replacement references only through the copy step and the window check.
+- **Change 4 must also prove**, because this change does not:
+  - the ordinary grace periods never extend a deletion request's deadline;
+  - accepting a request stops new associations and late completions of the account (invariant 9);
+  - uploads made after the request with signatures issued before it are destroyed by the request's deadline, not one month after their own creation (invariant 18).
+- **The historical-images change** must create replacement references only through the copy step and the window check, and lifts the promotion block. Two constraints from the review of an earlier draft also apply to it: a replacement takes the parent lock that promotion takes, and retired URLs are recorded durably before each replacement or deletion, then reconciled after a restart.
 
 ## Risks / Trade-offs
 
-- **[An installed Admin build meets the new response]** It rejects the copy's URL, and its Save stops recoverably with an unconfirmed association. Its retries replay the same copy and keep failing until the Admin updates. Mitigation: the Admin app ships first, and the Admins update before the deploy (Migration Plan step 2).
+- **[Pending submissions with historical images cannot be promoted]** Until the historical-images change replaces them, or an Admin re-adds the photo. Accepted (decided by the owner): publishing them would expose personal metadata.
 - **[Copy latency]** It adds an under-2-second step to a Public submission (p95 with 5 images, measured from the operator's machine) and about 1.5 seconds to an Admin association.
 - **[Orphan copies from replays, refusals and timeouts]** Bounded by the 24-hour grace and the daily run.
 - **[Storage]** Staging and copy coexist until the staging cleanup.
 - **[A staging object disappears between preparation and submission]** The association is refused recoverably, and the next attempt uploads again. Public apps already do this. The Admin uploads once more per Save.
 - **[Cloudinary backup keeps destroyed copies]** Task 1.3 found backup disabled, with no copies retained. If that changes, destruction stops and the design is revised.
-- **[A writer of `submissions_assets` or `media` outside the known paths creates a reference]** It would break property 1 or 2. Task 2.1 audits every writer.
+- **[A writer of `submissions_assets` or `media` outside the five known paths creates a reference]** It would break property 1 or 2. Task 2.1 audits every writer.
+- **[Client-declared digests]** A false digest lets one upload stand in for other users' duplicates. Existing and accepted; copies are stripped either way.
 - **[Copies lose deduplication]** Identical images of different submissions get separate copies. That is intended: deleting one submission's copy never affects another.
 
 ## Migration Plan
 
-1. **Cloudinary gate.** Done in task 1: stripping, destroy with invalidation, backup, signature validity, copy latency.
-2. **Admin app.** Release the Admin app that accepts server copies, and confirm with the Admins that they updated. Public needs no release.
-3. **First migration.** Deploy the identity function, `source_receipt`, the window check and the lookups, still accepting staging URLs. Then add the stripping transformation and `allowed_formats` to the content preset, and deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`. From this point new associations reference copies.
-4. **Second migration.** It makes `add_submission_assets` refuse staging URLs, so no stale function version can create one.
-5. **Dry run.** Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts.
-6. **Enable.** Enable destruction and configure the daily cron. Observe one complete production run. Add the manual status check to the operator runbook.
+1. **Cloudinary gate.** Task 1: stripping, destroy with invalidation, backup, copy latency, the end-to-end copy, the delivered URL forms after destroy and cursor durability.
+2. **First migration and functions.** Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies.
+3. **Second migration.** It makes `add_submission_assets` refuse staging URLs, so no stale function version can create one.
+4. **Dry run.** Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts.
+5. **Enable.** Enable destruction and configure the daily cron. Observe one complete production run. Add the manual status check to the operator runbook.
 
-Rollback:
+Rollback is forward-only:
 
 - **The cleanup:** unschedule the cron. Nothing needs reconciling.
-- **The copy step:** returning to staging references needs the second migration reverted first, with the cleanup unscheduled. Images with personal metadata are never restored.
+- **The copy step:** before the first destructive run, the second migration can still be reverted. After it, never (see The boundary is permanent): a faulty copy step is fixed forward, or associations are suspended. Images with personal metadata are never restored.
 
 ## Open Questions
 
-None. Copy latency, stripping, destroy and backup were verified on the real account before this design.
+None. Copy latency, stripping, destroy and backup were verified on the real account before this design; tasks 1.6–1.8 verify the remaining Cloudinary behavior before any code depends on it.

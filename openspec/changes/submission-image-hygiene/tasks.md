@@ -20,7 +20,7 @@
   - that the cleanup succeeded.
 
   Recorded on 2026-12-19: Upload API destroy by `public_id` with `invalidate=true`, `ok`, CDN 404 after 15 seconds. The Upload API at `/image/destroy` rejected `asset_id`, and the Admin API delete by `asset_ids` left the CDN copy served for over five minutes. On 2026-12-20 the Upload API destroy by `asset_id` failed at `/destroy` (HTTP 404) and at `/image/destroy` (HTTP 400), so the cleanup destroys by `public_id`; by `public_id` the CDN again answered 404 at the first check.
-- [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.3 and 5.4 until the design is revised.
+- [x] 1.3 Record whether Cloudinary backup is enabled, whether it holds copies, and how long it keeps destroyed versions, confirmed in the console. Verify by recording the values in the PR and, for retained copies, an expiry in #69. Copies that cannot be deleted, or without an expiry compatible with invariants 15 and 18, block tasks 5.2 and 5.3 until the design is revised.
 
   Recorded on 2026-12-19: backup disabled in the console, no copies retained; the script listed 0 versions.
 - [x] 1.4 Verify on the real account that an upload signature is valid for at most one hour (relied on by the earlier draft; the copy design does not depend on it): run the verification script with `--signature-only`, which signs uploads 55, 65 and 120 minutes old. Record in the PR that only the first was accepted and the others were refused as stale. 
@@ -29,71 +29,86 @@
 - [x] 1.5 Measure the copy step on the real account with `supabase/tools/measure_cloudinary_copy_latency.ts` and a real phone photo. Verify by recording in the PR the p50 and p95 of one copy and of a 5-image batch, and that no copy failed.
 
   Recorded on 2026-12-20: one copy p50 1.23 s, p95 1.53 s; 5 copies in parallel p50 1.54 s, p95 1.70 s; network baseline 0.80 s; no failures; cleanup complete.
+- [ ] 1.6 Extend the verification script with the exact copy step of the design, and run it on the real account: upload a fixture with personal metadata without stripping (as an upload signed before the rollout would be stored), copy it by URL from `v<version>/<public_id>` into `submissions/<uuid>` with `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, then download the copy's original. Verify by recording in the PR that the copy has no personal metadata under the audit tool's classification, not only the sentinel check, that format, dimensions and orientation by pixels are correct, and that the cleanup destroyed both objects.
+- [ ] 1.7 Extend the destroy check to the delivered URL forms: after an invalidating destroy of an upload and of a copy, request the versioned original, an unversioned URL and a transformed URL like those the app requests. Verify by recording in the PR how long each form takes to answer 404. A form still served after `--cdn-wait` blocks 5.3 until the design is revised.
+- [ ] 1.8 Verify the resource listing the cleanup relies on: listing by prefix oldest first (`direction=asc`) with `max_results=100`, and a `next_cursor` saved and reused one day later. Verify by recording in the PR the order observed and whether the old cursor was accepted. If the order is not by creation time, or the cursor expires, revise the cleanup's progress rules before 3.4.
 
 ## 2. Database
 
-- [ ] 2.1 Audit every writer of `submissions_assets.url` and `media.url` in migrations, Edge Functions and the app. Confirm that new rows come only from `add_submission_assets` (Public, Admin, import) and from promotion inside a transaction that already references the URL. Verify by recording the list in the PR; any other writer is changed to one of these paths in 2.2.
+- [ ] 2.1 Confirm in migrations, Edge Functions and the app that the five writers of the design are the only ones that write `submissions_assets.url` or `media.url`, and record in the PR the `statement_timeout` that applies to `service_role` requests in production. Any other writer is changed to one of the five paths in 2.2.
 - [ ] 2.2 Add a first migration with:
   - the canonical identity function for `content_submissions/<64 hex>` and `submissions/<uuid>`, with expression indexes on both tables;
   - `submissions_assets.source_receipt` (jsonb);
-  - in `add_submission_assets`, the window check: a `submissions/` URL is accepted only with a `copy_created_at` less than one hour before `clock_timestamp()`, checked as the last step before the insert under the parent lock;
-  - in `add_admin_submission_asset_once`, replay matching on `source_receipt`, or on URL and metadata for rows without it, and storage of the receipt on insert;
-  - read-only replay lookups for Public (user and client submission identity) and Admin (parent and receipt), granted only to `service_role`;
-  - the cleanup status table, per prefix, and the read-only per-page RPC that returns which listed `public_id`s past their grace period have no reference.
+  - in `add_submission_assets`, the window check: a `submissions/` URL is accepted only with a `copy_created_at` less than one hour before `clock_timestamp()` and not more than five minutes after it, checked as the last step before the insert under the parent lock;
+  - in `add_admin_submission_asset_once`, replay keyed by the parent and the canonical upload identity, from `source_receipt.url` or, for older rows, from `url`, with `metadata_conflict` on other dimensions, MIME or duration, and storage of the receipt on insert;
+  - in `promote_content_submission`, the `asset_not_sanitized` outcome for a submission with any asset whose identity is an upload name, writing nothing;
+  - read-only replay lookups for Public (user and client submission identity) and Admin (parent and upload identity), granted only to `service_role`;
+  - the cleanup status table, per prefix, and the read-only per-page RPC that returns, in one statement, which listed `public_id`s past their grace period have no reference.
 
   Verify with database tests that:
   - URLs with different cloud names, versions, extensions or transformations resolve to the same identity, and other paths resolve to null;
-  - a copy older than one hour is refused, and one within the hour is accepted;
+  - a copy older than one hour, or more than five minutes in the future, is refused, and one within the window is accepted;
   - the per-page RPC treats as referenced an image referenced only by soft-deleted media or by a rejected submission, and applies 48 hours to uploads and 24 hours to copies;
-  - Admin replay returns the same row for the same receipt, a legacy row matched by URL, and `metadata_conflict` for the same URL with other metadata;
-  - concurrent same-receipt requests at capacity create one row.
+  - Admin replay returns the same row for a receipt with another version of the same upload, matches a legacy row by its URL, and returns `metadata_conflict` for other metadata;
+  - concurrent same-identity requests at capacity create one row;
+  - promotion of a submission with an upload-name asset returns `asset_not_sanitized` and writes nothing, while one with copies or import URLs is promoted as before.
 - [ ] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
 - [ ] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
 
 ## 3. Edge Functions
 
 - [ ] 3.1 In `_shared/cloudinary.ts`:
-  - add the copy: a signed upload by URL with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`;
-  - add paged resource listing by prefix;
+  - add the shared copy helper: a signed upload by URL from `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, built from validated values, with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`; and its failure classification with `lookupCloudinaryImage` (authoritative 404 → unavailable, anything else → copy unavailable);
+  - add paged resource listing by prefix, oldest first, 100 per page, with `next_cursor`;
   - make the destroy send `invalidate=true` through the Upload API, by `public_id`, distinguishing `ok`, `not found`, definite errors and unknown outcomes;
   - add `allowed_formats` and `fl_force_strip,f_webp` (from 1.1) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
 
-  Verify with `deno test` on `_shared/cloudinary_test.ts`, covering the copy request and response shape, null limits, pagination, and each destroy outcome.
-- [ ] 3.2 In `submit-content`: resolve replay with the read-only lookup before copying; copy every image in parallel from the server-built source URL; on any copy failure, look up the upload and answer 409 `ASSET_UNAVAILABLE` on an authoritative 404, otherwise 503 `ASSET_COPY_UNAVAILABLE`, without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:
+  Verify with `deno test` on `_shared/cloudinary_test.ts`, covering the source URL built from a receipt, the copy request and response shape, each failure class, null limits, pagination, and each destroy outcome.
+- [ ] 3.2 In `submit-content`: resolve replay with the read-only lookup before copying; copy every image in parallel with the shared helper; on any failure answer 409 `ASSET_UNAVAILABLE` or 503 `ASSET_COPY_UNAVAILABLE` without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:
   - a replay that copies nothing, also when the upload is gone;
   - a new submission whose rows hold the copies, with server dimensions;
   - a destroyed upload (409, no quota consumed);
   - a copy timeout with a failing lookup (503);
   - a concurrent duplicate whose RPC replays.
-- [ ] 3.3 In `admin-content-submissions`: validate that a receipt is an upload URL of the configured cloud; resolve replay before copying; copy and associate as in 3.2; return the stored copy for `created` and `replayed`. Verify with function tests for a replay without a copy, a legacy replay, a new association with a copy, a refused non-upload URL, and the 409 and 503 cases.
+- [ ] 3.3 In `admin-content-submissions`, for both `associateStagedAsset` and `addAsset`: validate that the URL is an upload URL of the configured cloud with a version; copy with the shared helper; return the stored copy. For `associateStagedAsset`, resolve replay before copying. Map `asset_not_sanitized` from promotion. Verify with function tests for:
+  - a staged replay without a copy, including a receipt with another version of the same upload, and a legacy replay;
+  - the R04 sequence: two requests with the same receipt, one copy succeeds and commits, the other fails because the upload was destroyed and answers 409, then a re-upload of the same file replays the first association; exactly one row results;
+  - a new staged association and an `addAsset` with copies, and both with a destroyed upload (409) and a copy timeout (503);
+  - a refused non-upload URL;
+  - a promotion refused with `asset_not_sanitized`.
 - [ ] 3.4 Add `cleanup-submission-images` with:
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
-  - per-page scanning of both prefixes, with their grace periods, resumed from the per-prefix progress marker;
-  - destroy of each candidate, counting `ok` and `not found` as destroyed and anything else as failed;
-  - dry run, time budget, the status row and a summary log line with counts only.
+  - per-prefix listing oldest first, ending at the first object younger than the grace period, with the cursor saved only after a page is fully attempted, a restart on a refused cursor, and a cap on Admin API calls per run;
+  - destroy of each candidate, at most 10 at a time, counting `ok` and `not found` as destroyed and anything else as failed;
+  - half of the time budget per prefix, with unused time passed on;
+  - dry run, the status row (cursor, scan start, counts, cursor restarts, undestroyed candidates of the last complete scan and the oldest's creation time) and a summary log line with counts only.
 
   Verify with function tests using fake Cloudinary and store dependencies:
   - a missing, wrong or user-token caller, unauthorized with no state read;
   - a recent and an old orphan in each prefix;
   - a shared upload and a promoted copy referenced from two tables;
   - a reference check failure, which destroys nothing;
-  - a destroy timeout, counted as failed and retried by the next run;
-  - an interrupted scan, not recorded as complete, resumed by the next run, which records the first run's start time;
+  - a scan over several pages; a budget that ends mid-page, whose page is repeated; objects added to the listing between runs; a refused cursor;
+  - a destroy that fails on every run, reported as undestroyed by each complete scan;
+  - both prefixes with old orphans and a budget too small for one of them, where neither starves;
   - a dry run that destroys nothing.
 
 ## 4. Flutter
 
 - [ ] 4.1 In the Admin repository, accept a staged association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL, without requiring the receipt's URL or dimensions. In `AdminSubmissionEditorViewModel`:
   - persist the confirmed copy with the receipt, and recognize the association by its `id` and confirmed values, falling back to the receipt for progress saved before this change;
-  - add a session operation that clears one staged asset's progress, and on `ASSET_UNAVAILABLE` clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
-  - on `ASSET_COPY_UNAVAILABLE`, keep the receipt and stop recoverably.
+  - add a session operation that clears one staged asset's progress, and on `ASSET_UNAVAILABLE` from staged association clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
+  - on `ASSET_COPY_UNAVAILABLE`, keep the receipt and stop recoverably;
+  - for `addAsset`, report `ASSET_UNAVAILABLE` and `ASSET_COPY_UNAVAILABLE` as recoverable failures without automatic re-upload;
+  - report `asset_not_sanitized` from promotion, keeping the submission pending.
 
   Verify with repository and ViewModel tests:
   - a copy with another URL is confirmed and survives a restart;
   - legacy progress still matches by receipt;
   - a successful re-upload leaves other confirmed images untouched;
   - a second refusal stops without a third upload;
-  - a 503 keeps the receipt.
+  - a 503 keeps the receipt;
+  - `addAsset` and promotion report the new errors.
 
   Run `flutter analyze` and the affected tests.
 - [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_COPY_UNAVAILABLE` from submission:
@@ -105,17 +120,17 @@
 
 ## 5. Release
 
-- [ ] 5.1 Release the Admin app with 4.1, and record in the PR that the Admins confirmed the update.
-- [ ] 5.2 Deploy the migration from 2.2. Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`. Then deploy the migration from 2.3. Verify against production that:
+- [ ] 5.1 Deploy the migration from 2.2. Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and release the Admin app with 4.1, together. Then deploy the migration from 2.3. Verify against production that:
   - a new Public submission stores a copy under `submissions/` with no personal metadata, checked with the audit tool;
   - its retry with the same payload is a replay;
-  - an Admin association returns a copy and its replay returns the same one.
-- [ ] 5.3 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR the counts per prefix and that nothing was destroyed.
-- [ ] 5.4 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check and the rollback from the design. Verify by recording in the PR one complete production run with its counts and the `last_complete_scan` of both prefixes.
+  - an Admin association returns a copy and its replay returns the same one;
+  - promoting a pending submission with an upload-name asset is refused with `asset_not_sanitized`.
+- [ ] 5.2 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR the counts per prefix and that nothing was destroyed.
+- [ ] 5.3 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check with its three incident conditions, and the forward-only rollback from the design. Verify by recording in the PR one complete production run with its counts, the `last_complete_scan` of both prefixes and the undestroyed candidates.
 
 ## Workflow follow-up
 
-- In #69, record that invariant 19 holds for new references by construction. Historical references (to upload names, and 6 root objects; the audit of 2026-12-19 found personal metadata in 11 Cloudinary `media` URLs and 8 `submissions_assets` URLs) need a separate change, a prerequisite of change 4. That change replaces them through the copy step and verifies with the audit tool, including `--retired`. Third-party images are excluded.
-- Carry into the historical-images change, from the CodeRabbit review of 5b7df1b: a replacement must take the parent lock that promotion takes, so a promotion cannot copy an old URL into `media` after the replacement; and the retired URLs must be recorded durably before each replacement or deletion, then reconciled after a restart.
-- Update #69 with the clarifications to invariants 18 and 19 that the first review proposed, if the owner accepts them.
+- #69 was updated on 2026-12-20 with the split into 2A (this change) and 2B (historical images), the exclusion of third-party images from invariant 19 and the promotion block. When this PR is approved, comment on #69 with the outcome.
+- The historical-images change (2B) carries the constraints listed in the design under "Contract with changes 3, 4 and the historical-images change", replaces historical references through the copy step, lifts the promotion block, and verifies with the audit tool, including `--retired`.
+- Change 4 carries the obligations listed in the same design section.
 - Archive the change after review and release.

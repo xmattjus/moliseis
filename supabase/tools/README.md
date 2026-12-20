@@ -189,7 +189,10 @@ URLs) and by category (`location`, `author`, `device`, `capture_time`, and
 `description` for free-text fields, which need a manual look). Any other tag
 that is not known technical metadata counts as `unreviewed`: unknown is never
 clean. Cloudinary URLs are audited on the stored original, without their
-delivery transformations; a transformed URL without a version is `unverified`.
+delivery transformations; a transformed URL without a version, a file that
+ExifTool does not read as an image, and an ExifTool error or warning are
+`unverified`. An empty list is never `verified`: compare `total` with a
+`select count(*)` of the same export.
 `verified` is true only when every URL was checked and found clean: use the
 first run for discovery, and require `verified` for the final check. The per-URL list of images
 that are not clean goes to the report file: keep it private and out of the

@@ -10,7 +10,11 @@ Every signed upload contract SHALL include the server-chosen transformation that
 - **THEN** the signed contract still includes the metadata-stripping transformation
 
 ### Requirement: Association copies the uploaded image server-side
-When a new Public submission or Admin association names an uploaded image, the server SHALL copy it, from a source URL it builds from the validated upload `public_id` and its own cloud name, into a unique copy, and SHALL persist the copy's URL and dimensions instead of the client's. The server SHALL NOT fetch a URL chosen by the client.
+When a new Public submission, Admin staged association or Admin addition to a saved submission names an uploaded image, the server SHALL copy it, from a source URL it builds from the validated upload `public_id` and its own cloud name, into a unique copy, and SHALL persist the copy's URL and dimensions instead of the client's. The server SHALL NOT fetch a URL chosen by the client.
+
+#### Scenario: Admin adds a photo to a saved submission
+- **WHEN** an Admin adds a photo to a submission that already exists
+- **THEN** the stored row references a copy, and an upload destroyed meanwhile is refused with `ASSET_UNAVAILABLE`
 
 #### Scenario: Client sends other dimensions
 - **WHEN** a request reports dimensions that differ from the uploaded image

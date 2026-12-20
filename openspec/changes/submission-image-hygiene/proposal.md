@@ -9,9 +9,10 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 ## What Changes
 
 - **Uploads become staging.** The upload contract of installed apps does not change, but an object under `content_submissions/` is now only a staging upload. No new row references it.
-- **Server-owned copies.** When `submit-content` or `admin-content-submissions` associates an image, the server copies it by URL into a unique, never-reused name (`submissions/<uuid>`) and strips personal metadata during the copy. The row stores the copy's URL and dimensions. A copy can receive its first reference only within one hour of its creation, enforced in the database. Replay is resolved before copying.
+- **Server-owned copies.** When `submit-content` or `admin-content-submissions` (staged Save and addition to a saved submission) associates an image, the server copies it by URL into a unique, never-reused name (`submissions/<uuid>`) and strips personal metadata during the copy. The row stores the copy's URL and dimensions. A copy can receive its first reference only within one hour of its creation, enforced in the database. Replay is resolved before copying. Once the cleanup has destroyed anything, the boundary is permanent: rollback is forward-only and never reopens references to upload names.
 - **Recoverable refusal.** If the staging object no longer exists, the association is refused with the recoverable `ASSET_UNAVAILABLE` (409), and the image is uploaded again. If the copy fails for another reason, the refusal is the retryable `ASSET_COPY_UNAVAILABLE` (503). Installed Public apps already treat both as unconfirmed: they keep the form and upload again on retry.
-- **Admin acknowledgement.** The Admin editor accepts the server copy as the acknowledged association, instead of requiring the receipt's URL back. Replay of a staged receipt returns the same copy. An unavailable receipt is discarded and its image is uploaded again, once per Save.
+- **Promotion block.** Promotion refuses a submission that still holds an upload name, uploaded before stripping existed, with `asset_not_sanitized`, until the historical-images change replaces it or an Admin re-adds the photo.
+- **Admin acknowledgement.** The Admin editor accepts the server copy as the acknowledged association, instead of requiring the receipt's URL back. Replay of a staged association is keyed by the image's upload identity, so a re-upload of the same file returns the same copy. An unavailable receipt is discarded and its image is uploaded again, once per Save.
 - **Daily cleanup.** A daily job, authorized by a dedicated cron secret, destroys, with CDN invalidation:
   - staging objects without references, uploaded more than 48 hours ago;
   - copies without references, created more than 24 hours ago.
@@ -22,8 +23,8 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the server copy, which is the guarantee for every new reference;
   - the content preset and the signed upload contract, so staging objects are clean too;
   - the import upload.
-- **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is a separate change, recorded in #69 as a prerequisite of change 4. Images hotlinked from third-party hosts are out of scope.
-- **Operator gate.** Initial operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup and copy latency. All passed on 2026-12-19 and 2026-12-20.
+- **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is change 2B, recorded in #69 as a prerequisite of change 4; this change is 2A. Images hotlinked from third-party hosts are out of scope, as recorded in #69.
+- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup and copy latency passed on 2026-12-19 and 2026-12-20; the exact copy step, the delivered URL forms after a destroy and the listing cursor are still to run.
 
 ## Capabilities
 
@@ -41,7 +42,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 ## Impact
 
 - **Database:** two migrations.
-  - The first adds the canonical identity function with expression indexes, the source receipt of Admin associations, the copy-window check, a read-only replay lookup, the per-page reference RPC and the cleanup status table.
+  - The first adds the canonical identity function with expression indexes, the source receipt of Admin associations, the copy-window check, the promotion block, read-only replay lookups, the per-page reference RPC and the cleanup status table.
   - The second, after the Edge Functions are deployed, makes `add_submission_assets` refuse new references to staging names.
   - A review of every other writer of `submissions_assets` and `media`, and database tests.
 - **Edge Functions:**
@@ -50,7 +51,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the signed contract in `prepare-cloudinary-upload`;
   - the import upload;
   - a new cleanup function.
-- **Flutter:** the Admin repository and `AdminSubmissionEditorViewModel` accept and persist the server copy, and re-upload an unavailable receipt once. Public needs no code change, only a test of the retry path. The Admin app must be released before the Edge Functions, because installed Admin builds reject a URL that differs from their receipt.
+- **Flutter:** the Admin repository and `AdminSubmissionEditorViewModel` accept and persist the server copy, re-upload an unavailable receipt once, and report the new errors of `addAsset` and promotion. Public needs no code change, only a test of the retry path. The in-app Admin has no users (#69), so it ships together with the server.
 - **Operations:**
   - the Cloudinary checks, already passed;
   - the preset flag;
@@ -59,5 +60,5 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - a manual status check in the runbook.
 - **Contracts with later changes:**
   - change 3 decides when withdrawn references disappear and whether residual uses are legitimate;
-  - change 4 removes an account's references and lets the cleanup, or a direct destroy of its unreferenced copies, remove the objects within the deletion deadline;
-  - the historical-images change replaces old references through the same copy step.
+  - change 4 removes an account's references and lets the cleanup, or a direct destroy of its unreferenced copies, remove the objects within the deletion deadline; it must prove that grace periods never extend that deadline and that late uploads with old signatures are covered;
+  - change 2B replaces old references through the same copy step and lifts the promotion block.

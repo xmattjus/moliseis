@@ -21,6 +21,14 @@ A new Public or Admin association SHALL reference a copy that the server made, i
 - **WHEN** any caller tries to insert a new reference to an upload name under `content_submissions/`
 - **THEN** the database refuses it and writes nothing
 
+### Requirement: The boundary between uploads and copies is permanent
+Once a destructive cleanup run has started, the system SHALL never again accept a new reference to an upload name, including during a rollback or while the cleanup is unscheduled. Problems in the copy path SHALL be fixed forward or handled by suspending associations.
+
+#### Scenario: Rollback after a destroy timed out
+- **GIVEN** a destroy of an upload timed out and Cloudinary may still process it
+- **WHEN** the operator unschedules the cleanup and rolls back other parts of the change
+- **THEN** associations still refuse upload names, so the late destroy cannot reach a referenced object
+
 ### Requirement: References are counted by asset identity
 An upload SHALL be identified by its `public_id` under `content_submissions/`, and a copy by its `public_id` under `submissions/`. Any `submissions_assets` or `media` row whose Cloudinary delivery URL path resolves to that `public_id`, whatever its cloud name, version, extension, transformation or status, SHALL count as a reference. This includes soft-deleted media and assets of rejected submissions. A URL whose path does not resolve SHALL NOT make another image unreferenced.
 
@@ -91,9 +99,18 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 - **THEN** the operator's periodic check finds the last complete scan older than three days
 
 ### Requirement: Scans do not systematically skip images
-Pagination, time budgets and rate limits SHALL NOT keep any image from being evaluated on later runs. A run that stops before the end SHALL NOT be recorded as a complete scan, and the next run SHALL resume from where it stopped.
+Pagination, time budgets and rate limits SHALL NOT keep any image from being evaluated on later runs, and neither prefix SHALL starve the other. A run that stops mid-page SHALL repeat that page, not skip it. A complete scan SHALL record the candidates it left undestroyed and the creation time of the oldest.
 
 #### Scenario: Referenced images fill the budget
 - **GIVEN** the images a run can reach within its budget are all referenced
 - **WHEN** later runs execute
 - **THEN** they reach the images beyond that point instead of restarting from the same ones
+
+#### Scenario: Run stops mid-page
+- **WHEN** the budget ends before every candidate of a page was attempted
+- **THEN** the next run processes that page again and no candidate is skipped
+
+#### Scenario: Destroys keep failing
+- **GIVEN** a candidate's destroy fails on every run
+- **WHEN** the scans complete
+- **THEN** each complete scan reports it as undestroyed with its creation time, so the operator's check sees it

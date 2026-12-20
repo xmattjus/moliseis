@@ -29,6 +29,18 @@ Every image that a new Public or Admin association references, and every image s
 - **WHEN** an app upload, a copy or an import names a format outside the verified list
 - **THEN** Cloudinary refuses it and nothing is referenced
 
+### Requirement: Promotion does not publish unsanitized uploads
+Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy.
+
+#### Scenario: Pending submission from before the rollout
+- **GIVEN** a submission created before this change holds a photo with GPS metadata under an upload name
+- **WHEN** an Admin promotes it after the rollout
+- **THEN** the promotion is refused with `asset_not_sanitized` and nothing is published
+
+#### Scenario: Photo re-added by the Admin
+- **WHEN** the Admin deletes that photo and adds it again, creating a copy, and promotes the submission
+- **THEN** the promotion publishes the copy, without personal metadata
+
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`, on its stored original, and SHALL report as not verified any image it cannot check. It SHALL also check a list of retired URLs exactly as stored. Fixing historical references is outside this change, and invariant 19 SHALL NOT be declared satisfied for historical images until that separate change passes its audit.
 
@@ -37,8 +49,12 @@ A read-only audit tool SHALL classify the personal metadata of every image refer
 - **THEN** it prints counts only, writes the images that are not clean only to a private report outside the repository, and changes nothing on Cloudinary or in the database
 
 #### Scenario: URL that cannot be checked
-- **WHEN** the audit cannot download or inspect an image, or the URL is invalid or transformed without a version
+- **WHEN** the audit cannot download an image, ExifTool does not read it as an image or reports an error or warning, or the URL is invalid or transformed without a version
 - **THEN** the audit is not verified
+
+#### Scenario: Empty export
+- **WHEN** the audit runs on an empty list
+- **THEN** it is not verified
 
 #### Scenario: Retired URL still served
 - **WHEN** a retired URL, requested exactly as stored, does not answer 404

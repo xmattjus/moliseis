@@ -146,8 +146,16 @@ Deno.test("URL list ignores header, blanks and duplicates", () => {
 
 Deno.test("audit separates personal, clean, unavailable and failed URLs", async () => {
   const records: Record<string, Record<string, unknown>> = {
-    "https://a/personal.jpg": { "GPS:GPSLatitude": 1 },
-    "https://a/clean.jpg": {},
+    "https://a/personal.jpg": {
+      "File:MIMEType": "image/jpeg",
+      "GPS:GPSLatitude": 1,
+    },
+    "https://a/clean.jpg": { "File:MIMEType": "image/webp" },
+    "https://a/page.html": { "File:MIMEType": "text/html" },
+    "https://a/warned.jpg": {
+      "File:MIMEType": "image/jpeg",
+      "ExifTool:Warning": "Truncated",
+    },
   };
   const fakeFetch =
     ((url: string) =>
@@ -168,25 +176,28 @@ Deno.test("audit separates personal, clean, unavailable and failed URLs", async 
       "https://a/broken.jpg",
       "not a url",
       "https://res.cloudinary.com/c/image/upload/w_400/a.jpg",
+      "https://a/page.html",
+      "https://a/warned.jpg",
     ],
     fakeFetch,
     (bytes) => Promise.resolve(records[new TextDecoder().decode(bytes)]),
   );
   assertEquals(summarize(entries), {
-    total: 6,
+    total: 8,
     verified: false,
     by_status: {
       personal: 1,
       clean: 1,
       unavailable: 1,
       error: 2,
-      unverified: 1,
+      unverified: 3,
     },
     by_category: { location: 1 },
   });
   // Unchecked URLs alone also block verification.
   assertEquals(summarize(entries.slice(1)).verified, false);
   assertEquals(summarize(entries.slice(1, 2)).verified, true);
+  assertEquals(summarize([]).verified, false);
 });
 
 Deno.test(

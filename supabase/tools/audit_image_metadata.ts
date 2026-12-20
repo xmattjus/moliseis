@@ -97,6 +97,13 @@ export function originalUrl(url: string): string | null {
   );
 }
 
+/** ExifTool read the file as an image without an error or warning. */
+export function inspectedImage(record: Record<string, unknown>): boolean {
+  return String(record["File:MIMEType"] ?? "").startsWith("image/") &&
+    record["ExifTool:Error"] === undefined &&
+    record["ExifTool:Warning"] === undefined;
+}
+
 /** Audits each URL in turn; a download or ExifTool failure never aborts the run. */
 export async function auditUrls(
   urls: string[],
@@ -121,9 +128,15 @@ export async function auditUrls(
         });
         continue;
       }
-      const categories = personalMetadataCategories(
-        await inspect(new Uint8Array(await response.arrayBuffer())),
+      const record = await inspect(
+        new Uint8Array(await response.arrayBuffer()),
       );
+      // Clean needs a complete inspection of an image, not just no findings.
+      if (!inspectedImage(record)) {
+        entries.push({ url, status: "unverified", categories: [] });
+        continue;
+      }
+      const categories = personalMetadataCategories(record);
       entries.push({
         url,
         status: categories.length > 0 ? "personal" : "clean",
@@ -180,7 +193,9 @@ export function summarize(
     total: entries.length,
     // Final verification needs every URL checked and none personal, or,
     // for retired URLs, every one unavailable.
-    verified: entries.every((entry) => entry.status === expected),
+    // An empty list proves nothing: compare `total` with the source count.
+    verified: entries.length > 0 &&
+      entries.every((entry) => entry.status === expected),
     by_status: byStatus,
     by_category: byCategory,
   };

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Staged association replay uses an exact uploaded receipt
-For Admin staged Save, one parent plus an identical staged receipt (URL, dimensions, MIME, duration) SHALL identify one association, which references the server copy of the receipt's image. Under parent serialization, matching replay SHALL return the existing lowest-ID match before pending/capacity rejection and without a new copy. Same receipt URL with conflicting metadata SHALL fail without insertion. It SHALL NOT impose global URL uniqueness or alter Public batch behavior.
+For Admin staged Save, one parent plus the canonical upload identity of the receipt SHALL identify one association, which references the server copy of the receipt's image. A match with other dimensions, MIME or duration is a conflict. Under parent serialization, matching replay SHALL return the existing lowest-ID match before pending/capacity rejection and without a new copy. It SHALL NOT impose global URL uniqueness or alter Public batch behavior.
 
 #### Scenario: Association response lost then parent moderated
 - **GIVEN** the exact receipt was associated before its response was lost
@@ -15,8 +15,13 @@ For Admin staged Save, one parent plus an identical staged receipt (URL, dimensi
 - **WHEN** they run concurrently
 - **THEN** exactly one additional association is created and replay returns it rather than consuming a sixth slot
 
+#### Scenario: Re-upload after a concurrent commit
+- **GIVEN** request A committed the association while request B, with the same receipt, was refused as unavailable
+- **WHEN** the editor uploads the same file again and associates the new receipt, whose URL has another version
+- **THEN** replay returns A's association and no second row is created
+
 #### Scenario: Conflicting metadata or legacy duplicates
-- **WHEN** the receipt URL exists with different metadata or multiple identical legacy rows exist
+- **WHEN** the upload identity exists with different metadata or multiple identical legacy rows exist
 - **THEN** conflicting metadata causes no insert, and exact replay returns the lowest matching row without legacy cleanup
 
 #### Scenario: Receipt associated before this change
