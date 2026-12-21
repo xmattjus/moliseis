@@ -112,6 +112,8 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (216 files, `TZ=Europe/Rome`) passes with 4252 tests and 9 pre-declared skips; strict OpenSpec validation passes.
 - 4.10, 22 mutations, each failing the expected check: session and error Replay `1`, `sendDefaultPii`, `attachScreenshot` and `attachViewHierarchy` enabled, removed `beforeSend`, `traceLifecycle` `static`, Replay `debug ? 0 : 1`, `debug: true`, `debug: false`, `debug` not forwarded, a later `if (!debug)` assignment (contract test); Replay `kDebugMode ? 0 : 1`, `attachScreenshot = kReleaseMode`, init removed, second init, init configuring another object, `initializeSentry` called outside the callback or from another file, protected override and `debug: false` in native acceptance (source check); telemetry initialized regardless of consent (bootstrap test).
 - Not mutated: the native verdicts, which run only on the simulator or a device.
+- CI on `211a2b4`: `Flutter analyze`, `Autonomous Flutter tests`, `Autonomous Deno tests` and `Android Debug build` passed; the merged-manifest step listed only `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, with no profiling metadata.
+- iOS run on `211a2b4`: Profile and Release builds passed; the Release `Info.plist` has 35 keys, none matching `sentry` or `profil`. `prepare` and `disabled` passed with `requests=0` after the 5-second window; `active` passed with `requests=4`, `envelopes=4`.
 
 ### Required checks (task 3.4)
 
