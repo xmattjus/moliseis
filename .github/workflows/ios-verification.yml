@@ -1,0 +1,92 @@
+name: iOS verification
+
+# Manual: run when the Sentry SDK, native iOS configuration or telemetry
+# bootstrap changes. Release runtime on a physical device stays out of scope.
+on:
+  workflow_dispatch:
+  # workflow_dispatch only works once this file is on the default branch;
+  # a PR that changes the workflow runs it to verify the change.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/ios-verification.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.47.5"
+
+jobs:
+  ios:
+    name: iOS builds and simulator acceptance
+    runs-on: macos-26
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build iOS Profile
+        run: flutter build ios --profile --no-codesign --no-pub
+
+      - name: Build iOS Release
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Check Release Info.plist
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYS="$(plutil -convert json -o - build/ios/iphoneos/Runner.app/Info.plist | jq -r 'keys[]')"
+          if MATCHES="$(grep -i -E 'sentry|profil' <<<"$KEYS")"; then
+            echo "::error::Unexpected Sentry or profiling keys in Info.plist:"
+            echo "$MATCHES"
+            exit 1
+          fi
+          echo "No Sentry or profiling keys among $(wc -l <<<"$KEYS" | tr -d ' ') Info.plist keys."
+
+      - name: Boot iOS simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available --json \
+            | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')"
+          test -n "$UDID" && test "$UDID" != null
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+
+      # Separate processes on one installation: persisted consent OFF, then ON
+      # with revocation, then OFF again. The simulator runs Debug builds only.
+      - name: Native consent acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          for phase in prepare active disabled; do
+            flutter test --no-pub --no-uninstall \
+              integration_test/sentry_consent_native_test.dart \
+              -d "$SIMULATOR_UDID" \
+              --dart-define=CONSENT_PHASE="$phase" \
+              --reporter expanded
+          done
