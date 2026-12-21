@@ -12,8 +12,9 @@ The follow-up review of PR #57 showed that the native consent acceptance test bu
 - Move the Sentry configuration assertion of `test/utils/logging/supabase_reporting_test.dart` into the contract test, keep its `SentrySupabaseClient(enableErrors: false)` check and retire the regex helper `productionSentryPrivacyConfigured`.
 - Rework the native acceptance markers so they survive the production `beforeSend` (which strips exception messages) while still identifying the specific pre- and post-revocation events.
 - Add an Android Debug build job to pull-request CI on every PR (it runs in parallel and finishes before the Flutter test job); add it to the `main` ruleset's required checks without removing the existing ones; update `.github/CI.md`.
+- Add a manual macOS workflow that builds iOS Profile and Release, checks the Release `Info.plist` and runs the native consent acceptance on an iOS simulator, since no Apple device is available.
 - Point `AGENTS.md` at the canonical specs and privacy regression tests.
-- Record the native (Android merged manifest, OFF/ON acceptance, payloads), iOS Profile/Release and targeted mutation campaign results in `tasks.md`.
+- Record the native (Android merged manifest, OFF/ON acceptance, payloads), iOS (builds, `Info.plist`, simulator acceptance) and targeted mutation campaign results in `tasks.md`.
 
 No consent, Replay or payload behavior changes.
 
@@ -34,5 +35,5 @@ None.
 - `lib/main.dart`, new `lib/config/sentry_configuration.dart` (shared options, production callback and the only production SDK init).
 - `integration_test/sentry_consent_native_test.dart`.
 - `test/utils/logging/sdk_boundary_test.dart`, `test/support/sdk_boundary_source.dart`, `test/utils/logging/supabase_reporting_test.dart`, new `test/config/sentry_configuration_test.dart`.
-- `.github/workflows/pull-request.yml`, `.github/CI.md`, `AGENTS.md`, the `main` branch ruleset (owner action).
+- `.github/workflows/pull-request.yml`, new `.github/workflows/ios-verification.yml`, `.github/CI.md`, `AGENTS.md`, the `main` branch ruleset (owner action).
 - No backend, dependency, Kotlin or consent state-machine changes.

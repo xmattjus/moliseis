@@ -43,7 +43,7 @@ eseguono solo dopo un aggiornamento del branch.
   3 minuti, meno del job dei test Flutter (6–8 minuti) con cui gira in parallelo,
   quindi non allunga l'attesa e non serve un filtro sui file. Intercetta errori di compilazione nativa e
   di manifest; non sostituisce le verifiche sul dispositivo (merged manifest,
-  acceptance nativa OFF/ON, iOS Profile/Release), che restano manuali.
+  acceptance nativa OFF/ON su Android), che restano manuali.
 
 I job sono indipendenti: un fallimento di analyze non impedisce l'esecuzione dei
 test. Nessun `continue-on-error`, esclusione per nome di test fallito o neutralizzazione
@@ -81,6 +81,24 @@ non viene eseguito `build_runner`, non si crea `.env` e non si configurano segre
 di produzione. I test autonomi usano stub HTTP, fake e fixture gestite dal test
 (incluso un fake server Cloudinary su loopback), senza backend esterni.
 
+## Verifica iOS manuale
+
+Il workflow `ios-verification.yml` (`macos-26`, Xcode 26.6) si avvia a mano da
+Actions quando cambiano l'SDK Sentry, la configurazione nativa iOS o il bootstrap
+della telemetria. Senza firma, compila iOS Profile e Release e verifica che
+l'`Info.plist` della build Release non contenga chiavi Sentry o di profiling.
+Poi esegue `integration_test/sentry_consent_native_test.dart` su un simulatore iOS
+nelle fasi `prepare`, `active` e `disabled`, in processi separati sulla stessa
+installazione (`--no-uninstall`): consenso salvato OFF senza telemetria, ON con
+eventi correlati e revoca, di nuovo OFF. Gira anche sulle PR che modificano il
+workflow, perché `workflow_dispatch` funziona solo quando il file è su `main`.
+Non è un required check e non usa segreti.
+
+Il simulatore esegue solo build Debug: l'esecuzione di una build Release su iOS non
+è osservata. È un rischio accettato, finché non c'è un dispositivo Apple disponibile:
+l'unica differenza di modalità nella configurazione è il ramo `kDebugMode`, coperto
+dal test di contratto.
+
 ## Test con servizi locali, fuori dalla prima CI
 
 `test/integration/` è riservata ai test con stack locale e viene esclusa
@@ -107,8 +125,8 @@ Un futuro job per lo stack locale dovrà predisporre esplicitamente servizi,
 migration e fixture e lasciare propagare i fallimenti.
 
 Restano fuori i test SQL/migration/RLS e gli altri test Deno con servizi
-sotto `supabase/tests/`, i test su device o emulatori, build iOS e build Android
-release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
+sotto `supabase/tests/`, i test su device o emulatori, build iOS (vedere la
+verifica manuale sopra) e build Android release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
 controlli è dichiarato coperto dalla CI delle PR.
 
 ## Verifica iniziale (storico)

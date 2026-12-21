@@ -48,5 +48,6 @@ The application SHALL retain official native SDK integration and public lifecycl
 #### Scenario: Native integration is re-verified after SDK or native changes
 
 - **WHEN** the Sentry SDK version, native Android or iOS configuration, or telemetry bootstrap changes
-- **THEN** the merged Android manifest and native OFF/ON acceptance are re-verified on real builds, iOS Profile and Release builds succeed and separate Release launches on device are observed with persisted consent OFF and then persisted consent ON
-- **AND** build success, host test results and on-device runtime observations are recorded separately
+- **THEN** the merged Android manifest and native OFF/ON acceptance are re-verified on real builds, iOS Profile and Release builds succeed, the Release `Info.plist` is inspected, and native acceptance runs on an iOS simulator in separate processes with persisted consent OFF and then persisted consent ON
+- **AND** build success, host test results, simulator and on-device runtime observations are recorded separately
+- **AND** an iOS Release launch on a physical device is recorded when a device is available, otherwise its absence is recorded as an accepted risk
