@@ -1,8 +1,12 @@
 import { assertEquals } from "jsr:@std/assert@1";
 
 import {
+  copyPassed,
+  copySourceUrl,
+  deliveryForms,
   destroyPassed,
   exifTool,
+  listingOrder,
   orientationByPixels,
   personalMetadataTags,
   secondsUntilCdnStops,
@@ -222,4 +226,59 @@ Deno.test("signature validity passes only for a one-hour limit", () => {
     ]),
     false,
   );
+});
+
+Deno.test("the copy source is the versioned original without extension", () => {
+  const url =
+    "https://res.cloudinary.com/demo/image/upload/v1712345678/content_submissions/abc.webp";
+  assertEquals(
+    copySourceUrl("demo", url, "content_submissions/abc"),
+    "https://res.cloudinary.com/demo/image/upload/v1712345678/content_submissions/abc",
+  );
+  let refused = false;
+  try {
+    copySourceUrl("demo", url.replace("/v1712345678", ""), "x");
+  } catch {
+    refused = true;
+  }
+  assertEquals(refused, true);
+});
+
+Deno.test("a copy passes only if its source carried metadata", () => {
+  const clean = {
+    sourceHasMetadata: true,
+    format: "webp",
+    personal: [],
+    auditCategories: [],
+    auditInspected: true,
+    orientationOk: true,
+  };
+  assertEquals(copyPassed(clean), true);
+  assertEquals(copyPassed({ ...clean, sourceHasMetadata: false }), false);
+  assertEquals(copyPassed({ ...clean, format: "jpg" }), false);
+  assertEquals(copyPassed({ ...clean, auditCategories: ["location"] }), false);
+  assertEquals(copyPassed({ ...clean, auditInspected: false }), false);
+});
+
+Deno.test("delivery forms cover versioned, unversioned and transformed", () => {
+  const forms = deliveryForms(
+    "https://res.cloudinary.com/demo/image/upload/v17/submissions/id-1.webp",
+  );
+  assertEquals(forms, {
+    versioned:
+      "https://res.cloudinary.com/demo/image/upload/v17/submissions/id-1.webp",
+    unversioned:
+      "https://res.cloudinary.com/demo/image/upload/submissions/id-1.webp",
+    unversioned_no_extension:
+      "https://res.cloudinary.com/demo/image/upload/submissions/id-1",
+    transformed:
+      "https://res.cloudinary.com/demo/image/upload/w_400/v17/submissions/id-1.webp",
+  });
+});
+
+Deno.test("listing order tells creation order from name order", () => {
+  const created = ["p/d", "p/c", "p/b"];
+  assertEquals(listingOrder(["p/d", "p/c"], created), "created_at_asc");
+  assertEquals(listingOrder(["p/b", "p/c"], created), "public_id_asc");
+  assertEquals(listingOrder(["p/c", "p/b"], created), "other");
 });

@@ -149,6 +149,30 @@ implementation.
   only the first to be accepted, the others refused as stale (task 1.4).
   `--signature-only` runs this check alone.
 
+`--check` runs one of the gates of tasks 1.6–1.8 alone instead:
+
+- `copy` (1.6): uploads each fixture without stripping under
+  `content_submissions/`, requires it to keep its metadata, copies it by URL
+  from `v<version>/<public_id>` into `submissions/<uuid>` with
+  `overwrite=false`, the flag and `allowed_formats`, then checks the copy's
+  original with the sentinel and with the audit tool's classification, plus
+  WebP format, size and orientation by pixels.
+- `cdn-forms` (1.7): warms the versioned original, the unversioned URL with
+  and without extension and a `w_400` derivative of an upload and of its copy,
+  destroys each by `public_id` with invalidation, and reports the seconds until
+  each form answers 404. The app requests stored versioned URLs unchanged;
+  `w_400` stands for a transformed form. A form still served after
+  `--cdn-wait` fails the gate.
+- `listing-start` and `listing-resume` (1.8): the first creates three objects
+  under `moliseis_listing_check/<run>/`, named in the reverse of their creation
+  order, lists the prefix with `direction=asc` and reports whether the order
+  is by creation time or by name. It saves the prefix and `next_cursor` to
+  `--state` and keeps the objects. Run the second at least 20 hours later: it
+  adds a fourth object, resumes from the saved cursor, reports whether the
+  cursor was accepted and the rest followed in creation order, then destroys
+  all four and deletes the state file. Pages hold two objects, not 100, so
+  three objects produce a cursor; the page size does not change the order.
+
 Every object it creates is registered before upload, destroyed at the end and
 tagged `moliseis_hygiene_check`. The output contains results only: no secrets,
 URLs or metadata values. It exits with status 1 if:
@@ -157,7 +181,8 @@ URLs or metadata values. It exits with status 1 if:
 - the CDN still serves the destroyed object within `--cdn-wait`;
 - a task 1.2 property fails;
 - a signature older than one hour is accepted, or one of 55 minutes is refused;
-- the final cleanup fails.
+- the final cleanup fails;
+- with `--check`, the chosen gate fails.
 
 The sentinel check only detects the synthetic fixtures; it is not a policy for
 deciding which real images to sanitize.
@@ -169,6 +194,8 @@ deno run --allow-env --allow-net=api.cloudinary.com,res.cloudinary.com \
   --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene.ts \
   [--flag fl_force_strip,f_webp] [--cdn-wait 300] [--skip-destroy] [--signature-only]
+  # or: --check copy | --check cdn-forms | --check listing-start --state <file>
+  #   | --check listing-resume --state <file>
 deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/verify_cloudinary_image_hygiene_test.ts
 ```

@@ -7,11 +7,17 @@
 import jpeg from "npm:jpeg-js@0.4.4";
 
 import { cloudinarySignature } from "../functions/_shared/cloudinary.ts";
+import {
+  inspectedImage,
+  personalMetadataCategories,
+} from "./audit_image_metadata.ts";
 
 const SENTINEL = "MOLISEIS-SENTINEL";
 const SENTINEL_DATE = "1999:12:31 23:59:58";
 const CHECK_TAG = "moliseis_hygiene_check";
 const FIXTURES = new URL("./fixtures/cloudinary_hygiene/", import.meta.url);
+/** The verified list of task 1.1, set on the preset, the copy and import. */
+const ALLOWED_FORMATS = "jpg,png,webp,heic,gif";
 
 type Config = {
   cloudName: string;
@@ -162,7 +168,12 @@ async function upload(
   file: Fixture,
   publicId: string,
   transformation: string | null,
-  { usePreset = true, ageSeconds = 0 } = {},
+  {
+    usePreset = true,
+    ageSeconds = 0,
+    sourceUrl = undefined as string | undefined,
+    allowedFormats = undefined as string | undefined,
+  } = {},
 ): Promise<Uploaded> {
   const signable: Record<string, string> = {
     public_id: publicId,
@@ -173,12 +184,18 @@ async function upload(
   // External event import uploads without the preset.
   if (usePreset) signable.upload_preset = config.uploadPreset;
   if (transformation) signable.transformation = transformation;
+  if (allowedFormats) signable.allowed_formats = allowedFormats;
   const form = new FormData();
   for (const [key, value] of Object.entries(signable)) form.set(key, value);
   form.set("api_key", config.apiKey);
   form.set("signature", await cloudinarySignature(signable, config.apiSecret));
-  const bytes = await Deno.readFile(new URL(file.file, FIXTURES));
-  form.set("file", new Blob([bytes]), file.file);
+  if (sourceUrl) {
+    // Upload by URL, as the server-side copy step does.
+    form.set("file", sourceUrl);
+  } else {
+    const bytes = await Deno.readFile(new URL(file.file, FIXTURES));
+    form.set("file", new Blob([bytes]), file.file);
+  }
 
   const response = await fetch(apiUrl(config, "image/upload"), {
     method: "POST",
@@ -443,6 +460,357 @@ function variants(flag: string): Variant[] {
   ];
 }
 
+/** Downloads a stored original and checks its metadata, size and orientation. */
+async function inspectStored(
+  uploaded: Uploaded,
+  fixture: Fixture,
+  limited: boolean,
+) {
+  const bytes = await download(uploaded.secureUrl);
+  const record = await exifTool(bytes);
+  const shown = visualSize(record);
+  const expected = !limited && fixture.file === "jpeg_large.jpg"
+    ? { width: 2600, height: 1800 }
+    : fixture.visual;
+  // Allow one pixel of resize rounding.
+  const sizeOk = shown !== null &&
+    Math.abs(shown.width - expected.width) <= 1 &&
+    Math.abs(shown.height - expected.height) <= 1;
+  let pixels: boolean | null = true;
+  if (fixture.file === "jpeg_orientation.jpg") {
+    pixels = orientationByPixels(bytes, record);
+    if (pixels === null) {
+      // Stored in another format: check the pixels of a JPEG delivery.
+      const jpg = await download(
+        uploaded.secureUrl.replace("/upload/", "/upload/f_jpg/"),
+      );
+      pixels = orientationByPixels(jpg, await exifTool(jpg));
+    }
+  }
+  return {
+    personal: personalMetadataTags(record),
+    // The audit's stricter classification, as task 1.6 requires.
+    auditCategories: personalMetadataCategories(record),
+    auditInspected: inspectedImage(record),
+    shown,
+    pixels,
+    orientationOk: sizeOk && pixels === true,
+  };
+}
+
+/** The copy step's source: the versioned original, built from its parts. */
+export function copySourceUrl(
+  cloudName: string,
+  secureUrl: string,
+  publicId: string,
+): string {
+  const version = secureUrl.match(/\/upload\/v(\d+)\//)?.[1];
+  if (!version) throw new Error("source URL has no version");
+  return `https://res.cloudinary.com/${
+    encodeURIComponent(cloudName)
+  }/image/upload/v${version}/${publicId}`;
+}
+
+/** Copies a stored object into `submissions/<uuid>` as the design specifies. */
+async function copyToSubmissions(
+  config: Config,
+  source: Uploaded,
+  fixture: Fixture,
+  flag: string,
+  created: Set<string>,
+): Promise<Uploaded> {
+  const publicId = `submissions/${crypto.randomUUID()}`;
+  created.add(publicId);
+  return await upload(config, fixture, publicId, flag, {
+    usePreset: false,
+    sourceUrl: copySourceUrl(
+      config.cloudName,
+      source.secureUrl,
+      source.publicId,
+    ),
+    allowedFormats: ALLOWED_FORMATS,
+  });
+}
+
+/** Task 1.6: an unstripped upload copied by the design's exact copy step. */
+async function copyChecks(
+  config: Config,
+  runId: string,
+  flag: string,
+  created: Set<string>,
+) {
+  const results = [];
+  for (const fixture of FIXTURE_LIST) {
+    const sourceId = `content_submissions/${await sha256Hex(
+      `${runId}|copy|${fixture.file}`,
+    )}`;
+    created.add(sourceId);
+    try {
+      // No preset and no transformation: stored as an old signature could be.
+      const source = await upload(config, fixture, sourceId, null, {
+        usePreset: false,
+      });
+      const sourceRecord = await exifTool(await download(source.secureUrl));
+      const sourceHasMetadata = personalMetadataTags(sourceRecord).length > 0;
+      const copy = await copyToSubmissions(
+        config,
+        source,
+        fixture,
+        flag,
+        created,
+      );
+      const stored = await inspectStored(copy, fixture, false);
+      results.push({
+        fixture: fixture.file,
+        source_has_metadata: sourceHasMetadata,
+        copy_format: copy.format,
+        copy_size: `${copy.width}x${copy.height}`,
+        orientation_ok: stored.orientationOk,
+        personal_metadata: stored.personal,
+        audit_categories: stored.auditCategories,
+        audit_inspected: stored.auditInspected,
+        pass: copyPassed({
+          sourceHasMetadata,
+          format: copy.format,
+          personal: stored.personal,
+          auditCategories: stored.auditCategories,
+          auditInspected: stored.auditInspected,
+          orientationOk: stored.orientationOk,
+        }),
+      });
+    } catch (error) {
+      results.push({
+        fixture: fixture.file,
+        error: error instanceof Error ? error.message : "unknown error",
+        pass: false,
+      });
+    }
+  }
+  return results;
+}
+
+/** A copy passes only if its source really carried metadata to remove. */
+export function copyPassed(result: {
+  sourceHasMetadata: boolean;
+  format: string;
+  personal: string[];
+  auditCategories: string[];
+  auditInspected: boolean;
+  orientationOk: boolean;
+}): boolean {
+  return result.sourceHasMetadata && result.format === "webp" &&
+    result.personal.length === 0 && result.auditCategories.length === 0 &&
+    result.auditInspected && result.orientationOk;
+}
+
+/**
+ * Delivered forms of one stored object: the versioned original the app
+ * requests, the same without version (with and without extension), and a
+ * transformed derivative like those in historical rows.
+ */
+export function deliveryForms(secureUrl: string): Record<string, string> {
+  const unversioned = secureUrl.replace(/\/upload\/v\d+\//, "/upload/");
+  return {
+    versioned: secureUrl,
+    unversioned: unversioned,
+    unversioned_no_extension: unversioned.replace(/\.[a-z0-9]+$/i, ""),
+    transformed: secureUrl.replace("/upload/", "/upload/w_400/"),
+  };
+}
+
+/** Task 1.7: which delivered forms an invalidating destroy stops serving. */
+async function cdnFormChecks(
+  config: Config,
+  runId: string,
+  flag: string,
+  created: Set<string>,
+  cdnLimitSeconds: number,
+) {
+  const fixture = FIXTURE_LIST[0];
+  const uploadId = `content_submissions/${await sha256Hex(`${runId}|cdn`)}`;
+  created.add(uploadId);
+  const staged = await upload(
+    config,
+    fixture,
+    uploadId,
+    `w_2048,h_2048,c_limit,${flag}`,
+  );
+  const copy = await copyToSubmissions(config, staged, fixture, flag, created);
+  const report: Record<string, unknown> = {};
+  let pass = true;
+  for (const [name, object] of [["upload", staged], ["copy", copy]] as const) {
+    const forms = deliveryForms(object.secureUrl);
+    const served: string[] = [];
+    for (const [form, url] of Object.entries(forms)) {
+      // Warm the CDN; a form never served cannot leak after the destroy.
+      try {
+        await download(url);
+        served.push(form);
+      } catch {
+        // Recorded below as not served.
+      }
+    }
+    const destroy = await cleanupByPublicId(config, object.publicId);
+    const seconds: Record<string, number | null | "not_served"> = {};
+    await Promise.all(
+      Object.entries(forms).map(async ([form, url]) => {
+        seconds[form] = served.includes(form)
+          ? (await secondsUntilCdnStops(url, cdnLimitSeconds)).seconds
+          : "not_served";
+      }),
+    );
+    const objectPass = DESTROYED.has(destroy) &&
+      served.includes("versioned") &&
+      Object.values(seconds).every((value) => value !== null);
+    pass &&= objectPass;
+    report[name] = { destroy, seconds_until_404: seconds, pass: objectPass };
+  }
+  report.pass = pass;
+  return report;
+}
+
+type Listing = { ids: string[]; nextCursor: string | null };
+
+/** Admin API listing by prefix, oldest first, as the cleanup will list. */
+async function listOldestFirst(
+  config: Config,
+  prefix: string,
+  maxResults: number,
+  cursor?: string,
+): Promise<Listing> {
+  const query = new URLSearchParams({
+    prefix,
+    max_results: String(maxResults),
+    direction: "asc",
+  });
+  if (cursor) query.set("next_cursor", cursor);
+  const response = await fetch(
+    apiUrl(config, `resources/image/upload?${query}`),
+    { headers: { Authorization: basicAuth(config) } },
+  );
+  const body = await readJson(response);
+  if (!response.ok || !isRecord(body) || !Array.isArray(body.resources)) {
+    throw new Error(`listing failed (${errorSummary(response.status, body)})`);
+  }
+  return {
+    ids: body.resources.map((resource) =>
+      isRecord(resource) ? String(resource.public_id) : ""
+    ),
+    nextCursor: typeof body.next_cursor === "string" ? body.next_cursor : null,
+  };
+}
+
+type ListingState = {
+  prefix: string;
+  public_ids: string[];
+  next_cursor: string;
+  saved_at: string;
+};
+
+const LISTING_PAGE = 2;
+/**
+ * Names in the reverse of creation order, the later object last of all by
+ * creation and first by name: a listing sorted by name, not by creation time,
+ * shows up as a different order.
+ */
+const LISTING_NAMES = ["d", "c", "b"];
+const LISTING_LATER_NAME = "a";
+
+/** Which order a listing followed, from the names in creation order. */
+export function listingOrder(
+  actual: string[],
+  inCreationOrder: string[],
+): "created_at_asc" | "public_id_asc" | "other" {
+  const byName = [...inCreationOrder].sort();
+  if (sameIds(actual, inCreationOrder.slice(0, actual.length))) {
+    return "created_at_asc";
+  }
+  if (sameIds(actual, byName.slice(0, actual.length))) return "public_id_asc";
+  return "other";
+}
+
+/** Task 1.8, day one: three objects, the first page and its cursor. */
+async function listingStart(
+  config: Config,
+  runId: string,
+  flag: string,
+  statePath: string,
+  created: Set<string>,
+) {
+  const prefix = `moliseis_listing_check/${runId}/`;
+  const ids = LISTING_NAMES.map((name) => `${prefix}${name}`);
+  for (const publicId of ids) {
+    created.add(publicId);
+    await upload(config, FIXTURE_LIST[0], publicId, flag, { usePreset: false });
+    // Distinct creation times, so the order is observable.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  const page = await listOldestFirst(config, prefix, LISTING_PAGE);
+  const order = listingOrder(page.ids, ids);
+  const report = { order, next_cursor_returned: page.nextCursor !== null };
+  if (page.nextCursor === null || order !== "created_at_asc") {
+    // Nothing worth resuming tomorrow: the objects are destroyed now.
+    return { ...report, pass: false };
+  }
+  const state: ListingState = {
+    prefix,
+    public_ids: ids,
+    next_cursor: page.nextCursor,
+    saved_at: new Date().toISOString(),
+  };
+  await Deno.writeTextFile(statePath, JSON.stringify(state));
+  // Kept until the resume, which destroys them.
+  ids.forEach((id) => created.delete(id));
+  return { ...report, state_saved: true, pass: true };
+}
+
+/** Task 1.8, day two: the saved cursor, plus an object created since. */
+async function listingResume(
+  config: Config,
+  flag: string,
+  statePath: string,
+  created: Set<string>,
+) {
+  const state = JSON.parse(await Deno.readTextFile(statePath)) as ListingState;
+  state.public_ids.forEach((id) => created.add(id));
+  const later = `${state.prefix}${LISTING_LATER_NAME}`;
+  created.add(later);
+  await upload(config, FIXTURE_LIST[0], later, flag, { usePreset: false });
+  const hours = Math.round(
+    (Date.now() - Date.parse(state.saved_at)) / 360_000,
+  ) / 10;
+  try {
+    const page = await listOldestFirst(
+      config,
+      state.prefix,
+      LISTING_PAGE,
+      state.next_cursor,
+    );
+    const resumedInOrder = sameIds(page.ids, [
+      state.public_ids[LISTING_PAGE],
+      later,
+    ]);
+    return {
+      cursor_age_hours: hours,
+      cursor_accepted: true,
+      resumed_in_order_with_later_object: resumedInOrder,
+      pass: hours >= 20 && resumedInOrder,
+    };
+  } catch (error) {
+    return {
+      cursor_age_hours: hours,
+      cursor_accepted: false,
+      error: error instanceof Error ? error.message : "unknown error",
+      pass: false,
+    };
+  }
+}
+
+export function sameIds(actual: string[], expected: string[]): boolean {
+  return actual.length === expected.length &&
+    actual.every((id, i) => id === expected[i]);
+}
+
 async function metadataChecks(
   config: Config,
   runId: string,
@@ -468,30 +836,16 @@ async function metadataChecks(
           variant.transformation,
           { usePreset: variant.usePreset },
         );
-        const bytes = await download(uploaded.secureUrl);
-        const record = await exifTool(bytes);
-        const personal = personalMetadataTags(record);
-        const shown = visualSize(record);
-        const expected = !variant.transformation?.includes("c_limit") &&
-            fixture.file === "jpeg_large.jpg"
-          ? { width: 2600, height: 1800 }
-          : fixture.visual;
-        // Allow one pixel of resize rounding.
-        const sizeOk = shown !== null &&
-          Math.abs(shown.width - expected.width) <= 1 &&
-          Math.abs(shown.height - expected.height) <= 1;
-        let pixels: boolean | null = true;
-        if (fixture.file === "jpeg_orientation.jpg") {
-          pixels = orientationByPixels(bytes, record);
-          if (pixels === null) {
-            // Stored in another format: check the pixels of a JPEG delivery.
-            const jpg = await download(
-              uploaded.secureUrl.replace("/upload/", "/upload/f_jpg/"),
-            );
-            pixels = orientationByPixels(jpg, await exifTool(jpg));
-          }
-        }
-        const orientationOk = sizeOk && pixels === true;
+        const {
+          personal,
+          shown,
+          pixels,
+          orientationOk,
+        } = await inspectStored(
+          uploaded,
+          fixture,
+          variant.transformation?.includes("c_limit") ?? false,
+        );
         results.push({
           variant: variant.name,
           fixture: fixture.file,
@@ -648,17 +1002,23 @@ async function signatureChecks(
   return results;
 }
 
-class SignatureOnly extends Error {}
+class StopEarly extends Error {}
+
+const CHECKS = ["all", "copy", "cdn-forms", "listing-start", "listing-resume"];
 
 function parseArgs(args: string[]) {
   let flag = "fl_force_strip,f_webp";
   let skipDestroy = false;
   let signatureOnly = false;
+  let check = "all";
+  let statePath = "";
   let cdnLimitSeconds = 300;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--flag") flag = args[++i] ?? "";
     else if (args[i] === "--skip-destroy") skipDestroy = true;
     else if (args[i] === "--signature-only") signatureOnly = true;
+    else if (args[i] === "--check") check = args[++i] ?? "";
+    else if (args[i] === "--state") statePath = args[++i] ?? "";
     else if (args[i] === "--cdn-wait") cdnLimitSeconds = Number(args[++i]);
     else throw new Error(`Unknown argument ${args[i]}`);
   }
@@ -670,13 +1030,31 @@ function parseArgs(args: string[]) {
   if (!Number.isSafeInteger(cdnLimitSeconds) || cdnLimitSeconds < 0) {
     throw new Error("--cdn-wait must be a whole number of seconds");
   }
-  return { flag, skipDestroy, signatureOnly, cdnLimitSeconds };
+  if (!CHECKS.includes(check)) {
+    throw new Error(`--check must be one of ${CHECKS.join(", ")}`);
+  }
+  if (check.startsWith("listing") && !statePath) {
+    throw new Error("--state <file> is required for the listing checks");
+  }
+  return {
+    flag,
+    skipDestroy,
+    signatureOnly,
+    check,
+    statePath,
+    cdnLimitSeconds,
+  };
 }
 
 if (import.meta.main) {
-  const { flag, skipDestroy, signatureOnly, cdnLimitSeconds } = parseArgs(
-    Deno.args,
-  );
+  const {
+    flag,
+    skipDestroy,
+    signatureOnly,
+    check,
+    statePath,
+    cdnLimitSeconds,
+  } = parseArgs(Deno.args);
   const config: Config = {
     cloudName: requiredEnv("CLOUDINARY_CLOUD_NAME"),
     apiKey: requiredEnv("CLOUDINARY_API_KEY"),
@@ -685,14 +1063,39 @@ if (import.meta.main) {
   };
   const runId = crypto.randomUUID();
   const created = new Set<string>();
-  const report: Record<string, unknown> = { flag };
+  const report: Record<string, unknown> = { flag, check };
   let cleanupFailed = false;
+  let gatePass = true;
   try {
+    if (check !== "all") {
+      if (check === "copy") {
+        const results = await copyChecks(config, runId, flag, created);
+        report.copy = results;
+        gatePass = results.every((result) => result.pass);
+      } else if (check === "cdn-forms") {
+        const forms = await cdnFormChecks(
+          config,
+          runId,
+          flag,
+          created,
+          cdnLimitSeconds,
+        );
+        report.cdn_forms = forms;
+        gatePass = forms.pass === true;
+      } else {
+        const listing = check === "listing-start"
+          ? await listingStart(config, runId, flag, statePath, created)
+          : await listingResume(config, flag, statePath, created);
+        report.listing = listing;
+        gatePass = listing.pass;
+      }
+      throw new StopEarly();
+    }
     report.signatures = await signatureChecks(config, runId, flag, created);
     report.signature_valid_at_most_one_hour = signatureValidityPassed(
       report.signatures as SignatureResult[],
     );
-    if (signatureOnly) throw new SignatureOnly();
+    if (signatureOnly) throw new StopEarly();
     report.preset = await presetSettings(config);
     report.metadata = await metadataChecks(config, runId, flag, created);
     if (!skipDestroy) {
@@ -705,7 +1108,7 @@ if (import.meta.main) {
       );
     }
   } catch (error) {
-    if (!(error instanceof SignatureOnly)) {
+    if (!(error instanceof StopEarly)) {
       report.error = error instanceof Error ? error.message : "unknown error";
     }
   } finally {
@@ -724,8 +1127,17 @@ if (import.meta.main) {
       cleanup[result] = (cleanup[result] ?? 0) + 1;
     }
     report.cleanup = cleanup;
+    if (check === "listing-resume" && !cleanupFailed) {
+      // The listing objects are gone: a second resume could only mislead.
+      await Deno.remove(statePath).catch(() => {});
+    }
     report.cleanup_hint =
       `Objects carry the tag ${CHECK_TAG} if any must be removed by hand.`;
+  }
+  if (check !== "all") {
+    console.log(JSON.stringify(report, null, 2));
+    if (report.error || !gatePass || cleanupFailed) Deno.exit(1);
+    Deno.exit(0);
   }
   if (Array.isArray(report.metadata)) {
     // Old signatures send `current`; if they keep metadata, the manual audit
