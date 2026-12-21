@@ -1,6 +1,37 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:sentry_flutter/sentry_flutter.dart';
+
+/// Handles [request] when it targets the Sentry API (`/api/...`).
+///
+/// The path is added to [requests] before the body is read, so every delivery
+/// attempt is visible whatever its content. An envelope body is then added to
+/// [envelopes], or an empty, unreadable envelope when it cannot be decoded.
+/// Returns false for other requests, which the caller handles.
+Future<bool> recordSentryRequest(
+  HttpRequest request, {
+  required List<String> requests,
+  required List<String> envelopes,
+}) async {
+  final path = request.uri.path;
+  if (!path.startsWith('/api/')) return false;
+  requests.add(path);
+  if (!path.endsWith('/envelope/')) {
+    await request.drain<void>();
+    return true;
+  }
+  try {
+    var bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
+    if (bytes.length > 2 && bytes[0] == 31 && bytes[1] == 139) {
+      bytes = gzip.decode(bytes);
+    }
+    envelopes.add(utf8.decode(bytes, allowMalformed: true));
+  } on Exception {
+    envelopes.add('');
+  }
+  return true;
+}
 
 /// Envelope items received by the native acceptance loopback transport.
 ///
@@ -112,10 +143,12 @@ List<String> postCloseFailures(
 /// Raises an automatic and an explicit synthetic report while consent is OFF,
 /// waits [window] and returns what shows that reporting was not silent.
 ///
-/// Observes only the loopback transport: native acquisition that is cached
-/// or sent to another endpoint is outside this check.
+/// Any request in [requests] fails, whatever its content: with consent OFF,
+/// the delivery attempt is the evidence. Observes only the loopback
+/// transport: native acquisition that is cached or sent to another endpoint
+/// is outside this check.
 Future<List<String>> silentPhaseFailures(
-  List<String> envelopes, {
+  List<String> requests, {
   required void Function() raiseAutomatic,
   required Future<SentryId> Function() captureExplicit,
   required Duration window,
@@ -125,6 +158,6 @@ Future<List<String>> silentPhaseFailures(
   await Future<void>.delayed(window);
   return [
     if (explicit != const SentryId.empty()) 'explicit capture accepted',
-    for (final item in envelopeItems(envelopes)) 'received ${item.type}',
+    for (final path in requests) 'received request $path',
   ];
 }

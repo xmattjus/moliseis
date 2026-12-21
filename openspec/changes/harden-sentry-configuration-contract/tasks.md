@@ -15,6 +15,8 @@
 - [x] 2.2 Remediation of the adversarial review (R01, R02) and CodeRabbit: make `debug` the configuration's only build-mode input and run `configureProductionSentry` in both contract cases; add the source rules for build-mode reads in the configuration file and for exactly one `initializeTelemetry: initializeSentry` in `main.dart`, with rejecting and accepting fixtures
 - [x] 2.3 Remediation (R03, R04): move envelope decoding and verdicts to `test/support/sentry_envelopes.dart` with host fixtures; fail post-revocation on unclassifiable items; add probe-specific post-revocation checks; remove the test's own `Sentry.close()` before observation; assert silence in the consent OFF phases; verify on the iOS simulator
 
+- [x] 2.4 Remediation of the second adversarial review (R06–R08): require `bool debug = kDebugMode` in both configuration functions and test the default production call; count Sentry requests before decoding and use the count for the OFF phases; require exactly one init in the native acceptance file; fixtures for each
+
 ## 3. CI and documentation
 
 - [x] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
@@ -34,6 +36,7 @@
 - [x] 4.6 Run `flutter analyze` and the full autonomous `flutter test` suite and record the result
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
 - [x] 4.8 Repeat the mutation campaign with the R01–R05 counterexamples and the existing mutations; restore and rerun all checks
+- [x] 4.9 Incremental mutation campaign for R06–R08 (both defaults set to `true` and `false`, request recorded only after decoding, decode failure dropped, OFF verdict ignoring requests, acceptance init removed or file missing), then rerun the earlier campaign and all checks
 
 ## Evidence
 
@@ -88,6 +91,14 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - R05, merged manifest: inspected policy inputs from `sentry_flutter` 10.7.0, `sentry-android` 8.66.0 and `sentry-native-ndk` 0.17.6; the `Android Debug build` run on `5f69d7d` listed `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, no `io.sentry` metadata, and passed. It read `merged_manifest/debug/outputDebugAppLinkSettings`, picked by `head -n 1`; the step now checks every Debug merged manifest, verified on fixtures (profiling only in the second of two manifests fails). Repeat trigger: every PR runs it; Release manifest not covered.
 - iOS run on `5f69d7d`: builds and `Info.plist` as before; `prepare` (10 s) and `disabled` (9 s) passed including the 5-second silence window with `envelopes=0`; `active` passed with the shared verdicts and `envelopes=4`.
 - Not verified: the OFF-phase and post-revocation verdicts rejecting a real delivery on a device (host fixtures and mutations only); Android native acceptance (4.4).
+
+### Second adversarial review R06–R08 (tasks 2.4, 4.9, 2026-12-21)
+
+- Reproduced before the fix, each passing every check: `bool debug = true` or `false` as the default of `configureProductionSentry`, `false` as the default of `configureSentryOptions` (R06). R07 (OFF verdict based on decoded items, so a header-only or undecodable body passed) and R08 (zero acceptance inits accepted) were confirmed by reading the code.
+- Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (217 files, `TZ=Europe/Rome`) passes with 4284 tests and 9 pre-declared skips; strict OpenSpec validation passes.
+- 4.9, incremental mutations, each failing the expected check: production default `true` and `false` (`sdk_boundary_test.dart`; `false` also fails the default-call contract case), shared default `true` and `false` (`sdk_boundary_test.dart`); request recorded only after a successful decode, never recorded, decode failure dropped, OFF verdict ignoring requests (`sentry_envelopes_test.dart`, against a real loopback server); acceptance init removed and acceptance file missing (`sdk_boundary_test.dart`). One first-draft mutant was equivalent (the record still preceded reading the body) and was replaced.
+- The earlier campaign was rerun on the changed code: all of its mutations still fail the expected check (the OFF verdict mutation now targets requests instead of decoded items).
+- Not verified: the request counting on a device until the iOS run of this commit.
 
 ### Required checks (task 3.4)
 

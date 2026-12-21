@@ -167,6 +167,8 @@ bool _isGeneratedDart(String path) {
 }
 
 const _sentryConfigurationFile = 'lib/config/sentry_configuration.dart';
+const _nativeAcceptanceFile =
+    'integration_test/sentry_consent_native_test.dart';
 
 /// Finds Sentry initializations that bypass [_sentryConfigurationFile].
 ///
@@ -198,6 +200,18 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   );
   final buildModeDefault = RegExp(r'\bbool\s+debug\s*=\s*kDebugMode\s*[,}]');
   final directive = RegExp(r'^\s*(?:import|export)\b[^;]*;', multiLine: true);
+  // Both functions must keep the real build mode as their default.
+  RegExp requiredDefault(String function) => RegExp(
+    '\\bvoid\\s+$function\\s*\\([^)]*'
+    r'\bbool\s+debug\s*=\s*kDebugMode\s*[,}]',
+  );
+  final requiredDefaults = [
+    for (final function in [
+      'configureProductionSentry',
+      'configureSentryOptions',
+    ])
+      (function, requiredDefault(function)),
+  ];
   var productionInits = 0;
 
   for (final entry in sources.entries) {
@@ -240,6 +254,13 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
             'bool debug = kDebugMode',
           );
         }
+        for (final (function, pattern) in requiredDefaults) {
+          if (pattern.allMatches(body).length != 1) {
+            violations.add(
+              '$path: $function must declare bool debug = kDebugMode',
+            );
+          }
+        }
       }
     } else {
       if (acceptanceInit.allMatches(code).length != inits.length) {
@@ -251,7 +272,19 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
       if (inits.isNotEmpty && debugArgument.hasMatch(code)) {
         violations.add('$path: configureSentryOptions must not override debug');
       }
+      if (path == _nativeAcceptanceFile && inits.length != 1) {
+        violations.add(
+          '$path: expected exactly one Sentry init, found ${inits.length}',
+        );
+      }
     }
+  }
+  if (!sources.keys.any(
+    (path) => path.replaceAll(r'\', '/') == _nativeAcceptanceFile,
+  )) {
+    violations.add(
+      '$_nativeAcceptanceFile: native consent acceptance is missing',
+    );
   }
   if (productionInits != 1) {
     violations.add(

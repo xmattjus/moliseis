@@ -33,5 +33,5 @@ Acceptance SHALL verify the forward-only consent property replacement and deferr
 
 - **GIVEN** native acceptance launches a process with persisted consent OFF
 - **WHEN** it raises an automatic and an explicit synthetic report and observes the isolated transport for a bounded window
-- **THEN** the explicit capture is not accepted and no envelope reaches the isolated transport, otherwise the acceptance fails
+- **THEN** the explicit capture is not accepted and no request reaches the isolated transport's Sentry endpoint, whatever its content, otherwise the acceptance fails
 - **AND** acquisition that is not observable on that transport, such as native caching or another endpoint, is not claimed as verified

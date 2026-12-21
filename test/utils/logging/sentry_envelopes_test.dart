@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -204,45 +206,112 @@ void main() {
     });
   });
 
-  group('silentPhaseFailures', () {
-    Future<List<String>> run({
-      bool emit = false,
-      SentryId explicit = const SentryId.empty(),
-    }) {
-      final envelopes = <String>[];
-      return silentPhaseFailures(
-        envelopes,
-        raiseAutomatic: () {
-          if (emit) envelopes.add(envelope([(eventHeader, event('a'))]));
-        },
-        captureExplicit: () async => explicit,
-        window: Duration.zero,
-      );
+  // A real loopback collector, as in native acceptance.
+  group('loopback telemetry', () {
+    const envelopePath = '/api/1/envelope/';
+    late HttpServer server;
+    late List<String> requests;
+    late List<String> envelopes;
+
+    setUp(() async {
+      requests = [];
+      envelopes = [];
+      server = (await HttpServer.bind(InternetAddress.loopbackIPv4, 0))
+        ..listen((request) async {
+          final handled = await recordSentryRequest(
+            request,
+            requests: requests,
+            envelopes: envelopes,
+          );
+          if (!handled) request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        });
+    });
+    tearDown(() => server.close(force: true));
+
+    Future<void> post(String path, List<int> body) async {
+      final client = HttpClient();
+      try {
+        final request = await client.post('127.0.0.1', server.port, path);
+        request.add(body);
+        await (await request.close()).drain<void>();
+      } finally {
+        client.close();
+      }
     }
 
-    test('accepts silent reporting', () async {
-      expect(await run(), isEmpty);
-    });
+    final headerOnly = utf8.encode(jsonEncode({'event_id': 'e'}));
+    final malformed = utf8.encode('binary');
+    const undecodable = [31, 139, 0, 1, 2];
 
-    test('waits the window for late deliveries', () async {
-      final envelopes = <String>[];
-      final failures = await silentPhaseFailures(
-        envelopes,
-        raiseAutomatic: () => Future<void>.delayed(
-          const Duration(milliseconds: 20),
-          () => envelopes.add(envelope([(eventHeader, event('a'))])),
-        ),
-        captureExplicit: () async => const SentryId.empty(),
-        window: const Duration(milliseconds: 200),
-      );
-      expect(failures, ['received event']);
-    });
-
-    test('rejects an envelope or an accepted capture', () async {
-      expect(await run(emit: true), ['received event']);
-      expect(await run(explicit: SentryId.newId()), [
-        'explicit capture accepted',
+    test('records every Sentry request before decoding it', () async {
+      await post(envelopePath, headerOnly);
+      await post(envelopePath, malformed);
+      await post(envelopePath, undecodable);
+      expect(requests, [envelopePath, envelopePath, envelopePath]);
+      expect(envelopes, hasLength(3));
+      expect(envelopes.last, isEmpty);
+      expect(envelopeItems(envelopes).map((item) => item.type), [
+        'unreadable',
+        'unreadable',
       ]);
+    });
+
+    test('leaves other requests to the caller', () async {
+      await post('/disabled', headerOnly);
+      expect(requests, isEmpty);
+      expect(envelopes, isEmpty);
+    });
+
+    group('silentPhaseFailures', () {
+      Future<List<String>> silent({
+        List<int>? body,
+        Duration delay = Duration.zero,
+        SentryId explicit = const SentryId.empty(),
+      }) => silentPhaseFailures(
+        requests,
+        raiseAutomatic: () {
+          if (body != null) {
+            unawaited(
+              Future<void>.delayed(delay, () => post(envelopePath, body)),
+            );
+          }
+        },
+        captureExplicit: () async => explicit,
+        window: const Duration(milliseconds: 300),
+      );
+
+      test('accepts no request', () async {
+        expect(await silent(), isEmpty);
+      });
+
+      final rejected = {
+        'header-only envelope': headerOnly,
+        'malformed envelope': malformed,
+        'body that cannot be decoded': undecodable,
+        'event envelope': utf8.encode(envelope([(eventHeader, event('a'))])),
+      };
+      for (final MapEntry(key: name, value: body) in rejected.entries) {
+        test('rejects a $name', () async {
+          expect(await silent(body: body), ['received request $envelopePath']);
+        });
+      }
+
+      test('waits the window for late deliveries', () async {
+        expect(
+          await silent(
+            body: headerOnly,
+            delay: const Duration(milliseconds: 50),
+          ),
+          ['received request $envelopePath'],
+        );
+      });
+
+      test('rejects an accepted capture', () async {
+        expect(await silent(explicit: SentryId.newId()), [
+          'explicit capture accepted',
+        ]);
+      });
     });
   });
 }

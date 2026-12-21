@@ -47,6 +47,17 @@ void main() {
     });
   }
 
+  // The SDK calls the callback without `debug`. Tests run in Debug, so this
+  // catches a non-Debug default; the source check rejects any other default.
+  test('production callback defaults to the real build mode', () {
+    final options = weakened();
+    configureProductionSentry(options);
+    addTearDown(options.httpClient.close);
+
+    expect(options.tracesSampleRate, 0);
+    expect(options.environment, 'debug');
+  });
+
   test('installed beforeSend keeps safe identity and drops private text', () {
     const private = 'private-contract-text';
     final options = configured(debug: false);

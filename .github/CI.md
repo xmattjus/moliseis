@@ -94,7 +94,7 @@ l'`Info.plist` della build Release non contenga chiavi Sentry o di profiling.
 Poi esegue `integration_test/sentry_consent_native_test.dart` su un simulatore iOS
 nelle fasi `prepare`, `active` e `disabled`, in processi separati sulla stessa
 installazione (`--no-uninstall`): consenso salvato OFF senza telemetria e senza
-invii dopo stimoli di reporting, ON con eventi correlati e revoca, di nuovo OFF. Gira anche sulle PR che modificano il
+richieste all'endpoint Sentry dopo stimoli di reporting, ON con eventi correlati e revoca, di nuovo OFF. Gira anche sulle PR che modificano il
 workflow, perché `workflow_dispatch` funziona solo quando il file è su `main`.
 Non è un required check e non usa segreti.
 

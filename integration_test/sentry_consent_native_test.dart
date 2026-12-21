@@ -77,18 +77,19 @@ void main() {
     addTearDown(images.dispose);
     final png = await images.createPng().readAsBytes();
     final envelopes = <String>[];
+    final telemetryRequests = <String>[];
     final pendingArrived = Completer<void>();
     final releasePending = Completer<void>();
     addTearDown(() {
       if (!releasePending.isCompleted) releasePending.complete();
     });
     server.listen((request) async {
-      if (request.uri.path.endsWith('/envelope/')) {
-        var bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
-        if (bytes.length > 2 && bytes[0] == 31 && bytes[1] == 139) {
-          bytes = gzip.decode(bytes);
-        }
-        envelopes.add(utf8.decode(bytes, allowMalformed: true));
+      final telemetry = await recordSentryRequest(
+        request,
+        requests: telemetryRequests,
+        envelopes: envelopes,
+      );
+      if (telemetry) {
         request.response.write('{}');
       } else if (request.uri.path.endsWith('.png')) {
         request.response
@@ -382,7 +383,7 @@ void main() {
       if (phase != 'active') {
         // Launched with persisted consent OFF: reporting reaches no transport.
         final failures = await silentPhaseFailures(
-          envelopes,
+          telemetryRequests,
           raiseAutomatic: () => FlutterError.onError!(
             FlutterErrorDetails(exception: UnsupportedError(_private)),
           ),
@@ -394,7 +395,8 @@ void main() {
       debugPrint(
         'NATIVE_ACCEPTANCE phase=$phase pid=$pid '
         'platform=${Platform.operatingSystem} client=${appClient.runtimeType} '
-        'starts=$starts envelopes=${envelopes.length}',
+        'starts=$starts requests=${telemetryRequests.length} '
+        'envelopes=${envelopes.length}',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       if (phase == 'disabled') {

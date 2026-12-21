@@ -90,12 +90,23 @@ Future<void> start(String dsn) => SentryFlutter.init(
         findSentryConfigurationViolations({
           'lib/config/sentry_configuration.dart': configuration,
           'lib/main.dart': main,
-          'integration_test/example_test.dart': acceptance,
+          'integration_test/sentry_consent_native_test.dart': acceptance,
           ...overrides,
         });
 
     test('nothing in the approved shape', () {
       expect(check({}), isEmpty);
+    });
+
+    test('missing native acceptance', () {
+      final sources = {
+        'lib/config/sentry_configuration.dart': configuration,
+        'lib/main.dart': main,
+      };
+      expect(
+        findSentryConfigurationViolations(sources).join('\n'),
+        contains('native consent acceptance is missing'),
+      );
     });
 
     final fixtures = <String, (Map<String, String>, String)>{
@@ -200,7 +211,7 @@ void start() => telemetry.SentryFlutter.init(configureProductionSentry);
       ),
       'acceptance init with later assignments': (
         {
-          'integration_test/example_test.dart': '''
+          'integration_test/sentry_consent_native_test.dart': '''
 Future<void> start(String dsn) => SentryFlutter.init((options) {
   configureSentryOptions(options, dsn: dsn);
   options.attachScreenshot = true;
@@ -211,19 +222,62 @@ Future<void> start(String dsn) => SentryFlutter.init((options) {
       ),
       'acceptance init configuring another object': (
         {
-          'integration_test/example_test.dart': acceptance.replaceFirst(
-            'configureSentryOptions(options,',
-            'configureSentryOptions(SentryFlutterOptions(),',
-          ),
+          'integration_test/sentry_consent_native_test.dart': acceptance
+              .replaceFirst(
+                'configureSentryOptions(options,',
+                'configureSentryOptions(SentryFlutterOptions(),',
+              ),
         },
         'Sentry init must be (options) => configureSentryOptions',
       ),
+      'production default debug true': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'bool debug = kDebugMode,\n}) =>',
+            'bool debug = true,\n}) =>',
+          ),
+        },
+        'configureProductionSentry must declare bool debug = kDebugMode',
+      ),
+      'production default debug false': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'bool debug = kDebugMode,\n}) =>',
+            'bool debug = false,\n}) =>',
+          ),
+        },
+        'configureProductionSentry must declare bool debug = kDebugMode',
+      ),
+      'shared default debug true': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'bool debug = kDebugMode,\n}) {',
+            'bool debug = true,\n}) {',
+          ),
+        },
+        'configureSentryOptions must declare bool debug = kDebugMode',
+      ),
+      'shared default debug false': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'bool debug = kDebugMode,\n}) {',
+            'bool debug = false,\n}) {',
+          ),
+        },
+        'configureSentryOptions must declare bool debug = kDebugMode',
+      ),
+      'native acceptance without init': (
+        {
+          'integration_test/sentry_consent_native_test.dart':
+              'Future<void> start(String dsn) async {}',
+        },
+        'sentry_consent_native_test.dart: expected exactly one Sentry init, '
+            'found 0',
+      ),
       'acceptance debug override': (
         {
-          'integration_test/example_test.dart': acceptance.replaceFirst(
-            'dsn: dsn',
-            'dsn: dsn, debug: false',
-          ),
+          'integration_test/sentry_consent_native_test.dart': acceptance
+              .replaceFirst('dsn: dsn', 'dsn: dsn, debug: false'),
         },
         'configureSentryOptions must not override debug',
       ),
