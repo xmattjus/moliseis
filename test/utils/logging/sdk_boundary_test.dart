@@ -98,28 +98,6 @@ Future<void> start(String dsn) => SentryFlutter.init(
       expect(check({}), isEmpty);
     });
 
-    test('build-mode names in comments stay permitted', () {
-      expect(
-        check({
-          'lib/config/sentry_configuration.dart':
-              '// Never read kReleaseMode here; see bool debug.\n'
-              '$configuration',
-        }),
-        isEmpty,
-      );
-    });
-
-    test('missing native acceptance', () {
-      final sources = {
-        'lib/config/sentry_configuration.dart': configuration,
-        'lib/main.dart': main,
-      };
-      expect(
-        findSentryConfigurationViolations(sources).join('\n'),
-        contains('native consent acceptance is missing'),
-      );
-    });
-
     final fixtures = <String, (Map<String, String>, String)>{
       'no production init': (
         {'lib/config/sentry_configuration.dart': 'void unused() {}'},
@@ -151,34 +129,7 @@ void start() => telemetry.SentryFlutter.init(configureProductionSentry);
                 'Future<void> start()',
           ),
         },
-        'lib/main.dart: initializeSentry must be defined once',
-      ),
-      'bootstrap callback replaced': (
-        {
-          'lib/main.dart': main.replaceFirst(
-            'initializeTelemetry: initializeSentry',
-            'initializeTelemetry: (runner) => runner()',
-          ),
-        },
-        'lib/main.dart: initializeSentry must be defined once',
-      ),
-      'bootstrap callback passed twice': (
-        {
-          'lib/main.dart': main.replaceFirst(
-            'Future<void> start()',
-            'Future<void> other() => bootstrapApplication( '
-                'initializeTelemetry: initializeSentry);\n'
-                'Future<void> start()',
-          ),
-        },
-        'lib/main.dart: initializeSentry must be defined once',
-      ),
-      'initializer called inside the configuration': (
-        {
-          'lib/config/sentry_configuration.dart':
-              '$configuration\nvoid early() => initializeSentry(() async {});',
-        },
-        'sentry_configuration.dart: initializeSentry must be defined once',
+        'initializeSentry must only be passed as initializeTelemetry',
       ),
       'build mode read inside an option': (
         {
@@ -187,38 +138,11 @@ void start() => telemetry.SentryFlutter.init(configureProductionSentry);
             'sessionSampleRate = kDebugMode ? 0 : 1',
           ),
         },
-        'build mode may only be read as the default',
-      ),
-      'release mode read': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'sessionSampleRate = 0',
-            'sessionSampleRate = kReleaseMode ? 1 : 0',
-          ),
-        },
-        'build mode may only be read as the default',
-      ),
-      'compile-time environment read': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'sessionSampleRate = 0',
-            "sessionSampleRate = const bool.fromEnvironment('x') ? 1 : 0",
-          ),
-        },
-        'build mode may only be read as the default',
-      ),
-      'combined build mode default': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'bool debug = kDebugMode,\n}) {',
-            'bool debug = kDebugMode || kProfileMode,\n}) {',
-          ),
-        },
-        'build mode may only be read as the default',
+        'read the build mode only through bool debug = kDebugMode',
       ),
       'initializer used from another file': (
         {'lib/ui/example.dart': 'final start = initializeSentry;'},
-        'lib/ui/example.dart: initializeSentry must be defined once',
+        'lib/ui/example.dart: initializeSentry must only be passed',
       ),
       'acceptance init with later assignments': (
         {
@@ -240,60 +164,6 @@ Future<void> start(String dsn) => SentryFlutter.init((options) {
               ),
         },
         'Sentry init must be (options) => configureSentryOptions',
-      ),
-      'build mode read inside a string interpolation': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'sessionSampleRate = 0;',
-            'sessionSampleRate = 0;\n'
-                r'''  options.environment = '${kReleaseMode ? "a" : "b"}';''',
-          ),
-        },
-        'build mode may only be read as the default',
-      ),
-      'production default debug true': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'bool debug = kDebugMode,\n}) =>',
-            'bool debug = true,\n}) =>',
-          ),
-        },
-        'configureProductionSentry must declare bool debug = kDebugMode',
-      ),
-      'production default debug false': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'bool debug = kDebugMode,\n}) =>',
-            'bool debug = false,\n}) =>',
-          ),
-        },
-        'configureProductionSentry must declare bool debug = kDebugMode',
-      ),
-      'shared default debug true': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'bool debug = kDebugMode,\n}) {',
-            'bool debug = true,\n}) {',
-          ),
-        },
-        'configureSentryOptions must declare bool debug = kDebugMode',
-      ),
-      'shared default debug false': (
-        {
-          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
-            'bool debug = kDebugMode,\n}) {',
-            'bool debug = false,\n}) {',
-          ),
-        },
-        'configureSentryOptions must declare bool debug = kDebugMode',
-      ),
-      'native acceptance without init': (
-        {
-          'integration_test/sentry_consent_native_test.dart':
-              'Future<void> start(String dsn) async {}',
-        },
-        'sentry_consent_native_test.dart: expected exactly one Sentry init, '
-            'found 0',
       ),
       'acceptance debug override': (
         {

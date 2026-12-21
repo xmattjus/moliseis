@@ -29,7 +29,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../test/support/fake_repositories.dart';
 import '../test/support/loopback_http_client.dart';
 import '../test/support/mock_logger.dart';
-import '../test/support/sentry_envelopes.dart';
 import '../test/support/test_image_files.dart';
 import '../test/support/weather_http_fixture.dart';
 
@@ -84,12 +83,15 @@ void main() {
       if (!releasePending.isCompleted) releasePending.complete();
     });
     server.listen((request) async {
-      final telemetry = await recordSentryRequest(
-        request,
-        requests: telemetryRequests,
-        envelopes: envelopes,
-      );
-      if (telemetry) {
+      if (request.uri.path.startsWith('/api/')) {
+        // Recorded before the body is read: with consent OFF, any delivery
+        // attempt fails, whatever its content.
+        telemetryRequests.add(request.uri.path);
+        var bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
+        if (bytes.length > 2 && bytes[0] == 31 && bytes[1] == 139) {
+          bytes = gzip.decode(bytes);
+        }
+        envelopes.add(utf8.decode(bytes, allowMalformed: true));
         request.response.write('{}');
       } else if (request.uri.path.endsWith('.png')) {
         request.response
@@ -215,13 +217,17 @@ void main() {
         );
         expect(explicit, isNot(const SentryId.empty()));
         final explicitId = '$explicit';
-        bool automatic(Map<String, dynamic> event, DateTime until) =>
-            isFlutterErrorProbe(
-              event,
-              type: 'ConcurrentModificationError',
-              from: automaticAt,
-              until: until,
-            );
+        bool automatic(Map<String, dynamic> event, DateTime until) {
+          final at = _timestamp(event);
+          return at != null &&
+              !at.isBefore(automaticAt) &&
+              at.isBefore(until) &&
+              _exceptions(event).any(
+                (e) =>
+                    e['type'] == 'ConcurrentModificationError' &&
+                    (e['mechanism'] as Map?)?['type'] == 'FlutterError',
+              );
+        }
 
         bool delivered() {
           final events = _events(envelopes);
@@ -314,7 +320,6 @@ void main() {
                     .firstWhere((event) => event is FileInfo)
                 as FileInfo;
         expect(await afterImage.file.readAsBytes(), png);
-        final probeAt = _millis(DateTime.now());
         FlutterError.onError!(
           FlutterErrorDetails(exception: UnsupportedError(_private)),
         );
@@ -328,25 +333,18 @@ void main() {
         expect(taps, 1);
         // Observe only; the app's revocation already closed the SDK.
         await Future<void>.delayed(_window);
-        final items = envelopeItems(envelopes);
         final events = _events(envelopes);
         expect(
           events.any((e) => automatic(e, revocationAt)),
           isTrue,
           reason: 'automatic control must predate the revocation request',
         );
+        // Events between revocation and close settlement are not judged; an
+        // event without a readable timestamp cannot prove it came earlier.
         expect(
-          postCloseFailures(items, closedAt: closedAt),
+          events.where((e) => _timestamp(e)?.isAfter(closedAt) ?? true),
           isEmpty,
           reason: 'nothing may be acquired after close settled',
-        );
-        expect(
-          events.where(
-            (e) =>
-                isFlutterErrorProbe(e, type: 'UnsupportedError', from: probeAt),
-          ),
-          isEmpty,
-          reason: 'the automatic post-revocation probe must not be acquired',
         );
         expect(
           envelopes.where((e) => e.contains(_private)),
@@ -382,15 +380,19 @@ void main() {
       }
       if (phase != 'active') {
         // Launched with persisted consent OFF: reporting reaches no transport.
-        final failures = await silentPhaseFailures(
-          telemetryRequests,
-          raiseAutomatic: () => FlutterError.onError!(
-            FlutterErrorDetails(exception: UnsupportedError(_private)),
-          ),
-          captureExplicit: () => Sentry.captureException(StateError(_private)),
-          window: _window,
+        FlutterError.onError!(
+          FlutterErrorDetails(exception: UnsupportedError(_private)),
         );
-        expect(failures, isEmpty, reason: 'consent OFF must send nothing');
+        expect(
+          await Sentry.captureException(StateError(_private)),
+          const SentryId.empty(),
+        );
+        await Future<void>.delayed(_window);
+        expect(
+          telemetryRequests,
+          isEmpty,
+          reason: 'consent OFF must send nothing',
+        );
       }
       debugPrint(
         'NATIVE_ACCEPTANCE phase=$phase pid=$pid '
@@ -420,7 +422,48 @@ DateTime _millis(DateTime time) => DateTime.fromMillisecondsSinceEpoch(
   isUtc: true,
 );
 
-/// Decoded events; unclassifiable items are judged by [postCloseFailures].
+/// Decodes `event` items, reading an item header and its payload line by line.
+///
+/// An event payload that is not a JSON object stays as an empty event, which
+/// has no timestamp and so fails the post-revocation check. An unreadable
+/// item header ends decoding of that envelope.
 List<Map<String, dynamic>> _events(List<String> envelopes) => [
-  for (final item in envelopeItems(envelopes)) ?item.event,
+  for (final envelope in envelopes) ..._envelopeEvents(envelope),
+];
+
+List<Map<String, dynamic>> _envelopeEvents(String envelope) {
+  final lines = const LineSplitter().convert(envelope);
+  final events = <Map<String, dynamic>>[];
+  for (var i = 1; i < lines.length; i += 2) {
+    final header = _json(lines[i]);
+    if (header is! Map) break;
+    if (header['type'] == 'event') {
+      final payload = i + 1 < lines.length ? _json(lines[i + 1]) : null;
+      events.add(payload is Map<String, dynamic> ? payload : {});
+    }
+  }
+  return events;
+}
+
+Object? _json(String line) {
+  try {
+    return jsonDecode(line);
+  } on FormatException {
+    return null;
+  }
+}
+
+DateTime? _timestamp(Map<String, dynamic> event) =>
+    switch (event['timestamp']) {
+      final String value => DateTime.tryParse(value)?.toUtc(),
+      final num seconds => DateTime.fromMicrosecondsSinceEpoch(
+        (seconds * 1000000).round(),
+        isUtc: true,
+      ),
+      _ => null,
+    };
+
+List<Map<String, dynamic>> _exceptions(Map<String, dynamic> event) => [
+  for (final value in (event['exception'] as Map?)?['values'] as List? ?? [])
+    if (value is Map<String, dynamic>) value,
 ];

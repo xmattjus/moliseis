@@ -17,6 +17,8 @@
 
 - [x] 2.4 Remediation of the second adversarial review (R06–R08): require `bool debug = kDebugMode` in both configuration functions and test the default production call; count Sentry requests before decoding and use the count for the OFF phases; require exactly one init in the native acceptance file; fixtures for each
 
+- [x] 2.5 Simplify under the risk model in design: keep the shared configuration, the two-mode contract test and a minimal source guard (single production init, consent-gated initializer, acceptance through `configureSentryOptions`, direct build-mode reads in the configuration); remove the rules and fixtures for deliberate workarounds and telemetry-only regressions, the default-call contract case, and the shared envelope helper with its host fixtures; keep the native checks inline (supersedes parts of 2.2–2.4)
+
 ## 3. CI and documentation
 
 - [x] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
@@ -37,6 +39,7 @@
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
 - [x] 4.8 Repeat the mutation campaign with the R01–R05 counterexamples and the existing mutations; restore and rerun all checks
 - [x] 4.9 Incremental mutation campaign for R06–R08 (both defaults set to `true` and `false`, request recorded only after decoding, decode failure dropped, OFF verdict ignoring requests, acceptance init removed or file missing), then rerun the earlier campaign and all checks
+- [x] 4.10 Mutation campaign proportional to material privacy risks after the simplification; restore and rerun all checks
 
 ## Evidence
 
@@ -78,7 +81,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - The non-Debug contract test is platform-independent and passes in the host suite (task 4.6).
 - Not observed: an iOS Release (AOT) launch on a physical device, and the event in the real Sentry project.
 
-### Remediation of the adversarial review R01–R05 and CodeRabbit (tasks 2.2, 2.3, 3.6, 4.3 Android part, 4.8, 2026-12-21)
+### Remediation of the adversarial review R01–R05 and CodeRabbit (tasks 2.2, 2.3, 3.6, 4.3 Android part, 4.8, 2026-12-21; partly superseded by the simplification below)
 
 - Reproduced before the fix, each passing every check: `replay.sessionSampleRate = kDebugMode ? 0 : 1` in the shared configuration (R01), `debug: true` inside `configureProductionSentry` (CodeRabbit), `initializeTelemetry: (runner) => runner()` in `main.dart` (R02 and CodeRabbit).
 - Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (217 files, `TZ=Europe/Rome`) passes with 4271 tests and 9 pre-declared skips; strict OpenSpec validation passes.
@@ -92,7 +95,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - iOS run on `5f69d7d`: builds and `Info.plist` as before; `prepare` (10 s) and `disabled` (9 s) passed including the 5-second silence window with `envelopes=0`; `active` passed with the shared verdicts and `envelopes=4`.
 - Not verified: the OFF-phase and post-revocation verdicts rejecting a real delivery on a device (host fixtures and mutations only); Android native acceptance (4.4).
 
-### Second adversarial review R06–R08 (tasks 2.4, 4.9, 2026-12-21)
+### Second adversarial review R06–R08 (tasks 2.4, 4.9, 2026-12-21; partly superseded by the simplification below)
 
 - Reproduced before the fix, each passing every check: `bool debug = true` or `false` as the default of `configureProductionSentry`, `false` as the default of `configureSentryOptions` (R06). R07 (OFF verdict based on decoded items, so a header-only or undecodable body passed) and R08 (zero acceptance inits accepted) were confirmed by reading the code.
 - Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (217 files, `TZ=Europe/Rome`) passes with 4284 tests and 9 pre-declared skips; strict OpenSpec validation passes.
@@ -100,6 +103,15 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - The earlier campaign was rerun on the changed code: all of its mutations still fail the expected check (the OFF verdict mutation now targets requests instead of decoded items).
 - iOS run on `f9cd414`: `prepare` and `disabled` passed with `requests=0`, `envelopes=0`; `active` with `requests=4`, `envelopes=4`; builds and `Info.plist` unchanged. All PR checks passed.
 - CodeRabbit on `f9cd414`: the build-mode rule ran on fully masked source, so `'${kReleaseMode ? ...}'` passed. The rule now masks comments only; a fixture and a mutation of the real configuration (interpolated `kReleaseMode` in `environment`) fail, the latter also failing the default-call contract case.
+
+### Simplification under the risk model (tasks 2.5, 4.10, 2026-12-21)
+
+- Reason: each review round found another workaround of the regex source guard or of the native verdicts, and each fix added rules, fixtures and mutations. The owner approved the risk model in design: automatic checks target plausible accidental privacy regressions; deliberate workarounds and telemetry-only regressions are left to review and recorded as accepted risks. Privacy requirements are unchanged.
+- Kept: shared configuration and contract test in both modes; source guard for one production init through `configureProductionSentry`, `initializeSentry` only as the bootstrap callback, acceptance inits through `configureSentryOptions` without `debug:`, and `k*Mode` in the configuration only as `bool debug = kDebugMode` (strings and comments masked); native positive controls with causal correlation, post-revocation check (an event without a readable timestamp fails), explicit post-revocation capture returning the empty id, private-text and Replay checks, OFF phases failing on any request to the Sentry API path, recorded before the body is read.
+- Removed as accepted risks: rules for interpolated build-mode reads, required `debug` defaults, the exact number of bootstrap callbacks and the presence or init count of the acceptance file; the default-call contract case; `test/support/sentry_envelopes.dart` and its host fixtures (the native checks are verified by running on the simulator or a device); the probe-specific post-revocation `UnsupportedError` match (covered by the after-close check).
+- Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (216 files, `TZ=Europe/Rome`) passes with 4252 tests and 9 pre-declared skips; strict OpenSpec validation passes.
+- 4.10, 22 mutations, each failing the expected check: session and error Replay `1`, `sendDefaultPii`, `attachScreenshot` and `attachViewHierarchy` enabled, removed `beforeSend`, `traceLifecycle` `static`, Replay `debug ? 0 : 1`, `debug: true`, `debug: false`, `debug` not forwarded, a later `if (!debug)` assignment (contract test); Replay `kDebugMode ? 0 : 1`, `attachScreenshot = kReleaseMode`, init removed, second init, init configuring another object, `initializeSentry` called outside the callback or from another file, protected override and `debug: false` in native acceptance (source check); telemetry initialized regardless of consent (bootstrap test).
+- Not mutated: the native verdicts, which run only on the simulator or a device.
 
 ### Required checks (task 3.4)
 

@@ -167,17 +167,18 @@ bool _isGeneratedDart(String path) {
 }
 
 const _sentryConfigurationFile = 'lib/config/sentry_configuration.dart';
-const _nativeAcceptanceFile =
-    'integration_test/sentry_consent_native_test.dart';
 
 /// Finds Sentry initializations that bypass [_sentryConfigurationFile].
 ///
 /// Production options are verified by executing `configureProductionSentry`
 /// in `test/config/sentry_configuration_test.dart`; this check only pins that
-/// production and native acceptance reach the SDK through it. Like
-/// [findSdkBoundaryViolations], it guards representative regressions on masked
-/// source and is not a Dart parser. Host tests under `test/` may build
-/// isolated options and are not passed here.
+/// production and native acceptance reach the SDK through it, that the
+/// initializer is not called outside the consent-gated bootstrap, and that the
+/// configuration does not read the build mode directly. Like
+/// [findSdkBoundaryViolations], it guards representative accidental
+/// regressions on masked source; it is not a Dart parser and does not try to
+/// catch deliberate workarounds. Host tests under `test/` may build isolated
+/// options and are not passed here.
 List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   final violations = <String>[];
   final init = RegExp(
@@ -194,24 +195,11 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   final initializer = RegExp(r'\binitializeSentry\b');
   final callback = RegExp(r'\binitializeTelemetry\s*:\s*initializeSentry\b');
   final debugArgument = RegExp(r'\bdebug\s*:');
-  // The configuration may read the build mode only as the `debug` default.
-  final buildMode = RegExp(
-    r'\bk(?:Debug|Profile|Release)Mode\b|\bfromEnvironment\b',
-  );
-  final buildModeDefault = RegExp(r'\bbool\s+debug\s*=\s*kDebugMode\s*[,}]');
+  // Contract tests run in Debug, so a direct build-mode read could hide a
+  // Profile or Release regression; the `debug` default is the one allowed.
+  final buildMode = RegExp(r'\bk(?:Debug|Profile|Release)Mode\b');
+  final buildModeDefault = RegExp(r'\bbool\s+debug\s*=\s*kDebugMode\b');
   final directive = RegExp(r'^\s*(?:import|export)\b[^;]*;', multiLine: true);
-  // Both functions must keep the real build mode as their default.
-  RegExp requiredDefault(String function) => RegExp(
-    '\\bvoid\\s+$function\\s*\\([^)]*'
-    r'\bbool\s+debug\s*=\s*kDebugMode\s*[,}]',
-  );
-  final requiredDefaults = [
-    for (final function in [
-      'configureProductionSentry',
-      'configureSentryOptions',
-    ])
-      (function, requiredDefault(function)),
-  ];
   var productionInits = 0;
 
   for (final entry in sources.entries) {
@@ -230,44 +218,24 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
         );
       }
       final references = initializer.allMatches(code).length;
-      final callbacks = callback.allMatches(code).length;
-      // The definition, and exactly one bootstrap callback in main.dart.
       final allowed = switch (path) {
-        _sentryConfigurationFile => 1,
-        'lib/main.dart' => 1,
+        _sentryConfigurationFile => references,
+        'lib/main.dart' => callback.allMatches(code).length,
         _ => 0,
       };
-      if (references != allowed ||
-          (path == 'lib/main.dart' && callbacks != 1)) {
+      if (references != allowed) {
         violations.add(
-          '$path: initializeSentry must be defined once in '
-          '$_sentryConfigurationFile and passed exactly once as '
+          '$path: initializeSentry must only be passed as '
           'initializeTelemetry in lib/main.dart',
         );
       }
       if (path == _sentryConfigurationFile) {
-        // Mask comments only: string interpolations can read the build mode.
-        final body = entry.value
-            .replaceAllMapped(
-              _stringOrComment,
-              (match) => match[0]!.startsWith('/')
-                  ? match[0]!.replaceAll(_nonLineBreak, ' ')
-                  : match[0]!,
-            )
-            .replaceAll(directive, '');
+        final body = code.replaceAll(directive, '');
         if (buildMode.allMatches(body).length !=
             buildModeDefault.allMatches(body).length) {
           violations.add(
-            '$path: build mode may only be read as the default of '
-            'bool debug = kDebugMode',
+            '$path: read the build mode only through bool debug = kDebugMode',
           );
-        }
-        for (final (function, pattern) in requiredDefaults) {
-          if (pattern.allMatches(body).length != 1) {
-            violations.add(
-              '$path: $function must declare bool debug = kDebugMode',
-            );
-          }
         }
       }
     } else {
@@ -280,19 +248,7 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
       if (inits.isNotEmpty && debugArgument.hasMatch(code)) {
         violations.add('$path: configureSentryOptions must not override debug');
       }
-      if (path == _nativeAcceptanceFile && inits.length != 1) {
-        violations.add(
-          '$path: expected exactly one Sentry init, found ${inits.length}',
-        );
-      }
     }
-  }
-  if (!sources.keys.any(
-    (path) => path.replaceAll(r'\', '/') == _nativeAcceptanceFile,
-  )) {
-    violations.add(
-      '$_nativeAcceptanceFile: native consent acceptance is missing',
-    );
   }
   if (productionInits != 1) {
     violations.add(

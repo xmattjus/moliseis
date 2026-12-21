@@ -4,7 +4,7 @@
 
 ### Requirement: Telemetry privacy configuration has one verified definition
 
-Production Sentry SDK initialization and native consent acceptance SHALL apply one shared privacy configuration. Acceptance MAY replace only technical values (DSN, environment, transport); production SHALL use the actual build mode and initialize the SDK only through the consent-gated bootstrap. Weakening a protected option, adding another production initialization path or bypassing the shared configuration SHALL fail a pre-merge check.
+Production Sentry SDK initialization and native consent acceptance SHALL apply one shared privacy configuration. Acceptance MAY replace only technical values (DSN, environment, transport); production SHALL use the actual build mode and initialize the SDK only through the consent-gated bootstrap. Representative accidental regressions, such as weakening a protected option, adding another production initialization path or bypassing the shared configuration, SHALL fail a pre-merge check.
 
 #### Scenario: Effective options satisfy the privacy contract
 
@@ -19,9 +19,9 @@ Production Sentry SDK initialization and native consent acceptance SHALL apply o
 
 #### Scenario: Protected option is overridden or bypassed
 
-- **WHEN** production or native acceptance code assigns a protected option outside the shared configuration, overrides the production build mode, makes an option depend on the build mode other than through the configuration's single build-mode input, initializes the SDK another way, or stops passing the production initialization to the consent-gated bootstrap
-- **THEN** an automatic pre-merge check fails: the contract check when the production configuration itself changes, otherwise the source regression check, which names the file
-- **AND** the check is described as covering representative regressions, not as a complete static proof
+- **WHEN** production or native acceptance code accidentally assigns a protected option outside the shared configuration, overrides the production build mode, reads the build mode directly in the shared configuration, initializes the SDK another way, or calls the production initializer outside the consent-gated bootstrap
+- **THEN** an automatic pre-merge check fails in representative cases: the contract check when the production configuration itself changes, otherwise the source regression check, which names the file
+- **AND** the check is described as covering representative accidental regressions, not as a complete static proof; deliberate workarounds of the checks and regressions that only lose telemetry are left to review
 
 #### Scenario: Specialized host tests keep isolated options
 
