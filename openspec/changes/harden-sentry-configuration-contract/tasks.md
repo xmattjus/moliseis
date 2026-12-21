@@ -12,8 +12,8 @@
 
 - [x] 2.1 Extend `test/support/sdk_boundary_source.dart` and `sdk_boundary_test.dart` with the three structural rules (exactly one production init through `configureProductionSentry` in the configuration file, `initializeSentry` only as `initializeTelemetry` in `main.dart`, acceptance inits as an arrow to `configureSentryOptions(options, ...)` without `debug:`), with fixtures for each bypass; verify the suite passes on the current tree and each fixture fails as expected
 
-- [ ] 2.2 Remediation of the adversarial review (R01, R02) and CodeRabbit: make `debug` the configuration's only build-mode input and run `configureProductionSentry` in both contract cases; add the source rules for build-mode reads in the configuration file and for exactly one `initializeTelemetry: initializeSentry` in `main.dart`, with rejecting and accepting fixtures
-- [ ] 2.3 Remediation (R03, R04): move envelope decoding and verdicts to `test/support/sentry_envelopes.dart` with host fixtures; fail post-revocation on unclassifiable items; add probe-specific post-revocation checks; remove the test's own `Sentry.close()` before observation; assert silence in the consent OFF phases; verify on the iOS simulator
+- [x] 2.2 Remediation of the adversarial review (R01, R02) and CodeRabbit: make `debug` the configuration's only build-mode input and run `configureProductionSentry` in both contract cases; add the source rules for build-mode reads in the configuration file and for exactly one `initializeTelemetry: initializeSentry` in `main.dart`, with rejecting and accepting fixtures
+- [x] 2.3 Remediation (R03, R04): move envelope decoding and verdicts to `test/support/sentry_envelopes.dart` with host fixtures; fail post-revocation on unclassifiable items; add probe-specific post-revocation checks; remove the test's own `Sentry.close()` before observation; assert silence in the consent OFF phases; verify on the iOS simulator
 
 ## 3. CI and documentation
 
@@ -22,18 +22,18 @@
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
 - [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
 - [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
-- [ ] 3.6 Remediation (R05): add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
+- [x] 3.6 Remediation (R05): add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
 
 ## 4. Verification campaign
 
 - [x] 4.1 Run targeted mutations and record the failing check for each: session Replay, error Replay, removed `beforeSend`, changed `traceLifecycle`, protected option weakened inside the shared configuration (for example `attachScreenshot = true`), `debug: false` inside `configureProductionSentry` (expected: contract test), a later protected assignment inside `configureProductionSentry` (expected: contract test), production init removed, second production init, production init configuring another options object, `initializeSentry` called in `main.dart` outside the `initializeTelemetry:` callback, protected override in the native acceptance test (expected: source check), `bootstrapApplication` invoking telemetry with consent OFF (expected: bootstrap test); restore and rerun all checks
 - [ ] 4.2 Kotlin compile-error mutation fails the Android Debug build job; record and revert
-- [ ] 4.3 Inspect the Android merged manifest (including `SentryPerformanceProvider` and any `io.sentry` profiling metadata) from a Debug build, and the iOS `Info.plist` from the Release build of `ios-verification.yml`, and record findings and the trigger for repeating it on SDK updates
+- [x] 4.3 Inspect the Android merged manifest (including `SentryPerformanceProvider` and any `io.sentry` profiling metadata) from a Debug build, and the iOS `Info.plist` from the Release build of `ios-verification.yml`, and record findings and the trigger for repeating it on SDK updates
 - [ ] 4.4 Run native acceptance OFF/ON phases on an Android device; confirm with an active SDK that the correlated markers are observable before relying on the negative control, that pre-revocation delivery and post-close absence are causally distinguished, that each positive control fails when its synthetic emission is dropped (the explicit one also when an unrelated `StateError` arrives in the window), and record payload observations
 - [x] 4.5 Run `ios-verification.yml`: iOS Profile and Release builds succeed, and the `prepare`, `active` and `disabled` acceptance phases pass on the simulator (persisted OFF with no telemetry, ON with correlated events and revocation, OFF again); confirm the non-Debug contract test passes; record build and simulator evidence separately and the missing iOS Release runtime on device as an accepted risk
 - [x] 4.6 Run `flutter analyze` and the full autonomous `flutter test` suite and record the result
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
-- [ ] 4.8 Repeat the mutation campaign with the R01–R05 counterexamples and the existing mutations; restore and rerun all checks
+- [x] 4.8 Repeat the mutation campaign with the R01–R05 counterexamples and the existing mutations; restore and rerun all checks
 
 ## Evidence
 
@@ -74,6 +74,20 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
   - simulator acceptance on iPhone 17 Pro (Debug, `--no-uninstall`, three processes): `prepare` passed with `starts=0`, `envelopes=0`; `active` passed with `starts=1`, `envelopes=4`, so the automatic and explicit positive controls, the post-close negative control and the private-text absence held with the native Cocoa SDK; `disabled` passed with `starts=0`, `envelopes=0`.
 - The non-Debug contract test is platform-independent and passes in the host suite (task 4.6).
 - Not observed: an iOS Release (AOT) launch on a physical device, and the event in the real Sentry project.
+
+### Remediation of the adversarial review R01–R05 and CodeRabbit (tasks 2.2, 2.3, 3.6, 4.3 Android part, 4.8, 2026-12-21)
+
+- Reproduced before the fix, each passing every check: `replay.sessionSampleRate = kDebugMode ? 0 : 1` in the shared configuration (R01), `debug: true` inside `configureProductionSentry` (CodeRabbit), `initializeTelemetry: (runner) => runner()` in `main.dart` (R02 and CodeRabbit).
+- Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (217 files, `TZ=Europe/Rome`) passes with 4271 tests and 9 pre-declared skips; strict OpenSpec validation passes.
+- 4.8, 29 mutations, each applied alone and restored, each failing the expected check:
+  - `sentry_configuration_test.dart`: session and error Replay `1`, removed `beforeSend`, `traceLifecycle` `static`, `attachScreenshot = true`, Replay `debug ? 0 : 1`, `debug: true` and `debug: false` inside `configureProductionSentry`, `debug` not forwarded, a later `if (!debug)` assignment;
+  - `sdk_boundary_test.dart`: Replay `kDebugMode ? 0 : 1`, `attachScreenshot = kReleaseMode`, default `kDebugMode || kProfileMode`, production init removed, second init, init configuring another object, `initializeSentry` outside the callback, replaced bootstrap callback, protected override and `debug: false` in native acceptance;
+  - `bootstrap_test.dart`: telemetry initialized regardless of consent;
+  - `sentry_envelopes_test.dart`: post-close verdict ignoring missing timestamps, undecodable payloads or unreadable envelopes; probe matching ignoring its emission window; decoder skipping unreadable lines; OFF-phase verdict ignoring envelopes, ignoring an accepted capture, or not waiting its window.
+  - Two first-draft mutations were invalid and replaced (one did not compile, one was equivalent to the original); invalid mutants are not counted.
+- R05, merged manifest: inspected policy inputs from `sentry_flutter` 10.7.0, `sentry-android` 8.66.0 and `sentry-native-ndk` 0.17.6; the `Android Debug build` run on `5f69d7d` listed `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, no `io.sentry` metadata, and passed. It read `merged_manifest/debug/outputDebugAppLinkSettings`, picked by `head -n 1`; the step now checks every Debug merged manifest, verified on fixtures (profiling only in the second of two manifests fails). Repeat trigger: every PR runs it; Release manifest not covered.
+- iOS run on `5f69d7d`: builds and `Info.plist` as before; `prepare` (10 s) and `disabled` (9 s) passed including the 5-second silence window with `envelopes=0`; `active` passed with the shared verdicts and `envelopes=4`.
+- Not verified: the OFF-phase and post-revocation verdicts rejecting a real delivery on a device (host fixtures and mutations only); Android native acceptance (4.4).
 
 ### Required checks (task 3.4)
 

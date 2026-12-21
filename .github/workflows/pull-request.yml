@@ -177,11 +177,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          MANIFEST="$(find build/app/intermediates/merged_manifest -path '*debug*' -name AndroidManifest.xml | head -n 1)"
-          test -n "$MANIFEST"
-          echo "Sentry entries in $MANIFEST:"
-          grep -n -E 'android:name="io\.sentry[^"]*"' "$MANIFEST" || echo "none"
-          if grep -n -E 'android:name="io\.sentry\.[^"]*profil' "$MANIFEST"; then
+          mapfile -t MANIFESTS < <(find build/app/intermediates/merged_manifest -path '*debug*' -name AndroidManifest.xml | sort)
+          test "${#MANIFESTS[@]}" -gt 0
+          for MANIFEST in "${MANIFESTS[@]}"; do
+            echo "Sentry entries in $MANIFEST:"
+            grep -n -E 'android:name="io\.sentry[^"]*"' "$MANIFEST" || echo "none"
+          done
+          if grep -n -E 'android:name="io\.sentry\.[^"]*profil' "${MANIFESTS[@]}"; then
             echo "::error::Sentry profiling metadata is not allowed in the merged manifest"
             exit 1
           fi
