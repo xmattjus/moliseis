@@ -98,7 +98,8 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - Host: `flutter analyze --no-pub` reports no issues; the autonomous suite (217 files, `TZ=Europe/Rome`) passes with 4284 tests and 9 pre-declared skips; strict OpenSpec validation passes.
 - 4.9, incremental mutations, each failing the expected check: production default `true` and `false` (`sdk_boundary_test.dart`; `false` also fails the default-call contract case), shared default `true` and `false` (`sdk_boundary_test.dart`); request recorded only after a successful decode, never recorded, decode failure dropped, OFF verdict ignoring requests (`sentry_envelopes_test.dart`, against a real loopback server); acceptance init removed and acceptance file missing (`sdk_boundary_test.dart`). One first-draft mutant was equivalent (the record still preceded reading the body) and was replaced.
 - The earlier campaign was rerun on the changed code: all of its mutations still fail the expected check (the OFF verdict mutation now targets requests instead of decoded items).
-- Not verified: the request counting on a device until the iOS run of this commit.
+- iOS run on `f9cd414`: `prepare` and `disabled` passed with `requests=0`, `envelopes=0`; `active` with `requests=4`, `envelopes=4`; builds and `Info.plist` unchanged. All PR checks passed.
+- CodeRabbit on `f9cd414`: the build-mode rule ran on fully masked source, so `'${kReleaseMode ? ...}'` passed. The rule now masks comments only; a fixture and a mutation of the real configuration (interpolated `kReleaseMode` in `environment`) fail, the latter also failing the default-call contract case.
 
 ### Required checks (task 3.4)
 

@@ -246,7 +246,15 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
         );
       }
       if (path == _sentryConfigurationFile) {
-        final body = code.replaceAll(directive, '');
+        // Mask comments only: string interpolations can read the build mode.
+        final body = entry.value
+            .replaceAllMapped(
+              _stringOrComment,
+              (match) => match[0]!.startsWith('/')
+                  ? match[0]!.replaceAll(_nonLineBreak, ' ')
+                  : match[0]!,
+            )
+            .replaceAll(directive, '');
         if (buildMode.allMatches(body).length !=
             buildModeDefault.allMatches(body).length) {
           violations.add(

@@ -98,6 +98,17 @@ Future<void> start(String dsn) => SentryFlutter.init(
       expect(check({}), isEmpty);
     });
 
+    test('build-mode names in comments stay permitted', () {
+      expect(
+        check({
+          'lib/config/sentry_configuration.dart':
+              '// Never read kReleaseMode here; see bool debug.\n'
+              '$configuration',
+        }),
+        isEmpty,
+      );
+    });
+
     test('missing native acceptance', () {
       final sources = {
         'lib/config/sentry_configuration.dart': configuration,
@@ -229,6 +240,16 @@ Future<void> start(String dsn) => SentryFlutter.init((options) {
               ),
         },
         'Sentry init must be (options) => configureSentryOptions',
+      ),
+      'build mode read inside a string interpolation': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'sessionSampleRate = 0;',
+            'sessionSampleRate = 0;\n'
+                r'''  options.environment = '${kReleaseMode ? "a" : "b"}';''',
+          ),
+        },
+        'build mode may only be read as the default',
       ),
       'production default debug true': (
         {
