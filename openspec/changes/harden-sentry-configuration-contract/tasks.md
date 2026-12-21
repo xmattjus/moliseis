@@ -14,7 +14,7 @@
 
 ## 3. CI and documentation
 
-- [ ] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
+- [x] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
 - [x] 3.2 Update `.github/CI.md` for the fourth job, its measured duration and the current required checks; verify it matches the workflow and the rules API
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
 - [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
@@ -57,6 +57,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 - First version, path-gated: on `d3d036b` the gate detected native-relevant files and built; the first attempt failed before compiling with Maven Central answering `429 Too Many Requests`, and the rerun succeeded. Later runs took about 3 minutes with a warm Gradle cache, against 6–8 minutes for `Autonomous Flutter tests`.
 - The gate was then removed (see design): it saved no wall time and its skip path could not be observed on this PR.
+- Without the gate, on `29262aca`: `Android Debug build` succeeded in 3 minutes and finished before `Autonomous Flutter tests` (6 minutes); `Flutter analyze` and `Autonomous Deno tests` also passed.
 
 ### Required checks (task 3.4)
 
