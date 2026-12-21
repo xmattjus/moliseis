@@ -18,7 +18,7 @@
 - [x] 3.2 Update `.github/CI.md` for the fourth job, its measured duration and the current required checks; verify it matches the workflow and the rules API
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
 - [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
-- [ ] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
+- [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
 
 ## 4. Verification campaign
 
@@ -26,7 +26,7 @@
 - [ ] 4.2 Kotlin compile-error mutation fails the Android Debug build job; record and revert
 - [ ] 4.3 Inspect the Android merged manifest (including `SentryPerformanceProvider` and any `io.sentry` profiling metadata) from a Debug build, and the iOS `Info.plist` from the Release build of `ios-verification.yml`, and record findings and the trigger for repeating it on SDK updates
 - [ ] 4.4 Run native acceptance OFF/ON phases on an Android device; confirm with an active SDK that the correlated markers are observable before relying on the negative control, that pre-revocation delivery and post-close absence are causally distinguished, that each positive control fails when its synthetic emission is dropped (the explicit one also when an unrelated `StateError` arrives in the window), and record payload observations
-- [ ] 4.5 Run `ios-verification.yml`: iOS Profile and Release builds succeed, and the `prepare`, `active` and `disabled` acceptance phases pass on the simulator (persisted OFF with no telemetry, ON with correlated events and revocation, OFF again); confirm the non-Debug contract test passes; record build and simulator evidence separately and the missing iOS Release runtime on device as an accepted risk
+- [x] 4.5 Run `ios-verification.yml`: iOS Profile and Release builds succeed, and the `prepare`, `active` and `disabled` acceptance phases pass on the simulator (persisted OFF with no telemetry, ON with correlated events and revocation, OFF again); confirm the non-Debug contract test passes; record build and simulator evidence separately and the missing iOS Release runtime on device as an accepted risk
 - [x] 4.6 Run `flutter analyze` and the full autonomous `flutter test` suite and record the result
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
 
@@ -59,6 +59,16 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - First version, path-gated: on `d3d036b` the gate detected native-relevant files and built; the first attempt failed before compiling with Maven Central answering `429 Too Many Requests`, and the rerun succeeded. Later runs took about 3 minutes with a warm Gradle cache, against 6–8 minutes for `Autonomous Flutter tests`.
 - The gate was then removed (see design): it saved no wall time and its skip path could not be observed on this PR.
 - Without the gate, on `29262aca`: `Android Debug build` succeeded in 3 minutes and finished before `Autonomous Flutter tests` (6 minutes); `Flutter analyze` and `Autonomous Deno tests` also passed.
+
+### iOS (tasks 3.5, 4.3 iOS part, 4.5, 2026-12-21)
+
+- No Apple device is available, so the owner approved simulator acceptance plus unsigned builds, with the iOS Release runtime on a physical device recorded as an accepted risk (see design).
+- `iOS verification` run on `2797467`, `macos-26`, Xcode 26.6 (17F113), Flutter 3.47.5, about 29 minutes; all steps succeeded:
+  - builds: iOS Profile (53.1 MB) and Release (41.2 MB) `Runner.app` without signing;
+  - Release `Info.plist`: 35 keys, none matching `sentry` or `profil` (4.3, iOS part; repeat on SDK or native iOS changes by dispatching the workflow);
+  - simulator acceptance on iPhone 17 Pro (Debug, `--no-uninstall`, three processes): `prepare` passed with `starts=0`, `envelopes=0`; `active` passed with `starts=1`, `envelopes=4`, so the automatic and explicit positive controls, the post-close negative control and the private-text absence held with the native Cocoa SDK; `disabled` passed with `starts=0`, `envelopes=0`.
+- The non-Debug contract test is platform-independent and passes in the host suite (task 4.6).
+- Not observed: an iOS Release (AOT) launch on a physical device, and the event in the real Sentry project.
 
 ### Required checks (task 3.4)
 
