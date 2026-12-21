@@ -19,7 +19,7 @@ Production Sentry SDK initialization and the native consent acceptance tests SHA
 #### Scenario: Protected option is overridden or bypassed
 
 - **WHEN** production or native acceptance code assigns a protected option outside the shared configuration, overrides the production build mode, or initializes the SDK another way
-- **THEN** the source regression check fails and names the file
+- **THEN** an automatic pre-merge check fails: the contract check when the production configuration itself changes, otherwise the source regression check, which names the file
 - **AND** the check is described as covering representative regressions, not as a complete static proof
 
 #### Scenario: Specialized host tests keep isolated options

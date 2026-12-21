@@ -1,7 +1,27 @@
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:moliseis/config/env/env.dart';
+import 'package:moliseis/utils/http_client.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
+
+/// Initializes Sentry for production; the only SDK initialization in `lib/`.
+///
+/// `main.dart` passes this as `bootstrapApplication(initializeTelemetry:)`,
+/// which runs it only after consent is resolved ON.
+Future<void> initializeSentry(Future<void> Function() runner) async {
+  SentryWidgetsFlutterBinding.ensureInitialized();
+  await SentryFlutter.init(configureProductionSentry, appRunner: runner);
+}
+
+/// Production options, exercised directly by the contract test.
+void configureProductionSentry(SentryFlutterOptions options) =>
+    configureSentryOptions(
+      options,
+      dsn: Env.sentryUrl,
+      environment: kDebugMode ? 'debug' : 'production',
+      httpClient: httpClientFactory(),
+    );
 
 /// Applies the reviewed Sentry privacy configuration.
 ///

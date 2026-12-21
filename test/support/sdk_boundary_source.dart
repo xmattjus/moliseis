@@ -168,89 +168,76 @@ bool _isGeneratedDart(String path) {
 
 const _sentryConfigurationFile = 'lib/config/sentry_configuration.dart';
 
-/// Finds Sentry initializations or protected option assignments that bypass
-/// [_sentryConfigurationFile].
+/// Finds Sentry initializations that bypass [_sentryConfigurationFile].
 ///
-/// Scans `lib/` and `integration_test/` sources. Like
-/// [findSdkBoundaryViolations], this guards representative regressions on
-/// masked source; it is not a Dart parser. Host tests under `test/` may build
+/// Production options are verified by executing `configureProductionSentry`
+/// in `test/config/sentry_configuration_test.dart`; this check only pins that
+/// production and native acceptance reach the SDK through it. Like
+/// [findSdkBoundaryViolations], it guards representative regressions on masked
+/// source and is not a Dart parser. Host tests under `test/` may build
 /// isolated options and are not passed here.
 List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   final violations = <String>[];
   final init = RegExp(
     r'\b(?:\w+\s*\.\s*)?(?:SentryFlutter|Sentry)\s*\.\s*init\s*\(',
   );
-  final protectedAssignment = RegExp(
-    r'\.\s*(replay\s*\.\s*(?:sessionSampleRate|onErrorSampleRate)|'
-    'sendDefaultPii|enablePrintBreadcrumbs|attachScreenshot|'
-    'attachViewHierarchy|beforeSend|beforeSendTransaction|traceLifecycle|'
-    r'tracesSampleRate|tracesSampler)\s*=(?!=)',
+  final productionInit = RegExp(
+    r'\bSentryFlutter\s*\.\s*init\s*\(\s*configureProductionSentry\s*,',
   );
-  final sharedCall = RegExp(r'\bconfigureSentryOptions\s*\(');
+  // An arrow to a void call leaves no room for later option assignments.
+  final acceptanceInit = RegExp(
+    r'\bSentryFlutter\s*\.\s*init\s*\(\s*\(\s*(\w+)\s*\)\s*=>\s*'
+    r'configureSentryOptions\s*\(\s*\1\s*,',
+  );
+  final initializer = RegExp(r'\binitializeSentry\b');
+  final callback = RegExp(r'\binitializeTelemetry\s*:\s*initializeSentry\b');
   final debugArgument = RegExp(r'\bdebug\s*:');
-  final callback = RegExp(r'\binitializeTelemetry\s*:');
   var productionInits = 0;
 
   for (final entry in sources.entries) {
     final path = entry.key.replaceAll(r'\', '/');
     final code = maskDartCode(entry.value);
-    final production = path.startsWith('lib/');
-    if (path != _sentryConfigurationFile) {
-      for (final match in protectedAssignment.allMatches(code)) {
-        final option = match.group(1)!.replaceAll(RegExp(r'\s'), '');
+    final inits = init.allMatches(code).toList();
+    if (path.startsWith('lib/')) {
+      productionInits += inits.length;
+      if (inits.isNotEmpty &&
+          (path != _sentryConfigurationFile ||
+              productionInit.allMatches(code).length != inits.length)) {
         violations.add(
-          '$path: protected Sentry option $option '
-          'must be set only in $_sentryConfigurationFile',
+          '$path: production Sentry init must be '
+          'SentryFlutter.init(configureProductionSentry, ...) in '
+          '$_sentryConfigurationFile',
         );
       }
-    }
-    for (final match in sharedCall.allMatches(code)) {
-      final call = code.substring(match.start, _argumentEnd(code, match.end));
-      if (debugArgument.hasMatch(call)) {
+      final references = initializer.allMatches(code).length;
+      final allowed = switch (path) {
+        _sentryConfigurationFile => references,
+        'lib/main.dart' => callback.allMatches(code).length,
+        _ => 0,
+      };
+      if (references != allowed) {
+        violations.add(
+          '$path: initializeSentry must only be passed as '
+          'initializeTelemetry in lib/main.dart',
+        );
+      }
+    } else {
+      if (acceptanceInit.allMatches(code).length != inits.length) {
+        violations.add(
+          '$path: Sentry init must be '
+          '(options) => configureSentryOptions(options, ...)',
+        );
+      }
+      if (inits.isNotEmpty && debugArgument.hasMatch(code)) {
         violations.add('$path: configureSentryOptions must not override debug');
       }
     }
-    for (final match in init.allMatches(code)) {
-      final call = code.substring(match.start, _argumentEnd(code, match.end));
-      if (!sharedCall.hasMatch(call)) {
-        violations.add('$path: Sentry init must use configureSentryOptions');
-      }
-      if (!production) continue;
-      productionInits++;
-      final insideCallback = callback.allMatches(code).any((arg) {
-        final end = _argumentEnd(code, arg.end, stopAtComma: true);
-        return arg.end <= match.start && match.start < end;
-      });
-      if (path != 'lib/main.dart' || !insideCallback) {
-        violations.add(
-          '$path: Sentry init must stay inside the initializeTelemetry '
-          'callback in lib/main.dart',
-        );
-      }
-    }
   }
-  if (productionInits > 1) {
+  if (productionInits != 1) {
     violations.add(
-      'lib: expected one production Sentry init, found $productionInits',
+      'lib: expected exactly one production Sentry init, found '
+      '$productionInits',
     );
   }
   return violations;
-}
-
-/// Returns the offset that closes the bracket opened before [start], or, with
-/// [stopAtComma], the end of the argument expression starting at [start].
-int _argumentEnd(String code, int start, {bool stopAtComma = false}) {
-  var depth = 0;
-  for (var i = start; i < code.length; i++) {
-    final char = code[i];
-    if ('([{'.contains(char)) {
-      depth++;
-    } else if (')]}'.contains(char)) {
-      if (depth == 0) return i;
-      depth--;
-    } else if (stopAtComma && char == ',' && depth == 0) {
-      return i;
-    }
-  }
-  return code.length;
 }

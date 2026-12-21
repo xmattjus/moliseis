@@ -57,29 +57,27 @@ void main() {
 
   group('Sentry configuration guard rejects', () {
     const configuration = '''
-void configureSentryOptions(SentryFlutterOptions options) {
-  options
-    ..replay.sessionSampleRate = 0
-    ..attachScreenshot = false;
+Future<void> initializeSentry(Future<void> Function() runner) async {
+  await SentryFlutter.init(configureProductionSentry, appRunner: runner);
 }
 ''';
-    const main = """
-import 'package:sentry_flutter/sentry_flutter.dart';
+    const main = '''
 Future<void> start() => bootstrapApplication(
-  initializeTelemetry: (runner) async {
-    await SentryFlutter.init(
-      (options) => configureSentryOptions(options, dsn: 'x'),
-      appRunner: runner,
-    );
-  },
+  initializeTelemetry: initializeSentry,
   runApplication: (settings, {required reportingEnabled}) async {},
 );
-""";
+''';
+    const acceptance = '''
+Future<void> start(String dsn) => SentryFlutter.init(
+  (options) => configureSentryOptions(options, dsn: dsn),
+);
+''';
 
     List<String> check(Map<String, String> overrides) =>
         findSentryConfigurationViolations({
           'lib/config/sentry_configuration.dart': configuration,
           'lib/main.dart': main,
+          'integration_test/example_test.dart': acceptance,
           ...overrides,
         });
 
@@ -88,70 +86,70 @@ Future<void> start() => bootstrapApplication(
     });
 
     final fixtures = <String, (Map<String, String>, String)>{
-      'second production init': (
-        {
-          'lib/ui/example.dart':
-              'void start() => '
-              'SentryFlutter.init((o) => configureSentryOptions(o));',
-        },
-        'expected one production Sentry init',
+      'no production init': (
+        {'lib/config/sentry_configuration.dart': 'void unused() {}'},
+        'expected exactly one production Sentry init, found 0',
       ),
-      'aliased init outside main': (
+      'second production init elsewhere': (
         {
-          'lib/ui/example.dart': """
+          'lib/ui/example.dart': '''
 import 'package:sentry_flutter/sentry_flutter.dart' as telemetry;
-void start() => telemetry.SentryFlutter.init((o) {});
-""",
+void start() => telemetry.SentryFlutter.init(configureProductionSentry);
+''',
         },
-        'Sentry init must use configureSentryOptions',
+        'found 2',
       ),
-      'init outside the telemetry callback': (
+      'production init with other options': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'configureProductionSentry,',
+            '(options) => configureProductionSentry(SentryFlutterOptions()),',
+          ),
+        },
+        'production Sentry init must be',
+      ),
+      'initializer called outside the telemetry callback': (
         {
           'lib/main.dart': main.replaceFirst(
             'Future<void> start()',
-            'Future<void> early() => '
-                'SentryFlutter.init((o) => configureSentryOptions(o));\n'
+            'Future<void> early() => initializeSentry(() async {});\n'
                 'Future<void> start()',
           ),
         },
-        'inside the initializeTelemetry callback',
+        'initializeSentry must only be passed as initializeTelemetry',
       ),
-      'debug override': (
-        {
-          'lib/main.dart': main.replaceFirst(
-            "dsn: 'x'",
-            "dsn: 'x', debug: false",
-          ),
-        },
-        'must not override debug',
+      'initializer used from another file': (
+        {'lib/ui/example.dart': 'final start = initializeSentry;'},
+        'lib/ui/example.dart: initializeSentry must only be passed',
       ),
-      'later protected assignment': (
+      'acceptance init with later assignments': (
         {
-          'lib/main.dart': main.replaceFirst(
-            "(options) => configureSentryOptions(options, dsn: 'x')",
-            "(options) { configureSentryOptions(options, dsn: 'x'); "
-                'options.attachScreenshot = true; }',
-          ),
-        },
-        'protected Sentry option attachScreenshot',
-      ),
-      'replay override in native acceptance': (
-        {
-          'integration_test/example_test.dart': """
-void start() => SentryFlutter.init((options) {
-  configureSentryOptions(options, dsn: 'x');
-  options.replay . onErrorSampleRate = 1;
+          'integration_test/example_test.dart': '''
+Future<void> start(String dsn) => SentryFlutter.init((options) {
+  configureSentryOptions(options, dsn: dsn);
+  options.attachScreenshot = true;
 });
-""",
+''',
         },
-        'protected Sentry option replay.onErrorSampleRate',
+        'Sentry init must be (options) => configureSentryOptions',
       ),
-      'native acceptance init without shared configuration': (
+      'acceptance init configuring another object': (
         {
-          'integration_test/example_test.dart':
-              'void start() => SentryFlutter.init((options) => options);',
+          'integration_test/example_test.dart': acceptance.replaceFirst(
+            'configureSentryOptions(options,',
+            'configureSentryOptions(SentryFlutterOptions(),',
+          ),
         },
-        'Sentry init must use configureSentryOptions',
+        'Sentry init must be (options) => configureSentryOptions',
+      ),
+      'acceptance debug override': (
+        {
+          'integration_test/example_test.dart': acceptance.replaceFirst(
+            'dsn: dsn',
+            'dsn: dsn, debug: false',
+          ),
+        },
+        'configureSentryOptions must not override debug',
       ),
     };
     for (final MapEntry(key: name, value: (overrides, expected))
@@ -161,12 +159,11 @@ void start() => SentryFlutter.init((options) {
       });
     }
 
-    test('comparisons and inert text', () {
+    test('inert text', () {
       expect(
         check({
           'lib/ui/example.dart': """
-final same = options.sendDefaultPii == false;
-// options.attachScreenshot = true;
+// initializeSentry(() async {});
 const text = 'SentryFlutter.init((o) {})';
 """,
         }),

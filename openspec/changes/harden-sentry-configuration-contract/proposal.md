@@ -8,10 +8,10 @@ The follow-up review of PR #57 showed that the native consent acceptance test bu
 
 - Move the production Sentry option assignments out of `lib/main.dart` into one shared configuration function used by production and by the native acceptance test; the acceptance test may override only technical values (DSN, environment, transport). Specialized host tests keep their own isolated options.
 - Add host contract tests that apply the shared configuration to a real `SentryFlutterOptions`, in both Debug and non-Debug mode, and assert every protected option (Replay session/error rates, PII, print breadcrumbs, attachments, sanitizing `beforeSend` behavior, trace lifecycle, tracing, profiling) with literal expectations independent of production constants.
-- Strengthen the existing source architecture test: one SDK initialization in production that uses the shared configuration without overriding the build mode, protected options assigned only in the shared configuration, and native acceptance tests that initialize the SDK only through it.
+- Move the production SDK initialization and its options callback into the shared configuration file, so the contract test executes the exact callback production passes; reduce the source check to pinning that the single production init and the native acceptance init reach the SDK only through the shared configuration.
 - Move the Sentry configuration assertion of `test/utils/logging/supabase_reporting_test.dart` into the contract test, keep its `SentrySupabaseClient(enableErrors: false)` check and retire the regex helper `productionSentryPrivacyConfigured`.
 - Rework the native acceptance markers so they survive the production `beforeSend` (which strips exception messages) while still identifying the specific pre- and post-revocation events.
-- Add an Android Debug build job to pull-request CI that builds only when native, SDK-version or bootstrap/configuration files change; add it to the `main` ruleset's required checks without removing the existing ones; update `.github/CI.md`.
+- Add an Android Debug build job to pull-request CI on every PR (it runs in parallel and finishes before the Flutter test job); add it to the `main` ruleset's required checks without removing the existing ones; update `.github/CI.md`.
 - Point `AGENTS.md` at the canonical specs and privacy regression tests.
 - Record the native (Android merged manifest, OFF/ON acceptance, payloads), iOS Profile/Release and targeted mutation campaign results in `tasks.md`.
 
@@ -31,7 +31,7 @@ None.
 
 ## Impact
 
-- `lib/main.dart`, new `lib/config/sentry_configuration.dart`.
+- `lib/main.dart`, new `lib/config/sentry_configuration.dart` (shared options, production callback and the only production SDK init).
 - `integration_test/sentry_consent_native_test.dart`.
 - `test/utils/logging/sdk_boundary_test.dart`, `test/support/sdk_boundary_source.dart`, `test/utils/logging/supabase_reporting_test.dart`, new `test/config/sentry_configuration_test.dart`.
 - `.github/workflows/pull-request.yml`, `.github/CI.md`, `AGENTS.md`, the `main` branch ruleset (owner action).

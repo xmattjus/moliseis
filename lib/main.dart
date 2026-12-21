@@ -78,18 +78,7 @@ Future<void> _main() async {
       runApp(const SetupErrorApp());
     },
     onSettingsInitialized: handleSettingsRepositoryInitialization,
-    initializeTelemetry: (runner) async {
-      SentryWidgetsFlutterBinding.ensureInitialized();
-      await SentryFlutter.init(
-        (options) => configureSentryOptions(
-          options,
-          dsn: Env.sentryUrl,
-          environment: kDebugMode ? 'debug' : 'production',
-          httpClient: httpClientFactory(),
-        ),
-        appRunner: runner,
-      );
-    },
+    initializeTelemetry: initializeSentry,
     runApplication: (settingsRepository, {required reportingEnabled}) async {
       final consent = SetCrashReportingUseCase(
         settingsRepository: settingsRepository,

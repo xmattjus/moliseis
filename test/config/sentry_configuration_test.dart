@@ -7,29 +7,36 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 // Expectations are literals from the canonical specs, never production
 // constants: change them only with an intentional, reviewed spec change.
 void main() {
+  // Start from weakened values so each assignment is proven explicit.
+  SentryFlutterOptions weakened() => SentryFlutterOptions()
+    ..traceLifecycle = SentryTraceLifecycle.static
+    ..tracesSampleRate = 1
+    ..tracesSampler = ((_) => 1)
+    ..replay.sessionSampleRate = 1
+    ..replay.onErrorSampleRate = 1
+    ..sendDefaultPii = true
+    ..enablePrintBreadcrumbs = true
+    ..attachScreenshot = true
+    ..attachViewHierarchy = true
+    ..beforeSend = ((event, hint) => event)
+    ..beforeSendTransaction = ((transaction, hint) => transaction);
+
+  /// Debug runs the exact production callback; tests always run in Debug, so
+  /// the non-Debug branch goes through the shared function directly.
   SentryFlutterOptions configured({required bool debug}) {
-    final client = http.Client();
-    addTearDown(client.close);
-    final options = SentryFlutterOptions()
-      // Start from weakened values so each assignment is proven explicit.
-      ..traceLifecycle = SentryTraceLifecycle.static
-      ..tracesSampleRate = 1
-      ..tracesSampler = ((_) => 1)
-      ..replay.sessionSampleRate = 1
-      ..replay.onErrorSampleRate = 1
-      ..sendDefaultPii = true
-      ..enablePrintBreadcrumbs = true
-      ..attachScreenshot = true
-      ..attachViewHierarchy = true
-      ..beforeSend = ((event, hint) => event)
-      ..beforeSendTransaction = ((transaction, hint) => transaction);
-    configureSentryOptions(
-      options,
-      dsn: 'https://synthetic@example.invalid/1',
-      environment: 'contract',
-      httpClient: client,
-      debug: debug,
-    );
+    final options = weakened();
+    if (debug) {
+      configureProductionSentry(options);
+    } else {
+      configureSentryOptions(
+        options,
+        dsn: 'https://synthetic@example.invalid/1',
+        environment: 'contract',
+        httpClient: http.Client(),
+        debug: false,
+      );
+    }
+    addTearDown(options.httpClient.close);
     return options;
   }
 

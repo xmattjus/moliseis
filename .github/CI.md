@@ -38,13 +38,10 @@ eseguono solo dopo un aggiornamento del branch.
   Concede solo gli accessi Deno necessari ai test correnti: variabili d'ambiente
   nominate, lettura del runbook e di `/tmp`, scrittura su `/tmp` e
   avvio del binario Deno per il test CLI che crea un subprocesso.
-- **Android Debug build**: `flutter build apk --debug` con Java 17 e dipendenze
-  bloccate dal lockfile, solo quando la PR modifica `android/**`,
-  `lib/main.dart`, `lib/config/**`, `pubspec.yaml`, `pubspec.lock` o il workflow
-  stesso. Negli altri casi il job termina con successo in pochi secondi senza
-  build. Il filtro è nel job e non in `paths:` del workflow, perché un required
-  check che non parte resta in attesa e blocca il merge. Se il diff non si può
-  calcolare, il job esegue la build. Intercetta errori di compilazione nativa e
+- **Android Debug build**: `flutter build apk --debug` con Java 17, cache Gradle
+  e dipendenze bloccate dal lockfile, su ogni PR. Con la cache calda dura circa
+  3 minuti, meno del job dei test Flutter (6–8 minuti) con cui gira in parallelo,
+  quindi non allunga l'attesa e non serve un filtro sui file. Intercetta errori di compilazione nativa e
   di manifest; non sostituisce le verifiche sul dispositivo (merged manifest,
   acceptance nativa OFF/ON, iOS Profile/Release), che restano manuali.
 
