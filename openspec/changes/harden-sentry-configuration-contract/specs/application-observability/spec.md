@@ -4,12 +4,13 @@
 
 ### Requirement: Telemetry privacy configuration has one verified definition
 
-Production Sentry SDK initialization and the native consent acceptance tests SHALL apply one shared privacy configuration. Acceptance runs MAY replace only technical values such as DSN, environment and transport; production SHALL derive build-mode-dependent values from the actual build mode. Weakening a protected option, adding another production initialization path or bypassing the shared configuration SHALL fail a pre-merge check.
+Production Sentry SDK initialization and native consent acceptance SHALL apply one shared privacy configuration. Acceptance MAY replace only technical values (DSN, environment, transport); production SHALL use the actual build mode and initialize the SDK only through the consent-gated bootstrap. Weakening a protected option, adding another production initialization path or bypassing the shared configuration SHALL fail a pre-merge check.
 
 #### Scenario: Effective options satisfy the privacy contract
 
-- **WHEN** the shared configuration is applied to SDK options in Debug and in non-Debug mode
-- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer itself is installed and returns an automatic event with its technical identity but without exception text, the trace lifecycle is streaming, the tracing sample rate is `0` in Debug and `0.4` otherwise, and no profiling is enabled
+- **WHEN** the production configuration is applied to SDK options with the Debug and with the non-Debug build-mode value
+- **THEN** session and error Replay sample rates are zero, default PII, print breadcrumbs, screenshot and view-hierarchy attachments are disabled, the application `beforeSend` sanitizer itself is installed and returns an automatic event with its technical identity but without exception text, the trace lifecycle is streaming, and the tracing sample rate is `0` in Debug and `0.4` otherwise
+- **AND** this host check verifies the non-Debug configuration logic, not a Release or AOT build
 
 #### Scenario: Protected option is weakened inside the shared configuration
 
@@ -18,7 +19,7 @@ Production Sentry SDK initialization and the native consent acceptance tests SHA
 
 #### Scenario: Protected option is overridden or bypassed
 
-- **WHEN** production or native acceptance code assigns a protected option outside the shared configuration, overrides the production build mode, or initializes the SDK another way
+- **WHEN** production or native acceptance code assigns a protected option outside the shared configuration, overrides the production build mode, makes an option depend on the build mode other than through the configuration's single build-mode input, initializes the SDK another way, or stops passing the production initialization to the consent-gated bootstrap
 - **THEN** an automatic pre-merge check fails: the contract check when the production configuration itself changes, otherwise the source regression check, which names the file
 - **AND** the check is described as covering representative regressions, not as a complete static proof
 
@@ -49,5 +50,6 @@ The application SHALL retain official native SDK integration and public lifecycl
 
 - **WHEN** the Sentry SDK version, native Android or iOS configuration, or telemetry bootstrap changes
 - **THEN** the merged Android manifest and native OFF/ON acceptance are re-verified on real builds, iOS Profile and Release builds succeed, the Release `Info.plist` is inspected, and native acceptance runs on an iOS simulator in separate processes with persisted consent OFF and then persisted consent ON
+- **AND** native configuration declares no Sentry profiling: the Debug merged Android manifest has no Sentry profiling metadata, whatever its value, which pull-request CI checks; the Release `Info.plist` has no Sentry or profiling keys; neither check is claimed for another build type, and absence of these declarations is not claimed as proof that profiling is disabled at runtime
 - **AND** build success, host test results, simulator and on-device runtime observations are recorded separately
 - **AND** an iOS Release launch on a physical device is recorded when a device is available, otherwise its absence is recorded as an accepted risk

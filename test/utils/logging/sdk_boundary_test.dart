@@ -57,8 +57,21 @@ void main() {
 
   group('Sentry configuration guard rejects', () {
     const configuration = '''
+import 'package:flutter/foundation.dart' show kDebugMode;
 Future<void> initializeSentry(Future<void> Function() runner) async {
   await SentryFlutter.init(configureProductionSentry, appRunner: runner);
+}
+void configureProductionSentry(
+  SentryFlutterOptions options, {
+  bool debug = kDebugMode,
+}) => configureSentryOptions(options, debug: debug);
+void configureSentryOptions(
+  SentryFlutterOptions options, {
+  bool debug = kDebugMode,
+}) {
+  options
+    ..tracesSampleRate = debug ? 0 : 0.4
+    ..replay.sessionSampleRate = 0;
 }
 ''';
     const main = '''
@@ -116,11 +129,74 @@ void start() => telemetry.SentryFlutter.init(configureProductionSentry);
                 'Future<void> start()',
           ),
         },
-        'initializeSentry must only be passed as initializeTelemetry',
+        'lib/main.dart: initializeSentry must be defined once',
+      ),
+      'bootstrap callback replaced': (
+        {
+          'lib/main.dart': main.replaceFirst(
+            'initializeTelemetry: initializeSentry',
+            'initializeTelemetry: (runner) => runner()',
+          ),
+        },
+        'lib/main.dart: initializeSentry must be defined once',
+      ),
+      'bootstrap callback passed twice': (
+        {
+          'lib/main.dart': main.replaceFirst(
+            'Future<void> start()',
+            'Future<void> other() => bootstrapApplication( '
+                'initializeTelemetry: initializeSentry);\n'
+                'Future<void> start()',
+          ),
+        },
+        'lib/main.dart: initializeSentry must be defined once',
+      ),
+      'initializer called inside the configuration': (
+        {
+          'lib/config/sentry_configuration.dart':
+              '$configuration\nvoid early() => initializeSentry(() async {});',
+        },
+        'sentry_configuration.dart: initializeSentry must be defined once',
+      ),
+      'build mode read inside an option': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'sessionSampleRate = 0',
+            'sessionSampleRate = kDebugMode ? 0 : 1',
+          ),
+        },
+        'build mode may only be read as the default',
+      ),
+      'release mode read': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'sessionSampleRate = 0',
+            'sessionSampleRate = kReleaseMode ? 1 : 0',
+          ),
+        },
+        'build mode may only be read as the default',
+      ),
+      'compile-time environment read': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'sessionSampleRate = 0',
+            "sessionSampleRate = const bool.fromEnvironment('x') ? 1 : 0",
+          ),
+        },
+        'build mode may only be read as the default',
+      ),
+      'combined build mode default': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'bool debug = kDebugMode,\n}) {',
+            'bool debug = kDebugMode || kProfileMode,\n}) {',
+          ),
+        },
+        'build mode may only be read as the default',
       ),
       'initializer used from another file': (
         {'lib/ui/example.dart': 'final start = initializeSentry;'},
-        'lib/ui/example.dart: initializeSentry must only be passed',
+        'lib/ui/example.dart: initializeSentry must be defined once',
       ),
       'acceptance init with later assignments': (
         {

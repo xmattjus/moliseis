@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 import 'package:moliseis/config/sentry_configuration.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -21,21 +20,11 @@ void main() {
     ..beforeSend = ((event, hint) => event)
     ..beforeSendTransaction = ((transaction, hint) => transaction);
 
-  /// Debug runs the exact production callback; tests always run in Debug, so
-  /// the non-Debug branch goes through the shared function directly.
+  /// Runs the production callback with each build mode. Tests run in Debug, so
+  /// this checks the non-Debug configuration logic, not a Release/AOT build.
   SentryFlutterOptions configured({required bool debug}) {
     final options = weakened();
-    if (debug) {
-      configureProductionSentry(options);
-    } else {
-      configureSentryOptions(
-        options,
-        dsn: 'https://synthetic@example.invalid/1',
-        environment: 'contract',
-        httpClient: http.Client(),
-        debug: false,
-      );
-    }
+    configureProductionSentry(options, debug: debug);
     addTearDown(options.httpClient.close);
     return options;
   }

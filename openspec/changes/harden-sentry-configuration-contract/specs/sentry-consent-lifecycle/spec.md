@@ -27,4 +27,11 @@ Acceptance SHALL verify the forward-only consent property replacement and deferr
 - **WHEN** it raises a synthetic error before revocation and another after revocation while the production `beforeSend` removes exception text
 - **THEN** each synthetic event is identified by non-sensitive technical information that survives sanitization, without changing the sanitizer for the test
 - **AND** the pre-revocation event is delivered, the post-revocation event is absent, and the private synthetic text is absent from every payload
-- **AND** unrelated or previously acquired events cannot satisfy or fail either check
+- **AND** unrelated or previously acquired events cannot satisfy or fail either check, while an event that cannot be classified against the revocation instants fails the post-revocation check instead of passing it
+
+#### Scenario: Acceptance launched with persisted consent OFF stays silent
+
+- **GIVEN** native acceptance launches a process with persisted consent OFF
+- **WHEN** it raises an automatic and an explicit synthetic report and observes the isolated transport for a bounded window
+- **THEN** the explicit capture is not accepted and no envelope reaches the isolated transport, otherwise the acceptance fails
+- **AND** acquisition that is not observable on that transport, such as native caching or another endpoint, is not claimed as verified

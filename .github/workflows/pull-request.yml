@@ -168,3 +168,20 @@ jobs:
 
       - name: Build Android Debug APK
         run: flutter build apk --debug --no-pub
+
+      # Policy: no Sentry profiling metadata, whatever its value; the SDK
+      # applies io.sentry metadata even when Flutter initializes it. Other
+      # Sentry entries are only listed. This is the Debug merged manifest, not
+      # the Release one.
+      - name: Check Sentry entries in the merged manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="$(find build/app/intermediates/merged_manifest -path '*debug*' -name AndroidManifest.xml | head -n 1)"
+          test -n "$MANIFEST"
+          echo "Sentry entries in $MANIFEST:"
+          grep -n -E 'android:name="io\.sentry[^"]*"' "$MANIFEST" || echo "none"
+          if grep -n -E 'android:name="io\.sentry\.[^"]*profil' "$MANIFEST"; then
+            echo "::error::Sentry profiling metadata is not allowed in the merged manifest"
+            exit 1
+          fi

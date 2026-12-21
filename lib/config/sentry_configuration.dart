@@ -14,14 +14,20 @@ Future<void> initializeSentry(Future<void> Function() runner) async {
   await SentryFlutter.init(configureProductionSentry, appRunner: runner);
 }
 
-/// Production options, exercised directly by the contract test.
-void configureProductionSentry(SentryFlutterOptions options) =>
-    configureSentryOptions(
-      options,
-      dsn: Env.sentryUrl,
-      environment: kDebugMode ? 'debug' : 'production',
-      httpClient: httpClientFactory(),
-    );
+/// Production options, exercised by the contract test in both build modes.
+///
+/// The SDK calls this without [debug], so production uses the real build mode;
+/// only the contract test passes it.
+void configureProductionSentry(
+  SentryFlutterOptions options, {
+  bool debug = kDebugMode,
+}) => configureSentryOptions(
+  options,
+  dsn: Env.sentryUrl,
+  environment: debug ? 'debug' : 'production',
+  httpClient: httpClientFactory(),
+  debug: debug,
+);
 
 /// Applies the reviewed Sentry privacy configuration.
 ///
@@ -34,7 +40,7 @@ void configureSentryOptions(
   required String dsn,
   required String environment,
   required http.Client httpClient,
-  // Only the contract test passes this, to cover the non-Debug branch.
+  // Native acceptance omits this and keeps the real build mode.
   bool debug = kDebugMode,
 }) {
   options

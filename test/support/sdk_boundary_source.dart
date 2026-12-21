@@ -192,6 +192,12 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   final initializer = RegExp(r'\binitializeSentry\b');
   final callback = RegExp(r'\binitializeTelemetry\s*:\s*initializeSentry\b');
   final debugArgument = RegExp(r'\bdebug\s*:');
+  // The configuration may read the build mode only as the `debug` default.
+  final buildMode = RegExp(
+    r'\bk(?:Debug|Profile|Release)Mode\b|\bfromEnvironment\b',
+  );
+  final buildModeDefault = RegExp(r'\bbool\s+debug\s*=\s*kDebugMode\s*[,}]');
+  final directive = RegExp(r'^\s*(?:import|export)\b[^;]*;', multiLine: true);
   var productionInits = 0;
 
   for (final entry in sources.entries) {
@@ -210,16 +216,30 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
         );
       }
       final references = initializer.allMatches(code).length;
+      final callbacks = callback.allMatches(code).length;
+      // The definition, and exactly one bootstrap callback in main.dart.
       final allowed = switch (path) {
-        _sentryConfigurationFile => references,
-        'lib/main.dart' => callback.allMatches(code).length,
+        _sentryConfigurationFile => 1,
+        'lib/main.dart' => 1,
         _ => 0,
       };
-      if (references != allowed) {
+      if (references != allowed ||
+          (path == 'lib/main.dart' && callbacks != 1)) {
         violations.add(
-          '$path: initializeSentry must only be passed as '
+          '$path: initializeSentry must be defined once in '
+          '$_sentryConfigurationFile and passed exactly once as '
           'initializeTelemetry in lib/main.dart',
         );
+      }
+      if (path == _sentryConfigurationFile) {
+        final body = code.replaceAll(directive, '');
+        if (buildMode.allMatches(body).length !=
+            buildModeDefault.allMatches(body).length) {
+          violations.add(
+            '$path: build mode may only be read as the default of '
+            'bool debug = kDebugMode',
+          );
+        }
       }
     } else {
       if (acceptanceInit.allMatches(code).length != inits.length) {

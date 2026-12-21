@@ -12,6 +12,9 @@
 
 - [x] 2.1 Extend `test/support/sdk_boundary_source.dart` and `sdk_boundary_test.dart` with the three structural rules (exactly one production init through `configureProductionSentry` in the configuration file, `initializeSentry` only as `initializeTelemetry` in `main.dart`, acceptance inits as an arrow to `configureSentryOptions(options, ...)` without `debug:`), with fixtures for each bypass; verify the suite passes on the current tree and each fixture fails as expected
 
+- [ ] 2.2 Remediation of the adversarial review (R01, R02) and CodeRabbit: make `debug` the configuration's only build-mode input and run `configureProductionSentry` in both contract cases; add the source rules for build-mode reads in the configuration file and for exactly one `initializeTelemetry: initializeSentry` in `main.dart`, with rejecting and accepting fixtures
+- [ ] 2.3 Remediation (R03, R04): move envelope decoding and verdicts to `test/support/sentry_envelopes.dart` with host fixtures; fail post-revocation on unclassifiable items; add probe-specific post-revocation checks; remove the test's own `Sentry.close()` before observation; assert silence in the consent OFF phases; verify on the iOS simulator
+
 ## 3. CI and documentation
 
 - [x] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
@@ -19,6 +22,7 @@
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
 - [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
 - [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
+- [ ] 3.6 Remediation (R05): add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
 
 ## 4. Verification campaign
 
@@ -29,6 +33,7 @@
 - [x] 4.5 Run `ios-verification.yml`: iOS Profile and Release builds succeed, and the `prepare`, `active` and `disabled` acceptance phases pass on the simulator (persisted OFF with no telemetry, ON with correlated events and revocation, OFF again); confirm the non-Debug contract test passes; record build and simulator evidence separately and the missing iOS Release runtime on device as an accepted risk
 - [x] 4.6 Run `flutter analyze` and the full autonomous `flutter test` suite and record the result
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
+- [ ] 4.8 Repeat the mutation campaign with the R01–R05 counterexamples and the existing mutations; restore and rerun all checks
 
 ## Evidence
 

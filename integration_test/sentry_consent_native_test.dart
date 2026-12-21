@@ -29,6 +29,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../test/support/fake_repositories.dart';
 import '../test/support/loopback_http_client.dart';
 import '../test/support/mock_logger.dart';
+import '../test/support/sentry_envelopes.dart';
 import '../test/support/test_image_files.dart';
 import '../test/support/weather_http_fixture.dart';
 
@@ -213,17 +214,13 @@ void main() {
         );
         expect(explicit, isNot(const SentryId.empty()));
         final explicitId = '$explicit';
-        bool automatic(Map<String, dynamic> event, DateTime before) {
-          final at = _timestamp(event);
-          return at != null &&
-              !at.isBefore(automaticAt) &&
-              at.isBefore(before) &&
-              _exceptions(event).any(
-                (e) =>
-                    e['type'] == 'ConcurrentModificationError' &&
-                    (e['mechanism'] as Map?)?['type'] == 'FlutterError',
-              );
-        }
+        bool automatic(Map<String, dynamic> event, DateTime until) =>
+            isFlutterErrorProbe(
+              event,
+              type: 'ConcurrentModificationError',
+              from: automaticAt,
+              until: until,
+            );
 
         bool delivered() {
           final events = _events(envelopes);
@@ -316,26 +313,39 @@ void main() {
                     .firstWhere((event) => event is FileInfo)
                 as FileInfo;
         expect(await afterImage.file.readAsBytes(), png);
+        final probeAt = _millis(DateTime.now());
         FlutterError.onError!(
           FlutterErrorDetails(exception: UnsupportedError(_private)),
         );
-        await Sentry.captureMessage(_private);
+        expect(
+          await Sentry.captureMessage(_private),
+          const SentryId.empty(),
+          reason: 'the explicit post-revocation probe must not be accepted',
+        );
         await tester.tap(find.text('Tap'));
         await tester.pump();
         expect(taps, 1);
-        await Sentry.close();
-        await Future<void>.delayed(const Duration(seconds: 3));
+        // Observe only; the app's revocation already closed the SDK.
+        await Future<void>.delayed(_window);
+        final items = envelopeItems(envelopes);
         final events = _events(envelopes);
         expect(
           events.any((e) => automatic(e, revocationAt)),
           isTrue,
           reason: 'automatic control must predate the revocation request',
         );
-        // Events between revocation and close settlement are not judged.
         expect(
-          events.where((e) => _timestamp(e)?.isAfter(closedAt) ?? false),
+          postCloseFailures(items, closedAt: closedAt),
           isEmpty,
           reason: 'nothing may be acquired after close settled',
+        );
+        expect(
+          events.where(
+            (e) =>
+                isFlutterErrorProbe(e, type: 'UnsupportedError', from: probeAt),
+          ),
+          isEmpty,
+          reason: 'the automatic post-revocation probe must not be acquired',
         );
         expect(
           envelopes.where((e) => e.contains(_private)),
@@ -369,6 +379,18 @@ void main() {
           200,
         );
       }
+      if (phase != 'active') {
+        // Launched with persisted consent OFF: reporting reaches no transport.
+        final failures = await silentPhaseFailures(
+          envelopes,
+          raiseAutomatic: () => FlutterError.onError!(
+            FlutterErrorDetails(exception: UnsupportedError(_private)),
+          ),
+          captureExplicit: () => Sentry.captureException(StateError(_private)),
+          window: _window,
+        );
+        expect(failures, isEmpty, reason: 'consent OFF must send nothing');
+      }
       debugPrint(
         'NATIVE_ACCEPTANCE phase=$phase pid=$pid '
         'platform=${Platform.operatingSystem} client=${appClient.runtimeType} '
@@ -388,41 +410,15 @@ void main() {
 
 const _private = 'synthetic-private-acceptance-text';
 
+/// Bounded observation after synthetic emissions that must not be delivered.
+const _window = Duration(seconds: 5);
+
 DateTime _millis(DateTime time) => DateTime.fromMillisecondsSinceEpoch(
   time.millisecondsSinceEpoch,
   isUtc: true,
 );
 
-/// Decodes `event` items from loopback envelopes, skipping unreadable lines.
-List<Map<String, dynamic>> _events(List<String> envelopes) {
-  final events = <Map<String, dynamic>>[];
-  for (final envelope in envelopes) {
-    final lines = const LineSplitter().convert(envelope);
-    for (var i = 0; i + 1 < lines.length; i++) {
-      try {
-        final header = jsonDecode(lines[i]);
-        if (header is Map && header['type'] == 'event') {
-          events.add(jsonDecode(lines[i + 1]) as Map<String, dynamic>);
-        }
-      } on FormatException {
-        continue;
-      }
-    }
-  }
-  return events;
-}
-
-DateTime? _timestamp(Map<String, dynamic> event) =>
-    switch (event['timestamp']) {
-      final String value => DateTime.tryParse(value)?.toUtc(),
-      final num seconds => DateTime.fromMicrosecondsSinceEpoch(
-        (seconds * 1000000).round(),
-        isUtc: true,
-      ),
-      _ => null,
-    };
-
-List<Map<String, dynamic>> _exceptions(Map<String, dynamic> event) => [
-  for (final value in (event['exception'] as Map?)?['values'] as List? ?? [])
-    if (value is Map<String, dynamic>) value,
+/// Decoded events; unclassifiable items are judged by [postCloseFailures].
+List<Map<String, dynamic>> _events(List<String> envelopes) => [
+  for (final item in envelopeItems(envelopes)) ?item.event,
 ];
