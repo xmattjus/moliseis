@@ -31,9 +31,9 @@
 ## 4. Verification campaign
 
 - [x] 4.1 Run targeted mutations and record the failing check for each: session Replay, error Replay, removed `beforeSend`, changed `traceLifecycle`, protected option weakened inside the shared configuration (for example `attachScreenshot = true`), `debug: false` inside `configureProductionSentry` (expected: contract test), a later protected assignment inside `configureProductionSentry` (expected: contract test), production init removed, second production init, production init configuring another options object, `initializeSentry` called in `main.dart` outside the `initializeTelemetry:` callback, protected override in the native acceptance test (expected: source check), `bootstrapApplication` invoking telemetry with consent OFF (expected: bootstrap test); restore and rerun all checks
-- [ ] 4.2 Kotlin compile-error mutation fails the Android Debug build job; record and revert
+- [x] 4.2 Kotlin compile-error mutation fails the Android Debug build job; record and revert
 - [x] 4.3 Inspect the Android merged manifest (including `SentryPerformanceProvider` and any `io.sentry` profiling metadata) from a Debug build, and the iOS `Info.plist` from the Release build of `ios-verification.yml`, and record findings and the trigger for repeating it on SDK updates
-- [ ] 4.4 Run native acceptance OFF/ON phases on an Android device; confirm with an active SDK that the correlated markers are observable before relying on the negative control, that pre-revocation delivery and post-close absence are causally distinguished, that each positive control fails when its synthetic emission is dropped (the explicit one also when an unrelated `StateError` arrives in the window), and record payload observations
+- [x] 4.4 Run native acceptance OFF/ON phases on an Android device; confirm with an active SDK that the correlated markers are observable before relying on the negative control, that pre-revocation delivery and post-close absence are causally distinguished, that each positive control fails when its synthetic emission is dropped (the explicit one also when an unrelated `StateError` arrives in the window), and record payload observations
 - [x] 4.5 Run `ios-verification.yml`: iOS Profile and Release builds succeed, and the `prepare`, `active` and `disabled` acceptance phases pass on the simulator (persisted OFF with no telemetry, ON with correlated events and revocation, OFF again); confirm the non-Debug contract test passes; record build and simulator evidence separately and the missing iOS Release runtime on device as an accepted risk
 - [x] 4.6 Run `flutter analyze` and the full autonomous `flutter test` suite and record the result
 - [x] 4.7 Simulate the spec sync and reread `application-observability`, `sentry-consent-lifecycle` and `session-replay-privacy` as standalone documents; verify there are no duplicated, contradictory or stale change references
@@ -116,6 +116,32 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - iOS run on `211a2b4`: Profile and Release builds passed; the Release `Info.plist` has 35 keys, none matching `sentry` or `profil`. `prepare` and `disabled` passed with `requests=0` after the 5-second window; `active` passed with `requests=4`, `envelopes=4`.
 - Third review, R09: the inline decoder stopped at an unreadable item header, so a multi-line item followed by a post-close event passed. Fix: an empty body or an unreadable envelope or item header (not a map, or without a string `type`) yields an event without a timestamp, which fails the post-revocation check. The ON phase also requires every recorded Sentry request to have been read. Self-check of the decoder copied into a script (not committed), 10 cases: pre-close event, non-event item and header-only envelope pass; post-close event, missing timestamp, undecodable payload, undecodable envelope header, empty body, multi-line item before a post-close event, and header without a string `type` fail. Restoring the previous `break` made 3 of these pass. The `session-replay-privacy` delta now separates the shared configuration and acceptance checks from the representative coverage of other overrides.
 - Checks on `c527091`: `Flutter analyze`, `Autonomous Flutter tests` (4255 passed, 9 skips), `Autonomous Deno tests` and `Android Debug build` passed. iOS: builds and `Info.plist` as before; `prepare` and `disabled` passed with `requests=0`; `active` passed with the fail-closed decoder, `requests=4`, `envelopes=4`.
+
+### Android Kotlin mutation (task 4.2, 2026-12-21)
+
+- Tested PR #77 HEAD `127b2a6f837ae7f572e9e63067b1c69415ddebc0` with locked dependencies, Flutter 3.47.5 / Dart 3.13.4, Java 21.0.11 (JetBrains Runtime), Android SDK platform/build-tools 36.1.0; CI uses Java 17.
+- Local `flutter build apk --debug --no-pub`: original passed (61.2 s); temporarily assigning a `String` to an `Int` in production `MainActivity.kt:8:43` failed `:app:compileDebugKotlin` with `Initializer type mismatch: expected 'Int', actual 'String'` (exit 1); restoring the original passed (4.7 s).
+- Actual GitHub Actions [Android Debug build](https://github.com/xmattjus/moliseis/actions/runs/50899220751/job/157115067409) on temporary draft PR #80, mutant `84d06757`: locked dependencies and setup succeeded; the APK build failed on the identical Kotlin diagnostic and Gradle task. The merged-manifest step was skipped. PR #80 was closed and its remote branch deleted; PR #77 did not contain the mutant.
+
+### Android native acceptance (task 4.4, 2026-12-21)
+
+- Same HEAD and local tools as 4.2; existing Pixel 10 Pro AVD (`emulator-5554`, reported model `sdk_gphone16k_arm64`, Android 17 / API 37, arm64, Emulator 37.2.13.0). Debug integration test with CronetClient, one installation and a temporary Android user to isolate existing user data. The test uses only a synthetic DSN, local loopback services and synthetic data; `--no-uninstall`, separate processes, no storage reset between phases. The first active attempt timed out when the screen went to sleep; it was rerun with the display awake, without changing the test.
+- Original and final sequences both passed all assertions. Each cell below records `pid / starts / requests / envelopes`.
+
+| Phase | Original | Final after all mutations |
+| --- | --- | --- |
+| `prepare` | `12639 / 0 / 0 / 0` | `20016 / 0 / 0 / 0` |
+| `active` | `13174 / 1 / 3 / 3` | `20473 / 1 / 4 / 4` |
+| `disabled` | `13851 / 0 / 0 / 0` | `21119 / 0 / 0 / 0` |
+
+- Both active runs observed the automatic `ConcurrentModificationError` with `FlutterError` mechanism in its causal window and the explicit `StateError` with its returned `event_id` before revocation. Every counted request was read; no private synthetic text or Replay item arrived. Opt-out persisted before close, no event timestamp was after close settlement, the explicit post-close capture returned the empty ID, the HTTP/Supabase/weather/image and interaction checks passed, and re-opt-in did not initialize the SDK again in that process. The OFF phases initialized no SDK and sent no loopback telemetry after the synthetic probes; prepare persisted ON for the next process and active left OFF for disabled.
+- Three independent mutants compiled and ran after an original prepare (all prepare phases silent). All failed the unchanged `automatic and explicit positive controls must arrive` assertion after the bounded wait:
+  - A: suppress only the automatic pre-revocation trigger; automatic absent, exact explicit ID observed.
+  - B: wrap the existing native envelope transport and suppress the first synthetic `StateError` envelope before the native bridge, returning its original ID; automatic observed, exact explicit ID absent. An initial attempt to suppress via the Dart HTTP client did not affect the native transport and was discarded, not counted.
+  - C: same suppression plus an unrelated `StateError` capture; automatic observed and the different unrelated ID arrived in the observation window, but the expected explicit ID was absent and the assertion failed.
+- The temporary Android user was removed after restoring the original installed APK (matching SHA-256); the Owner installation timestamp and recorded data-directory sizes were unchanged.
+- Final host verification: `flutter analyze --no-pub` found no issues, targeted bootstrap, configuration, consent, logger, SDK-boundary, Supabase and logging-flag tests passed (157 tests), and strict OpenSpec validation passed.
+- All mutations restored, and the final original sequence above passed in three distinct PIDs. Evidence is Android emulator Debug runtime only: physical hardware, Release/AOT runtime, a real Sentry project, independently acquired native events/caches and other endpoints remain outside this observation.
 
 ### Required checks (task 3.4)
 
