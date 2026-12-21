@@ -333,6 +333,11 @@ void main() {
         expect(taps, 1);
         // Observe only; the app's revocation already closed the SDK.
         await Future<void>.delayed(_window);
+        expect(
+          envelopes,
+          hasLength(telemetryRequests.length),
+          reason: 'every Sentry request must be read before judging events',
+        );
         final events = _events(envelopes);
         expect(
           events.any((e) => automatic(e, revocationAt)),
@@ -424,19 +429,20 @@ DateTime _millis(DateTime time) => DateTime.fromMillisecondsSinceEpoch(
 
 /// Decodes `event` items, reading an item header and its payload line by line.
 ///
-/// An event payload that is not a JSON object stays as an empty event, which
-/// has no timestamp and so fails the post-revocation check. An unreadable
-/// item header ends decoding of that envelope.
+/// An event payload that is not a JSON object, or an unreadable envelope or
+/// item header, yields an empty event, which has no timestamp and so fails the
+/// post-revocation check instead of leaving later items unexamined.
 List<Map<String, dynamic>> _events(List<String> envelopes) => [
   for (final envelope in envelopes) ..._envelopeEvents(envelope),
 ];
 
 List<Map<String, dynamic>> _envelopeEvents(String envelope) {
   final lines = const LineSplitter().convert(envelope);
+  if (lines.isEmpty || _json(lines.first) is! Map) return [{}];
   final events = <Map<String, dynamic>>[];
   for (var i = 1; i < lines.length; i += 2) {
     final header = _json(lines[i]);
-    if (header is! Map) break;
+    if (header is! Map || header['type'] is! String) return [...events, {}];
     if (header['type'] == 'event') {
       final payload = i + 1 < lines.length ? _json(lines[i + 1]) : null;
       events.add(payload is Map<String, dynamic> ? payload : {});

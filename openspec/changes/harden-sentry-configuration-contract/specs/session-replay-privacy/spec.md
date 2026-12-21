@@ -20,5 +20,6 @@ The app SHALL disable both ordinary and error-triggered Session Replay on Androi
 
 #### Scenario: Replay configuration regresses
 
-- **WHEN** a change enables either the session or the error Replay sample rate in the production configuration, or overrides it elsewhere
+- **WHEN** a change enables either the session or the error Replay sample rate in the shared production configuration, or overrides it in the native acceptance initialization
 - **THEN** an automatic pre-merge check fails
+- **AND** overrides elsewhere fail in representative cases, while deliberate workarounds of the automatic checks are left to review
