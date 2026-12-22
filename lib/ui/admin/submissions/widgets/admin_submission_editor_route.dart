@@ -9,6 +9,7 @@ import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_edito
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/ui/admin/workspace/widgets/admin_workspace_page_route.dart';
+import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/utils/result.dart';
@@ -54,6 +55,8 @@ class _AdminSubmissionEditorRouteState
   AdminEditorExitReview? _decision;
   var _closed = false;
   var _retired = false;
+  var _awaitingDetail = false;
+  var _stoppedWithoutDetail = false;
   ModalRoute<dynamic>? _route;
 
   @override
@@ -120,7 +123,10 @@ class _AdminSubmissionEditorRouteState
   void _ownerChanged() {
     if (!mounted || !_ready || !_sourceActive()) return;
     final owner = widget.viewModel;
-    if (owner.isActivationCurrent(_activation)) return;
+    if (owner.isActivationCurrent(_activation)) {
+      _requestDetail();
+      return;
+    }
     final previous = _activation;
     final next = owner.activation;
     if (previous != null &&
@@ -161,12 +167,26 @@ class _AdminSubmissionEditorRouteState
       if (_ready) _activation = owner.activation;
       _error = result is Error<void> ? result.error : null;
     });
-    if (_ready &&
-        sourceActive() &&
-        owner.isEditMode &&
-        !owner.hasLoadedDetail) {
-      owner.requestLoad(activation: owner.activation, ownerValid: sourceActive);
+    if (_ready) _requestDetail();
+  }
+
+  /// Asks for the first detail until one Load is admitted for this opening.
+  /// Earlier work may refuse it; the owner notifies when that work settles.
+  ///
+  /// The page keeps its last placeholder after retirement, because revocation
+  /// clears the owner while this page is still in its exit transition.
+  void _requestDetail() {
+    if (widget.submissionId == null || !_sourceActive()) return;
+    final owner = widget.viewModel;
+    if (owner.loadExecutionId == null) {
+      final binding = _binding;
+      owner.requestLoad(
+        activation: _activation,
+        ownerValid: () => binding == _binding && _sourceActive(),
+      );
     }
+    _awaitingDetail = owner.loadExecutionId == null;
+    _stoppedWithoutDetail = owner.admissionStopped && !owner.hasLoadedDetail;
   }
 
   /// This page still owns its interval, activation and local route.
@@ -314,13 +334,37 @@ class _AdminSubmissionEditorRouteState
                 unawaited(_requestExit());
               }
             },
-            child: AdminSubmissionEditorScreen(
-              viewModel: owner,
-              onBack: requestBack,
-              onSaveAdmitted: _openSaveProgress,
-              onModerationClose: _closeAfterModeration,
-              sourceActive: _sourceActive,
-            ),
+            child: _awaitingDetail || _stoppedWithoutDetail
+                ? Scaffold(
+                    appBar: AppBar(
+                      leading: CustomBackButton(onPressed: requestBack),
+                    ),
+                    body: Center(
+                      child: SingleChildScrollView(
+                        primary: false,
+                        child: _stoppedWithoutDetail
+                            ? const EmptyView.error(
+                                text: Text(
+                                  'L’editor si è interrotto. '
+                                  'Chiudi e riavvia l’app.',
+                                ),
+                              )
+                            : const EmptyView.loading(
+                                text: Text(
+                                  'Un’operazione precedente è ancora in '
+                                  'corso. Attendi oppure torna alla lista.',
+                                ),
+                              ),
+                      ),
+                    ),
+                  )
+                : AdminSubmissionEditorScreen(
+                    viewModel: owner,
+                    onBack: requestBack,
+                    onSaveAdmitted: _openSaveProgress,
+                    onModerationClose: _closeAfterModeration,
+                    sourceActive: _sourceActive,
+                  ),
           ),
         ),
       ),

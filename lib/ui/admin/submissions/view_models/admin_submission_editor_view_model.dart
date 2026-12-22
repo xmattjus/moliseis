@@ -119,6 +119,11 @@ final class _InstalledEditorContext {
   confirmedFields;
   final assets = <AdminSubmissionAsset>[];
   bool hasLoadedDetail = false;
+
+  /// Whether the last admitted Load started without any available detail.
+  /// Fixed at admission: publication precedes the release of its reservation.
+  bool firstRead = false;
+
   String candidateSearch = '';
   AdminEventCandidates? candidates;
   bool acknowledgeCurrentSource = false;
@@ -372,10 +377,20 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// A selected photo can be removed only by its current editing context.
   bool get canRemoveSelectedPhoto => _canAdmit(_deleteCommand);
 
-  bool get _localExitStable =>
-      _editorSession?.hasPendingLocalWork == false &&
-      !loading &&
-      !pickerWaiting;
+  /// Whether [command] is reserved by the current opening. Retired work keeps
+  /// its reservation against admission but cannot hold a successor open.
+  bool _ownsReservation(commands.Command<dynamic, dynamic> command) =>
+      _reserved.contains(command) &&
+      _commandGenerations[command] == _generation;
+
+  bool get _localExitStable {
+    if (pickerWaiting) return false;
+    // A first read has nothing to lose, unless local work appeared meanwhile.
+    if (_ownsReservation(_loadCommand)) {
+      return _context.firstRead && !hasDiscardableWork;
+    }
+    return _editorSession?.hasPendingLocalWork == false;
+  }
 
   /// Whether an ordinary exit can reserve the initialized, settled editor.
   bool get canRequestExit =>
@@ -383,7 +398,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       !_revoked &&
       activation != null &&
       _localExitStable &&
-      !operationRunning &&
+      !_mutations.any(_ownsReservation) &&
       _exitReview == null;
 
   /// Whether one private exit decision currently owns action admission.
@@ -693,6 +708,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? _deleteEffectId;
   int _nextEffectId = 0;
   bool _stopped = false;
+
+  /// Whether an assertion ended all admission until the app restarts.
+  bool get admissionStopped => _stopped;
+
   final _reserved = Set<commands.Command<dynamic, dynamic>>.identity();
   final _released = Set<commands.Command<dynamic, dynamic>>.identity();
   final _completionObservers =
@@ -909,8 +928,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       (_editorSession != null || !loading) &&
       (!_mutations.any(
         (command) =>
-            _reserved.contains(command) &&
-            _commandGenerations[command] == _generation &&
+            _ownsReservation(command) &&
             !identical(command, _saveCommand) &&
             !identical(command, _recoveryCommand),
       ));
@@ -1218,6 +1236,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (!_authority(activation) || !canRequestSaveReadBack) return false;
     _loadEffectId = ++_nextEffectId;
     _loadSnapshot = const commands.CommandResult.isLoading();
+    _context.firstRead = false;
     return _admit(_loadCommand, _readBackSave);
   }
 
@@ -1326,6 +1345,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (!canRequestLoad) return false;
     _loadEffectId = ++_nextEffectId;
     _loadSnapshot = const commands.CommandResult.isLoading();
+    _context.firstRead = !_context.hasLoadedDetail;
     return _admit(_loadCommand, () => _loadDetail(ownerValid: ownerValid));
   }
 
@@ -1627,11 +1647,24 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   Future<Result<void>> _loadDetail({bool Function()? ownerValid}) async {
     if (ownerValid?.call() == false) return _unavailable();
-    final ownerGeneration = _generation;
     final id = submissionId;
     if (id == null) return const Result.success(null);
+    final token = _editorSession?.admitHydration();
+    try {
+      return await _readDetail(id, token, ownerValid);
+    } finally {
+      // Any outcome ends the read, including raw errors and lost observations.
+      if (token != null) _editorSession?.settleHydration(token);
+    }
+  }
+
+  Future<Result<void>> _readDetail(
+    int id,
+    AdminHydrationToken? token,
+    bool Function()? ownerValid,
+  ) async {
+    final ownerGeneration = _generation;
     final session = _editorSession;
-    final token = session?.admitHydration();
     _context.remoteUnavailable = session != null;
     _context.recoveryObservation = null;
     _context.recoveryState = AdminEditorRecoveryState.retryable;
