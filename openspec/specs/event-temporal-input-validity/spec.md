@@ -122,7 +122,7 @@ The event date picker SHALL use Material on every platform and SHALL allow selec
 - **THEN** the selected January date is published unchanged
 
 #### Scenario: Saved far-future date reopens
-- **WHEN** a picker opens on a saved date beyond the ordinary five-year horizon
+- **WHEN** a picker opens on a saved date beyond the ordinary five-year horizon that is not before its lower bound
 - **THEN** it opens on that exact date and confirming it publishes the same date
 
 ### Requirement: Time pickers preserve minute precision

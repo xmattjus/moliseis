@@ -4,7 +4,7 @@
 
 Provide consistent application typography that preserves the localized Material
 baseline, expresses the app's Brand/Plain families and Material emphasis, and
-uses native title styles and ambient text scaling at the identified UI seams.
+uses ambient text scaling at the identified UI seams.
 
 ## Requirements
 

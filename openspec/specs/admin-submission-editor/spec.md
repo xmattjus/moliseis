@@ -127,13 +127,17 @@ AppBar Back, Android Back, iOS edge gestures, Escape and supported programmatic 
 Only the current editor's admitted mutations and existing local barriers SHALL refuse ordinary Editor departure, without prompting. A detail read SHALL be a barrier only until it ends. A read admitted before any detail was available SHALL be one only while there is unsaved work. Only the current successful moderation execution may close its Editor without another dirty decision. Save SHALL leave the Editor open.
 
 #### Scenario: Mutation already admitted
-- **WHEN** Back is requested during an admitted mutation
+- **WHEN** Back is requested during a mutation admitted by the current editor
 - **THEN** ordinary departure is refused without prompting
 
 #### Scenario: Back during the first detail load
-- **WHEN** Back or a supported native Back gesture is requested before the first detail is available, with no unsaved work and no other barrier
+- **WHEN** explicit Back is requested or a supported native Back gesture is committed before the first detail is available, with no unsaved work and no other barrier
 - **THEN** the Editor closes without prompting, and the late response changes no later editor
 - **AND** opening a submission again follows `An existing submission opens with its own detail request`
+
+#### Scenario: Back gesture is cancelled during the first detail load
+- **WHEN** a supported native Back gesture starts during an eligible first detail read and is cancelled while its editor remains authorized and current
+- **THEN** the Editor remains in place and the read can publish its own detail under the existing authority rules
 
 #### Scenario: The first detail is published before its read settles
 - **WHEN** the first detail is published while its read has not yet settled, including during a Back gesture
@@ -146,10 +150,10 @@ Only the current editor's admitted mutations and existing local barriers SHALL r
 #### Scenario: A detail read ends unexpectedly
 - **WHEN** a first or later detail read ends with an unexpected error or an assertion
 - **THEN** the ended read no longer refuses departure, and the original error keeps its stack trace and existing single report or fail-loud behavior
-- **AND** after an unexpected error the existing explicit Retry remains available
+- **AND** after a handled runtime error, the existing explicit Retry remains available under its admission rules
 
 #### Scenario: Fields change during a later reload
-- **WHEN** the operator edits a field while a later detail reload is pending and the reload then ends with any outcome
+- **WHEN** the operator edits a field while a later detail reload is pending and the reload then ends with any outcome while the same editor remains authorized and current
 - **THEN** the edit is kept, and Back asks for the usual decision about unsaved work instead of being refused
 
 #### Scenario: An obsolete read ends
@@ -159,7 +163,7 @@ Only the current editor's admitted mutations and existing local barriers SHALL r
 #### Scenario: Earlier editor's work is still pending
 - **WHEN** Back is requested in a waiting or new editor while a mutation or read admitted by an earlier editor is still pending
 - **THEN** that earlier work does not refuse the departure
-- **AND** it keeps its reservation against new operations until it settles
+- **AND** it keeps its reservation against conflicting new operations under the existing admission rules until it settles
 
 #### Scenario: Progress return
 - **WHEN** terminal Progress is dismissed
@@ -393,8 +397,8 @@ The app SHALL retain one active editing session. Dashboard alone SHALL admit one
 
 #### Scenario: A subsequent selection
 - **WHEN** an Editor departs and Dashboard admits a different selection
-- **THEN** it opens at most one Editor for that selection subject to the existing unsettled-work and dirty-field barriers. Unsaved fields require an explicit successful exit decision before replacement
-- **AND** unsettled work of the departed Editor delays the new Editor's operations, not its opening
+- **THEN** it opens at most one Editor for that selection subject to the existing dirty-field and route-ownership barriers. Unsaved fields require an explicit successful exit decision before replacement
+- **AND** unsettled work of the departed Editor delays conflicting operations under the existing admission rules without delaying the new Editor's opening
 
 #### Scenario: Ordinary reopen and initialization retry
 - **WHEN** an authorized selection reopens a submission or retries failed initialization
@@ -508,16 +512,16 @@ Newly composed or moved editor surfaces SHALL preserve authorized readability an
 
 ### Requirement: An existing submission opens with its own detail request
 
-Each opening of an existing submission SHALL admit at most one automatic detail request, and only for the current authorized editor. While earlier work prevents admission, the editor SHALL show a waiting state with a usable Back and no editing or moderation controls. Once nothing blocks it, admission SHALL need no operator action. Waiting SHALL neither release nor cancel earlier work. Explicit Retry and recovery requests SHALL keep their own admission rules.
+Each opening of an existing submission SHALL admit at most one automatic detail request, only for the current authorized editor. While earlier work blocks admission and the execution owner has not stopped, the editor SHALL show a waiting state with usable Back and no editing or moderation controls. Admission SHALL proceed automatically once unblocked. Waiting SHALL neither release nor cancel earlier work. Explicit Retry and recovery requests SHALL retain their admission rules.
 
 #### Scenario: Reopening after leaving with a pending read
-- **WHEN** the operator leaves submission A while its candidate search or preview is pending and opens the same or another submission
-- **THEN** the new editor shows the waiting state, then requests its own detail once after the pending read settles, whether that read succeeds or fails
+- **WHEN** the operator leaves submission A while its candidate search or preview is pending and opens the same or another submission with an execution owner that has not stopped
+- **THEN** the new editor shows the waiting state while work blocks admission, then requests its own detail once after all earlier work settles, regardless of earlier success or failure, if it remains current and the execution owner has not stopped
 - **AND** it shows only the detail of the submission that was opened
 
 #### Scenario: Reopening after an authority change overtakes entered work
-- **WHEN** authority is replaced while a mutation or detail read of submission A is already entered, and the new authority opens the same or another submission
-- **THEN** the new editor waits for that work to settle before it requests its detail
+- **WHEN** authority is replaced while a mutation or detail read of submission A is already entered, and the new authority opens the same or another submission with an execution owner that has not stopped
+- **THEN** the new editor waits for all earlier work to settle before it requests its detail, provided it remains current and the execution owner has not stopped
 - **AND** for the same submission, the detail is requested only after the earlier mutation has settled
 
 #### Scenario: Nothing is pending
@@ -525,11 +529,11 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 - **THEN** its detail request is admitted at once without an operator action, and enters the repository once unless the editor is retired before entry
 
 #### Scenario: Several earlier operations are pending
-- **WHEN** more than one operation of an earlier editor is still pending and they settle in any order
+- **WHEN** more than one operation of an earlier editor is still pending and they settle in any order while the new editor remains current and the execution owner has not stopped
 - **THEN** the detail request is admitted only after the last of them settles, and only once
 
 #### Scenario: Earlier work never settles
-- **WHEN** the earlier work stays pending indefinitely
+- **WHEN** the earlier work stays pending indefinitely while the editor remains current and the execution owner has not stopped
 - **THEN** the editor keeps showing the waiting state, does not repeat requests and lets the operator return to the Dashboard
 - **AND** it does not report the earlier work as cancelled or completed
 
@@ -541,7 +545,7 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 #### Scenario: The editor is retired after its request was admitted
 - **WHEN** the editor is closed, loses authority or is replaced after its detail request was admitted
 - **THEN** a request that has not entered the repository never enters it, and one that has entered settles privately without publishing data, errors or effects to a later editor
-- **AND** a later editor waits for that settlement as for any other earlier work
+- **AND** a later editor waits for that settlement if the earlier work is still pending when it opens and the execution owner has not stopped
 
 #### Scenario: The execution owner has stopped
 - **WHEN** an assertion has stopped the execution owner and an existing submission has no available detail, whether it is being opened or its first read ended that way
@@ -549,5 +553,5 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 - **AND** it does not describe the ended execution as still running, promise an automatic start or attempt recovery
 
 #### Scenario: The initial request fails
-- **WHEN** the initial detail request fails after waiting
+- **WHEN** the initial detail request ends with an expected failure or a handled runtime error after waiting, while the editor remains current and the execution owner has not stopped
 - **THEN** the existing load failure is shown with its explicit Retry and return, and nothing is retried automatically
