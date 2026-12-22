@@ -134,7 +134,7 @@ The fakes follow the server contract:
 
 The last rule applies only where the test is about ordinary success. A response that disagrees on purpose is the subject of its test and stays as it is: a different field projection, a missing or invalid token, an ambiguous outcome, a conflicting observation, the read-back of an earlier write, or a Create whose adoption fails or needs a decision. If a test asserts a conflict, a refusal, an unknown outcome or a recovery, its responses are not normalized. `admin_save_recovery_remediation_test.dart` and `admin_live_save_test.dart` hold most of these cases and already use a session, so only their Auth setup changes.
 
-An Update sends the token captured in its write intent, not the latest one observed. A first attempt captures the accepted baseline, which `Mantieni i miei campi` may have moved to the examined version. An explicit retry of an ambiguous Update sends the original token again, even if a newer version was seen.
+An Update sends the token captured in its write intent, not the latest one observed. A first attempt captures the accepted baseline, which `Mantieni i miei campi` may have moved to the examined version. An explicitly authorized retry of an ambiguous Update sends the original captured fields and token again. Only a qualifying read-back that finds the row still at that token authorizes it. A different observed version does not: it follows the existing confirmation or conflict rules, and its token never replaces the one in the original intent.
 
 Each legacy test falls into one of three groups:
 
@@ -142,7 +142,7 @@ Each legacy test falls into one of three groups:
 2. The test is about ordinary success and its data was impossible in production: the data changes, the assertions stay.
 3. The assertion is true only in the legacy mode: it is replaced by the production behavior and listed in the PR with the reason.
 
-Known cases of group 3 are in the commands suite. `S3/S4` expects edits during Load and a dirty reload to be refused; only these two expectations change, while the exclusion of other operations during Load stays. `RF1.1` expects a successful Create to leave the editor without a target and to Create again. Production adopts the target. The end of `A6/S1/S2` saves newer fields right after a failed write. Production requires a read-back after an ambiguous Update, and replays an ambiguous Create with its original fields first. If a migrated test reveals a defect in production, it is reported and decided separately, not hidden by changing the assertion.
+Known cases of group 3 are in the commands suite. `S3/S4` expects edits during Load and a dirty reload to be refused; only these two expectations change, while the exclusion of other operations during Load stays. `RF1.1` expects a successful Create to leave the editor without a target and to Create again. Production adopts the target. The end of `A6/S1/S2` saves newer fields right after a failed write. Production requires a read-back after an ambiguous Update, and replays an ambiguous Create with its original fields first. `RF3.1 Save Success then Error then equal Success…` expects the editor to be clean after the failed Save. Production keeps the edit and its unresolved write, so the editor is dirty. If a migrated test reveals a defect in production, it is reported and decided separately, not hidden by changing the assertion.
 
 ### A pending Update keeps its own coverage
 
@@ -160,24 +160,42 @@ No production-model test checks the full set of conflicts for Save's own reserva
 
 The harness keeps separate counters and barriers for the Update, the association refresh of a Save and the detail read of a Load. The last two both call `getById`, so the harness attributes each read to the operation that holds the reservation.
 
-`E6` and `RF3.1` cover reentrant admission with a Create. In production the Create is adopted, so a second Save with nothing to write would only read. Their later Saves change a field first.
+`E6` and `RF3.1 Save Success then Error then equal Success…` repeat a Create. In production the first Create is adopted, so a second Save with nothing to write would only read.
+
+- `E6`: its listener changes a field before it requests the second Save, which then sends an Update.
+- `RF3.1`: its second Save fails with a generic error. For an Update that outcome is ambiguous, so ordinary Save stays refused and changing a field does not help. The test keeps that error and follows the production recovery:
+  1. A Create succeeds and is adopted.
+  2. A changed field is saved. The Update returns the error, which the Save result keeps.
+  3. A read-back finds the row still at the captured token. It is a Load with its own identity and leaves the failed Save result unchanged.
+  4. An explicit retry with `resumeCaptured` sends the same fields and token, and succeeds.
+
+  That gives three Save executions, one Create and two Updates, so the test still proves that no execution inherits the result of an earlier one.
 
 Other legacy tests in the commands and screen suites hold a clean Save on `pendingUpdate`. In production that Update is never sent, so the barrier would hold nothing. Each one changes a field, or holds the refresh when it needs a clean editor, for example to open a moderation confirmation.
 
 ### Unsaved fields during a Load
 
-The delta spec describes what production already does. When the edit was made decides the outcome:
+The delta spec describes what production already does. Admission and the start of the detail read are two separate moments:
+
+1. `requestLoad` reserves the command, publishes the running result and notifies. No detail request has been sent and no hydration token exists.
+2. The deferred action takes the hydration token from the session and calls the repository in the same synchronous turn. The token stands for the fields as they are now.
+3. A later change of the fields invalidates the token, so the response cannot be accepted.
+
+Fields stay editable throughout. An edit made between 1 and 2, for example by a listener of the admission notification, therefore counts as made before the read. The token is not taken earlier to change this: the response still never replaces the edit or reports it as saved.
+
+When the edit was made, relative to the start of the read, decides the outcome:
 
 | Case, same authorized editor | Production outcome | Test |
 | --- | --- | --- |
 | edited before, compatible response | Load succeeds; fields stay unsaved; the next Save uses the observed token | `fresh conditional rejection settles only A…` keeps the fields; no test asserts that they are still unsaved |
 | edited before, incompatible response | comparison; ordinary Save blocked | `Keep Local qualifies a separate Save…`, `a conflicting reload keeps its comparison usable` |
+| edited after admission but before the read, compatible or incompatible response | the same as the two rows above | missing |
 | edited before, expected failure | fields kept; Save waits for a new read | `failed refresh retires the comparison…` |
 | edited before, unexpected runtime failure | the same, with one report | missing |
 | edited during the read, any ending | the observation is obsolete: Load does not succeed and Save waits for a new read | `typing during a reload…` for the fields, `a read ends its own pending mark…` for the session; no test asserts the Load result and Save |
 | authority lost while the read is pending | fields discarded; late completion has no effect | missing for unsaved fields after repository entry; `Deferred detail read observes Auth retirement` stops before it and `an entered request retired later settles privately` is clean |
 
-An edit made during the first read has no accepted baseline to compare with, so the next Load asks for a comparison even if the remote fields never changed. This is current behavior and stays.
+On a first Load there is no accepted baseline to compare with. An edit made before the read makes that Load ask for a comparison, and an edit made during it makes the next one ask, even if the remote fields never changed. This is current behavior and stays.
 
 Some combinations cannot happen and need no test: another mutation, a photo removal or a second Load during a Load, and an ordinary departure with unsaved fields while a Load is pending.
 
@@ -185,7 +203,7 @@ Some combinations cannot happen and need no test: another mutation, a photo remo
 
 - `admin_editor_reopen_smoke.dart` stays about reopening and settlement. Its Create and Update answers are fixed and do not follow the submitted fields, so a Create or Save there can show a conflict that production would not.
 - `admin_workspace_native_test.dart` runs the production repositories over `AdminNativeTransport`, which returns the submitted name and a new version. It already saves an existing submission, but does not assert that the Save completed.
-- No native test creates a submission: the transport rejects `create`. It gets one `create` answer that returns the submitted fields with a new id and token, and keeps answering for that row afterwards. This is one controlled response, not a simulated backend. `Create adoption keeps the same Editor and Update opens its own Progress` already covers the same path in widget tests.
+- No native test creates a submission: the transport rejects `create`. It gets one `create` answer that returns the submitted fields with a new id and token, both different from those of the existing row, and keeps answering for that row afterwards. It also records the `submission_id` and `expected_modified_at` of each `update`. This is one controlled response, not a simulated backend. `Create adoption keeps the same Editor and Update opens its own Progress` already covers the same path in widget tests.
 
 ## Risks / Trade-offs
 

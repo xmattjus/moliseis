@@ -4,7 +4,7 @@
 
 ### Requirement: Admin editor hydration cannot erase accepted work
 
-Public detail loading SHALL be exclusive with other operations. Unsaved fields alone SHALL NOT refuse an explicit Load. While the originating editor stays current and authorized, a Load SHALL NOT replace unsaved local fields or report them as saved. A detail response SHALL hydrate only the still-current owner and draft revision. Internal resolution refresh SHALL retain the outer operation's authority without requiring public Load admission.
+Public detail loading SHALL be exclusive with other operations. Unsaved fields alone SHALL NOT refuse an explicit Load. While the originating editor stays current and authorized, a Load SHALL NOT replace unsaved local fields or report them as saved. A detail response SHALL hydrate only the still-current owner and the draft revision its read began with. Internal resolution refresh SHALL retain the outer operation's authority without requiring public Load admission.
 
 #### Scenario: Public load conflicts with work
 
@@ -13,7 +13,7 @@ Public detail loading SHALL be exclusive with other operations. Unsaved fields a
 
 #### Scenario: Draft changes during load
 
-- **WHEN** local fields change after a detail request was admitted but before its response
+- **WHEN** local fields change after the detail read has begun but before its response
 - **THEN** the response cannot replace the newer draft or publish a current hydration success
 
 #### Scenario: Load is requested with unsaved fields
@@ -24,13 +24,13 @@ Public detail loading SHALL be exclusive with other operations. Unsaved fields a
 
 #### Scenario: Compatible response with earlier unsaved fields
 
-- **WHEN** fields were already unsaved at Load admission, do not change during the read, and the response is compatible with the accepted baseline, with no unresolved write or field decision
+- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is compatible with the accepted baseline, with no unresolved write or field decision
 - **THEN** the response becomes the qualifying observation and the Load succeeds
 - **AND** the local fields remain in the editor as unsaved work
 
 #### Scenario: Incompatible response with earlier unsaved fields
 
-- **WHEN** fields were already unsaved at Load admission, do not change during the read, and the response is incompatible with the accepted baseline
+- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is incompatible with the accepted baseline
 - **THEN** the local fields remain unsaved and the Load does not succeed
 - **AND** a pending remote submission follows `Admin conflict comparison allows a later versioned Save` in `admin-submission-editor`
 
