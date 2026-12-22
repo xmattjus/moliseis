@@ -96,7 +96,9 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 ### Android native acceptance after the test simplification (2026-12-22)
 
-- The owner reported PASS for `prepare`, `active` and `disabled` on a local Android emulator, following instructions pinned to `a5b9715`. This is an owner-reported result; per-phase counters were not supplied. The table above refers to the previous version of the test.
+- Run by a local agent on the owner's machine and reported by the owner, on `a5b9715`: macOS 27.2.1 (arm64), Flutter 3.47.5, Dart 3.13.4, Java 21.0.11; Pixel 10 Pro AVD (read-only instance), Android 17 / API 37, arm64, Debug, `CronetClient`. One attempt, no source change.
+- All three phases passed in distinct processes on one installation (`pid / starts / requests / envelopes`): `prepare` `4699 / 0 / 0 / 0`, `active` `5212 / 1 / 3 / 3`, `disabled` `5846 / 0 / 0 / 0`.
+- The table above refers to the previous version of the test.
 
 ### Required checks (task 3.4)
 
