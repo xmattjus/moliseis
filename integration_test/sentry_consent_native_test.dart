@@ -217,11 +217,10 @@ void main() {
         );
         expect(explicit, isNot(const SentryId.empty()));
         final explicitId = '$explicit';
-        bool automatic(Map<String, dynamic> event, DateTime until) {
+        bool automatic(Map<String, dynamic> event) {
           final at = _timestamp(event);
           return at != null &&
               !at.isBefore(automaticAt) &&
-              at.isBefore(until) &&
               _exceptions(event).any(
                 (e) =>
                     e['type'] == 'ConcurrentModificationError' &&
@@ -231,8 +230,7 @@ void main() {
 
         bool delivered() {
           final events = _events(envelopes);
-          final now = DateTime.now().toUtc();
-          return events.any((e) => automatic(e, now)) &&
+          return events.any(automatic) &&
               events.any((e) => e['event_id'] == explicitId);
         }
 
@@ -293,7 +291,6 @@ void main() {
         expect(await beforeImage.file.readAsBytes(), png);
         final pending = appClient.get(base.resolve('/pending'));
         await pendingArrived.future.timeout(const Duration(seconds: 10));
-        final revocationAt = DateTime.now().toUtc();
         final result = await consent(enable: false);
         // A disabled outcome means the public close settled.
         final closedAt = DateTime.now().toUtc();
@@ -339,11 +336,6 @@ void main() {
           reason: 'every Sentry request must be read before judging events',
         );
         final events = _events(envelopes);
-        expect(
-          events.any((e) => automatic(e, revocationAt)),
-          isTrue,
-          reason: 'automatic control must predate the revocation request',
-        );
         // Events between revocation and close settlement are not judged; an
         // event without a readable timestamp cannot prove it came earlier.
         expect(

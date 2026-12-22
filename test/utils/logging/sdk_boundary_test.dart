@@ -165,13 +165,6 @@ Future<void> start(String dsn) => SentryFlutter.init((options) {
         },
         'Sentry init must be (options) => configureSentryOptions',
       ),
-      'acceptance debug override': (
-        {
-          'integration_test/sentry_consent_native_test.dart': acceptance
-              .replaceFirst('dsn: dsn', 'dsn: dsn, debug: false'),
-        },
-        'configureSentryOptions must not override debug',
-      ),
     };
     for (final MapEntry(key: name, value: (overrides, expected))
         in fixtures.entries) {

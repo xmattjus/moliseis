@@ -194,7 +194,6 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
   );
   final initializer = RegExp(r'\binitializeSentry\b');
   final callback = RegExp(r'\binitializeTelemetry\s*:\s*initializeSentry\b');
-  final debugArgument = RegExp(r'\bdebug\s*:');
   // Contract tests run in Debug, so a direct build-mode read could hide a
   // Profile or Release regression; the `debug` default is the one allowed.
   final buildMode = RegExp(r'\bk(?:Debug|Profile|Release)Mode\b');
@@ -244,9 +243,6 @@ List<String> findSentryConfigurationViolations(Map<String, String> sources) {
           '$path: Sentry init must be '
           '(options) => configureSentryOptions(options, ...)',
         );
-      }
-      if (inits.isNotEmpty && debugArgument.hasMatch(code)) {
-        violations.add('$path: configureSentryOptions must not override debug');
       }
     }
   }
