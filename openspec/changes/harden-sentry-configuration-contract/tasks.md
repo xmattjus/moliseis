@@ -20,6 +20,7 @@
 - [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
 - [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
 - [x] 3.6 Add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
+- [ ] 3.7 After this change is merged into `main`, dispatch `ios-verification.yml` manually and record the result; it covers the native test as simplified in `a5b9715`
 
 ## 4. Verification campaign
 
@@ -55,7 +56,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 ### Android Debug build and merged manifest (tasks 3.1, 3.6, 4.3, PR #77)
 
-- With a warm Gradle cache the job takes about 3 minutes, against 6–8 minutes for `Autonomous Flutter tests`. One cold attempt failed with Maven Central answering `429 Too Many Requests`; the rerun succeeded.
+- With a warm Gradle cache the job takes about 3 minutes, against 6–8 minutes for `Autonomous Flutter tests`. One cold attempt failed with Maven Central answering `429 Too Many Requests`, and one on `a5b9715`, with the Gradle cache restored, could not resolve `androidx.test:runner:1.2+`; both reruns succeeded.
 - Every Debug merged manifest lists only `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, with no profiling metadata. Every PR repeats the check; the Release manifest is not covered.
 - The manifest step was exercised on fixtures, including profiling metadata only in the second of two manifests, which fails.
 
@@ -64,6 +65,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - No Apple device is available, so the owner approved simulator acceptance plus unsigned builds, with the iOS Release runtime on a physical device recorded as an accepted risk (see design).
 - 2026-12-21, run on `127b2a6`, `macos-26`, Xcode 26.6, Flutter 3.47.5: Profile and Release builds passed; the Release `Info.plist` check found no Sentry or profiling keys; `prepare` and `disabled` passed with `starts=0`, `requests=0`; `active` passed with `starts=1`, `requests=4`, `envelopes=4`.
 - 2026-12-21, run on `9f49e16` (only `tasks.md` differs): inconclusive. `prepare` passed; `active` logged nothing for about 35 minutes after its Xcode build and the run was cancelled. Cause unknown.
+- 2026-12-22, run on `a5b9715`: not executed. Two attempts were cancelled after 15 minutes in the queue without a macOS runner (GitHub capacity). This commit only drops a redundant assertion from the native test; `lib/`, `ios/` and `android/` are unchanged since `127b2a6`. The owner deferred the iOS run to a manual dispatch after merge.
 - Not observed: an iOS Release (AOT) launch on a physical device, and the event in the real Sentry project.
 
 ### Android Kotlin mutation (task 4.2, 2026-12-21)
@@ -91,6 +93,10 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - The temporary Android user was removed after restoring the original installed APK (matching SHA-256); the Owner installation timestamp and recorded data-directory sizes were unchanged.
 - Final host verification: `flutter analyze --no-pub` found no issues, targeted bootstrap, configuration, consent, logger, SDK-boundary, Supabase and logging-flag tests passed (157 tests), and strict OpenSpec validation passed.
 - All mutations restored, and the final original sequence above passed in three distinct PIDs. Evidence is Android emulator Debug runtime only: physical hardware, Release/AOT runtime, a real Sentry project, independently acquired native events/caches and other endpoints remain outside this observation.
+
+### Android native acceptance after the test simplification (2026-12-22)
+
+- The owner reported PASS for `prepare`, `active` and `disabled` on a local Android emulator, following instructions pinned to `a5b9715`. This is an owner-reported result; per-phase counters were not supplied. The table above refers to the previous version of the test.
 
 ### Required checks (task 3.4)
 
