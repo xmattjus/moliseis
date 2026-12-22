@@ -18,7 +18,8 @@ import '../test/support/fake_repositories.dart';
 ///
 /// Detail reads and candidate searches stay pending until «Rispondi» or
 /// «Errore» ends the oldest one. «Ricarica» reads an open detail again. The
-/// strip shows each repository entry in order.
+/// strip shows each repository entry in order. «Rispondi tra 5 s» leaves time
+/// to start and hold a Back gesture before the response arrives.
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const AdminEditorReopenSmoke());
@@ -36,6 +37,7 @@ class _AdminEditorReopenSmokeState extends State<AdminEditorReopenSmoke> {
   final _fixture = AdminEditorReopenFixture();
   final _pending = <void Function({required bool failed})>[];
   final _entries = <String>[];
+  Timer? _delayed;
 
   /// Records one repository entry and holds it until the operator ends it.
   Future<Result<T>> _hold<T>(String label, T value) {
@@ -54,6 +56,12 @@ class _AdminEditorReopenSmokeState extends State<AdminEditorReopenSmoke> {
   void _settle({required bool failed}) {
     if (_pending.isEmpty) return;
     setState(() => _pending.removeAt(0)(failed: failed));
+  }
+
+  /// Answers during a system gesture, when Android sends no other touch.
+  void _settleLater() {
+    _delayed?.cancel();
+    _delayed = Timer(const Duration(seconds: 5), () => _settle(failed: false));
   }
 
   @override
@@ -86,6 +94,7 @@ class _AdminEditorReopenSmokeState extends State<AdminEditorReopenSmoke> {
 
   @override
   void dispose() {
+    _delayed?.cancel();
     _harness.dispose();
     super.dispose();
   }
@@ -115,6 +124,10 @@ class _AdminEditorReopenSmokeState extends State<AdminEditorReopenSmoke> {
                         TextButton(
                           onPressed: () => _settle(failed: false),
                           child: const Text('Rispondi'),
+                        ),
+                        TextButton(
+                          onPressed: _settleLater,
+                          child: const Text('Rispondi tra 5 s'),
                         ),
                         TextButton(
                           onPressed: () => _settle(failed: true),

@@ -59,15 +59,26 @@ Every other archived check still applies, including predictive Back and edge-swi
 
 These were not run with the implementation, which had no device or emulator. They come before the merge and do not close the release gates above.
 
-`flutter run -t integration_test/admin_editor_reopen_smoke.dart` starts the production Workspace over in-memory data. Reads stay pending until «Rispondi» or «Errore» ends the oldest one, and a strip lists every repository entry. Run on an Android version with predictive Back and gesture navigation, and on iOS:
+`flutter run -t integration_test/admin_editor_reopen_smoke.dart` starts the production Workspace over in-memory data. Reads stay pending until «Rispondi» or «Errore» ends the oldest one, and a strip lists every repository entry. Run on an Android version with predictive Back and gesture navigation, and on iOS. A check is complete only when it has passed on both.
+
+Results on `8e05de6c`, reported by the maintainer:
+
+| Check | Android | iOS |
+| --- | --- | --- |
+| N.1, N.3, N.4, N.5, N.6 | passed | not verified: the simulator could not be controlled remotely |
+| N.2 | inconclusive: the second touch did not reach the app during the gesture | not verified |
+| N.7 | passed, with 11 predictive Back scenarios | passed with the simulator in English |
+
+The delayed response used by N.2 was added after that run.
+
 
 - [ ] N.1 Open Target 1 and use the Back gesture while its first detail is pending: once cancelled, once committed. Cancel leaves it loading; commit shows the Dashboard. Then open Target 1 or 2: it waits, offers Back, and after «Rispondi» enters exactly one read of its own.
-- [ ] N.2 Hold the gesture on Target 1, end its read from the strip with a second finger, then cancel and, in another run, commit. Cancel leaves the loaded detail; commit removes only that Editor.
+- [ ] N.2 Open Target 1, press «Rispondi tra 5 s», start the gesture and hold it until the strip shows no pending read. Then cancel and, in another run, commit. Cancel leaves the loaded detail; commit removes only that Editor.
 - [ ] N.3 Leave the waiting page by gesture, AppBar and, on Android, system Back. The abandoned opening never appears in the strip.
 - [ ] N.4 Edit a loaded submission and use the gesture: the page stays and the discard question appears. Annulla keeps the edit. Esci senza salvare returns to the Dashboard.
 - [ ] N.5 With a detail pending, press «Nuova sessione», open another target, then «Errore». The new Editor waits, enters one read and shows no error of the previous one. «Disconnetti» while waiting shows the login and enters nothing later.
 - [ ] N.6 Open and load a target, press «Ricarica» and try to leave: gesture, AppBar and system Back do nothing and show no question. After «Rispondi», and in another run after «Errore», Back works again.
-- [ ] N.7 Run `integration_test/admin_workspace_native_test.dart` on both systems and `tool/pr54_android_lifecycle_driver.py --predictive-only` and `--back-only` on an Android emulator.
+- [x] N.7 Run `integration_test/admin_workspace_native_test.dart` on both systems and `tool/pr54_android_lifecycle_driver.py --predictive-only` and `--back-only` on an Android emulator.
 
 ## Workflow follow-up
 
