@@ -19,9 +19,9 @@ Production Sentry SDK initialization and native consent acceptance SHALL apply o
 
 #### Scenario: Protected option is overridden or bypassed
 
-- **WHEN** production or native acceptance code accidentally assigns a protected option outside the shared configuration, overrides the production build mode, reads the build mode directly in the shared configuration, initializes the SDK another way, or calls the production initializer outside the consent-gated bootstrap
+- **WHEN** production or native acceptance code accidentally assigns a protected option outside the shared configuration, passes a fixed build mode from the production callback to the shared configuration, reads the build mode directly in the shared configuration, initializes the SDK another way, or calls the production initializer outside the consent-gated bootstrap
 - **THEN** an automatic pre-merge check fails in representative cases: the contract check when the production configuration itself changes, otherwise the source regression check, which names the file
-- **AND** the check is described as covering representative accidental regressions, not as a complete static proof; deliberate workarounds of the checks and regressions that only lose telemetry are left to review
+- **AND** the check is described as covering representative accidental regressions, not as a complete static proof; deliberate workarounds of the checks, and changes that affect only telemetry volume or labels (such as a changed `debug` parameter default, a `debug` override in native acceptance, or an initializer that is no longer called), are left to review
 
 #### Scenario: Specialized host tests keep isolated options
 
