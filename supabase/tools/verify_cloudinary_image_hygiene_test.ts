@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals, assertRejects } from "jsr:@std/assert@1";
 
 import {
   copyPassed,
@@ -7,6 +7,8 @@ import {
   destroyPassed,
   exifTool,
   listingOrder,
+  listingResume,
+  listingStart,
   orientationByPixels,
   personalMetadataTags,
   secondsUntilCdnStops,
@@ -281,4 +283,84 @@ Deno.test("listing order tells creation order from name order", () => {
   assertEquals(listingOrder(["p/d", "p/c"], created), "created_at_asc");
   assertEquals(listingOrder(["p/b", "p/c"], created), "public_id_asc");
   assertEquals(listingOrder(["p/c", "p/b"], created), "other");
+});
+
+/** A Cloudinary that sorts a prefix by name, as its documentation says. */
+function fakeCloudinary(cursorStatus = 200) {
+  const stored = new Set<string>();
+  const fetchImpl = (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/image/upload") && init?.method === "POST") {
+      const id = String((init.body as FormData).get("public_id"));
+      stored.add(id);
+      return Promise.resolve(Response.json({
+        secure_url: `https://res.cloudinary.com/demo/image/upload/v1/${id}`,
+        asset_id: id,
+        width: 1,
+        height: 1,
+      }));
+    }
+    const cursor = url.searchParams.get("next_cursor");
+    if (cursor && cursorStatus !== 200) {
+      return Promise.resolve(
+        Response.json({ error: { message: "x" } }, { status: cursorStatus }),
+      );
+    }
+    const max = Number(url.searchParams.get("max_results"));
+    const rest = [...stored].sort().filter((id) => !cursor || id > cursor);
+    return Promise.resolve(Response.json({
+      resources: rest.slice(0, max).map((public_id) => ({ public_id })),
+      ...(rest.length > max ? { next_cursor: rest[max - 1] } : {}),
+    }));
+  };
+  return fetchImpl as typeof fetch;
+}
+
+Deno.test("the listing gate saves its cursor whatever the order", {
+  ignore,
+}, async () => {
+  const config = {
+    cloudName: "demo",
+    apiKey: "k",
+    apiSecret: "s",
+    uploadPreset: "p",
+  };
+  const realFetch = globalThis.fetch;
+  const dir = await Deno.makeTempDir();
+  const path = `${dir}/state.json`;
+  const start = (created: Set<string>) =>
+    listingStart(config, "run", "f_webp", path, created, 0);
+  const resume = (created: Set<string>) =>
+    listingResume(config, "f_webp", path, created);
+  try {
+    globalThis.fetch = fakeCloudinary();
+    const created = new Set<string>();
+    const started = await start(created);
+    assertEquals([started.order, started.pass], ["public_id_asc", true]);
+    assertEquals(created.size, 0); // kept until the resume
+    const saved = JSON.parse(await Deno.readTextFile(path));
+
+    // A second start must not overwrite the saved cursor.
+    await assertRejects(() => start(created), Deno.errors.AlreadyExists);
+    // Too early: nothing is scheduled for destruction.
+    await assertRejects(() => resume(created), Error, "nothing was changed");
+    assertEquals(created.size, 0);
+
+    saved.saved_at = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    await Deno.writeTextFile(path, JSON.stringify(saved));
+    const resumed = await resume(created);
+    assertEquals([resumed.cursor_accepted, resumed.pass], [true, true]);
+    assertEquals(created.size, 4);
+
+    // A refused cursor is a verdict; a rate limit is not.
+    globalThis.fetch = fakeCloudinary(400);
+    assertEquals((await resume(new Set())).cursor_accepted, false);
+    globalThis.fetch = fakeCloudinary(420);
+    const kept = new Set<string>();
+    await assertRejects(() => resume(kept), Error, "HTTP 420");
+    assertEquals([...kept], [`${saved.prefix}e`]);
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(dir, { recursive: true });
+  }
 });

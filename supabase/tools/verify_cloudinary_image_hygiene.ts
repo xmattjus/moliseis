@@ -703,18 +703,19 @@ async function listOldestFirst(
 type ListingState = {
   prefix: string;
   public_ids: string[];
+  /** Objects the first page did not return, which the cursor must return. */
+  remaining: string[];
   next_cursor: string;
   saved_at: string;
 };
 
 const LISTING_PAGE = 2;
-/**
- * Names in the reverse of creation order, the later object last of all by
- * creation and first by name: a listing sorted by name, not by creation time,
- * shows up as a different order.
- */
+/** Below this age a resume proves nothing about a daily run. */
+const LISTING_RESUME_MIN_HOURS = 20;
+/** Reverse of creation order, so sorting by name and by time differ. */
 const LISTING_NAMES = ["d", "c", "b"];
-const LISTING_LATER_NAME = "a";
+/** Last both by name and by creation, so any order returns it at the end. */
+const LISTING_LATER_NAME = "e";
 
 /** Which order a listing followed, from the names in creation order. */
 export function listingOrder(
@@ -729,81 +730,107 @@ export function listingOrder(
   return "other";
 }
 
-/** Task 1.8, day one: three objects, the first page and its cursor. */
-async function listingStart(
+/**
+ * Task 1.8, day one: three objects, the first page and its cursor. The order is
+ * a finding, not a condition: whatever it is, the cursor is saved, because its
+ * lifetime can only be measured a day later.
+ */
+export async function listingStart(
   config: Config,
   runId: string,
   flag: string,
   statePath: string,
   created: Set<string>,
+  pauseMs = 1500,
 ) {
-  const prefix = `moliseis_listing_check/${runId}/`;
-  const ids = LISTING_NAMES.map((name) => `${prefix}${name}`);
-  for (const publicId of ids) {
-    created.add(publicId);
-    await upload(config, FIXTURE_LIST[0], publicId, flag, { usePreset: false });
-    // Distinct creation times, so the order is observable.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+  // An unwritable path must fail now, before anything is uploaded.
+  await Deno.writeTextFile(statePath, "", { createNew: true });
+  try {
+    const prefix = `moliseis_listing_check/${runId}/`;
+    const ids = LISTING_NAMES.map((name) => `${prefix}${name}`);
+    for (const publicId of ids) {
+      created.add(publicId);
+      await upload(config, FIXTURE_LIST[0], publicId, flag, {
+        usePreset: false,
+      });
+      // Distinct creation times, so the order is observable.
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+    const page = await listOldestFirst(config, prefix, LISTING_PAGE);
+    if (page.nextCursor === null) {
+      throw new Error("listing returned no next_cursor; state not saved");
+    }
+    const state: ListingState = {
+      prefix,
+      public_ids: ids,
+      remaining: ids.filter((id) => !page.ids.includes(id)),
+      next_cursor: page.nextCursor,
+      saved_at: new Date().toISOString(),
+    };
+    await Deno.writeTextFile(statePath, JSON.stringify(state));
+    // Kept until the resume, which destroys them.
+    ids.forEach((id) => created.delete(id));
+    return {
+      order: listingOrder(page.ids, ids),
+      state_file: await Deno.realPath(statePath),
+      pass: true,
+    };
+  } catch (error) {
+    await Deno.remove(statePath).catch(() => {});
+    throw error;
   }
-  const page = await listOldestFirst(config, prefix, LISTING_PAGE);
-  const order = listingOrder(page.ids, ids);
-  const report = { order, next_cursor_returned: page.nextCursor !== null };
-  if (page.nextCursor === null || order !== "created_at_asc") {
-    // Nothing worth resuming tomorrow: the objects are destroyed now.
-    return { ...report, pass: false };
-  }
-  const state: ListingState = {
-    prefix,
-    public_ids: ids,
-    next_cursor: page.nextCursor,
-    saved_at: new Date().toISOString(),
-  };
-  await Deno.writeTextFile(statePath, JSON.stringify(state));
-  // Kept until the resume, which destroys them.
-  ids.forEach((id) => created.delete(id));
-  return { ...report, state_saved: true, pass: true };
 }
 
-/** Task 1.8, day two: the saved cursor, plus an object created since. */
-async function listingResume(
+/**
+ * Task 1.8, day two: the saved cursor, plus an object created since. Without a
+ * verdict it throws and keeps the objects and the state file, so a resume that
+ * is too early or meets a network error can be repeated.
+ */
+export async function listingResume(
   config: Config,
   flag: string,
   statePath: string,
   created: Set<string>,
 ) {
   const state = JSON.parse(await Deno.readTextFile(statePath)) as ListingState;
-  state.public_ids.forEach((id) => created.add(id));
-  const later = `${state.prefix}${LISTING_LATER_NAME}`;
-  created.add(later);
-  await upload(config, FIXTURE_LIST[0], later, flag, { usePreset: false });
   const hours = Math.round(
     (Date.now() - Date.parse(state.saved_at)) / 360_000,
   ) / 10;
+  if (hours < LISTING_RESUME_MIN_HOURS) {
+    throw new Error(
+      `cursor is ${hours} h old, resume after ${LISTING_RESUME_MIN_HOURS} h; nothing was changed`,
+    );
+  }
+  const later = `${state.prefix}${LISTING_LATER_NAME}`;
+  created.add(later);
+  await upload(config, FIXTURE_LIST[0], later, flag, { usePreset: false });
+  let page: Listing | null = null;
+  let refusal: string | undefined;
   try {
-    const page = await listOldestFirst(
+    page = await listOldestFirst(
       config,
       state.prefix,
       LISTING_PAGE,
       state.next_cursor,
     );
-    const resumedInOrder = sameIds(page.ids, [
-      state.public_ids[LISTING_PAGE],
-      later,
-    ]);
-    return {
-      cursor_age_hours: hours,
-      cursor_accepted: true,
-      resumed_in_order_with_later_object: resumedInOrder,
-      pass: hours >= 20 && resumedInOrder,
-    };
   } catch (error) {
-    return {
-      cursor_age_hours: hours,
-      cursor_accepted: false,
-      error: error instanceof Error ? error.message : "unknown error",
-      pass: false,
-    };
+    // Only a 400 is about the cursor; anything else is not a verdict.
+    const message = error instanceof Error ? error.message : "unknown error";
+    if (!message.startsWith("listing failed (HTTP 400")) throw error;
+    refusal = message;
   }
+  state.public_ids.forEach((id) => created.add(id));
+  const resumed = page !== null && sameIds(page.ids, [
+    ...state.remaining,
+    later,
+  ]);
+  return {
+    cursor_age_hours: hours,
+    cursor_accepted: page !== null,
+    ...(refusal ? { error: refusal } : {}),
+    resumed_where_it_stopped: resumed,
+    pass: resumed,
+  };
 }
 
 export function sameIds(actual: string[], expected: string[]): boolean {
@@ -1127,7 +1154,7 @@ if (import.meta.main) {
       cleanup[result] = (cleanup[result] ?? 0) + 1;
     }
     report.cleanup = cleanup;
-    if (check === "listing-resume" && !cleanupFailed) {
+    if (check === "listing-resume" && report.listing && !cleanupFailed) {
       // The listing objects are gone: a second resume could only mislead.
       await Deno.remove(statePath).catch(() => {});
     }

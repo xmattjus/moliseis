@@ -166,12 +166,15 @@ implementation.
 - `listing-start` and `listing-resume` (1.8): the first creates three objects
   under `moliseis_listing_check/<run>/`, named in the reverse of their creation
   order, lists the prefix with `direction=asc` and reports whether the order
-  is by creation time or by name. It saves the prefix and `next_cursor` to
-  `--state` and keeps the objects. Run the second at least 20 hours later: it
-  adds a fourth object, resumes from the saved cursor, reports whether the
-  cursor was accepted and the rest followed in creation order, then destroys
-  all four and deletes the state file. Pages hold two objects, not 100, so
-  three objects produce a cursor; the page size does not change the order.
+  is by creation time or by name. Whatever the order, it saves `next_cursor` to
+  a new `--state` file, prints its path as `state_file` and keeps the objects;
+  if it cannot save it, it fails and destroys them. Run the second at least 20
+  hours later: it adds a fourth object, resumes from the saved cursor, reports
+  whether the cursor was accepted and continued where the first page stopped,
+  then destroys all four and deletes the file. A resume that is too early, or
+  that fails for any reason other than a refused cursor, keeps the three
+  objects and the file, so it can be repeated. Pages hold two objects, not 100,
+  so three objects produce a cursor.
 
 Every object it creates is registered before upload, destroyed at the end and
 tagged `moliseis_hygiene_check`. The output contains results only: no secrets,
