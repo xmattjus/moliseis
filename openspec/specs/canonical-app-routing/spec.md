@@ -156,14 +156,18 @@ The app SHALL expose only `/admin` for Admin. Settings SHALL push it through ord
 - **WHEN** startup receives an obsolete serialized Admin Login, Editor or Progress destination from an older build, or a retired path is requested directly
 - **THEN** ordinary unknown-route behavior applies and private parameters confer no access or work admission
 
-### Requirement: Restart recovers work through a fresh Admin presentation
+### Requirement: Restart reaches Admin through a fresh presentation
 
-Workspace-era restoration SHALL recover Admin only through Home (Explore root) or the ordinary `/admin` entry with fresh authorization before a fresh Dashboard. Private routes, modals, decisions, execution and authority SHALL stay out of restoration. Obsolete serialized Admin destinations SHALL follow ordinary unknown-route behavior. Supported public startup and restoration and existing Sync interception and validated return SHALL remain unchanged.
+Workspace-era restoration SHALL reach Admin only through Home (Explore root) or the ordinary `/admin` entry with fresh authorization before a fresh Dashboard. Private routes, modals, decisions, execution and authority SHALL stay out of restoration. Obsolete serialized Admin destinations SHALL follow ordinary unknown-route behavior. Supported public startup and restoration and existing Sync interception and validated return SHALL remain unchanged.
 
 #### Scenario: Process restarts after private work
 - **WHEN** the app restarts after private work with supported restoration state produced by Workspace
 - **THEN** only Home or the ordinary Workspace entry is used, subject to existing Sync behavior, without reopening private history or replaying work
-- **AND** durable recovery remains available to the original account after authorization
+- **AND** unsaved Admin work is lost, as defined in `editor-session-state`, and no recovery is offered
+
+#### Scenario: Admin access cannot be verified
+- **WHEN** fresh authorization fails without a definitive answer
+- **THEN** the entry offers Retry and logout without stating or implying that local Admin work is kept
 
 #### Scenario: Supported public startup and restoration
 - **WHEN** startup receives a supported public deep link or restores supported shell, branch or Gallery state
