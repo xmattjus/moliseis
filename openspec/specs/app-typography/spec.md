@@ -4,7 +4,7 @@
 
 Provide consistent application typography that preserves the localized Material
 baseline, expresses the app's Brand/Plain families and Material emphasis, and
-uses native title styles and ambient text scaling at the identified UI seams.
+uses ambient text scaling at the identified UI seams.
 
 ## Requirements
 
@@ -154,18 +154,6 @@ carousel viewport.
 - **WHEN** only text style line-height ratios or text scaling change
 - **THEN** the carousel viewport height continues to follow viewport size and
   existing spacing instead of a typography multiplier treated as pixels
-
-### Requirement: Picker header uses its active native title style
-
-The compact iOS date/time picker header SHALL derive from the active local
-Cupertino navigation-title style, without a synthetic font-family alias or
-Material title weight overlay. Picker selection and wheel/button behavior
-SHALL remain unchanged.
-
-#### Scenario: Native popup title is built
-
-- **WHEN** the date or time popup builds its title under the local Cupertino theme
-- **THEN** it uses that theme's native title typography
 
 ### Requirement: Renderer and local presentation contracts are preserved
 
