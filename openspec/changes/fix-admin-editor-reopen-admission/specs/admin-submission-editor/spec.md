@@ -17,8 +17,8 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 - **AND** for the same submission, the detail is requested only after the earlier mutation has settled
 
 #### Scenario: Nothing is pending
-- **WHEN** an existing submission is opened and no earlier work is pending
-- **THEN** its detail request is admitted at once and enters the repository once, without an operator action
+- **WHEN** a current authorized editor opens an existing submission, no earlier work is pending and the execution owner has not stopped
+- **THEN** its detail request is admitted at once without an operator action, and enters the repository once unless the editor is retired before entry
 
 #### Scenario: Several earlier operations are pending
 - **WHEN** more than one operation of an earlier editor is still pending and they settle in any order
@@ -40,7 +40,7 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 - **AND** a later editor waits for that settlement as for any other earlier work
 
 #### Scenario: The execution owner has stopped
-- **WHEN** an assertion has stopped the execution owner and an existing submission is opened
+- **WHEN** an assertion has stopped the execution owner and an existing submission has no available detail, whether it is being opened or its first read ended that way
 - **THEN** the editor states that editing has stopped and that the app must be restarted, and offers a usable Back
 - **AND** it does not describe the ended execution as still running, promise an automatic start or attempt recovery
 
@@ -70,7 +70,7 @@ The app SHALL retain one active editing session. Dashboard alone SHALL admit one
 
 ### Requirement: Running operations and retained pages are not dirty exits
 
-Only the current editor's admitted mutations and existing local barriers SHALL refuse ordinary Editor departure, without prompting. A detail read SHALL be a barrier only until it ends, and not before the first detail is available unless there is unsaved work. Only the current successful moderation execution may close its Editor without another dirty decision. Save SHALL leave the Editor open.
+Only the current editor's admitted mutations and existing local barriers SHALL refuse ordinary Editor departure, without prompting. A detail read SHALL be a barrier only until it ends. A read admitted before any detail was available SHALL be one only while there is unsaved work. Only the current successful moderation execution may close its Editor without another dirty decision. Save SHALL leave the Editor open.
 
 #### Scenario: Mutation already admitted
 - **WHEN** Back is requested during an admitted mutation
@@ -80,6 +80,10 @@ Only the current editor's admitted mutations and existing local barriers SHALL r
 - **WHEN** Back or a supported native Back gesture is requested before the first detail is available, with no unsaved work and no other barrier
 - **THEN** the Editor closes without prompting, and the late response changes no later editor
 - **AND** opening a submission again follows `An existing submission opens with its own detail request`
+
+#### Scenario: The first detail is published before its read settles
+- **WHEN** the first detail is published while its read has not yet settled, including during a Back gesture
+- **THEN** the read is still the first one and Back stays available without interruption while there is no unsaved work and no other barrier
 
 #### Scenario: Back during a later detail reload
 - **WHEN** Back is requested while a detail that was already available is being read again

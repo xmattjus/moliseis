@@ -46,9 +46,9 @@ The historical findings listed in TASK-58 (F01–F05, D01–D05) stay closed. Th
 
 ### The route waits and asks again when the owner notifies
 
-The route records whether this opening has had its automatic detail request admitted. It tries on activation and, while it has not, on each ViewModel notification. The ViewModel already notifies when retired work settles, so no new signal is needed. The record is set from the value returned by `requestLoad`. It is reset only when the route activates again, for example through Retry after a failed initialization, which counts as a new opening.
+The route tries on activation and then on each ViewModel notification, until one Load is admitted for this opening. The ViewModel already notifies when retired work settles, so no new signal is needed. The route does not keep its own record: `loadExecutionId` is cleared at every activation and set at every Load admission, so its absence means that this opening has had none. A route that activates again, for example through Retry after a failed initialization, counts as a new opening.
 
-The record is about admission, not dispatch. An admitted request reaches the repository unless its editor is retired first. In that case there are zero reads, and nothing starts for that opening again. Retry and the recovery commands are separate explicit requests and are not limited by the record.
+This is about admission, not dispatch. An admitted request reaches the repository unless its editor is retired first. In that case there are zero reads, and nothing starts for that opening again. Retry and the recovery commands are separate explicit requests with their own admission. If one of them were admitted first, the automatic request would no longer be needed.
 
 `requestLoad` reserves synchronously, so nested notifications cannot start a second request. The route's existing checks (mounted, active route, live authority, current binding) already stop a closed or replaced editor. Only a route opened with a submission ID waits, so Create adoption does not trigger a load.
 
@@ -74,7 +74,7 @@ Admission and departure ask different questions:
 | reservation of an earlier generation | yes | no |
 | mutation of the current generation | yes | yes |
 | candidates or preview of the current generation | yes | no, as today |
-| first detail read of the current generation | yes | only with unsaved work |
+| read admitted by the current generation as its first | yes | only with unsaved work |
 | later detail read of the current generation | yes | yes, until it ends |
 | open picker or exit decision | as today | yes, as today |
 | `_stopped` | yes, until the app restarts | no |
@@ -85,7 +85,9 @@ Admission and departure ask different questions:
 
 Two barriers refuse Back today: the loading flag and the session's `hydrationPending`. During the first read they protect nothing, because there is no detail and no edit to lose. The late response is already ignored after `revoke()`, and the next opening waits for it as above.
 
-The exception requires all of these: the Load reservation belongs to the current generation, no detail has been available in this editor, and there is no discardable work. It lifts only that reservation and its `hydrationPending`. A missing detail alone is not enough, so a pending mark without a running read, the picker, a mutation or an exit decision still blocks. An explicit Retry after a failed first read is still a first read. Later reloads keep blocking Back, because they can overlap with edits and recovery choices.
+Whether a read is the first one is decided when it is admitted, from whether a detail is available at that moment, and stays fixed until it settles. `_loadDetail` publishes the detail and notifies before the runtime releases the reservation, so asking `hasLoadedDetail` again would turn the first read into a reload for a few turns. Back would switch off and on again, possibly during a gesture. A Save read-back uses the same command and always counts as a later read.
+
+The exception requires all of these: the Load reservation belongs to the current generation, it was admitted as a first read, and there is no discardable work now. It lifts only that reservation and its `hydrationPending`. The first-read mark alone is not enough, so a pending mark without a running read, the picker, a mutation or an exit decision still blocks. An explicit Retry after a failed first read is still a first read. Later reloads keep blocking Back, because they can overlap with edits and recovery choices.
 
 Alternative: keep Back blocked. Rejected: Back would work while waiting and then stop working when the load starts.
 
@@ -102,7 +104,7 @@ A read of a retired editor matches neither generation nor revision, so it cannot
 
 ### A stopped owner is not a pending one
 
-After an assertion in current work the ViewModel sets `_stopped` and refuses every later request until the app restarts. The execution has ended, so showing "still finishing" would be false. The ViewModel will expose this condition read-only. The page of an existing submission that has not requested its detail then shows an error state with Back, no Retry and the text «L’editor si è interrotto. Chiudi e riavvia l’app.»
+After an assertion in current work the ViewModel sets `_stopped` and refuses every later request until the app restarts. The execution has ended, so showing "still finishing" would be false. The ViewModel will expose this condition read-only. While no detail is available, the page of an existing submission then shows an error state with Back, no Retry and the text «L’editor si è interrotto. Chiudi e riavvia l’app.»
 
 An assertion in work that was already retired does not stop the owner. It is reported, its reservation is released and the waiting editor loads. Neither case adds recovery: the contract in `command-execution-concurrency` already allows further work to stop.
 
@@ -124,4 +126,4 @@ The approach was tried on the same uncommitted copy. In all eight combinations i
 - [Earlier work never settles, and Admin requests have no app timeout] → Existing submissions stay in the waiting state until that request ends or the app restarts. Back stays usable and the state is explicit. A timeout would need its own decision about unknown outcomes.
 - [An assertion stops the shared editor] → No submission can be loaded until the app restarts. The page says so and Back works. The existing contract allows this stop, and this change does not weaken it.
 - [Back during the first load makes reopening wait more often] → The wait lasts only as long as the read that was left.
-- [Predictive Back starts during the first load and the response arrives before the commit] → Eligibility stays true for a clean editor. A widget test covers it. Device evidence stays with the independent gates.
+- [Predictive Back starts during the first load and the response arrives before the commit] → Eligibility stays true for a clean editor, also between publication and settlement. A widget test covers it. Device evidence stays with the independent gates.
