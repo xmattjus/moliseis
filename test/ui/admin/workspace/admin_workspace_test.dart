@@ -1130,6 +1130,8 @@ void main() {
         throw AuthRetryableFetchException(message: 'offline');
     await openFromSettings(tester);
     expect(find.text('Riprova'), findsOneWidget);
+    expect(find.text('Esci'), findsOneWidget);
+    expect(find.textContaining('bozza'), findsNothing);
     expect(harness.auth.getUserCalls, 1);
     harness.auth
       ..refreshToken()

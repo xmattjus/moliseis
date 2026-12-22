@@ -459,7 +459,7 @@ class _AdminSubmissionEditorScreenState
     'EVENT_NOT_FOUND' => 'L’evento non è disponibile. Cerca un evento attivo.',
     'INVALID_GROUPS' => 'Anteprima non valida. Ricaricala prima di applicare.',
     'INVALID_STATUS_TRANSITION' =>
-      'Il contributo non è più in attesa. Ricarica la schermata.',
+      'Il contributo non è più in attesa. Torna alla lista e riaprilo.',
     _ => null,
   };
 

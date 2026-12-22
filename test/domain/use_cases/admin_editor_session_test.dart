@@ -49,6 +49,62 @@ void main() {
       },
     );
 
+    test('a read ends its own pending mark without its observation', () {
+      final session = AdminEditorSession()..activate(_owner(submissionId: 7));
+      final read = session.admitHydration()!;
+      session.setSnapshot(
+        AdminEditorSnapshot(name: 'typed'),
+        activation: session.captureActivation()!,
+      );
+      // The edit revoked the observation, so abandoning it changes nothing.
+      session.abandonHydration(read);
+      expect(session.state!.hydrationPending, isTrue);
+      session.settleHydration(read);
+      expect(session.state!.hydrationPending, isFalse);
+      expect(session.hasPendingLocalWork, isFalse);
+      expect(session.state!.current.name, 'typed');
+    });
+
+    test('settling a read keeps the observation a conflict needs', () {
+      final session = AdminEditorSession()..activate(_owner(submissionId: 7));
+      final read = session.admitHydration()!;
+      session
+        ..acceptHydration(
+          read,
+          _remote('remote'),
+          associatedCount: 0,
+          requireReconciliation: true,
+        )
+        ..settleHydration(read);
+      final observation = session.captureRecoveryObservation(
+        read,
+        _remote('remote'),
+        associatedCount: 0,
+      );
+      expect(session.isRecoveryObservationCurrent(observation), isTrue);
+    });
+
+    test('older and retired reads cannot end a current one', () {
+      final session = AdminEditorSession()..activate(_owner(submissionId: 7));
+      final older = session.admitHydration()!;
+      final newer = session.admitHydration()!;
+      session.settleHydration(older);
+      expect(session.state!.hydrationPending, isTrue);
+
+      session
+        ..revoke()
+        ..settleHydration(newer);
+      expect(session.state, isNull);
+      // Same owner and same revision number, but another activation.
+      session.activate(_owner(submissionId: 7));
+      final successor = session.admitHydration()!;
+      expect(successor.revision, older.revision);
+      session.settleHydration(older);
+      expect(session.state!.hydrationPending, isTrue);
+      session.settleHydration(successor);
+      expect(session.state!.hydrationPending, isFalse);
+    });
+
     test(
       'exit review preserves work but expires on edit and revocation',
       () async {

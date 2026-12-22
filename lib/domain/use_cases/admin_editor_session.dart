@@ -503,6 +503,20 @@ final class AdminEditorSession {
     _state = _state!._copy(hydrationPending: false);
   }
 
+  /// Ends the pending mark of the read that [token] started.
+  ///
+  /// Local edits may already have invalidated its observation, so this never
+  /// asks for, grants or removes that authority. Retired and older reads do
+  /// not match and change nothing.
+  void settleHydration(AdminHydrationToken token) {
+    if (!_matches(token.owner, token.generation) ||
+        token.revision != _hydrationRevision ||
+        !_state!.hydrationPending) {
+      return;
+    }
+    _state = _state!._copy(hydrationPending: false);
+  }
+
   Result<bool> acceptHydration(
     AdminHydrationToken token,
     AdminRemoteBaseline baseline, {
