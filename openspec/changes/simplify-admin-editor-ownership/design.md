@@ -31,7 +31,7 @@ Detail readiness is `_InstalledEditorContext.hasLoadedDetail`. It is unrelated t
 
 An uncommitted copy of the project was used to test the plan. It is evidence for the approach, not the implementation.
 
-- With the legacy branches removed, the 243 tests of the admission matrix pass in the production model with **the same admission table**. First, 27 failed on the call counter only. In production a Save with nothing to write sends no Update and goes straight to the association refresh, so the harness has to count that read instead.
+- With the legacy branches removed, the 243 tests of the admission matrix pass in the production model with **the same admission table**. First, 27 failed on the call counter only. In production a Save with nothing to write sends no Update and goes straight to the association refresh, so the harness has to count that read instead. That replaces a mutation with a read, so the matrix alone no longer covers a Save whose Update is pending. See "A pending Update keeps its own coverage".
 - `admin_editor_phase_test.dart` failed in 22 of 33 tests: 16 only because calls omitted the activation, 6 because the fakes returned details that do not match the saved fields, or expected an Update from a Save with nothing to write. All 33 pass with coherent data.
 - Workspace, reopening, departure, gesture, dashboard, recovery, repository and session suites pass without changes to their assertions, also with the per-operation record described below.
 - The ViewModel goes from 3247 to 3151 lines without the legacy mode, and to 3078 with the record.
@@ -81,16 +81,26 @@ Removed with the legacy mode: the alternative Save branch, `_fallbackSnapshot`, 
 
 ### One private record per operation
 
-A private `_Lane<T>` in the ViewModel file holds one command, its last execution id and its last result. `_admit` assigns the id and the running result before it notifies, as every caller does today. The reset at activation and revocation becomes a loop, so a new operation cannot be forgotten.
+A private `_Lane<T>` in the ViewModel file holds one command, its last execution id and its last result. There are 12: the 11 operations of the admission matrix and `reconcile`, which the matrix does not cover.
 
-These stay as they are:
+Four steps touch this state today. They stay separate:
 
-- Public getters keep their names and types.
-- Recovery keeps its own rule: it publishes only while its originating presentation is valid.
-- Reservations, their generations, release tracking and disposal order do not change.
+| Step | Execution id | Result | Reservation |
+| --- | --- | --- | --- |
+| Admission | new, from the shared counter | running | taken |
+| Snapshot invalidation: candidates, preview, and Load after a reconciliation | kept | neutral | unchanged |
+| Full reset at activation and revocation | cleared on all 12 | neutral on all 12 | unchanged |
+| Physical settlement | kept | published only if still entitled | removed; the command is released only after disposal |
+
+- `_admit` assigns the id and the running result before it notifies, as every caller does today. The full reset becomes a loop over the 12 records, so a new operation cannot be forgotten.
+- The id counter is never reset, so an id is not reused by a later opening.
+- An operation publishes its result only while its own snapshot is running. `reconcile` publishes only while its originating presentation is valid, and the reset clears that check too.
+- Disposal does not run the reset: the last ids and results stay frozen.
+- `KeepCurrent` runs its private Save and preview under its own record and does not touch theirs.
 - The records survive Create adoption. Adoption replaces `_InstalledEditorContext` while Save is running, so the records cannot live there. Progress would lose its execution.
+- Public getters keep their names and types. Reservations, their generations, error reporting, completion order, release tracking and disposal order do not change.
 
-This is a local detail, not a shared abstraction. If it needs changes to settlement or disposal, it is dropped and the plain fields stay. The rest of the change does not depend on it.
+This is a local detail, not a shared abstraction. If it needs changes to settlement, disposal or ownership, or does not make the code simpler, it is dropped, the plain fields stay and the reason is recorded here. The rest of the change does not depend on it.
 
 ### The editor stays application-owned
 
@@ -120,20 +130,68 @@ The fakes follow the server contract:
 
 - `FakeAdminContentSubmissionRepository.create` refuses a missing or invalid UUID with the same error as the real repository.
 - `sampleAdminSubmission` has a valid version token by default. Tests about a missing token pass null explicitly.
-- A test that saves returns a detail that matches what was saved, both from the write and from the later read.
+- A test of an ordinary successful Save returns a detail that matches what was saved, both from the write and from the later read.
+
+The last rule applies only where the test is about ordinary success. A response that disagrees on purpose is the subject of its test and stays as it is: a different field projection, a missing or invalid token, an ambiguous outcome, a conflicting observation, the read-back of an earlier write, or a Create whose adoption fails or needs a decision. If a test asserts a conflict, a refusal, an unknown outcome or a recovery, its responses are not normalized. `admin_save_recovery_remediation_test.dart` and `admin_live_save_test.dart` hold most of these cases and already use a session, so only their Auth setup changes.
+
+An Update sends the token captured in its write intent, not the latest one observed. A first attempt captures the accepted baseline, which `Mantieni i miei campi` may have moved to the examined version. An explicit retry of an ambiguous Update sends the original token again, even if a newer version was seen.
 
 Each legacy test falls into one of three groups:
 
 1. The behavior is the same: only the opening and the activation change.
-2. The data was impossible in production: the data changes, the assertions stay.
+2. The test is about ordinary success and its data was impossible in production: the data changes, the assertions stay.
 3. The assertion is true only in the legacy mode: it is replaced by the production behavior and listed in the PR with the reason.
 
-Known cases of group 3 are in the commands suite. `S3/S4` expects edits during Load and a dirty reload to be refused. `RF1.1` expects a successful Create to leave the editor without a target and to Create again. Production adopts the target. If a migrated test reveals a defect in production, it is reported and decided separately, not hidden by changing the assertion.
+Known cases of group 3 are in the commands suite. `S3/S4` expects edits during Load and a dirty reload to be refused; only these two expectations change, while the exclusion of other operations during Load stays. `RF1.1` expects a successful Create to leave the editor without a target and to Create again. Production adopts the target. The end of `A6/S1/S2` saves newer fields right after a failed write. Production requires a read-back after an ambiguous Update, and replays an ambiguous Create with its original fields first. If a migrated test reveals a defect in production, it is reported and decided separately, not hidden by changing the assertion.
+
+### A pending Update keeps its own coverage
+
+The matrix keeps its clean editor, and a clean Save enters at the association refresh. In the production model these tests still hold a genuine Update:
+
+| Behavior while the Update is pending | Test |
+| --- | --- |
+| every conflict of the `KeepCurrent` reservation, whose private Save changes a field | the `Kc` row of the matrix |
+| newer edits accepted, then settled as rejected or unexpected failure | `fresh conditional rejection settles only A…`, `unexpected Update failure keeps the intent…` |
+| revocation and logout | `entered Save cannot publish after its owner is revoked`, `logout retires the editor while an entered Update settles` |
+| captured fields, and newer edits kept after success | `A6/S1/S2 immutable Save`, once migrated |
+| Promote and Reject refused | `blocks moderation while a save request is pending`, once migrated |
+
+No production-model test checks the full set of conflicts for Save's own reservation while its Update is pending. One test on the same harness adds it. It does not repeat the matrix: refusals change nothing, so one pending Update can try every operation.
+
+The harness keeps separate counters and barriers for the Update, the association refresh of a Save and the detail read of a Load. The last two both call `getById`, so the harness attributes each read to the operation that holds the reservation.
+
+`E6` and `RF3.1` cover reentrant admission with a Create. In production the Create is adopted, so a second Save with nothing to write would only read. Their later Saves change a field first.
+
+Other legacy tests in the commands and screen suites hold a clean Save on `pendingUpdate`. In production that Update is never sent, so the barrier would hold nothing. Each one changes a field, or holds the refresh when it needs a clean editor, for example to open a moderation confirmation.
+
+### Unsaved fields during a Load
+
+The delta spec describes what production already does. When the edit was made decides the outcome:
+
+| Case, same authorized editor | Production outcome | Test |
+| --- | --- | --- |
+| edited before, compatible response | Load succeeds; fields stay unsaved; the next Save uses the observed token | `fresh conditional rejection settles only A…` keeps the fields; no test asserts that they are still unsaved |
+| edited before, incompatible response | comparison; ordinary Save blocked | `Keep Local qualifies a separate Save…`, `a conflicting reload keeps its comparison usable` |
+| edited before, expected failure | fields kept; Save waits for a new read | `failed refresh retires the comparison…` |
+| edited before, unexpected runtime failure | the same, with one report | missing |
+| edited during the read, any ending | the observation is obsolete: Load does not succeed and Save waits for a new read | `typing during a reload…` for the fields, `a read ends its own pending mark…` for the session; no test asserts the Load result and Save |
+| authority lost while the read is pending | fields discarded; late completion has no effect | missing for unsaved fields after repository entry; `Deferred detail read observes Auth retirement` stops before it and `an entered request retired later settles privately` is clean |
+
+An edit made during the first read has no accepted baseline to compare with, so the next Load asks for a comparison even if the remote fields never changed. This is current behavior and stays.
+
+Some combinations cannot happen and need no test: another mutation, a photo removal or a second Load during a Load, and an ordinary departure with unsaved fields while a Load is pending.
+
+### Native checks use a fixture that can succeed
+
+- `admin_editor_reopen_smoke.dart` stays about reopening and settlement. Its Create and Update answers are fixed and do not follow the submitted fields, so a Create or Save there can show a conflict that production would not.
+- `admin_workspace_native_test.dart` runs the production repositories over `AdminNativeTransport`, which returns the submitted name and a new version. It already saves an existing submission, but does not assert that the Save completed.
+- No native test creates a submission: the transport rejects `create`. It gets one `create` answer that returns the submitted fields with a new id and token, and keeps answering for that row afterwards. This is one controlled response, not a simulated backend. `Create adoption keeps the same Editor and Update opens its own Progress` already covers the same path in widget tests.
 
 ## Risks / Trade-offs
 
 - [105 migrated constructions can hide a weakened assertion] → The production change and the test migration are separate commits, group 3 is listed one by one, and an independent review compares old and new assertions.
+- [Coherent fakes can erase a recovery case] → Only tests of ordinary success are normalized, and the responses of the recovery suites do not change.
 - [Negative tests can pass because the editor was never eligible] → Each one first shows the same request being admitted.
 - [Real Auth and activation make the suites slower] → The opener does no real I/O. In the prototype the matrix ran in about 6 seconds.
-- [Moving id and result into `_admit` changes what a listener sees] → Both are assigned before the first notification, and the matrix, phase and reentrancy tests cover it.
+- [Moving id and result into `_admit` changes what a listener sees] → Both are assigned before the first notification, and the matrix, phase and reentrancy tests cover it. `reconcile` is outside the matrix and gets its own test.
 - [Late raw throws in `command_it` 9.5.2] → The lock file still resolves 9.5.2. Command creation, release and disposal order are not touched.

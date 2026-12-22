@@ -23,10 +23,10 @@ None.
 
 ### Modified Capabilities
 
-- `command-execution-concurrency`: `Admin editor hydration cannot erase accepted work` says that a detail Load refuses to replace a dirty draft. Only the legacy mode refuses the Load. Production admits it and preserves the edits, as `editor-session-state` already requires. The wording is aligned with that behavior.
+- `command-execution-concurrency`: `Admin editor hydration cannot erase accepted work` says that a detail Load refuses to replace a dirty draft. Only the legacy mode refuses the Load. Production admits it and preserves the edits while the editor stays current and authorized, as `editor-session-state` already requires. Authority loss still discards them. The wording is aligned with that behavior.
 
 ## Impact
 
 - `AdminSubmissionEditorViewModel`, `AdminEditorSession`, `AdminSubmissionEditorScreen` and the editor's registration in `lib/config/dependencies.dart`.
-- Editor tests, the admission harness, the route and Sync harnesses, the shared repository fake, and one native integration test.
+- Editor tests, the admission harness, the route and Sync harnesses, the shared repository fake, and one native integration test with its controlled transport.
 - No change to dependencies, repositories, Auth, Edge Functions, database, routing or public submission.
