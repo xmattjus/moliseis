@@ -118,6 +118,35 @@ A separate state object adds an adoption rule and saves little once the records 
 
 So the application owner stays, and there is no change to route, Navigator or disposal. Task 4.1 checks this decision again on the migrated code. If a premise in the table proves false, stop and update this design before continuing.
 
+Checked on the migrated code, every row of the table holds and the decision stands:
+
+- `activate` and `revoke` replace the installed context and reset a few fields plus the records in one loop.
+- Reservations are released only when the physical work settles, so a later opening still waits, also for a mutation on the same target.
+- The stop after an assertion belongs to the owner and outlives an opening.
+- A popped page stays mounted while it leaves, so revocation still comes before disposal.
+- Create adoption replaces the context during Save; the records are outside it and Progress keeps its execution.
+
+#### Where each case is tested
+
+| Overlap case | Test |
+| --- | --- |
+| same or other target, earlier read, search, preview or rejection pending, any ending, in a new Auth interval | `opening … waits for … of 1` |
+| several earlier operations, different completion orders | `several earlier operations settle in order …` |
+| every operation pending on the same target, an Update included, after revocation and reopening | `a reset keeps the reservation of a pending …` |
+| retired while waiting | `an Editor retired by … while waiting never loads` |
+| a superseded observation allows no mutation | `typing and replacement invalidate observations including A1 B A2`, `new observation admission invalidates W before choice or Save entry`, `interrupted replacement cannot use A detail to reject B` |
+
+| Lifecycle case | Test |
+| --- | --- |
+| pop before disposal | `committed Editor pop denies held activation before disposal`, `a popped waiting page still in transition requests nothing` |
+| retirement during an operation | `an entered request retired later settles privately`, `K4 revocation during …`, `E11/A3/L1 … revoke inside admission notify` |
+| modal and gesture | `Auth retirement removes the private shared date picker`, `retired … predictive commit leaves the public dialog installed`, `… gesture during a first load` |
+| late callbacks | `Retired Editor receives no late Accept feedback`, `asks the route once after moderation` |
+| Create adoption with Progress | `Create adoption keeps the same Editor and Update opens its own Progress` |
+| revocation before and after dispatch | `an admitted request retired before entry never enters`, `reentrant revoke at the field phase blocks every later Save phase`, `entered Save cannot publish after its owner is revoked` |
+| picker | `stale picker result cannot enter the replacement editor`, `L1 disposal abandons a native picker and its late failure`, `departing Workspace releases only the held native picker reservation` |
+| one report of a raw error, one release after settlement | `A4/L1/L2 … late …`, `RF1.4 second Save retains raw reporting beyond upstream teardown` |
+
 ### The screen has one policy
 
 `onBack`, `onSaveAdmitted`, `onModerationClose` and `sourceActive` become required, as does `originActive` in Progress. The route already passes all of them. The screen's own `Navigator.pop(true)` goes, so only the route decides whether a moderation result may close the page. The optional `workspaceActive` of the route is not touched.
@@ -194,6 +223,8 @@ When the edit was made, relative to the start of the read, decides the outcome:
 | edited before, unexpected runtime failure | the same, with one report | missing |
 | edited during the read, any ending | the observation is obsolete: Load does not succeed and Save waits for a new read | `typing during a reload…` for the fields, `a read ends its own pending mark…` for the session; no test asserts the Load result and Save |
 | authority lost while the read is pending | fields discarded; late completion has no effect | missing for unsaved fields after repository entry; `Deferred detail read observes Auth retirement` stops before it and `an entered request retired later settles privately` is clean |
+
+The cases marked missing, and the ones no test asserted in full, are now in the group `Load with unsaved fields` of `admin_editor_session_lifecycle_test.dart`. Overlap in both admission orders stays with the admission matrix.
 
 On a first Load there is no accepted baseline to compare with. An edit made before the read makes that Load ask for a comparison, and an edit made during it makes the next one ask, even if the remote fields never changed. This is current behavior and stays.
 
