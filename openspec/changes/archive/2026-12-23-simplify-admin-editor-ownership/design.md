@@ -145,7 +145,8 @@ Checked on the migrated code, every row of the table holds and the decision stan
 | Create adoption with Progress | `Create adoption keeps the same Editor and Update opens its own Progress` |
 | revocation before and after dispatch | `an admitted request retired before entry never enters`, `reentrant revoke at the field phase blocks every later Save phase`, `entered Save cannot publish after its owner is revoked` |
 | picker | `stale picker result cannot enter the replacement editor`, `L1 disposal abandons a native picker and its late failure`, `departing Workspace releases only the held native picker reservation` |
-| one report of a raw error, one release after settlement | `A4/L1/L2 … late …`, `RF1.4 second Save retains raw reporting beyond upstream teardown` |
+| one report of a raw error | `A4/L1/L2 … late …`, `RF1.4 second Save retains raw reporting beyond upstream teardown` |
+| one release after settlement | `… is released once, after it settles` |
 
 ### The screen has one policy
 
