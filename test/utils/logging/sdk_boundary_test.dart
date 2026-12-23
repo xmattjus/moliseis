@@ -45,117 +45,146 @@ void main() {
   );
 
   test(
-    'production Sentry privacy guard rejects missing or changed options',
+    'production and native acceptance use the shared Sentry configuration',
     () {
-      const source = '''
-await SentryFlutter.init(
-  (options) => options
-    ..enablePrintBreadcrumbs = false
-    ..beforeSend = AppLogger.beforeSend,
-  appRunner: runner,
-);
-''';
-      expect(productionSentryPrivacyConfigured(source), isTrue);
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceAll('..enablePrintBreadcrumbs = false', ''),
-        ),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceAll(
-            '..enablePrintBreadcrumbs = false',
-            '..enablePrintBreadcrumbs = true',
-          ),
-        ),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceFirst(
-            '..enablePrintBreadcrumbs = false',
-            '..enablePrintBreadcrumbs = false\n'
-                '    ..enablePrintBreadcrumbs = true',
-          ),
-        ),
-        isFalse,
-      );
-      for (final replacement in ['null', 'customBeforeSend']) {
-        expect(
-          productionSentryPrivacyConfigured(
-            source.replaceAll('AppLogger.beforeSend', replacement),
-          ),
-          isFalse,
-        );
-      }
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceAll('..beforeSend = AppLogger.beforeSend', ''),
-        ),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceFirst(
-            '..beforeSend = AppLogger.beforeSend',
-            '..beforeSend = AppLogger.beforeSend,\n'
-                '    ..beforeSend = null',
-          ),
-        ),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured('''
-// ..enablePrintBreadcrumbs = false
-// ..beforeSend = AppLogger.beforeSend
-'''),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured('''
-await SentryFlutter.init(
-  (options) => options..enablePrintBreadcrumbs = true,
-  appRunner: runner,
-);
-await SentryFlutter.init(
-  (options) => options
-    ..enablePrintBreadcrumbs = false
-    ..beforeSend = AppLogger.beforeSend,
-  appRunner: runner,
-);
-'''),
-        isFalse,
-      );
-      expect(
-        productionSentryPrivacyConfigured(
-          source.replaceAll(
-            '..beforeSend = AppLogger.beforeSend',
-            '// ..beforeSend = AppLogger.beforeSend',
-          ),
-        ),
-        isFalse,
-      );
+      final violations = findSentryConfigurationViolations({
+        ...readProductionDartSources(Directory('lib')),
+        ...readProductionDartSources(Directory('integration_test')),
+      });
+      expect(violations, isEmpty, reason: violations.join('\n'));
     },
   );
 
-  test(
-    'production Sentry initialization explicitly disables both Replay modes',
-    () {
-      final main = maskDartCode(File('lib/main.dart').readAsStringSync());
-      final init = RegExp(
-        r'SentryFlutter\.init\s*\([\s\S]*?,\s*appRunner\s*:',
-      ).allMatches(main).single[0]!;
-      for (final rate in ['sessionSampleRate', 'onErrorSampleRate']) {
-        final assignments = RegExp(
-          '\\.replay\\.$rate\\s*=\\s*([^\\n,]+)',
-        ).allMatches(init);
-        expect(assignments, hasLength(1));
-        expect(assignments.single[1]?.trim(), '0');
-      }
-      expect(init, contains('..sendDefaultPii = false'));
-    },
-  );
+  group('Sentry configuration guard rejects', () {
+    const configuration = '''
+import 'package:flutter/foundation.dart' show kDebugMode;
+Future<void> initializeSentry(Future<void> Function() runner) async {
+  await SentryFlutter.init(configureProductionSentry, appRunner: runner);
+}
+void configureProductionSentry(
+  SentryFlutterOptions options, {
+  bool debug = kDebugMode,
+}) => configureSentryOptions(options, debug: debug);
+void configureSentryOptions(
+  SentryFlutterOptions options, {
+  bool debug = kDebugMode,
+}) {
+  options
+    ..tracesSampleRate = debug ? 0 : 0.4
+    ..replay.sessionSampleRate = 0;
+}
+''';
+    const main = '''
+Future<void> start() => bootstrapApplication(
+  initializeTelemetry: initializeSentry,
+  runApplication: (settings, {required reportingEnabled}) async {},
+);
+''';
+    const acceptance = '''
+Future<void> start(String dsn) => SentryFlutter.init(
+  (options) => configureSentryOptions(options, dsn: dsn),
+);
+''';
+
+    List<String> check(Map<String, String> overrides) =>
+        findSentryConfigurationViolations({
+          'lib/config/sentry_configuration.dart': configuration,
+          'lib/main.dart': main,
+          'integration_test/sentry_consent_native_test.dart': acceptance,
+          ...overrides,
+        });
+
+    test('nothing in the approved shape', () {
+      expect(check({}), isEmpty);
+    });
+
+    final fixtures = <String, (Map<String, String>, String)>{
+      'no production init': (
+        {'lib/config/sentry_configuration.dart': 'void unused() {}'},
+        'expected exactly one production Sentry init, found 0',
+      ),
+      'second production init elsewhere': (
+        {
+          'lib/ui/example.dart': '''
+import 'package:sentry_flutter/sentry_flutter.dart' as telemetry;
+void start() => telemetry.SentryFlutter.init(configureProductionSentry);
+''',
+        },
+        'found 2',
+      ),
+      'production init with other options': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'configureProductionSentry,',
+            '(options) => configureProductionSentry(SentryFlutterOptions()),',
+          ),
+        },
+        'production Sentry init must be',
+      ),
+      'initializer called outside the telemetry callback': (
+        {
+          'lib/main.dart': main.replaceFirst(
+            'Future<void> start()',
+            'Future<void> early() => initializeSentry(() async {});\n'
+                'Future<void> start()',
+          ),
+        },
+        'initializeSentry must only be passed as initializeTelemetry',
+      ),
+      'build mode read inside an option': (
+        {
+          'lib/config/sentry_configuration.dart': configuration.replaceFirst(
+            'sessionSampleRate = 0',
+            'sessionSampleRate = kDebugMode ? 0 : 1',
+          ),
+        },
+        'read the build mode only through bool debug = kDebugMode',
+      ),
+      'initializer used from another file': (
+        {'lib/ui/example.dart': 'final start = initializeSentry;'},
+        'lib/ui/example.dart: initializeSentry must only be passed',
+      ),
+      'acceptance init with later assignments': (
+        {
+          'integration_test/sentry_consent_native_test.dart': '''
+Future<void> start(String dsn) => SentryFlutter.init((options) {
+  configureSentryOptions(options, dsn: dsn);
+  options.attachScreenshot = true;
+});
+''',
+        },
+        'Sentry init must be (options) => configureSentryOptions',
+      ),
+      'acceptance init configuring another object': (
+        {
+          'integration_test/sentry_consent_native_test.dart': acceptance
+              .replaceFirst(
+                'configureSentryOptions(options,',
+                'configureSentryOptions(SentryFlutterOptions(),',
+              ),
+        },
+        'Sentry init must be (options) => configureSentryOptions',
+      ),
+    };
+    for (final MapEntry(key: name, value: (overrides, expected))
+        in fixtures.entries) {
+      test(name, () {
+        expect(check(overrides).join('\n'), contains(expected));
+      });
+    }
+
+    test('inert text', () {
+      expect(
+        check({
+          'lib/ui/example.dart': """
+// initializeSentry(() async {});
+const text = 'SentryFlutter.init((o) {})';
+""",
+        }),
+        isEmpty,
+      );
+    });
+  });
 
   test('manual Replay start and flush bypass the SDK boundary', () {
     final violations = findSdkBoundaryViolations({

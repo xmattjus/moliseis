@@ -1,0 +1,73 @@
+name: Android build
+
+# Only for changes that can affect the native build or the merged manifest. Not a
+# required check: a path-filtered workflow never reports on other pull requests.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.47.5"
+
+jobs:
+  android-debug-build:
+    name: Android Debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Android Debug APK
+        run: flutter build apk --debug --no-pub
+
+      # Policy: no Sentry profiling metadata, whatever its value; the SDK
+      # applies io.sentry metadata even when Flutter initializes it. Other
+      # Sentry entries are only listed. This is the Debug merged manifest, not
+      # the Release one.
+      - name: Check Sentry entries in the merged manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t MANIFESTS < <(find build/app/intermediates/merged_manifest -path '*debug*' -name AndroidManifest.xml | sort)
+          test "${#MANIFESTS[@]}" -gt 0
+          for MANIFEST in "${MANIFESTS[@]}"; do
+            echo "Sentry entries in $MANIFEST:"
+            grep -n -E 'android:name="io\.sentry[^"]*"' "$MANIFEST" || echo "none"
+          done
+          if grep -n -E 'android:name="io\.sentry\.[^"]*profil' "${MANIFESTS[@]}"; then
+            echo "::error::Sentry profiling metadata is not allowed in the merged manifest"
+            exit 1
+          fi
