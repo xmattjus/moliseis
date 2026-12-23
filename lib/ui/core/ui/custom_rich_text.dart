@@ -6,8 +6,6 @@ class CustomRichText extends StatelessWidget {
     this.labelTextStyle,
     this.icon,
     this.iconColor,
-    this.content,
-    this.contentTextStyle,
     this.overflow,
     this.maxLines,
     super.key,
@@ -37,22 +35,14 @@ class CustomRichText extends StatelessWidget {
   /// [ThemeData.brightness] is light.
   final Color? iconColor;
 
-  ///
-  ///
-  /// Typically a [Text] widget.
-  final Widget? content;
-
-  /// Style for the text in the [content] of this [CustomRichText].
-  ///
-  /// If null, defaults to [TextTheme.bodyMedium] of [ThemeData.textTheme].
-  final TextStyle? contentTextStyle;
-
   /// How visual overflow should be handled.
+  ///
+  /// [TextOverflow.visible] wraps the label onto as many lines as it needs.
   final TextOverflow? overflow;
 
+  /// The most lines the label can take.
   ///
-  ///
-  /// If null, defaults to 1.
+  /// If null, defaults to 1 unless [overflow] is [TextOverflow.visible].
   final int? maxLines;
 
   @override
@@ -61,84 +51,36 @@ class CustomRichText extends StatelessWidget {
 
     // Whether to wrap the text to new lines or not.
     final softWrap =
-        maxLines != null && maxLines! > 1 ||
-        content != null ||
-        overflow == TextOverflow.visible;
+        maxLines != null && maxLines! > 1 || overflow == TextOverflow.visible;
 
-    if (icon == null && content == null) {
-      return DefaultTextStyle(
-        style: labelTextStyle ?? defaults,
-        softWrap: softWrap,
-        overflow: overflow ?? TextOverflow.fade,
-        maxLines: maxLines,
-        child: label,
-      );
-    }
+    final text = DefaultTextStyle(
+      style: labelTextStyle ?? defaults,
+      softWrap: softWrap,
+      overflow:
+          overflow ?? (softWrap ? TextOverflow.ellipsis : TextOverflow.fade),
+      maxLines: maxLines,
+      child: label,
+    );
+
+    if (icon == null) return text;
 
     final fontSize = labelTextStyle?.fontSize ?? defaults.fontSize ?? 24.0;
 
-    final spans = <InlineSpan>[];
-
-    // Creates a widget span for the input icon, if defined.
-    if (icon != null) {
-      spans.add(
-        TextSpan(
-          children: <InlineSpan>[
-            WidgetSpan(
-              baseline: TextBaseline.ideographic,
-              alignment: PlaceholderAlignment.middle,
-              child: IconTheme(
-                data: IconThemeData(
-                  size: fontSize + 4.0,
-                  color: iconColor ?? labelTextStyle?.color ?? defaults.color,
-                  applyTextScaling: false,
-                ),
-                child: icon!,
-              ),
-            ),
-            const WidgetSpan(child: SizedBox(width: 4)),
-          ],
+    // The label wraps beside the icon, never underneath it.
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: <Widget>[
+        IconTheme(
+          data: IconThemeData(
+            size: fontSize + 4.0,
+            color: iconColor ?? labelTextStyle?.color ?? defaults.color,
+            applyTextScaling: false,
+          ),
+          child: icon!,
         ),
-      );
-    }
-
-    spans.add(
-      WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        baseline: TextBaseline.alphabetic,
-        child: DefaultTextStyle(
-          style: labelTextStyle ?? defaults,
-          softWrap: softWrap,
-          child: label,
-        ),
-      ),
-    );
-
-    // Creates a text span specifically for the content, if defined.
-    if (content != null) {
-      spans.add(
-        TextSpan(
-          children: <InlineSpan>[
-            WidgetSpan(
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(top: 8),
-                child: DefaultTextStyle(
-                  style: contentTextStyle ?? defaults,
-                  child: content!,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Text.rich(
-      TextSpan(children: spans),
-      textAlign: TextAlign.start,
-      softWrap: softWrap,
-      overflow: TextOverflow.fade,
-      textScaler: TextScaler.noScaling,
+        Flexible(child: text),
+      ],
     );
   }
 }

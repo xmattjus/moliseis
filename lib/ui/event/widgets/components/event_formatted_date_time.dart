@@ -131,6 +131,7 @@ class _EventFormattedDateTimeState extends State<EventFormattedDateTime> {
           Text(date, style: textStyle),
           labelTextStyle: textStyle,
           icon: Icon(Symbols.calendar_month, color: color),
+          overflow: TextOverflow.visible,
         ),
         if (startTime != null)
           CustomRichText(

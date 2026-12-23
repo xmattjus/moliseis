@@ -22,6 +22,9 @@ import 'package:skeletonizer/skeletonizer.dart';
 
 const double _itemWidth = kGridViewCardWidth * 0.8;
 
+/// Top inset plus the 48 dp target of the favourite button.
+const double _favouriteBottom = 56;
+
 class SuggestiondHorizontalListView extends StatelessWidget {
   const SuggestiondHorizontalListView({required this.viewModel, super.key});
 
@@ -160,6 +163,17 @@ class _CarouselViewItem extends StatelessWidget {
     final borderRadius =
         this.borderRadius ?? context.appShapes.circular.cornerExtraLarge;
 
+    // The viewport height is fixed, so enlarged text gains a second line only
+    // where two of each still fit below the favourite button.
+    final enlargement = context.textEnlargement;
+    final padding = enlargement > 1 ? 8.0 : 16.0;
+    double lineHeight(TextStyle style) =>
+        style.fontSize! * style.height! * enlargement;
+    final TextTheme(:titleMedium!, :bodyMedium!) = context.textTheme;
+    final lineHeights = lineHeight(titleMedium) + lineHeight(bodyMedium);
+    final fitsTwoLines =
+        height >= _favouriteBottom + 2 * lineHeights + 4 + padding;
+
     return ClipRRect(
       borderRadius: borderRadius,
       child: Stack(
@@ -172,6 +186,13 @@ class _CarouselViewItem extends StatelessWidget {
                 url: content.media.first.url,
                 width: _itemWidth,
                 height: height,
+              ),
+            )
+          else
+            // The text is white: without an image it needs a dark background.
+            Positioned.fill(
+              child: ColoredBox(
+                color: context.colorScheme.onPrimaryFixedVariant,
               ),
             ),
           Positioned.fill(
@@ -190,32 +211,27 @@ class _CarouselViewItem extends StatelessWidget {
               ),
             ),
           ),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsetsDirectional.all(8),
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: FavouriteButton(
-                    color: Colors.white,
-                    content: content,
-                    borderRadius: context.appShapes.circular.cornerLarge,
-                  ),
-                ),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: FavouriteButton(
+              color: Colors.white,
+              content: content,
+              borderRadius: context.appShapes.circular.cornerLarge,
+            ),
+          ),
+          Positioned(
+            left: padding,
+            right: padding,
+            bottom: padding,
+            child: IgnorePointer(
+              child: ContentNameAndCity(
+                name: content.name,
+                cityName: content.city?.name,
+                color: Colors.white,
+                maxLines: enlargement > 1 && fitsTwoLines ? 2 : 1,
               ),
-              IgnorePointer(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: ContentNameAndCity(
-                    name: content.name,
-                    cityName: content.city?.name,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),

@@ -88,6 +88,7 @@ class _NearbyContentHorizontalListState
 
     const padding = EdgeInsetsDirectional.fromSTEB(16, 0, 16, 4);
     const skeletonItems = 5;
+    final cardHeight = kGridViewCardHeight * context.textEnlargement;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -97,33 +98,42 @@ class _NearbyContentHorizontalListState
           'Nelle vicinanze',
           padding: EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
         ),
-        SizedBox(
-          height: kGridViewCardHeight,
-          child: ListenableBuilder(
-            listenable: widget.loadListenable,
-            builder: (context, child) {
-              final state = widget.readState();
-              if (!state.pending) {
-                final nearContent = state.items;
-                if (state.error != null && nearContent.isEmpty) {
-                  return _buildError();
-                }
-                if (nearContent.isEmpty) {
-                  return const EmptyView(
+        ListenableBuilder(
+          listenable: widget.loadListenable,
+          builder: (context, child) {
+            final state = widget.readState();
+            if (!state.pending) {
+              final nearContent = state.items;
+              if (state.error != null && nearContent.isEmpty) {
+                return SizedBox(
+                  height: kGridViewCardHeight,
+                  child: _buildError(),
+                );
+              }
+              if (nearContent.isEmpty) {
+                return const SizedBox(
+                  height: kGridViewCardHeight,
+                  child: EmptyView(
                     text: Text('Nessun luogo trovato nelle vicinanze.'),
-                  );
-                }
+                  ),
+                );
+              }
 
-                final list = ListView.separated(
+              final list = SizedBox(
+                height: cardHeight,
+                child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   padding: padding,
                   itemBuilder: (_, index) {
                     final content = nearContent[index];
 
                     if (content is Event) {
-                      return ContentEventCardGridItem(
-                        event: content,
-                        onPressed: widget.onPressed,
+                      return SizedBox(
+                        width: kGridViewCardWidth,
+                        child: ContentEventCardGridItem(
+                          event: content,
+                          onPressed: widget.onPressed,
+                        ),
                       );
                     }
 
@@ -151,30 +161,33 @@ class _NearbyContentHorizontalListState
                   },
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemCount: nearContent.length,
-                );
-                if (state.error == null) return list;
-                return Column(
-                  children: [
-                    Expanded(child: list),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Si è verificato un errore durante il caricamento.',
-                          ),
+                ),
+              );
+              if (state.error == null) return list;
+              return Column(
+                children: [
+                  list,
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Si è verificato un errore durante il caricamento.',
                         ),
-                        if (widget.onRetry != null)
-                          TextButton(
-                            onPressed: widget.onRetry,
-                            child: const Text('Riprova'),
-                          ),
-                      ],
-                    ),
-                  ],
-                );
-              }
+                      ),
+                      if (widget.onRetry != null)
+                        TextButton(
+                          onPressed: widget.onRetry,
+                          child: const Text('Riprova'),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            }
 
-              return Skeletonizer(
+            return SizedBox(
+              height: cardHeight,
+              child: Skeletonizer(
                 effect: AppPulseEffect(
                   from: colorScheme.surfaceContainerHigh,
                   to: colorScheme.surfaceContainerLow,
@@ -190,9 +203,9 @@ class _NearbyContentHorizontalListState
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemCount: skeletonItems,
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ],
     );

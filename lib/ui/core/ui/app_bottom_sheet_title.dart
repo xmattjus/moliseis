@@ -9,7 +9,6 @@ class AppBottomSheetTitle extends StatelessWidget {
     this.tooltipMessage = 'Chiudi',
     this.icon = Symbols.close,
     this.onClose,
-    this.maxLines = 1,
     super.key,
   });
 
@@ -17,21 +16,13 @@ class AppBottomSheetTitle extends StatelessWidget {
   final String tooltipMessage;
   final IconData? icon;
   final void Function()? onClose;
-  final int maxLines;
 
   @override
   Widget build(BuildContext context) => Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
     spacing: 8,
     children: <Widget>[
-      Expanded(
-        child: Text(
-          title,
-          style: context.textTheme.bodyLarge,
-          maxLines: maxLines,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
+      Expanded(child: Text(title, style: context.textTheme.bodyLarge)),
       if (icon != null)
         AppBottomSheetCloseButton(
           tooltipMessage: tooltipMessage,

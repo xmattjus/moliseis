@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/ui/core/themes/app_typography.dart';
 import 'package:moliseis/ui/core/themes/theme_extensions.dart';
@@ -56,6 +58,12 @@ const double _expandedWidthLimit = 1200;
 const double _largeWidthLimit = 1600;
 
 extension MediaQueryOnBuildContextExtensions on BuildContext {
+  /// How much the user's text size enlarges body text, never less than 1.
+  ///
+  /// Measured on a body size because platform scaling can be nonlinear.
+  double get textEnlargement =>
+      math.max(1, MediaQuery.textScalerOf(this).scale(14) / 14);
+
   WindowSizeClass get windowSizeClass {
     final width = MediaQuery.maybeSizeOf(this)?.width;
 
