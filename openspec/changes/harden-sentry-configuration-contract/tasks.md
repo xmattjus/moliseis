@@ -14,10 +14,10 @@
 
 ## 3. CI and documentation
 
-- [x] 3.1 Add the Android Debug build job with locked dependencies and Gradle cache to `.github/workflows/pull-request.yml`, running on every PR; verify on the PR that it succeeds and finishes before the Flutter test job
-- [x] 3.2 Update `.github/CI.md` for the fourth job, its measured duration and the current required checks; verify it matches the workflow and the rules API
+- [x] 3.1 Add `.github/workflows/android-build.yml` with the Android Debug build job (locked dependencies, Gradle cache), running on PRs that change `android/**`, `pubspec.yaml`, `pubspec.lock` or the workflow itself and on demand, and keep `pull-request.yml` at its three jobs; verify on the PR that it runs and succeeds
+- [x] 3.2 Update `.github/CI.md` for the Android build workflow, its path filter and the current required checks; verify it matches the workflows and the rules API
 - [x] 3.3 Update `AGENTS.md` with pointers to the canonical specs and privacy regression tests, stating that required behavior changes only with a reviewed spec change; verify the links resolve
-- [ ] 3.4 After this change is merged into `main`, owner adds the Android job to the `main` ruleset without removing the existing required checks; verify through the rules API that it is listed and that an open PR updated from `main` reports it, and record the result
+- [x] 3.4 Keep the `main` ruleset at its three required checks, without the path-filtered Android build; verify through the rules API
 - [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
 - [x] 3.6 Add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
 - [ ] 3.7 After this change is merged into `main`, dispatch `ios-verification.yml` manually and record the result; it covers the native test as simplified in `a5b9715`
@@ -56,8 +56,8 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 ### Android Debug build and merged manifest (tasks 3.1, 3.6, 4.3, PR #77)
 
-- With a warm Gradle cache the job takes about 3 minutes, against 6–8 minutes for `Autonomous Flutter tests`. One cold attempt failed with Maven Central answering `429 Too Many Requests`, and one on `a5b9715`, with the Gradle cache restored, could not resolve `androidx.test:runner:1.2+`; both reruns succeeded.
-- Every Debug merged manifest lists only `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, with no profiling metadata. Every PR repeats the check; the Release manifest is not covered.
+- The job first ran on every push to this PR: 19 of 21 completed runs passed, in about 3 minutes. The two failures were dependency downloads, Maven Central answering `429 Too Many Requests` and, on `a5b9715`, `androidx.test:runner:1.2+` unresolved with the Gradle cache restored; both later runs succeeded. The owner then chose a path-filtered, non-required workflow (see design).
+- Every Debug merged manifest lists only `SentryPerformanceProvider` and `SentryNdkPreloadProvider`, with no profiling metadata. The workflow repeats the check when it runs; the Release manifest is not covered.
 - The manifest step was exercised on fixtures, including profiling metadata only in the second of two manifests, which fails.
 
 ### iOS (tasks 3.5, 4.3, 4.5)
@@ -104,4 +104,4 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 
 - 2026-12-18: the owner added `Android Debug build` to the `main` ruleset after its first green run on this PR; the rules API listed the four checks.
 - 2026-12-19: PR #78, based on `main` without the job, never ran it and stayed blocked on the pending required check. The owner removed it; the rules API again lists only `Autonomous Flutter tests`, `Flutter analyze` and `Autonomous Deno tests`, and PR #78 became mergeable. Lesson: require a new job only after its workflow is on `main`.
-- Next: after merging this change, re-add the check and confirm it on an open PR updated from `main`.
+- 2026-12-23: the Android build became path-filtered, so it is not re-added. The rules API lists only the same three checks.

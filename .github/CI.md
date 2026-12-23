@@ -1,6 +1,6 @@
 # CI per pull request
 
-Il workflow `pull-request.yml` esegue quattro job indipendenti per ogni pull request
+Il workflow `pull-request.yml` esegue tre job indipendenti per ogni pull request
 verso `main` (apertura, aggiornamento dei commit e riapertura), anche senza modifiche
 a file Dart. Non effettua build release, deploy o merge e non configura protezioni
 del branch: i required checks si impostano separatamente nel ruleset di `main`.
@@ -8,8 +8,7 @@ del branch: i required checks si impostano separatamente nel ruleset di `main`.
 ## Required checks attuali
 
 Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze` e
-`Autonomous Deno tests`. `Android Debug build` diventa obbligatorio solo dopo che
-il job è arrivato su `main`, senza rimuovere i tre esistenti. Verificare lo stato con
+`Autonomous Deno tests`. Verificare lo stato con
 `gh api repos/xmattjus/moliseis/rules/branches/main`. I test di contratto e di
 architettura Sentry (`test/config/sentry_configuration_test.dart`,
 `test/utils/logging/sdk_boundary_test.dart`) fanno parte del job
@@ -38,16 +37,6 @@ eseguono solo dopo un aggiornamento del branch.
   Concede solo gli accessi Deno necessari ai test correnti: variabili d'ambiente
   nominate, lettura del runbook e di `/tmp`, scrittura su `/tmp` e
   avvio del binario Deno per il test CLI che crea un subprocesso.
-- **Android Debug build**: `flutter build apk --debug` con Java 17, cache Gradle
-  e dipendenze bloccate dal lockfile, su ogni PR. Con la cache calda dura circa
-  3 minuti, meno del job dei test Flutter (6–8 minuti) con cui gira in parallelo,
-  quindi non allunga l'attesa e non serve un filtro sui file. Intercetta errori di compilazione nativa e
-  di manifest. Dopo la build elenca le voci `io.sentry` del merged manifest Debug e
-  fallisce se un nome `io.sentry` contiene `profil`, qualunque sia il valore: l'SDK
-  Android applica quei metadati anche quando lo inizializza Flutter. Vale solo per il
-  manifest Debug, non per quello Release, e l'assenza dei metadati non dimostra che il
-  profiling sia spento a runtime. Non sostituisce l'acceptance nativa OFF/ON su un
-  dispositivo Android, che resta manuale.
 
 I job sono indipendenti: un fallimento di analyze non impedisce l'esecuzione dei
 test. Nessun `continue-on-error`, esclusione per nome di test fallito o neutralizzazione
@@ -62,7 +51,7 @@ Il job Deno usa `denoland/setup-deno@v2` con versione esplicita **2.9.7**.
 La cache Deno non è abilitata, dato che attualmente non è presente un lockfile
 Deno nel repository. Nei soli job Flutter, le dipendenze vengono installate con
 `flutter pub get --enforce-lockfile`: un lockfile non valido fallisce invece di
-risolvere nuove versioni. Java 17 serve solo al job Android Debug build; Xcode del
+risolvere nuove versioni. Java 17 serve solo ad `android-build.yml`; Xcode del
 workflow release non serve a questi controlli. `build-release.yml` rimane invariato.
 
 Il job test imposta `TZ=Europe/Rome`: alcune fixture esistenti costruiscono
@@ -84,6 +73,26 @@ Il checkout contiene già i sorgenti generati Envied, ObjectBox e dart_mappable:
 non viene eseguito `build_runner`, non si crea `.env` e non si configurano segreti
 di produzione. I test autonomi usano stub HTTP, fake e fixture gestite dal test
 (incluso un fake server Cloudinary su loopback), senza backend esterni.
+
+## Build Android su modifiche native
+
+Il workflow `android-build.yml` esegue il job `Android Debug build` sulle PR che
+modificano `android/**`, `pubspec.yaml`, `pubspec.lock` o il workflow stesso, e si può
+avviare a mano da Actions. GitHub valuta il filtro sull'intera PR, non sul singolo
+commit. Compila `flutter build apk --debug` con Java 17, cache Gradle e dipendenze
+bloccate dal lockfile: intercetta errori di compilazione nativa e di manifest.
+`FLUTTER_VERSION` va aggiornata insieme agli altri workflow; la modifica avvia la build.
+
+Dopo la build elenca le voci `io.sentry` del merged manifest Debug e fallisce se un
+nome contiene `profil`, qualunque sia il valore: l'SDK Android applica quei metadati
+anche quando lo inizializza Flutter. Le altre voci sono solo elencate, compreso un
+eventuale `SentryInitProvider`: vanno lette quando si aggiorna l'SDK. Vale solo per il
+manifest Debug, e l'assenza dei metadati non dimostra che il profiling sia spento a
+runtime. Non sostituisce l'acceptance nativa OFF/ON su Android, che resta manuale.
+
+Non è un required check e non va aggiunto al ruleset: sulle PR escluse dal filtro
+resterebbe in attesa, bloccando il merge. Se fallisce, distinguere un errore di
+compilazione da un disservizio dei repository Maven, per cui basta rieseguire il job.
 
 ## Verifica iOS manuale
 
@@ -130,7 +139,7 @@ migration e fixture e lasciare propagare i fallimenti.
 
 Restano fuori i test SQL/migration/RLS e gli altri test Deno con servizi
 sotto `supabase/tests/`, i test su device o emulatori, build iOS (vedere la
-verifica manuale sopra) e build Android release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
+verifica manuale sopra), build Android Debug (solo con il filtro sopra) e release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
 controlli è dichiarato coperto dalla CI delle PR.
 
 ## Verifica iniziale (storico)
