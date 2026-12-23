@@ -19,26 +19,6 @@ String maskDartCode(String source) => source.replaceAllMapped(
   (match) => match[0]!.replaceAll(_nonLineBreak, ' '),
 );
 
-/// Checks that production wires both Sentry privacy options in its init call.
-bool productionSentryPrivacyConfigured(String source) {
-  final code = maskDartCode(source);
-  final initCalls = RegExp(
-    r'SentryFlutter\s*\.\s*init\s*\(\s*\(options\)\s*=>\s*options([\s\S]*?),\s*appRunner\s*:',
-  ).allMatches(code).toList();
-  if (initCalls.length != 1) return false;
-  final options = initCalls.single.group(1)!;
-  final printSettings = RegExp(
-    r'\.\.enablePrintBreadcrumbs\s*=\s*([^,\r\n]+)',
-  ).allMatches(options).map((match) => match.group(1)!.trim());
-  final sendSettings = RegExp(
-    r'\.\.beforeSend\s*=\s*([^,\r\n]+)',
-  ).allMatches(options).map((match) => match.group(1)!.trim());
-  return printSettings.length == 1 &&
-      printSettings.single == 'false' &&
-      sendSettings.length == 1 &&
-      sendSettings.single == 'AppLogger.beforeSend';
-}
-
 /// Finds direct Sentry and Talker SDK use outside the approved boundaries.
 ///
 /// This is a source-level regression gate, not a Dart parser. It deliberately
@@ -184,4 +164,93 @@ Map<String, String> readProductionDartSources(Directory root) => {
 bool _isGeneratedDart(String path) {
   const generatedSuffixes = ['.g.dart', '.mapper.dart', '.init.dart'];
   return generatedSuffixes.any(path.endsWith);
+}
+
+const _sentryConfigurationFile = 'lib/config/sentry_configuration.dart';
+
+/// Finds Sentry initializations that bypass [_sentryConfigurationFile].
+///
+/// Production options are verified by executing `configureProductionSentry`
+/// in `test/config/sentry_configuration_test.dart`; this check only pins that
+/// production and native acceptance reach the SDK through it, that the
+/// initializer is not called outside the consent-gated bootstrap, and that the
+/// configuration does not read the build mode directly. Like
+/// [findSdkBoundaryViolations], it guards representative accidental
+/// regressions on masked source; it is not a Dart parser and does not try to
+/// catch deliberate workarounds. Host tests under `test/` may build isolated
+/// options and are not passed here.
+List<String> findSentryConfigurationViolations(Map<String, String> sources) {
+  final violations = <String>[];
+  final init = RegExp(
+    r'\b(?:\w+\s*\.\s*)?(?:SentryFlutter|Sentry)\s*\.\s*init\s*\(',
+  );
+  final productionInit = RegExp(
+    r'\bSentryFlutter\s*\.\s*init\s*\(\s*configureProductionSentry\s*,',
+  );
+  // An arrow to a void call leaves no room for later option assignments.
+  final acceptanceInit = RegExp(
+    r'\bSentryFlutter\s*\.\s*init\s*\(\s*\(\s*(\w+)\s*\)\s*=>\s*'
+    r'configureSentryOptions\s*\(\s*\1\s*,',
+  );
+  final initializer = RegExp(r'\binitializeSentry\b');
+  final callback = RegExp(r'\binitializeTelemetry\s*:\s*initializeSentry\b');
+  // Contract tests run in Debug, so a direct build-mode read could hide a
+  // Profile or Release regression; the `debug` default is the one allowed.
+  final buildMode = RegExp(r'\bk(?:Debug|Profile|Release)Mode\b');
+  final buildModeDefault = RegExp(r'\bbool\s+debug\s*=\s*kDebugMode\b');
+  final directive = RegExp(r'^\s*(?:import|export)\b[^;]*;', multiLine: true);
+  var productionInits = 0;
+
+  for (final entry in sources.entries) {
+    final path = entry.key.replaceAll(r'\', '/');
+    final code = maskDartCode(entry.value);
+    final inits = init.allMatches(code).toList();
+    if (path.startsWith('lib/')) {
+      productionInits += inits.length;
+      if (inits.isNotEmpty &&
+          (path != _sentryConfigurationFile ||
+              productionInit.allMatches(code).length != inits.length)) {
+        violations.add(
+          '$path: production Sentry init must be '
+          'SentryFlutter.init(configureProductionSentry, ...) in '
+          '$_sentryConfigurationFile',
+        );
+      }
+      final references = initializer.allMatches(code).length;
+      final allowed = switch (path) {
+        _sentryConfigurationFile => references,
+        'lib/main.dart' => callback.allMatches(code).length,
+        _ => 0,
+      };
+      if (references != allowed) {
+        violations.add(
+          '$path: initializeSentry must only be passed as '
+          'initializeTelemetry in lib/main.dart',
+        );
+      }
+      if (path == _sentryConfigurationFile) {
+        final body = code.replaceAll(directive, '');
+        if (buildMode.allMatches(body).length !=
+            buildModeDefault.allMatches(body).length) {
+          violations.add(
+            '$path: read the build mode only through bool debug = kDebugMode',
+          );
+        }
+      }
+    } else {
+      if (acceptanceInit.allMatches(code).length != inits.length) {
+        violations.add(
+          '$path: Sentry init must be '
+          '(options) => configureSentryOptions(options, ...)',
+        );
+      }
+    }
+  }
+  if (productionInits != 1) {
+    violations.add(
+      'lib: expected exactly one production Sentry init, found '
+      '$productionInits',
+    );
+  }
+  return violations;
 }

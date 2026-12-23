@@ -3,7 +3,22 @@
 Il workflow `pull-request.yml` esegue tre job indipendenti per ogni pull request
 verso `main` (apertura, aggiornamento dei commit e riapertura), anche senza modifiche
 a file Dart. Non effettua build release, deploy o merge e non configura protezioni
-del branch: gli eventuali required checks vanno impostati separatamente su GitHub.
+del branch: i required checks si impostano separatamente nel ruleset di `main`.
+
+## Required checks attuali
+
+Il ruleset di `main` richiede `Autonomous Flutter tests`, `Flutter analyze` e
+`Autonomous Deno tests`. Verificare lo stato con
+`gh api repos/xmattjus/moliseis/rules/branches/main`. I test di contratto e di
+architettura Sentry (`test/config/sentry_configuration_test.dart`,
+`test/utils/logging/sdk_boundary_test.dart`) fanno parte del job
+`Autonomous Flutter tests` e sono quindi già obbligatori per il merge.
+
+Un nuovo job va reso obbligatorio solo dopo il merge su `main` del workflow che
+lo definisce. GitHub esegue il workflow delle PR dal loro merge commit con `main`:
+finché il job esiste solo in un branch, le altre PR non lo eseguono e il required
+check resta in attesa, bloccando il merge. Le PR aperte prima del merge del job lo
+eseguono solo dopo un aggiornamento del branch.
 
 ## Controlli automatici
 
@@ -31,16 +46,16 @@ test. Nessun `continue-on-error`, esclusione per nome di test fallito o neutrali
 degli exit code. Gli skip già dichiarati nei test restano visibili nel reporter;
 questa CI non li rimuove e non equivale a copertura di quei casi.
 
-Tutti e tre i job usano `ubuntu-latest`, `permissions: contents: read`
-e checkout v6. I due job Flutter usano flutter-action v2, Flutter **3.47.5**,
+Tutti i job usano `ubuntu-latest`, `permissions: contents: read`
+e checkout v6. I job Flutter usano flutter-action v2, Flutter **3.47.5**,
 canale stable e cache come `build-release.yml`. Dart è quello incluso in
 Flutter (3.13.4 nella verifica locale), senza un'installazione indipendente.
 Il job Deno usa `denoland/setup-deno@v2` con versione esplicita **2.9.7**.
 La cache Deno non è abilitata, dato che attualmente non è presente un lockfile
 Deno nel repository. Nei soli job Flutter, le dipendenze vengono installate con
 `flutter pub get --enforce-lockfile`: un lockfile non valido fallisce invece di
-risolvere nuove versioni. Java e Xcode del workflow release non servono a questi
-controlli. `build-release.yml` rimane invariato.
+risolvere nuove versioni. Java 17 serve solo ad `android-build.yml`; Xcode del
+workflow release non serve a questi controlli. `build-release.yml` rimane invariato.
 
 Il job test imposta `TZ=Europe/Rome`: alcune fixture esistenti costruiscono
 `DateTime` locali e li confrontano con istanti/orari della policy Roma. Sul runner
@@ -61,6 +76,44 @@ Il checkout contiene già i sorgenti generati Envied, ObjectBox e dart_mappable:
 non viene eseguito `build_runner`, non si crea `.env` e non si configurano segreti
 di produzione. I test autonomi usano stub HTTP, fake e fixture gestite dal test
 (incluso un fake server Cloudinary su loopback), senza backend esterni.
+
+## Build Android su modifiche native
+
+Il workflow `android-build.yml` esegue il job `Android Debug build` sulle PR che
+modificano `android/**`, `pubspec.yaml`, `pubspec.lock` o il workflow stesso, e si può
+avviare a mano da Actions. GitHub valuta il filtro sull'intera PR, non sul singolo
+commit. Compila `flutter build apk --debug` con Java 17, cache Gradle e dipendenze
+bloccate dal lockfile: intercetta errori di compilazione nativa e di manifest.
+`FLUTTER_VERSION` va aggiornata insieme agli altri workflow; la modifica avvia la build.
+
+Dopo la build elenca le voci `io.sentry` del merged manifest Debug e fallisce se un
+nome contiene `profil`, qualunque sia il valore: l'SDK Android applica quei metadati
+anche quando lo inizializza Flutter. Le altre voci sono solo elencate, compreso un
+eventuale `SentryInitProvider`: vanno lette quando si aggiorna l'SDK. Vale solo per il
+manifest Debug, e l'assenza dei metadati non dimostra che il profiling sia spento a
+runtime. Non sostituisce l'acceptance nativa OFF/ON su Android, che resta manuale.
+
+Non è un required check e non va aggiunto al ruleset: sulle PR escluse dal filtro
+resterebbe in attesa, bloccando il merge. Se fallisce, distinguere un errore di
+compilazione da un disservizio dei repository Maven, per cui basta rieseguire il job.
+
+## Verifica iOS manuale
+
+Il workflow `ios-verification.yml` (`macos-26`, Xcode 26.6) si avvia a mano da
+Actions quando cambiano l'SDK Sentry, la configurazione nativa iOS o il bootstrap
+della telemetria. Senza firma, compila iOS Profile e Release e verifica che
+l'`Info.plist` della build Release non contenga chiavi Sentry o di profiling.
+Poi esegue `integration_test/sentry_consent_native_test.dart` su un simulatore iOS
+nelle fasi `prepare`, `active` e `disabled`, in processi separati sulla stessa
+installazione (`--no-uninstall`): consenso salvato OFF senza telemetria e senza
+richieste all'endpoint Sentry dopo stimoli di reporting, ON con eventi correlati e revoca, di nuovo OFF. Si può
+avviare anche su un branch, per verificare una modifica al workflow prima del merge.
+Non è un required check e non usa segreti.
+
+Il simulatore esegue solo build Debug: l'esecuzione di una build Release su iOS non
+è osservata. È un rischio accettato, finché non c'è un dispositivo Apple disponibile:
+la modalità di build entra nella configurazione solo dal parametro `debug`, che il test
+di contratto esercita con entrambi i valori (logica non-Debug, non una build Release).
 
 ## Test Flutter con servizi locali, fuori dalla prima CI
 
@@ -87,12 +140,14 @@ e aggiornare questa lista; i test autonomi vanno nelle altre directory di `test/
 Un futuro job per lo stack locale dovrà predisporre esplicitamente servizi,
 migration e fixture e lasciare propagare i fallimenti.
 
-Restano fuori i test su device o emulatori, build Android/iOS,
-signing, verifica dei generatori, coverage e deploy. Nessuno di questi controlli è dichiarato coperto dalla prima CI.
+Restano fuori i test su device o emulatori, build iOS (vedere la
+verifica manuale sopra), build Android Debug (solo con il filtro sopra) e release, signing, verifica dei generatori, coverage e deploy. Nessuno di questi
+controlli è dichiarato coperto dalla CI delle PR.
 
-## Verifica iniziale
+## Verifica iniziale (storico)
 
-Questa è la prima fase dell'introduzione della CI automatica, non la configurazione
+Questa sezione descrive l'introduzione della CI e non lo stato attuale; per i
+required checks vedere sopra. Questa è stata la prima fase dell'introduzione della CI automatica, non la configurazione
 definitiva. La baseline verificata contiene **0 error, 4 warning e 287 info**:
 `Flutter analyze` resta inizialmente rosso con il comportamento nativo e non sarà
 un required status check per il merge su `main`. Le diagnostiche saranno affrontate

@@ -10,6 +10,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/android_diagnostics_consent.dart';
 import 'package:moliseis/config/bootstrap.dart';
+import 'package:moliseis/config/sentry_configuration.dart';
 import 'package:moliseis/data/data-sources/app_settings.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
@@ -75,13 +76,17 @@ void main() {
     addTearDown(images.dispose);
     final png = await images.createPng().readAsBytes();
     final envelopes = <String>[];
+    final telemetryRequests = <String>[];
     final pendingArrived = Completer<void>();
     final releasePending = Completer<void>();
     addTearDown(() {
       if (!releasePending.isCompleted) releasePending.complete();
     });
     server.listen((request) async {
-      if (request.uri.path.endsWith('/envelope/')) {
+      if (request.uri.path.startsWith('/api/')) {
+        // Recorded before the body is read: with consent OFF, any delivery
+        // attempt fails, whatever its content.
+        telemetryRequests.add(request.uri.path);
         var bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
         if (bytes.length > 2 && bytes[0] == 31 && bytes[1] == 139) {
           bytes = gzip.decode(bytes);
@@ -123,11 +128,9 @@ void main() {
       // Exercise the installed handler without failing the test runner.
       FlutterError.onError = (details) {
         final error = details.exception;
-        if (error is StateError &&
-            const {
-              'synthetic-pre-revocation',
-              'synthetic-post-revocation',
-            }.contains(error.message)) {
+        if ((error is ConcurrentModificationError &&
+                error.modifiedObject == _private) ||
+            (error is UnsupportedError && error.message == _private)) {
           return;
         }
         originalHandler?.call(details);
@@ -141,15 +144,16 @@ void main() {
         onSettingsInitialized: (result) => expect(result.isSuccess, isTrue),
         initializeTelemetry: (runner) async {
           starts++;
-          await SentryFlutter.init((options) {
-            options
-              ..dsn = 'http://synthetic@127.0.0.1:${server.port}/1'
-              ..environment = 'isolated-native-acceptance'
-              ..httpClient = httpClientFactory()
-              ..replay.sessionSampleRate = 0
-              ..replay.onErrorSampleRate = 0
-              ..sendDefaultPii = false;
-          }, appRunner: runner);
+          // Production privacy; only technical values differ.
+          await SentryFlutter.init(
+            (options) => configureSentryOptions(
+              options,
+              dsn: 'http://synthetic@127.0.0.1:${server.port}/1',
+              environment: 'isolated-native-acceptance',
+              httpClient: httpClientFactory(),
+            ),
+            appRunner: runner,
+          );
         },
         runApplication: (settings, {required reportingEnabled}) async {
           expect(reportingEnabled, phase == 'active');
@@ -197,22 +201,46 @@ void main() {
           await tester.pump();
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
+        // beforeSend strips messages, so correlate by surviving fields.
+        final automaticAt = _millis(DateTime.now());
         FlutterError.onError!(
           FlutterErrorDetails(
-            exception: StateError('synthetic-pre-revocation'),
+            exception: ConcurrentModificationError(_private),
             stack: StackTrace.current,
           ),
         );
+        final explicit = await Sentry.captureException(
+          StateError(_private),
+          stackTrace: StackTrace.current,
+        );
+        expect(explicit, isNot(const SentryId.empty()));
+        final explicitId = '$explicit';
+        bool automatic(Map<String, dynamic> event) {
+          final at = _timestamp(event);
+          return at != null &&
+              !at.isBefore(automaticAt) &&
+              _exceptions(event).any(
+                (e) =>
+                    e['type'] == 'ConcurrentModificationError' &&
+                    (e['mechanism'] as Map?)?['type'] == 'FlutterError',
+              );
+        }
+
+        bool delivered() {
+          final events = _events(envelopes);
+          return events.any(automatic) &&
+              events.any((e) => e['event_id'] == explicitId);
+        }
+
         final deadline = DateTime.now().add(const Duration(seconds: 25));
-        while (!envelopes.any((e) => e.contains('synthetic-pre-revocation')) &&
-            DateTime.now().isBefore(deadline)) {
+        while (!delivered() && DateTime.now().isBefore(deadline)) {
           await tester.pump(const Duration(milliseconds: 200));
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
         expect(
-          envelopes.any((e) => e.contains('synthetic-pre-revocation')),
+          delivered(),
           isTrue,
-          reason: 'native transport positive control must arrive on loopback',
+          reason: 'automatic and explicit positive controls must arrive',
         );
         if (crashProbe == 'before') {
           await Sentry.configureScope((scope) async {
@@ -262,6 +290,8 @@ void main() {
         final pending = appClient.get(base.resolve('/pending'));
         await pendingArrived.future.timeout(const Duration(seconds: 10));
         final result = await consent(enable: false);
+        // A disabled outcome means the public close settled.
+        final closedAt = DateTime.now().toUtc();
         expect(result, isA<Success<CrashReportingUpdate>>());
         expect(
           (result as Success<CrashReportingUpdate>).value.outcome,
@@ -286,19 +316,35 @@ void main() {
                 as FileInfo;
         expect(await afterImage.file.readAsBytes(), png);
         FlutterError.onError!(
-          FlutterErrorDetails(
-            exception: StateError('synthetic-post-revocation'),
-          ),
+          FlutterErrorDetails(exception: UnsupportedError(_private)),
         );
-        await Sentry.captureMessage('synthetic-post-revocation-explicit');
+        expect(
+          await Sentry.captureMessage(_private),
+          const SentryId.empty(),
+          reason: 'the explicit post-revocation probe must not be accepted',
+        );
         await tester.tap(find.text('Tap'));
         await tester.pump();
         expect(taps, 1);
-        await Sentry.close();
-        await Future<void>.delayed(const Duration(seconds: 3));
+        // Observe only; the app's revocation already closed the SDK.
+        await Future<void>.delayed(_window);
         expect(
-          envelopes.any((e) => e.contains('synthetic-post-revocation')),
-          isFalse,
+          envelopes,
+          hasLength(telemetryRequests.length),
+          reason: 'every Sentry request must be read before judging events',
+        );
+        final events = _events(envelopes);
+        // Events between revocation and close settlement are not judged; an
+        // event without a readable timestamp cannot prove it came earlier.
+        expect(
+          events.where((e) => _timestamp(e)?.isAfter(closedAt) ?? true),
+          isEmpty,
+          reason: 'nothing may be acquired after close settled',
+        );
+        expect(
+          envelopes.where((e) => e.contains(_private)),
+          isEmpty,
+          reason: 'production beforeSend must drop private synthetic text',
         );
         // A saved opt-in must still not initialize again in this OS process.
         expect((await consent(enable: true)).isSuccess, isTrue);
@@ -327,10 +373,27 @@ void main() {
           200,
         );
       }
+      if (phase != 'active') {
+        // Launched with persisted consent OFF: reporting reaches no transport.
+        FlutterError.onError!(
+          FlutterErrorDetails(exception: UnsupportedError(_private)),
+        );
+        expect(
+          await Sentry.captureException(StateError(_private)),
+          const SentryId.empty(),
+        );
+        await Future<void>.delayed(_window);
+        expect(
+          telemetryRequests,
+          isEmpty,
+          reason: 'consent OFF must send nothing',
+        );
+      }
       debugPrint(
         'NATIVE_ACCEPTANCE phase=$phase pid=$pid '
         'platform=${Platform.operatingSystem} client=${appClient.runtimeType} '
-        'starts=$starts envelopes=${envelopes.length}',
+        'starts=$starts requests=${telemetryRequests.length} '
+        'envelopes=${envelopes.length}',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       if (phase == 'disabled') {
@@ -343,3 +406,60 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 }
+
+const _private = 'synthetic-private-acceptance-text';
+
+/// Bounded observation after synthetic emissions that must not be delivered.
+const _window = Duration(seconds: 5);
+
+DateTime _millis(DateTime time) => DateTime.fromMillisecondsSinceEpoch(
+  time.millisecondsSinceEpoch,
+  isUtc: true,
+);
+
+/// Decodes `event` items, reading an item header and its payload line by line.
+///
+/// An event payload that is not a JSON object, or an unreadable envelope or
+/// item header, yields an empty event, which has no timestamp and so fails the
+/// post-revocation check instead of leaving later items unexamined.
+List<Map<String, dynamic>> _events(List<String> envelopes) => [
+  for (final envelope in envelopes) ..._envelopeEvents(envelope),
+];
+
+List<Map<String, dynamic>> _envelopeEvents(String envelope) {
+  final lines = const LineSplitter().convert(envelope);
+  if (lines.isEmpty || _json(lines.first) is! Map) return [{}];
+  final events = <Map<String, dynamic>>[];
+  for (var i = 1; i < lines.length; i += 2) {
+    final header = _json(lines[i]);
+    if (header is! Map || header['type'] is! String) return [...events, {}];
+    if (header['type'] == 'event') {
+      final payload = i + 1 < lines.length ? _json(lines[i + 1]) : null;
+      events.add(payload is Map<String, dynamic> ? payload : {});
+    }
+  }
+  return events;
+}
+
+Object? _json(String line) {
+  try {
+    return jsonDecode(line);
+  } on FormatException {
+    return null;
+  }
+}
+
+DateTime? _timestamp(Map<String, dynamic> event) =>
+    switch (event['timestamp']) {
+      final String value => DateTime.tryParse(value)?.toUtc(),
+      final num seconds => DateTime.fromMicrosecondsSinceEpoch(
+        (seconds * 1000000).round(),
+        isUtc: true,
+      ),
+      _ => null,
+    };
+
+List<Map<String, dynamic>> _exceptions(Map<String, dynamic> event) => [
+  for (final value in (event['exception'] as Map?)?['values'] as List? ?? [])
+    if (value is Map<String, dynamic>) value,
+];

@@ -12,6 +12,7 @@ import 'package:moliseis/config/android_diagnostics_consent.dart';
 import 'package:moliseis/config/bootstrap.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/config/env/env.dart';
+import 'package:moliseis/config/sentry_configuration.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
 import 'package:moliseis/data/services/legacy_submission_staging_cleanup.dart';
@@ -77,23 +78,7 @@ Future<void> _main() async {
       runApp(const SetupErrorApp());
     },
     onSettingsInitialized: handleSettingsRepositoryInitialization,
-    initializeTelemetry: (runner) async {
-      SentryWidgetsFlutterBinding.ensureInitialized();
-      await SentryFlutter.init(
-        (options) => options
-          ..dsn = Env.sentryUrl
-          ..environment = kDebugMode ? 'debug' : 'production'
-          ..traceLifecycle = SentryTraceLifecycle.stream
-          ..tracesSampleRate = kDebugMode ? 0 : 0.4
-          ..replay.sessionSampleRate = 0
-          ..replay.onErrorSampleRate = 0
-          ..sendDefaultPii = false
-          ..enablePrintBreadcrumbs = false
-          ..beforeSend = AppLogger.beforeSend
-          ..httpClient = httpClientFactory(),
-        appRunner: runner,
-      );
-    },
+    initializeTelemetry: initializeSentry,
     runApplication: (settingsRepository, {required reportingEnabled}) async {
       final consent = SetCrashReportingUseCase(
         settingsRepository: settingsRepository,
