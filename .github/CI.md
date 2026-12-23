@@ -17,11 +17,14 @@ del branch: gli eventuali required checks vanno impostati separatamente su GitHu
   `test/integration/` vengono inclusi automaticamente. Una selezione vuota fallisce.
 - **Autonomous Deno tests**: Deno **2.9.7** sui file `*_test.ts` in
   `supabase/functions/` e `supabase/tools/`. La selezione è automatica e
-  fallisce se non trova test. I test in `supabase/tests/` richiedono servizi
-  locali e sono esclusi. Il job non avvia Docker o Supabase e non usa segreti.
-  Concede solo gli accessi Deno necessari ai test correnti: variabili d'ambiente
-  nominate, lettura del runbook e di `/tmp`, scrittura su `/tmp` e
-  avvio del binario Deno per il test CLI che crea un subprocesso.
+  fallisce se non trova test. Questo step concede solo gli accessi Deno necessari
+  ai test correnti: variabili d'ambiente nominate, lettura del runbook e di `/tmp`,
+  scrittura su `/tmp` e avvio del binario Deno per il test CLI che crea un
+  subprocesso. Il job avvia poi uno stack Supabase locale (CLI **3.8.0**, senza
+  segreti), applica tutte le migration ed esegue in sequenza gli script
+  `supabase/tests/run_*_test.sh`. Un nuovo test in `supabase/tests/` è incluso
+  solo se ha il proprio script. Il nome del job è un required status check:
+  rinominarlo richiede di aggiornare anche il ruleset di `main`.
 
 I job sono indipendenti: un fallimento di analyze non impedisce l'esecuzione dei
 test. Nessun `continue-on-error`, esclusione per nome di test fallito o neutralizzazione
@@ -59,7 +62,7 @@ non viene eseguito `build_runner`, non si crea `.env` e non si configurano segre
 di produzione. I test autonomi usano stub HTTP, fake e fixture gestite dal test
 (incluso un fake server Cloudinary su loopback), senza backend esterni.
 
-## Test con servizi locali, fuori dalla prima CI
+## Test Flutter con servizi locali, fuori dalla prima CI
 
 `test/integration/` è riservata ai test con stack locale e viene esclusa
 esplicitamente dalla selezione, senza affidarsi agli skip opt-in:
@@ -84,8 +87,7 @@ e aggiornare questa lista; i test autonomi vanno nelle altre directory di `test/
 Un futuro job per lo stack locale dovrà predisporre esplicitamente servizi,
 migration e fixture e lasciare propagare i fallimenti.
 
-Restano fuori i test SQL/migration/RLS e gli altri test Deno con servizi
-sotto `supabase/tests/`, i test su device o emulatori, build Android/iOS,
+Restano fuori i test su device o emulatori, build Android/iOS,
 signing, verifica dei generatori, coverage e deploy. Nessuno di questi controlli è dichiarato coperto dalla prima CI.
 
 ## Verifica iniziale
