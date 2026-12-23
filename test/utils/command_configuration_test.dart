@@ -55,7 +55,7 @@ void main() {
       r'''debugName\s*:\s*(['"])([^'"$]+)\1''',
     ).allMatches(productionSources).map((match) => match.group(2)!);
     final editorSuffixes = RegExp(
-      r'''_createCommand(?:<[^>]+>)?\(\s*(['"])([^'"]+)\1''',
+      r'''_createLane(?:<[^>]+>)?\(\s*(['"])([^'"]+)\1''',
     ).allMatches(productionSources).map((match) => match.group(2)!);
 
     for (final name in literalNames) {

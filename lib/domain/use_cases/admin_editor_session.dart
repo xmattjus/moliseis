@@ -12,7 +12,6 @@ final class AdminEditorSessionState {
     required this.current,
     required this.effective,
     this.remoteBaseline,
-    this.ready = true,
     this.hydrationPending = false,
     this.hydrationError,
     this.acceptedRemoteRevision,
@@ -26,7 +25,6 @@ final class AdminEditorSessionState {
   final AdminEditorSnapshot current;
   final AdminEditorSnapshot effective;
   final AdminRemoteBaseline? remoteBaseline;
-  final bool ready;
   final bool hydrationPending;
   final Exception? hydrationError;
   final int? acceptedRemoteRevision;
@@ -45,7 +43,6 @@ final class AdminEditorSessionState {
     AdminEditorSnapshot? current,
     AdminEditorSnapshot? effective,
     Object? remoteBaseline = _unset,
-    bool? ready,
     bool? hydrationPending,
     Object? hydrationError = _unset,
     Object? acceptedRemoteRevision = _unset,
@@ -60,7 +57,6 @@ final class AdminEditorSessionState {
     remoteBaseline: identical(remoteBaseline, _unset)
         ? this.remoteBaseline
         : remoteBaseline as AdminRemoteBaseline?,
-    ready: ready ?? this.ready,
     hydrationPending: hydrationPending ?? this.hydrationPending,
     hydrationError: identical(hydrationError, _unset)
         ? this.hydrationError
@@ -143,24 +139,20 @@ final class AdminEditorSession {
   final Map<String, File> _filesByDigest = {};
 
   AdminEditorSessionState? get state => _state;
-  bool get hasPendingLocalWork =>
-      _state?.ready != true || _state!.hydrationPending;
+  bool get hasPendingLocalWork => _state?.hydrationPending ?? true;
 
-  Result<void> activate(
-    AdminEditorOwner owner, {
-    AdminEditorSnapshot? freshSnapshot,
-    bool Function()? ownerValid,
-  }) {
+  Result<void> activate(AdminEditorOwner owner, {bool Function()? ownerValid}) {
     if (ownerValid?.call() == false) return _unavailable();
     if (_state?.owner == owner) return const Result.success(null);
     if (_state?.hasDiscardableWork == true) {
       return _unavailable('Local work must settle before switching.');
     }
-    _install(owner, freshSnapshot ?? AdminEditorSnapshot());
+    _install(owner);
     return const Result.success(null);
   }
 
-  void _install(AdminEditorOwner owner, AdminEditorSnapshot snapshot) {
+  void _install(AdminEditorOwner owner) {
+    final snapshot = AdminEditorSnapshot();
     _generation++;
     _hydrationRevision = 0;
     _activeHydration = null;
@@ -407,9 +399,7 @@ final class AdminEditorSession {
 
   AdminHydrationToken? admitHydration() {
     final current = _state;
-    if (current == null ||
-        !current.ready ||
-        current.owner.submissionId == null) {
+    if (current == null || current.owner.submissionId == null) {
       return null;
     }
     final token = AdminHydrationToken._(
@@ -569,7 +559,7 @@ final class AdminEditorSession {
 
   AdminAssetCapacityContext? get capacityContext {
     final current = _state;
-    if (current == null || !current.ready) return null;
+    if (current == null) return null;
     if (current.owner.submissionId == null) {
       return (
         owner: current.owner,

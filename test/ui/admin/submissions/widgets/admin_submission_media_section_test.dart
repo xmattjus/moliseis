@@ -30,11 +30,13 @@ AdminSaveRouteHarness _previewHarness({
         required repository,
         required contentSubmissionRepository,
         required editorSession,
+        required auth,
         imagePicker,
       }) => _PreviewingAdminEditor(
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         editorSession: editorSession,
+        auth: auth,
         imagePicker: imagePicker,
         resolve: resolve,
       ),
@@ -74,6 +76,7 @@ class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
     required super.repository,
     required super.contentSubmissionRepository,
     required super.editorSession,
+    required super.auth,
     required this.resolve,
     super.imagePicker,
   });

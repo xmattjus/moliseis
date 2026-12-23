@@ -119,7 +119,8 @@ void main() {
           ),
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           editorSession: local.session,
-        )..bindAuth(auth);
+          auth: auth,
+        );
         addTearDown(editor.dispose);
         Future<void> untilSettled(bool Function() running) async {
           final settled = Completer<void>();
@@ -803,6 +804,58 @@ void main() {
       );
       expect(httpClient.requests, isEmpty);
     });
+
+    test(
+      'the fake Create refuses the identities the repository refuses',
+      () async {
+        final input = AdminSubmissionInput(
+          category: ContentCategory.history,
+          city: 'Isernia',
+          name: 'Palazzo',
+        );
+        final fake = FakeAdminContentSubmissionRepository(
+          createResult: Result.success(sampleAdminSubmission()),
+        );
+        for (final (id, refused) in [
+          (null, true),
+          ('', true),
+          ('not-a-uuid', true),
+          ('12345678-1234-1234-8234-123456789abc', true),
+          ('12345678-1234-4234-7234-123456789abc', true),
+          (clientSubmissionId.toUpperCase(), true),
+          (' $clientSubmissionId', true),
+          (clientSubmissionId, false),
+        ]) {
+          httpClient.queueJson({
+            'outcome': 'created',
+            'submission': submission,
+          });
+          final results = [
+            await repository.create(input, clientSubmissionId: id),
+            await fake.create(input, clientSubmissionId: id),
+          ];
+          for (final result in results) {
+            expect(
+              result,
+              refused ? isA<Error<dynamic>>() : isA<Success<dynamic>>(),
+              reason: '$id',
+            );
+            if (result case Error(:final error)) {
+              expect(
+                error,
+                isA<FormatException>().having(
+                  (e) => e.message,
+                  'message',
+                  'clientSubmissionId must be a UUID-v4',
+                ),
+              );
+            }
+          }
+        }
+        expect(httpClient.requests, hasLength(1));
+        expect(fake.createClientSubmissionIds, [clientSubmissionId]);
+      },
+    );
 
     test(
       'Create replay retains current moderated detail, assets and raw token',

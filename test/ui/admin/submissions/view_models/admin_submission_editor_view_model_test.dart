@@ -13,10 +13,10 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_moderation_error_cases.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
@@ -24,17 +24,6 @@ import '../../../../support/fake_repositories.dart';
 
 void main() {
   group('AdminSubmissionEditorViewModel', () {
-    AdminSubmissionEditorViewModel createViewModel({
-      FakeAdminContentSubmissionRepository? repository,
-      int? submissionId,
-    }) {
-      return AdminSubmissionEditorViewModel(
-        repository: repository ?? FakeAdminContentSubmissionRepository(),
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
-        submissionId: submissionId,
-      );
-    }
-
     test('human Event link accepts without a promotion', () async {
       final repository =
           FakeAdminContentSubmissionRepository(
@@ -47,10 +36,14 @@ void main() {
             ..linkResult = const Result.success(
               AdminEventResolution(outcome: 'linked', eventId: 42),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
-      await settleEditorRequest(admitted: vm.requestLink(42));
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      await settleEditorRequest(
+        admitted: vm.requestLink(42, activation: vm.activation),
+      );
       expect(repository.linkCalls, [(1, 42)]);
       expect(vm.status, AdminSubmissionStatus.accepted);
       expect(vm.promotion, isNull);
@@ -86,12 +79,18 @@ void main() {
             ..applyResult = const Result.success(
               AdminEventResolution(outcome: 'applied', eventId: 42),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
       expect(vm.isExternalUpdate, isTrue);
-      await settleEditorRequest(admitted: vm.requestPreview());
-      await settleEditorRequest(admitted: vm.requestApply());
+      await settleEditorRequest(
+        admitted: vm.requestPreview(activation: vm.activation),
+      );
+      await settleEditorRequest(
+        admitted: vm.requestApply(activation: vm.activation),
+      );
       expect(repository.applyCalls.single.$2.submissionVersionToken, 's');
       expect(vm.status, AdminSubmissionStatus.accepted);
     });
@@ -116,16 +115,22 @@ void main() {
             ..linkResult = const Result.success(
               AdminEventResolution(outcome: 'linked', eventId: 42),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
-      vm.setCandidateSearch('  festa  ');
-      await settleEditorRequest(admitted: vm.requestFindCandidates());
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      vm.setCandidateSearch('  festa  ', activation: vm.activation);
+      await settleEditorRequest(
+        admitted: vm.requestFindCandidates(activation: vm.activation),
+      );
       expect(repository.candidateCalls.single, (1, 'festa', null));
       expect(vm.candidates!.pendingWarnings.single.id, 9);
       expect(vm.isDirty, isFalse);
-      vm.selectTargetEvent(42);
-      await settleEditorRequest(admitted: vm.requestLink(42));
+      vm.selectTargetEvent(42, activation: vm.activation);
+      await settleEditorRequest(
+        admitted: vm.requestLink(42, activation: vm.activation),
+      );
       expect(vm.linkSnapshot.completed, isTrue);
     });
 
@@ -149,6 +154,7 @@ void main() {
         );
         final repository =
             FakeAdminContentSubmissionRepository(
+                echoWrites: true,
                 getByIdResults: {
                   1: Result.success(
                     sampleAdminSubmission(
@@ -173,18 +179,27 @@ void main() {
                   groups: [group],
                 ),
               );
-        final vm = createViewModel(repository: repository, submissionId: 1);
+        final vm = await openAdminEditor(
+          repository: repository,
+          submissionId: 1,
+        );
         addTearDown(vm.dispose);
-        await settleEditorRequest(admitted: vm.requestLoad());
-        await settleEditorRequest(admitted: vm.requestPreview());
-        await settleEditorRequest(admitted: vm.requestKeepCurrent(group));
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestPreview(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestKeepCurrent(group, activation: vm.activation),
+        );
         expect(vm.keepCurrentSnapshot.completed, isTrue);
         expect(repository.updateInputs.single.city, 'Termoli');
         expect(repository.updateInputs.single.latitude, 41.123456789);
         expect(repository.updateInputs.single.longitude, 14.555555555);
         expect(repository.previewCalls, hasLength(2));
         expect(vm.isDirty, isFalse);
-        vm.setName('changed');
+        vm.setName('changed', activation: vm.activation);
         expect(vm.mergePreview, isNull);
       },
     );
@@ -229,11 +244,20 @@ void main() {
                   groups: [group],
                 ),
               );
-        final vm = createViewModel(repository: repository, submissionId: 1);
+        final vm = await openAdminEditor(
+          repository: repository,
+          submissionId: 1,
+        );
         addTearDown(vm.dispose);
-        await settleEditorRequest(admitted: vm.requestLoad());
-        await settleEditorRequest(admitted: vm.requestPreview());
-        await settleEditorRequest(admitted: vm.requestKeepCurrent(group));
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestPreview(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestKeepCurrent(group, activation: vm.activation),
+        );
         expect(vm.keepCurrentSnapshot.hasFailure, isTrue);
         expect(vm.city, isNull);
         expect(vm.latitudeText, isEmpty);
@@ -273,6 +297,7 @@ void main() {
         );
         final repository =
             FakeAdminContentSubmissionRepository(
+                echoWrites: true,
                 getByIdResults: {
                   1: Result.success(
                     sampleAdminSubmission(
@@ -297,11 +322,20 @@ void main() {
                   groups: [group],
                 ),
               );
-        final vm = createViewModel(repository: repository, submissionId: 1);
+        final vm = await openAdminEditor(
+          repository: repository,
+          submissionId: 1,
+        );
         addTearDown(vm.dispose);
-        await settleEditorRequest(admitted: vm.requestLoad());
-        await settleEditorRequest(admitted: vm.requestPreview());
-        await settleEditorRequest(admitted: vm.requestKeepCurrent(group));
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestPreview(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestKeepCurrent(group, activation: vm.activation),
+        );
         expect(vm.keepCurrentSnapshot.completed, isTrue);
         final input = repository.updateInputs.single;
         if (entry.key == 'description') {
@@ -327,6 +361,7 @@ void main() {
       () async {
         final pending = Completer<Result<AdminEventMergePreview>>();
         final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
           getByIdResults: {
             1: Result.success(
               sampleAdminSubmission(
@@ -343,13 +378,20 @@ void main() {
             ),
           },
         )..pendingPreview = pending;
-        final vm = createViewModel(repository: repository, submissionId: 1);
+        final vm = await openAdminEditor(
+          repository: repository,
+          submissionId: 1,
+        );
         addTearDown(vm.dispose);
-        await settleEditorRequest(admitted: vm.requestLoad());
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
         vm
-          ..requestPreview()
-          ..setName('saved change');
-        await settleEditorRequest(admitted: vm.requestSave());
+          ..requestPreview(activation: vm.activation)
+          ..setName('saved change', activation: vm.activation);
+        await settleEditorRequest(
+          admitted: vm.requestSave(activation: vm.activation),
+        );
         pending.complete(
           Result.success(
             AdminEventMergePreview(
@@ -383,10 +425,17 @@ void main() {
               ),
             },
           )..linkResult = Result.error(error);
-          final vm = createViewModel(repository: repository, submissionId: 1);
+          final vm = await openAdminEditor(
+            repository: repository,
+            submissionId: 1,
+          );
           addTearDown(vm.dispose);
-          await settleEditorRequest(admitted: vm.requestLoad());
-          await settleEditorRequest(admitted: vm.requestLink(42));
+          await settleEditorRequest(
+            admitted: vm.requestLoad(activation: vm.activation),
+          );
+          await settleEditorRequest(
+            admitted: vm.requestLink(42, activation: vm.activation),
+          );
           expect(
             (vm.linkSnapshot.data! as Error<AdminEventResolution>).error,
             same(error),
@@ -435,24 +484,43 @@ void main() {
                 ..applyResult = const Result.success(
                   AdminEventResolution(outcome: 'applied', eventId: 42),
                 );
-          final vm = createViewModel(repository: repository, submissionId: 1);
+          final vm = await openAdminEditor(
+            repository: repository,
+            submissionId: 1,
+          );
           addTearDown(vm.dispose);
-          await settleEditorRequest(admitted: vm.requestLoad());
+          await settleEditorRequest(
+            admitted: vm.requestLoad(activation: vm.activation),
+          );
           if (operation == 'apply') {
-            await settleEditorRequest(admitted: vm.requestPreview());
+            await settleEditorRequest(
+              admitted: vm.requestPreview(activation: vm.activation),
+            );
           }
-          vm.setAcknowledgeCurrentSource(selected: true);
+          vm.setAcknowledgeCurrentSource(
+            selected: true,
+            activation: vm.activation,
+          );
           switch (operation) {
             case 'reject':
-              await settleEditorRequest(admitted: vm.requestReject());
+              await settleEditorRequest(
+                admitted: vm.requestReject(activation: vm.activation),
+              );
             case 'promote':
               await settleEditorRequest(
-                admitted: vm.requestPromote(AdminPromotionTarget.event),
+                admitted: vm.requestPromote(
+                  AdminPromotionTarget.event,
+                  activation: vm.activation,
+                ),
               );
             case 'link':
-              await settleEditorRequest(admitted: vm.requestLink(42));
+              await settleEditorRequest(
+                admitted: vm.requestLink(42, activation: vm.activation),
+              );
             case 'apply':
-              await settleEditorRequest(admitted: vm.requestApply());
+              await settleEditorRequest(
+                admitted: vm.requestApply(activation: vm.activation),
+              );
           }
           expect(repository.sourceOptions.single.$3, isTrue);
           expect(repository.sourceOptions.single.$4, 'y');
@@ -491,10 +559,12 @@ void main() {
                 message: 'Review',
               ),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
-      vm.setAcknowledgeCurrentSource(selected: true);
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      vm.setAcknowledgeCurrentSource(selected: true, activation: vm.activation);
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(
           startDate: DateTime.utc(2026, 10, 2),
@@ -510,14 +580,18 @@ void main() {
           ),
         ),
       );
-      await settleEditorRequest(admitted: vm.requestLink(42));
+      await settleEditorRequest(
+        admitted: vm.requestLink(42, activation: vm.activation),
+      );
       expect(repository.sourceOptions.single.$4, 'y');
       expect(vm.externalEvent!.currentHash, 'z');
       expect(vm.externalEvent!.currentSnapshot!['name'], 'Z');
       expect(vm.acknowledgeCurrentSource, isFalse);
       expect(vm.linkSnapshot.hasFailure, isTrue);
-      vm.setAcknowledgeCurrentSource(selected: true);
-      await settleEditorRequest(admitted: vm.requestLink(42));
+      vm.setAcknowledgeCurrentSource(selected: true, activation: vm.activation);
+      await settleEditorRequest(
+        admitted: vm.requestLink(42, activation: vm.activation),
+      );
       expect(repository.sourceOptions.last.$4, 'z');
     });
 
@@ -553,11 +627,15 @@ void main() {
                 currentSourceSnapshot: {'name': 'Z'},
               ),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
-      vm.setAcknowledgeCurrentSource(selected: true);
-      await settleEditorRequest(admitted: vm.requestPreview());
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      vm.setAcknowledgeCurrentSource(selected: true, activation: vm.activation);
+      await settleEditorRequest(
+        admitted: vm.requestPreview(activation: vm.activation),
+      );
       expect(vm.externalEvent!.currentHash, 'z');
       expect(vm.externalEvent!.currentSnapshot!['name'], 'Z');
       expect(vm.acknowledgeCurrentSource, isFalse);
@@ -586,13 +664,17 @@ void main() {
             ..linkResult = const Result.success(
               AdminEventResolution(outcome: 'linked', eventId: 42),
             );
-      final vm = createViewModel(repository: repository, submissionId: 1);
+      final vm = await openAdminEditor(repository: repository, submissionId: 1);
       addTearDown(vm.dispose);
-      await settleEditorRequest(admitted: vm.requestLoad());
-      vm.setAcknowledgeCurrentSource(selected: true);
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      vm.setAcknowledgeCurrentSource(selected: true, activation: vm.activation);
       expect(vm.isSourceStale, isFalse);
       expect(vm.acknowledgeCurrentSource, isFalse);
-      await settleEditorRequest(admitted: vm.requestLink(42));
+      await settleEditorRequest(
+        admitted: vm.requestLink(42, activation: vm.activation),
+      );
       expect(repository.sourceOptions.single.$3, isNull);
       expect(repository.sourceOptions.single.$4, isNull);
     });
@@ -619,10 +701,17 @@ void main() {
             2: Result.success(sampleAdminSubmission(id: 2, name: 'Follow-up')),
           },
         )..rejectPendingId = 2;
-        final vm = createViewModel(repository: repository, submissionId: 1);
+        final vm = await openAdminEditor(
+          repository: repository,
+          submissionId: 1,
+        );
         addTearDown(vm.dispose);
-        await settleEditorRequest(admitted: vm.requestLoad());
-        await settleEditorRequest(admitted: vm.requestReject());
+        await settleEditorRequest(
+          admitted: vm.requestLoad(activation: vm.activation),
+        );
+        await settleEditorRequest(
+          admitted: vm.requestReject(activation: vm.activation),
+        );
         expect(repository.getByIdIds, [1, 1, 2]);
         expect(vm.followupSubmission!.id, 2);
         expect(vm.status, AdminSubmissionStatus.rejected);
@@ -630,17 +719,22 @@ void main() {
     );
 
     test('all-day create captures mode and Rome bounds', () async {
-      final repository = FakeAdminContentSubmissionRepository();
-      final vm = createViewModel(repository: repository);
+      final repository = FakeAdminContentSubmissionRepository(echoWrites: true);
+      final vm = await openAdminEditor(repository: repository);
       addTearDown(vm.dispose);
       vm
-        ..setCity('Campobasso')
-        ..setName('Event')
-        ..setEventEnabled(enabled: true)
-        ..setAllDay(allDay: true)
-        ..setStartCalendarDate(EventCalendarDate(2026, 3, 29));
+        ..setCity('Campobasso', activation: vm.activation)
+        ..setName('Event', activation: vm.activation)
+        ..setEventEnabled(enabled: true, activation: vm.activation)
+        ..setAllDay(allDay: true, activation: vm.activation)
+        ..setStartCalendarDate(
+          EventCalendarDate(2026, 3, 29),
+          activation: vm.activation,
+        );
       expect(vm.startClockTime, isNull);
-      await settleEditorRequest(admitted: vm.requestSave());
+      await settleEditorRequest(
+        admitted: vm.requestSave(activation: vm.activation),
+      );
       expect(vm.saveSnapshot.completed, isTrue);
       expect(repository.createInputs.single.allDay, isTrue);
       expect(
@@ -654,6 +748,7 @@ void main() {
         'update switches mode from $initiallyAllDay without old clock',
         () async {
           final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
             getByIdResults: {
               1: Result.success(
                 sampleAdminSubmission(
@@ -664,22 +759,38 @@ void main() {
               ),
             },
           );
-          final vm = createViewModel(repository: repository, submissionId: 1);
+          final vm = await openAdminEditor(
+            repository: repository,
+            submissionId: 1,
+          );
           addTearDown(vm.dispose);
-          await settleEditorRequest(admitted: vm.requestLoad());
+          await settleEditorRequest(
+            admitted: vm.requestLoad(activation: vm.activation),
+          );
           expect(vm.allDay, initiallyAllDay);
           expect(vm.isDirty, isFalse);
-          vm.setAllDay(allDay: !initiallyAllDay);
+          vm.setAllDay(allDay: !initiallyAllDay, activation: vm.activation);
           expect(vm.isDirty, isTrue);
           expect(vm.startClockTime, isNull);
           expect(vm.endCalendarDate, EventCalendarDate(2026, 10, 26));
           if (initiallyAllDay) {
-            await settleEditorRequest(admitted: vm.requestSave());
+            await settleEditorRequest(
+              admitted: vm.requestSave(activation: vm.activation),
+            );
             expect(repository.updateInputs, isEmpty);
+            expect(vm.saveSnapshot.hasFailure, isTrue);
+            // The screen publishes the issue before it requests a Save.
+            expect(vm.eventTimeIssue, isNull);
+            expect(vm.validateEventTimeForSave(), isFalse);
             expect(vm.eventTimeIssue, EventTimeIssue.missingStartTime);
-            vm.setStartClockTime(EventClockTime(10, 30));
+            vm.setStartClockTime(
+              EventClockTime(10, 30),
+              activation: vm.activation,
+            );
           }
-          await settleEditorRequest(admitted: vm.requestSave());
+          await settleEditorRequest(
+            admitted: vm.requestSave(activation: vm.activation),
+          );
           expect(vm.saveSnapshot.completed, isTrue);
           expect(repository.updateInputs.single.allDay, !initiallyAllDay);
           expect(vm.isDirty, isFalse);
@@ -687,10 +798,9 @@ void main() {
       );
     }
 
-    test('create mode starts with empty clean state', () {
-      final viewModel = AdminSubmissionEditorViewModel(
+    test('create mode starts with empty clean state', () async {
+      final viewModel = await openAdminEditor(
         repository: FakeAdminContentSubmissionRepository(),
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
       );
       addTearDown(viewModel.dispose);
 
@@ -698,7 +808,10 @@ void main() {
       expect(viewModel.city, isNull);
       expect(viewModel.name, isNull);
       expect(viewModel.status, isNull);
-      expect(viewModel.isDirty, isFalse);
+      // Without a remote baseline the fields count as unsaved, but nothing
+      // the moderator entered would be lost.
+      expect(viewModel.isDirty, isTrue);
+      expect(viewModel.hasDiscardableWork, isFalse);
     });
 
     test(
@@ -727,14 +840,15 @@ void main() {
             1: Result.success(submission),
           },
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
         expect(viewModel.loadSnapshot.completed, isTrue);
         expect(repository.getByIdIds, <int>[1]);
@@ -759,14 +873,15 @@ void main() {
           1: Result.error(TestException('detail unavailable')),
         },
       );
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
       addTearDown(viewModel.dispose);
 
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
 
       expect(viewModel.loadSnapshot.hasFailure, isTrue);
       expect(viewModel.hasLoadedDetail, isFalse);
@@ -774,25 +889,30 @@ void main() {
 
     test('does not save incomplete required fields', () async {
       final repository = FakeAdminContentSubmissionRepository();
-      final viewModel = AdminSubmissionEditorViewModel(
-        repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
-      );
+      final viewModel = await openAdminEditor(repository: repository);
       addTearDown(viewModel.dispose);
 
-      viewModel.setName('Museo');
-      await settleEditorRequest(admitted: viewModel.requestSave());
+      viewModel.setName('Museo', activation: viewModel.activation);
+      await settleEditorRequest(
+        admitted: viewModel.requestSave(activation: viewModel.activation),
+      );
 
       expect(viewModel.saveSnapshot.hasFailure, isTrue);
       expect(repository.createInputs, isEmpty);
 
-      final missingNameViewModel = AdminSubmissionEditorViewModel(
+      final missingNameViewModel = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
       );
       addTearDown(missingNameViewModel.dispose);
-      missingNameViewModel.setCity('Isernia');
-      await settleEditorRequest(admitted: missingNameViewModel.requestSave());
+      missingNameViewModel.setCity(
+        'Isernia',
+        activation: missingNameViewModel.activation,
+      );
+      await settleEditorRequest(
+        admitted: missingNameViewModel.requestSave(
+          activation: missingNameViewModel.activation,
+        ),
+      );
 
       expect(missingNameViewModel.saveSnapshot.hasFailure, isTrue);
       expect(repository.createInputs, isEmpty);
@@ -801,22 +921,24 @@ void main() {
     test(
       'creates with an unknown category when no category is selected',
       () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = AdminSubmissionEditorViewModel(
-          repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
         );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo del Tartufo')
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo del Tartufo', activation: viewModel.activation)
           ..setDescription(
             description: 'Descrizione',
             descriptionDelta: <Map<String, dynamic>>[
               <String, dynamic>{'insert': 'Descrizione\n'},
             ],
+            activation: viewModel.activation,
           );
-        await settleEditorRequest(admitted: viewModel.requestSave());
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(repository.createInputs, hasLength(1));
@@ -836,26 +958,30 @@ void main() {
 
     test('updates an existing submission with the editor input', () async {
       final repository = FakeAdminContentSubmissionRepository(
+        echoWrites: true,
         getByIdResults: <int, Result<AdminSubmission>>{
           3: Result.success(sampleAdminSubmission(id: 3)),
         },
       );
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 3,
       );
       addTearDown(viewModel.dispose);
 
       // Editorial updates are pending-only, so the detail must load first.
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
       expect(viewModel.isEditable, isTrue);
 
       viewModel
-        ..setCategory(ContentCategory.nature)
-        ..setCity('Termoli')
-        ..setName('Spiaggia');
-      await settleEditorRequest(admitted: viewModel.requestSave());
+        ..setCategory(ContentCategory.nature, activation: viewModel.activation)
+        ..setCity('Termoli', activation: viewModel.activation)
+        ..setName('Spiaggia', activation: viewModel.activation);
+      await settleEditorRequest(
+        admitted: viewModel.requestSave(activation: viewModel.activation),
+      );
 
       expect(viewModel.saveSnapshot.completed, isTrue);
       expect(repository.updateIds, <int>[3]);
@@ -868,16 +994,15 @@ void main() {
       final repository = FakeAdminContentSubmissionRepository(
         createResult: Result.error(TestException('create failed')),
       );
-      final viewModel = AdminSubmissionEditorViewModel(
-        repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
-      );
+      final viewModel = await openAdminEditor(repository: repository);
       addTearDown(viewModel.dispose);
 
       viewModel
-        ..setCity('Isernia')
-        ..setName('Museo');
-      await settleEditorRequest(admitted: viewModel.requestSave());
+        ..setCity('Isernia', activation: viewModel.activation)
+        ..setName('Museo', activation: viewModel.activation);
+      await settleEditorRequest(
+        admitted: viewModel.requestSave(activation: viewModel.activation),
+      );
 
       expect(viewModel.saveSnapshot.hasFailure, isTrue);
       expect(viewModel.city, 'Isernia');
@@ -885,22 +1010,34 @@ void main() {
       expect(viewModel.isDirty, isTrue);
     });
 
-    test('marks the editor dirty and notifies when fields change', () {
-      final viewModel = AdminSubmissionEditorViewModel(
+    test('marks the editor dirty and notifies when fields change', () async {
+      final viewModel = await openAdminEditor(
         repository: FakeAdminContentSubmissionRepository(),
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
       );
       addTearDown(viewModel.dispose);
       var notifications = 0;
       viewModel
         ..addListener(() => notifications++)
-        ..setCategory(ContentCategory.food)
-        ..setCity('Agnone')
-        ..setName('Fonderia')
-        ..setDescription(description: 'Dettagli', descriptionDelta: null)
-        ..setStartCalendarDate(EventCalendarDate(2026, 8, 20))
-        ..setStartClockTime(EventClockTime(9, 30))
-        ..setEndCalendarDate(EventCalendarDate(2026, 8, 20));
+        ..setCategory(ContentCategory.food, activation: viewModel.activation)
+        ..setCity('Agnone', activation: viewModel.activation)
+        ..setName('Fonderia', activation: viewModel.activation)
+        ..setDescription(
+          description: 'Dettagli',
+          descriptionDelta: null,
+          activation: viewModel.activation,
+        )
+        ..setStartCalendarDate(
+          EventCalendarDate(2026, 8, 20),
+          activation: viewModel.activation,
+        )
+        ..setStartClockTime(
+          EventClockTime(9, 30),
+          activation: viewModel.activation,
+        )
+        ..setEndCalendarDate(
+          EventCalendarDate(2026, 8, 20),
+          activation: viewModel.activation,
+        );
 
       expect(viewModel.isDirty, isTrue);
       expect(notifications, 7);
@@ -908,15 +1045,25 @@ void main() {
 
     group('event date semantics', () {
       test('saving a start-only submission persists it unchanged', () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
+        );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
         viewModel
-          ..setCity('Isernia')
-          ..setName('Sagra del Tartufo')
-          ..setStartCalendarDate(EventCalendarDate(2026, 8, 20))
-          ..setStartClockTime(EventClockTime(10, 30));
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Sagra del Tartufo', activation: viewModel.activation)
+          ..setStartCalendarDate(
+            EventCalendarDate(2026, 8, 20),
+            activation: viewModel.activation,
+          )
+          ..setStartClockTime(
+            EventClockTime(10, 30),
+            activation: viewModel.activation,
+          );
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         final input = repository.createInputs.single;
@@ -927,17 +1074,28 @@ void main() {
       test(
         'an actively selected end date becomes end of day and saves',
         () async {
-          final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(repository: repository);
+          final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
+          );
+          final viewModel = await openAdminEditor(repository: repository);
           addTearDown(viewModel.dispose);
 
           viewModel
-            ..setCity('Isernia')
-            ..setName('Sagra del Tartufo')
-            ..setStartCalendarDate(EventCalendarDate(2026, 8, 20))
-            ..setStartClockTime(EventClockTime(15, 0))
+            ..setCity('Isernia', activation: viewModel.activation)
+            ..setName('Sagra del Tartufo', activation: viewModel.activation)
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 8, 20),
+              activation: viewModel.activation,
+            )
+            ..setStartClockTime(
+              EventClockTime(15, 0),
+              activation: viewModel.activation,
+            )
             // The date-only picker emits midnight for a same-day selection.
-            ..setEndCalendarDate(EventCalendarDate(2026, 8, 20));
+            ..setEndCalendarDate(
+              EventCalendarDate(2026, 8, 20),
+              activation: viewModel.activation,
+            );
 
           expect(
             viewModel.endDate,
@@ -945,7 +1103,9 @@ void main() {
           );
           expect(viewModel.endDate!.isUtc, isTrue);
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           expect(
@@ -957,14 +1117,19 @@ void main() {
 
       test('end-only submissions cannot be created', () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Sagra del Tartufo')
-          ..setEndCalendarDate(EventCalendarDate(2026, 8, 20));
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Sagra del Tartufo', activation: viewModel.activation)
+          ..setEndCalendarDate(
+            EventCalendarDate(2026, 8, 20),
+            activation: viewModel.activation,
+          );
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
@@ -975,20 +1140,31 @@ void main() {
         'a normalized previous-day end still cannot precede the start',
         () async {
           final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(repository: repository);
+          final viewModel = await openAdminEditor(repository: repository);
           addTearDown(viewModel.dispose);
 
           viewModel
-            ..setCity('Isernia')
-            ..setName('Sagra del Tartufo')
-            ..setStartCalendarDate(EventCalendarDate(2026, 8, 25))
-            ..setStartClockTime(EventClockTime(15, 0))
-            ..setEndCalendarDate(EventCalendarDate(2026, 8, 24));
+            ..setCity('Isernia', activation: viewModel.activation)
+            ..setName('Sagra del Tartufo', activation: viewModel.activation)
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 8, 25),
+              activation: viewModel.activation,
+            )
+            ..setStartClockTime(
+              EventClockTime(15, 0),
+              activation: viewModel.activation,
+            )
+            ..setEndCalendarDate(
+              EventCalendarDate(2026, 8, 24),
+              activation: viewModel.activation,
+            );
 
           expect(viewModel.endDate, isNull);
           expect(viewModel.eventTimeIssue, EventTimeIssue.invalidRange);
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.hasFailure, isTrue);
           expect(repository.createInputs, isEmpty);
@@ -1001,6 +1177,7 @@ void main() {
         () async {
           final loadedDate = DateTime.utc(2026, 8, 20, 10, 30, 15, 123, 456);
           final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
             getByIdResults: <int, Result<AdminSubmission>>{
               5: Result.success(
                 sampleAdminSubmission(
@@ -1011,19 +1188,26 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 5,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
           expect(viewModel.startDate, loadedDate);
           expect(viewModel.startDate!.isUtc, isTrue);
           expect(viewModel.endDate, loadedDate);
 
-          viewModel.setName('Museo rinnovato');
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          viewModel.setName(
+            'Museo rinnovato',
+            activation: viewModel.activation,
+          );
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           final input = repository.updateInputs.single;
@@ -1034,28 +1218,44 @@ void main() {
         },
       );
 
-      test('moving the start date past the end moves the end to that day', () {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
-        addTearDown(viewModel.dispose);
+      test(
+        'moving the start date past the end moves the end to that day',
+        () async {
+          final repository = FakeAdminContentSubmissionRepository();
+          final viewModel = await openAdminEditor(repository: repository);
+          addTearDown(viewModel.dispose);
 
-        viewModel
-          ..setStartCalendarDate(EventCalendarDate(2026, 8, 20))
-          ..setStartClockTime(EventClockTime(0, 0))
-          ..setEndCalendarDate(EventCalendarDate(2026, 8, 22))
-          ..setStartCalendarDate(EventCalendarDate(2026, 8, 25));
+          viewModel
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 8, 20),
+              activation: viewModel.activation,
+            )
+            ..setStartClockTime(
+              EventClockTime(0, 0),
+              activation: viewModel.activation,
+            )
+            ..setEndCalendarDate(
+              EventCalendarDate(2026, 8, 22),
+              activation: viewModel.activation,
+            )
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 8, 25),
+              activation: viewModel.activation,
+            );
 
-        expect(
-          viewModel.endDate,
-          DateTime.utc(2026, 8, 25, 21, 59, 59, 999, 999),
-        );
-        expect(viewModel.endDate!.isUtc, isTrue);
-      });
+          expect(
+            viewModel.endDate,
+            DateTime.utc(2026, 8, 25, 21, 59, 59, 999, 999),
+          );
+          expect(viewModel.endDate!.isUtc, isTrue);
+        },
+      );
 
       test(
         'moving a loaded UTC start past its end produces a UTC end of day',
         () async {
           final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
             getByIdResults: <int, Result<AdminSubmission>>{
               7: Result.success(
                 sampleAdminSubmission(
@@ -1066,15 +1266,20 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 7,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
-          viewModel.setStartClockTime(EventClockTime(5, 0));
+          viewModel.setStartClockTime(
+            EventClockTime(5, 0),
+            activation: viewModel.activation,
+          );
 
           expect(viewModel.startDate, DateTime.utc(2026, 8, 20, 3));
           expect(viewModel.startDate!.isUtc, isTrue);
@@ -1084,7 +1289,9 @@ void main() {
           );
           expect(viewModel.endDate!.isUtc, isTrue);
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           final input = repository.updateInputs.single;
@@ -1111,16 +1318,21 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 11,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
           // The picker emits a local-represented calendar day.
-          viewModel.setStartCalendarDate(EventCalendarDate(2026, 8, 21));
+          viewModel.setStartCalendarDate(
+            EventCalendarDate(2026, 8, 21),
+            activation: viewModel.activation,
+          );
 
           expect(
             viewModel.startDate,
@@ -1144,15 +1356,20 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 12,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
-          viewModel.setStartCalendarDate(EventCalendarDate(2026, 8, 25));
+          viewModel.setStartCalendarDate(
+            EventCalendarDate(2026, 8, 25),
+            activation: viewModel.activation,
+          );
 
           expect(viewModel.startDate, DateTime.utc(2026, 8, 25, 7, 45));
           expect(viewModel.startDate!.isUtc, isTrue);
@@ -1173,15 +1390,20 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 13,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
-          viewModel.setStartCalendarDate(EventCalendarDate(2026, 8, 21));
+          viewModel.setStartCalendarDate(
+            EventCalendarDate(2026, 8, 21),
+            activation: viewModel.activation,
+          );
 
           expect(viewModel.startDate, DateTime.utc(2026, 8, 20, 22));
           expect(viewModel.startDate!.isUtc, isTrue);
@@ -1194,6 +1416,7 @@ void main() {
         'a date-only edit round-trips without shifting the instant',
         () async {
           final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
             getByIdResults: <int, Result<AdminSubmission>>{
               14: Result.success(
                 sampleAdminSubmission(
@@ -1204,17 +1427,24 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 14,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
           viewModel
-            ..setStartCalendarDate(EventCalendarDate(2026, 8, 21))
-            ..setName('Sagra spostata');
-          await settleEditorRequest(admitted: viewModel.requestSave());
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 8, 21),
+              activation: viewModel.activation,
+            )
+            ..setName('Sagra spostata', activation: viewModel.activation);
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           final wire = adminSubmissionInputToWireMap(
@@ -1239,17 +1469,22 @@ void main() {
             ),
           },
         );
-        final viewModel = createViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           submissionId: 9,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
         var notifications = 0;
         viewModel
           ..addListener(() => notifications++)
-          ..setStartClockTime(EventClockTime(5, 0));
+          ..setStartClockTime(
+            EventClockTime(5, 0),
+            activation: viewModel.activation,
+          );
 
         expect(notifications, 1);
         expect(
@@ -1272,14 +1507,19 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 31,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
-          viewModel.setStartCalendarDate(EventCalendarDate(2026, 4, 1));
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
+          viewModel.setStartCalendarDate(
+            EventCalendarDate(2026, 4, 1),
+            activation: viewModel.activation,
+          );
 
           expect(
             viewModel.startDate,
@@ -1299,14 +1539,19 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 32,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
-          viewModel.setStartClockTime(EventClockTime(14, 45));
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
+          viewModel.setStartClockTime(
+            EventClockTime(14, 45),
+            activation: viewModel.activation,
+          );
 
           expect(
             viewModel.startDate,
@@ -1319,49 +1564,74 @@ void main() {
         'enabled incomplete event and live DST issue block repository writes',
         () async {
           final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(repository: repository);
+          final viewModel = await openAdminEditor(repository: repository);
           addTearDown(viewModel.dispose);
           viewModel
-            ..setCity('Isernia')
-            ..setName('Sagra')
-            ..setEventEnabled(enabled: true)
-            ..setStartCalendarDate(EventCalendarDate(2026, 3, 29));
+            ..setCity('Isernia', activation: viewModel.activation)
+            ..setName('Sagra', activation: viewModel.activation)
+            ..setEventEnabled(enabled: true, activation: viewModel.activation)
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 3, 29),
+              activation: viewModel.activation,
+            );
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
           expect(viewModel.saveSnapshot.hasFailure, isTrue);
           expect(repository.createInputs, isEmpty);
 
           viewModel
-            ..setStartClockTime(EventClockTime(1, 30))
-            ..setStartClockTime(EventClockTime(2, 30));
+            ..setStartClockTime(
+              EventClockTime(1, 30),
+              activation: viewModel.activation,
+            )
+            ..setStartClockTime(
+              EventClockTime(2, 30),
+              activation: viewModel.activation,
+            );
           final prior = viewModel.startDate;
           expect(viewModel.eventTimeIssue, EventTimeIssue.nonexistentLocalTime);
           expect(viewModel.startDate, prior);
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
           expect(repository.createInputs, isEmpty);
         },
       );
 
       test(
         'DST overlap marks dirty once and a valid edit clears its issue',
-        () {
-          final viewModel = createViewModel();
+        () async {
+          final viewModel = await openAdminEditor();
           addTearDown(viewModel.dispose);
           viewModel
-            ..setStartCalendarDate(EventCalendarDate(2026, 10, 25))
-            ..setStartClockTime(EventClockTime(1, 30));
+            ..setStartCalendarDate(
+              EventCalendarDate(2026, 10, 25),
+              activation: viewModel.activation,
+            )
+            ..setStartClockTime(
+              EventClockTime(1, 30),
+              activation: viewModel.activation,
+            );
           final prior = viewModel.startDate;
           var notifications = 0;
           viewModel
             ..addListener(() => notifications++)
-            ..setStartClockTime(EventClockTime(2, 30));
+            ..setStartClockTime(
+              EventClockTime(2, 30),
+              activation: viewModel.activation,
+            );
           expect(viewModel.startDate, prior);
           expect(viewModel.eventTimeIssue, EventTimeIssue.ambiguousLocalTime);
           expect(viewModel.isDirty, isTrue);
           expect(notifications, 1);
 
-          viewModel.setStartClockTime(EventClockTime(3, 30));
+          viewModel.setStartClockTime(
+            EventClockTime(3, 30),
+            activation: viewModel.activation,
+          );
           expect(viewModel.eventTimeIssue, isNull);
         },
       );
@@ -1374,14 +1644,15 @@ void main() {
             1: Result.success(sampleAdminSubmission()),
           },
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
         expect(viewModel.promotion, isNull);
         expect(viewModel.isEditable, isTrue);
@@ -1416,26 +1687,32 @@ void main() {
             },
           );
 
-          final promotedPlace = AdminSubmissionEditorViewModel(
+          final promotedPlace = await openAdminEditor(
             repository: repository,
-            contentSubmissionRepository: FakeContentSubmissionRepository(),
             submissionId: 1,
           );
           addTearDown(promotedPlace.dispose);
-          await settleEditorRequest(admitted: promotedPlace.requestLoad());
+          await settleEditorRequest(
+            admitted: promotedPlace.requestLoad(
+              activation: promotedPlace.activation,
+            ),
+          );
 
           expect(promotedPlace.promotion, placePromotion);
           expect(promotedPlace.status, AdminSubmissionStatus.accepted);
           expect(promotedPlace.isEditable, isFalse);
           expect(promotedPlace.isDirty, isFalse);
 
-          final promotedEvent = AdminSubmissionEditorViewModel(
+          final promotedEvent = await openAdminEditor(
             repository: repository,
-            contentSubmissionRepository: FakeContentSubmissionRepository(),
             submissionId: 2,
           );
           addTearDown(promotedEvent.dispose);
-          await settleEditorRequest(admitted: promotedEvent.requestLoad());
+          await settleEditorRequest(
+            admitted: promotedEvent.requestLoad(
+              activation: promotedEvent.activation,
+            ),
+          );
 
           expect(
             promotedEvent.promotion,
@@ -1455,22 +1732,23 @@ void main() {
             ),
           },
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
         expect(viewModel.status, AdminSubmissionStatus.accepted);
         expect(viewModel.promotion, isNull);
         expect(viewModel.isEditable, isFalse);
       });
 
-      test('create mode is editable', () {
-        final viewModel = createViewModel();
+      test('create mode is editable', () async {
+        final viewModel = await openAdminEditor();
         addTearDown(viewModel.dispose);
 
         expect(viewModel.isEditMode, isFalse);
@@ -1482,9 +1760,8 @@ void main() {
       'delegates promote and reject for a clean pending submission',
       () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
@@ -1494,13 +1771,18 @@ void main() {
           () => states.add((viewModel.operationRunning, viewModel.status)),
         );
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
         states.clear();
 
         expect(viewModel.hasPublishableCategory, isTrue);
 
         await settleEditorRequest(
-          admitted: viewModel.requestPromote(AdminPromotionTarget.place),
+          admitted: viewModel.requestPromote(
+            AdminPromotionTarget.place,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.promoteSnapshot.completed, isTrue);
@@ -1519,17 +1801,24 @@ void main() {
         expect(states.last, (false, AdminSubmissionStatus.accepted));
 
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        final rejectingViewModel = AdminSubmissionEditorViewModel(
+        final rejectingViewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 2,
         );
         addTearDown(rejectingViewModel.dispose);
         repository.getByIdResults[2] = Result.success(
           sampleAdminSubmission(id: 2),
         );
-        await settleEditorRequest(admitted: rejectingViewModel.requestLoad());
-        await settleEditorRequest(admitted: rejectingViewModel.requestReject());
+        await settleEditorRequest(
+          admitted: rejectingViewModel.requestLoad(
+            activation: rejectingViewModel.activation,
+          ),
+        );
+        await settleEditorRequest(
+          admitted: rejectingViewModel.requestReject(
+            activation: rejectingViewModel.activation,
+          ),
+        );
 
         expect(rejectingViewModel.rejectSnapshot.completed, isTrue);
         expect(repository.rejectIds, <int>[2]);
@@ -1541,6 +1830,7 @@ void main() {
       'blocks unknown or unset categories locally without blocking rejection',
       () async {
         final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
           getByIdResults: <int, Result<AdminSubmission>>{
             1: Result.success(
               sampleAdminSubmission(category: ContentCategory.unknown),
@@ -1548,33 +1838,47 @@ void main() {
             2: Result.success(sampleAdminSubmission(id: 2)),
           },
         );
-        final unknown = createViewModel(
+        final unknown = await openAdminEditor(
           repository: repository,
           submissionId: 1,
         );
-        final unset = createViewModel(repository: repository, submissionId: 2);
+        final unset = await openAdminEditor(
+          repository: repository,
+          submissionId: 2,
+        );
         addTearDown(unknown.dispose);
         addTearDown(unset.dispose);
 
-        await settleEditorRequest(admitted: unknown.requestLoad());
+        await settleEditorRequest(
+          admitted: unknown.requestLoad(activation: unknown.activation),
+        );
         expect(unknown.hasPublishableCategory, isFalse);
         await settleEditorRequest(
-          admitted: unknown.requestPromote(AdminPromotionTarget.place),
+          admitted: unknown.requestPromote(
+            AdminPromotionTarget.place,
+            activation: unknown.activation,
+          ),
         );
 
         expect(unknown.promoteSnapshot.hasFailure, isTrue);
         expect(repository.promoteCalls, isEmpty);
 
-        await settleEditorRequest(admitted: unknown.requestReject());
+        await settleEditorRequest(
+          admitted: unknown.requestReject(activation: unknown.activation),
+        );
 
         expect(unknown.rejectSnapshot.completed, isTrue);
         expect(repository.rejectIds, <int>[1]);
 
-        await settleEditorRequest(admitted: unset.requestLoad());
-        unset.setCategory(null);
+        await settleEditorRequest(
+          admitted: unset.requestLoad(activation: unset.activation),
+        );
+        unset.setCategory(null, activation: unset.activation);
         expect(unset.hasPublishableCategory, isFalse);
 
-        await settleEditorRequest(admitted: unset.requestSave());
+        await settleEditorRequest(
+          admitted: unset.requestSave(activation: unset.activation),
+        );
 
         expect(unset.saveSnapshot.completed, isTrue);
         expect(
@@ -1584,7 +1888,10 @@ void main() {
         expect(unset.isDirty, isFalse);
 
         await settleEditorRequest(
-          admitted: unset.requestPromote(AdminPromotionTarget.place),
+          admitted: unset.requestPromote(
+            AdminPromotionTarget.place,
+            activation: unset.activation,
+          ),
         );
 
         expect(unset.promoteSnapshot.hasFailure, isTrue);
@@ -1610,19 +1917,26 @@ void main() {
             ),
           ],
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 4,
         );
         addTearDown(viewModel.dispose);
         repository.getByIdResults[4] = Result.success(
-          sampleAdminSubmission(startDate: DateTime.utc(2026, 8, 20, 10)),
+          sampleAdminSubmission(
+            id: 4,
+            startDate: DateTime.utc(2026, 8, 20, 10),
+          ),
         );
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
         await settleEditorRequest(
-          admitted: viewModel.requestPromote(AdminPromotionTarget.event),
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestPromote(
+            AdminPromotionTarget.event,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.promoteSnapshot.completed, isTrue);
@@ -1647,15 +1961,20 @@ void main() {
           6: Result.success(sampleAdminSubmission(id: 6)),
         },
       );
-      final viewModel = createViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
         submissionId: 6,
       );
       addTearDown(viewModel.dispose);
 
-      await settleEditorRequest(admitted: viewModel.requestLoad());
       await settleEditorRequest(
-        admitted: viewModel.requestPromote(AdminPromotionTarget.event),
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
+      await settleEditorRequest(
+        admitted: viewModel.requestPromote(
+          AdminPromotionTarget.event,
+          activation: viewModel.activation,
+        ),
       );
 
       expect(viewModel.promoteSnapshot.hasFailure, isTrue);
@@ -1675,16 +1994,24 @@ void main() {
             7: Result.success(sampleAdminSubmission(id: 7)),
           },
         );
-        final viewModel = createViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           submissionId: 7,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
-        viewModel.setName('Edited submission');
         await settleEditorRequest(
-          admitted: viewModel.requestPromote(AdminPromotionTarget.event),
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
+        viewModel.setName(
+          'Edited submission',
+          activation: viewModel.activation,
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestPromote(
+            AdminPromotionTarget.event,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.promoteSnapshot.hasFailure, isTrue);
@@ -1706,17 +2033,23 @@ void main() {
             ),
           ],
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 5,
         );
         addTearDown(viewModel.dispose);
-        repository.getByIdResults[5] = Result.success(sampleAdminSubmission());
+        repository.getByIdResults[5] = Result.success(
+          sampleAdminSubmission(id: 5),
+        );
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
         await settleEditorRequest(
-          admitted: viewModel.requestPromote(AdminPromotionTarget.place),
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestPromote(
+            AdminPromotionTarget.place,
+            activation: viewModel.activation,
+          ),
         );
         expect(viewModel.status, AdminSubmissionStatus.accepted);
         expect(viewModel.promotion?.entityId, 42);
@@ -1737,29 +2070,41 @@ void main() {
           ),
         },
       );
-      final accepted = AdminSubmissionEditorViewModel(
+      final accepted = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
-      final rejected = AdminSubmissionEditorViewModel(
+      final rejected = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 2,
       );
       addTearDown(accepted.dispose);
       addTearDown(rejected.dispose);
 
-      await settleEditorRequest(admitted: accepted.requestLoad());
-      await settleEditorRequest(admitted: rejected.requestLoad());
       await settleEditorRequest(
-        admitted: accepted.requestPromote(AdminPromotionTarget.place),
+        admitted: accepted.requestLoad(activation: accepted.activation),
       );
-      await settleEditorRequest(admitted: accepted.requestReject());
       await settleEditorRequest(
-        admitted: rejected.requestPromote(AdminPromotionTarget.place),
+        admitted: rejected.requestLoad(activation: rejected.activation),
       );
-      await settleEditorRequest(admitted: rejected.requestReject());
+      await settleEditorRequest(
+        admitted: accepted.requestPromote(
+          AdminPromotionTarget.place,
+          activation: accepted.activation,
+        ),
+      );
+      await settleEditorRequest(
+        admitted: accepted.requestReject(activation: accepted.activation),
+      );
+      await settleEditorRequest(
+        admitted: rejected.requestPromote(
+          AdminPromotionTarget.place,
+          activation: rejected.activation,
+        ),
+      );
+      await settleEditorRequest(
+        admitted: rejected.requestReject(activation: rejected.activation),
+      );
 
       expect(accepted.promoteSnapshot.hasFailure, isTrue);
       expect(accepted.rejectSnapshot.hasFailure, isTrue);
@@ -1777,42 +2122,57 @@ void main() {
       );
 
       // Create mode has no persisted ID.
-      final createMode = createViewModel(repository: repository);
+      final createMode = await openAdminEditor(repository: repository);
       addTearDown(createMode.dispose);
       await settleEditorRequest(
-        admitted: createMode.requestPromote(AdminPromotionTarget.place),
+        admitted: createMode.requestPromote(
+          AdminPromotionTarget.place,
+          activation: createMode.activation,
+        ),
       );
-      await settleEditorRequest(admitted: createMode.requestReject());
+      await settleEditorRequest(
+        admitted: createMode.requestReject(activation: createMode.activation),
+      );
       expect(createMode.promoteSnapshot.hasFailure, isTrue);
       expect(createMode.rejectSnapshot.hasFailure, isTrue);
 
       // Detail not loaded yet.
-      final unloaded = AdminSubmissionEditorViewModel(
+      final unloaded = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
       addTearDown(unloaded.dispose);
       await settleEditorRequest(
-        admitted: unloaded.requestPromote(AdminPromotionTarget.place),
+        admitted: unloaded.requestPromote(
+          AdminPromotionTarget.place,
+          activation: unloaded.activation,
+        ),
       );
-      await settleEditorRequest(admitted: unloaded.requestReject());
+      await settleEditorRequest(
+        admitted: unloaded.requestReject(activation: unloaded.activation),
+      );
       expect(unloaded.promoteSnapshot.hasFailure, isTrue);
       expect(unloaded.rejectSnapshot.hasFailure, isTrue);
 
       // Dirty editor.
-      final dirty = AdminSubmissionEditorViewModel(
+      final dirty = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
       addTearDown(dirty.dispose);
-      await settleEditorRequest(admitted: dirty.requestLoad());
-      dirty.setCity('Isernia');
       await settleEditorRequest(
-        admitted: dirty.requestPromote(AdminPromotionTarget.place),
+        admitted: dirty.requestLoad(activation: dirty.activation),
       );
-      await settleEditorRequest(admitted: dirty.requestReject());
+      dirty.setCity('Isernia', activation: dirty.activation);
+      await settleEditorRequest(
+        admitted: dirty.requestPromote(
+          AdminPromotionTarget.place,
+          activation: dirty.activation,
+        ),
+      );
+      await settleEditorRequest(
+        admitted: dirty.requestReject(activation: dirty.activation),
+      );
       expect(dirty.promoteSnapshot.hasFailure, isTrue);
       expect(dirty.rejectSnapshot.hasFailure, isTrue);
 
@@ -1822,6 +2182,7 @@ void main() {
 
     test('cannot save accepted or rejected content', () async {
       final repository = FakeAdminContentSubmissionRepository(
+        echoWrites: true,
         getByIdResults: <int, Result<AdminSubmission>>{
           1: Result.success(
             sampleAdminSubmission(status: AdminSubmissionStatus.accepted),
@@ -1832,60 +2193,86 @@ void main() {
               status: AdminSubmissionStatus.rejected,
             ),
           ),
+          3: Result.success(sampleAdminSubmission(id: 3)),
         },
       );
-      final accepted = AdminSubmissionEditorViewModel(
+      final accepted = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
-      final rejected = AdminSubmissionEditorViewModel(
+      final rejected = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 2,
       );
       addTearDown(accepted.dispose);
       addTearDown(rejected.dispose);
 
-      await settleEditorRequest(admitted: accepted.requestLoad());
-      await settleEditorRequest(admitted: rejected.requestLoad());
-      accepted.setCity('Isernia');
-      rejected.setCity('Termoli');
-      await settleEditorRequest(admitted: accepted.requestSave());
-      await settleEditorRequest(admitted: rejected.requestSave());
+      await settleEditorRequest(
+        admitted: accepted.requestLoad(activation: accepted.activation),
+      );
+      await settleEditorRequest(
+        admitted: rejected.requestLoad(activation: rejected.activation),
+      );
+      accepted.setCity('Isernia', activation: accepted.activation);
+      rejected.setCity('Termoli', activation: rejected.activation);
+      expect(accepted.requestSave(activation: accepted.activation), isFalse);
+      expect(rejected.requestSave(activation: rejected.activation), isFalse);
+      await pumpEventQueue(times: 4);
 
-      expect(accepted.saveSnapshot.hasFailure, isTrue);
-      expect(rejected.saveSnapshot.hasFailure, isTrue);
-      // A failed non-pending save never reaches the repository.
+      expect(accepted.saveSnapshot.idle, isTrue);
+      expect(rejected.saveSnapshot.idle, isTrue);
+      // A refused non-pending save never reaches the repository.
       expect(repository.updateIds, isEmpty);
+
+      final pending = await openAdminEditor(
+        repository: repository,
+        submissionId: 3,
+        load: true,
+      );
+      addTearDown(pending.dispose);
+      pending.setCity('Isernia', activation: pending.activation);
+      await settleEditorRequest(
+        admitted: pending.requestSave(activation: pending.activation),
+      );
+      expect(pending.saveSnapshot.completed, isTrue);
+      expect(repository.updateIds, <int>[3]);
     });
 
     test('blocks moderation while a save request is pending', () async {
       final pendingUpdate = Completer<Result<AdminSubmission>>();
       final repository = FakeAdminContentSubmissionRepository(
+        echoWrites: true,
         getByIdResults: <int, Result<AdminSubmission>>{
           1: Result.success(sampleAdminSubmission()),
         },
       )..pendingUpdate = pendingUpdate;
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
       addTearDown(viewModel.dispose);
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
+      expect(viewModel.canRequestPromote, isTrue);
+      expect(viewModel.canRequestReject, isTrue);
       viewModel
-        ..setCity('Isernia')
-        ..requestSave();
+        ..setCity('Isernia', activation: viewModel.activation)
+        ..requestSave(activation: viewModel.activation);
       expect(viewModel.saveSnapshot.isRunning, isTrue);
       expect(repository.updateIds, isEmpty);
       await pumpEventQueue();
       expect(repository.updateIds, <int>[1]);
 
       await settleEditorRequest(
-        admitted: viewModel.requestPromote(AdminPromotionTarget.place),
+        admitted: viewModel.requestPromote(
+          AdminPromotionTarget.place,
+          activation: viewModel.activation,
+        ),
       );
-      await settleEditorRequest(admitted: viewModel.requestReject());
+      await settleEditorRequest(
+        admitted: viewModel.requestReject(activation: viewModel.activation),
+      );
 
       expect(viewModel.promoteSnapshot.idle, isTrue);
       expect(viewModel.rejectSnapshot.idle, isTrue);
@@ -1902,22 +2289,29 @@ void main() {
           1: Result.success(sampleAdminSubmission()),
         },
       )..pendingPromote = pendingPromote;
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
-        contentSubmissionRepository: FakeContentSubmissionRepository(),
         submissionId: 1,
       );
       addTearDown(viewModel.dispose);
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
 
-      viewModel.requestPromote(AdminPromotionTarget.place);
+      expect(viewModel.canRequestSave, isTrue);
+      viewModel.requestPromote(
+        AdminPromotionTarget.place,
+        activation: viewModel.activation,
+      );
       expect(viewModel.promoteSnapshot.isRunning, isTrue);
       await pumpEventQueue();
       expect(repository.promoteCalls, <(int, AdminPromotionTarget)>[
         (1, AdminPromotionTarget.place),
       ]);
 
-      await settleEditorRequest(admitted: viewModel.requestSave());
+      await settleEditorRequest(
+        admitted: viewModel.requestSave(activation: viewModel.activation),
+      );
 
       expect(viewModel.saveSnapshot.idle, isTrue);
       expect(repository.updateIds, isEmpty);
@@ -1977,17 +2371,21 @@ void main() {
           },
           addAssetResult: Result.success(confirmedAsset),
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           contentSubmissionRepository: uploadRepository,
           imagePicker: picker,
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
-        viewModel.setCity('Termoli');
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
+        viewModel.setCity('Termoli', activation: viewModel.activation);
 
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
 
         expect(viewModel.addAssetSnapshot.completed, isTrue);
         expect(picker.pickImageSources, <ImageSource>[ImageSource.gallery]);
@@ -2011,7 +2409,9 @@ void main() {
         expect(viewModel.city, 'Termoli');
         expect(viewModel.isDirty, isTrue);
 
-        await settleEditorRequest(admitted: viewModel.requestSave());
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(repository.updateInputs.single.city, 'Termoli');
       },
@@ -2025,16 +2425,20 @@ void main() {
           1: Result.success(sampleAdminSubmission()),
         },
       );
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
         contentSubmissionRepository: uploadRepository,
         imagePicker: picker,
         submissionId: 1,
       );
       addTearDown(viewModel.dispose);
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
 
-      await settleEditorRequest(admitted: viewModel.requestAddAsset());
+      await settleEditorRequest(
+        admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+      );
 
       expect(viewModel.addAssetSnapshot.completed, isTrue);
       expect(picker.pickImageSources, <ImageSource>[ImageSource.gallery]);
@@ -2064,7 +2468,7 @@ void main() {
           ),
         },
       );
-      final viewModel = AdminSubmissionEditorViewModel(
+      final viewModel = await openAdminEditor(
         repository: repository,
         contentSubmissionRepository: uploadFailureRepository,
         imagePicker: FakeImagePicker(
@@ -2076,15 +2480,19 @@ void main() {
         submissionId: 1,
       );
       addTearDown(viewModel.dispose);
-      await settleEditorRequest(admitted: viewModel.requestLoad());
+      await settleEditorRequest(
+        admitted: viewModel.requestLoad(activation: viewModel.activation),
+      );
 
-      await settleEditorRequest(admitted: viewModel.requestAddAsset());
+      await settleEditorRequest(
+        admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+      );
 
       expect(viewModel.addAssetSnapshot.hasFailure, isTrue);
       expect(repository.addAssetCalls, isEmpty);
       expect(viewModel.assets, const <AdminSubmissionAsset>[initialAsset]);
 
-      final backendFailureViewModel = AdminSubmissionEditorViewModel(
+      final backendFailureViewModel = await openAdminEditor(
         repository: repository
           ..addAssetResult = Result.error(TestException('persistence failed')),
         contentSubmissionRepository: FakeContentSubmissionRepository(
@@ -2109,11 +2517,15 @@ void main() {
       );
       addTearDown(backendFailureViewModel.dispose);
       await settleEditorRequest(
-        admitted: backendFailureViewModel.requestLoad(),
+        admitted: backendFailureViewModel.requestLoad(
+          activation: backendFailureViewModel.activation,
+        ),
       );
 
       await settleEditorRequest(
-        admitted: backendFailureViewModel.requestAddAsset(),
+        admitted: backendFailureViewModel.requestAddAsset(
+          activation: backendFailureViewModel.activation,
+        ),
       );
 
       expect(backendFailureViewModel.addAssetSnapshot.hasFailure, isTrue);
@@ -2153,9 +2565,8 @@ void main() {
         },
       );
       for (final id in <int>[1, 2, 3]) {
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           imagePicker: FakeImagePicker(
             onPickImage: () async => XFile.fromData(
               Uint8List.fromList([1, 2, 3]),
@@ -2165,9 +2576,13 @@ void main() {
           submissionId: id,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
 
         expect(viewModel.addAssetSnapshot.hasFailure, isTrue);
       }
@@ -2193,17 +2608,25 @@ void main() {
             ),
           },
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           contentSubmissionRepository: uploadRepository,
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
-        viewModel.setName('Modifica non salvata');
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
+        viewModel.setName(
+          'Modifica non salvata',
+          activation: viewModel.activation,
+        );
 
         await settleEditorRequest(
-          admitted: viewModel.requestDeleteAsset(asset.id),
+          admitted: viewModel.requestDeleteAsset(
+            asset.id,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.deleteAssetSnapshot.completed, isTrue);
@@ -2250,16 +2673,20 @@ void main() {
           deleteAssetResult: Result.error(TestException('delete failed')),
         );
         for (final id in <int>[1, 2, 3]) {
-          final viewModel = AdminSubmissionEditorViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
-            contentSubmissionRepository: FakeContentSubmissionRepository(),
             submissionId: id,
           );
           addTearDown(viewModel.dispose);
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
           await settleEditorRequest(
-            admitted: viewModel.requestDeleteAsset(asset.id),
+            admitted: viewModel.requestDeleteAsset(
+              asset.id,
+              activation: viewModel.activation,
+            ),
           );
 
           expect(viewModel.deleteAssetSnapshot.hasFailure, isTrue);
@@ -2288,24 +2715,35 @@ void main() {
             ),
           },
         )..pendingReject = pendingReject;
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        viewModel.requestReject();
+        viewModel.requestReject(activation: viewModel.activation);
         expect(viewModel.rejectSnapshot.isRunning, isTrue);
 
         await settleEditorRequest(
-          admitted: viewModel.requestPromote(AdminPromotionTarget.place),
+          admitted: viewModel.requestPromote(
+            AdminPromotionTarget.place,
+            activation: viewModel.activation,
+          ),
         );
-        await settleEditorRequest(admitted: viewModel.requestSave());
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
         await settleEditorRequest(
-          admitted: viewModel.requestDeleteAsset(asset.id),
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestDeleteAsset(
+            asset.id,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.promoteSnapshot.idle, isTrue);
@@ -2343,22 +2781,35 @@ void main() {
             ),
           },
         )..pendingPromote = pendingPromote;
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
-          contentSubmissionRepository: FakeContentSubmissionRepository(),
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        viewModel.requestPromote(AdminPromotionTarget.place);
+        viewModel.requestPromote(
+          AdminPromotionTarget.place,
+          activation: viewModel.activation,
+        );
         expect(viewModel.promoteSnapshot.isRunning, isTrue);
 
-        await settleEditorRequest(admitted: viewModel.requestReject());
-        await settleEditorRequest(admitted: viewModel.requestSave());
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
         await settleEditorRequest(
-          admitted: viewModel.requestDeleteAsset(asset.id),
+          admitted: viewModel.requestReject(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
+        await settleEditorRequest(
+          admitted: viewModel.requestDeleteAsset(
+            asset.id,
+            activation: viewModel.activation,
+          ),
         );
 
         expect(viewModel.rejectSnapshot.idle, isTrue);
@@ -2396,7 +2847,7 @@ void main() {
             1: Result.success(sampleAdminSubmission()),
           },
         );
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(
             uploadImageTaskResult: uploadTask,
@@ -2409,9 +2860,13 @@ void main() {
           ),
           submissionId: 1,
         );
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
         viewModel.dispose();
         uploadTask.complete(
           const Result.success(
@@ -2440,7 +2895,7 @@ void main() {
             1: Result.success(sampleAdminSubmission()),
           },
         )..pendingAddAsset = pendingAdd;
-        final viewModel = AdminSubmissionEditorViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(
             uploadImageTaskResult: FakeImageUploadTask.completed(
@@ -2462,9 +2917,13 @@ void main() {
           ),
           submissionId: 1,
         );
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        await settleEditorRequest(admitted: viewModel.requestAddAsset());
+        await settleEditorRequest(
+          admitted: viewModel.requestAddAsset(activation: viewModel.activation),
+        );
         expect(repository.addAssetCalls, hasLength(1));
         viewModel.dispose();
         pendingAdd.complete(
@@ -2484,13 +2943,16 @@ void main() {
     );
 
     group('coordinate draft semantics', () {
-      test('create mode starts with an empty coordinate draft', () {
-        final viewModel = createViewModel();
+      test('create mode starts with an empty coordinate draft', () async {
+        final viewModel = await openAdminEditor();
         addTearDown(viewModel.dispose);
 
         expect(viewModel.latitudeText, '');
         expect(viewModel.longitudeText, '');
-        expect(viewModel.isDirty, isFalse);
+        // Without a remote baseline the fields count as unsaved, but nothing
+        // the moderator entered would be lost.
+        expect(viewModel.isDirty, isTrue);
+        expect(viewModel.hasDiscardableWork, isFalse);
       });
 
       test(
@@ -2506,13 +2968,15 @@ void main() {
               ),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 1,
           );
           addTearDown(viewModel.dispose);
 
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
           expect(viewModel.latitudeText, '41.5575078');
           expect(viewModel.longitudeText, '14.6485406');
@@ -2526,60 +2990,73 @@ void main() {
             1: Result.success(sampleAdminSubmission()),
           },
         );
-        final viewModel = createViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
 
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
         expect(viewModel.latitudeText, '');
         expect(viewModel.longitudeText, '');
         expect(viewModel.isDirty, isFalse);
       });
 
-      test('manual latitude and longitude edits each mark dirty', () {
-        final viewModel = createViewModel();
+      test('manual latitude and longitude edits each mark dirty', () async {
+        final viewModel = await openAdminEditor();
         addTearDown(viewModel.dispose);
         var notifications = 0;
 
         viewModel
           ..addListener(() => notifications++)
-          ..setLatitudeText('41.5');
+          ..setLatitudeText('41.5', activation: viewModel.activation);
         expect(viewModel.isDirty, isTrue);
         expect(notifications, 1);
 
-        viewModel.setLongitudeText('14.6');
+        viewModel.setLongitudeText('14.6', activation: viewModel.activation);
         expect(viewModel.isDirty, isTrue);
         expect(notifications, 2);
       });
 
-      test('map setCoordinates updates both values in one logical change', () {
-        final viewModel = createViewModel();
-        addTearDown(viewModel.dispose);
-        var notifications = 0;
+      test(
+        'map setCoordinates updates both values in one logical change',
+        () async {
+          final viewModel = await openAdminEditor();
+          addTearDown(viewModel.dispose);
+          var notifications = 0;
 
-        viewModel
-          ..addListener(() => notifications++)
-          ..setCoordinates(41.123456789, 14.987654321);
+          viewModel
+            ..addListener(() => notifications++)
+            ..setCoordinates(
+              41.123456789,
+              14.987654321,
+              activation: viewModel.activation,
+            );
 
-        expect(viewModel.latitudeText, '41.123457');
-        expect(viewModel.longitudeText, '14.987654');
-        expect(viewModel.isDirty, isTrue);
-        expect(notifications, 1);
-      });
+          expect(viewModel.latitudeText, '41.123457');
+          expect(viewModel.longitudeText, '14.987654');
+          expect(viewModel.isDirty, isTrue);
+          expect(notifications, 1);
+        },
+      );
 
       test('both-empty coordinates save as null and null', () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
+        );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo');
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation);
         expect(viewModel.isDirty, isTrue);
-        await settleEditorRequest(admitted: viewModel.requestSave());
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(repository.createInputs.single.latitude, isNull);
@@ -2587,16 +3064,20 @@ void main() {
       });
 
       test('a valid manual pair saves as doubles', () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
+        );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('41.5575078')
-          ..setLongitudeText('14.6485406');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setLatitudeText('41.5575078', activation: viewModel.activation)
+          ..setLongitudeText('14.6485406', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(repository.createInputs.single.latitude, 41.5575078);
@@ -2605,22 +3086,26 @@ void main() {
 
       test('only one coordinate blocks persistence', () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('41.55');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setLatitudeText('41.55', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
 
         viewModel
-          ..setLatitudeText('')
-          ..setLongitudeText('14.64');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setLatitudeText('', activation: viewModel.activation)
+          ..setLongitudeText('14.64', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
@@ -2628,15 +3113,17 @@ void main() {
 
       test('unparsable coordinates block persistence', () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('not-a-number')
-          ..setLongitudeText('14.64');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setLatitudeText('not-a-number', activation: viewModel.activation)
+          ..setLongitudeText('14.64', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
@@ -2644,35 +3131,62 @@ void main() {
 
       test('out-of-range coordinates block persistence', () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final latitudeViewModel = createViewModel(repository: repository);
+        final latitudeViewModel = await openAdminEditor(repository: repository);
         addTearDown(latitudeViewModel.dispose);
         latitudeViewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('90.000001')
-          ..setLongitudeText('0');
-        await settleEditorRequest(admitted: latitudeViewModel.requestSave());
+          ..setCity('Isernia', activation: latitudeViewModel.activation)
+          ..setName('Museo', activation: latitudeViewModel.activation)
+          ..setLatitudeText(
+            '90.000001',
+            activation: latitudeViewModel.activation,
+          )
+          ..setLongitudeText('0', activation: latitudeViewModel.activation);
+        await settleEditorRequest(
+          admitted: latitudeViewModel.requestSave(
+            activation: latitudeViewModel.activation,
+          ),
+        );
         expect(latitudeViewModel.saveSnapshot.hasFailure, isTrue);
 
         latitudeViewModel
-          ..setLatitudeText('-91')
-          ..setLongitudeText('');
-        await settleEditorRequest(admitted: latitudeViewModel.requestSave());
+          ..setLatitudeText('-91', activation: latitudeViewModel.activation)
+          ..setLongitudeText('', activation: latitudeViewModel.activation);
+        await settleEditorRequest(
+          admitted: latitudeViewModel.requestSave(
+            activation: latitudeViewModel.activation,
+          ),
+        );
         expect(latitudeViewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
 
-        final longitudeViewModel = createViewModel(repository: repository);
+        final longitudeViewModel = await openAdminEditor(
+          repository: repository,
+        );
         addTearDown(longitudeViewModel.dispose);
         longitudeViewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('0')
-          ..setLongitudeText('180.000001');
-        await settleEditorRequest(admitted: longitudeViewModel.requestSave());
+          ..setCity('Isernia', activation: longitudeViewModel.activation)
+          ..setName('Museo', activation: longitudeViewModel.activation)
+          ..setLatitudeText('0', activation: longitudeViewModel.activation)
+          ..setLongitudeText(
+            '180.000001',
+            activation: longitudeViewModel.activation,
+          );
+        await settleEditorRequest(
+          admitted: longitudeViewModel.requestSave(
+            activation: longitudeViewModel.activation,
+          ),
+        );
         expect(longitudeViewModel.saveSnapshot.hasFailure, isTrue);
 
-        longitudeViewModel.setLongitudeText('-180.5');
-        await settleEditorRequest(admitted: longitudeViewModel.requestSave());
+        longitudeViewModel.setLongitudeText(
+          '-180.5',
+          activation: longitudeViewModel.activation,
+        );
+        await settleEditorRequest(
+          admitted: longitudeViewModel.requestSave(
+            activation: longitudeViewModel.activation,
+          ),
+        );
         expect(longitudeViewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);
       });
@@ -2682,15 +3196,25 @@ void main() {
           (-90.0, -180.0),
           (90.0, 180.0),
         ]) {
-          final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(repository: repository);
+          final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
+          );
+          final viewModel = await openAdminEditor(repository: repository);
           addTearDown(viewModel.dispose);
           viewModel
-            ..setCity('Isernia')
-            ..setName('Museo')
-            ..setLatitudeText(latitude.toString())
-            ..setLongitudeText(longitude.toString());
-          await settleEditorRequest(admitted: viewModel.requestSave());
+            ..setCity('Isernia', activation: viewModel.activation)
+            ..setName('Museo', activation: viewModel.activation)
+            ..setLatitudeText(
+              latitude.toString(),
+              activation: viewModel.activation,
+            )
+            ..setLongitudeText(
+              longitude.toString(),
+              activation: viewModel.activation,
+            );
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           expect(repository.createInputs.single.latitude, latitude);
@@ -2706,18 +3230,25 @@ void main() {
               1: Result.success(sampleAdminSubmission()),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 1,
           );
           addTearDown(viewModel.dispose);
-          await settleEditorRequest(admitted: viewModel.requestLoad());
-          viewModel.setLatitudeText('41');
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
+          viewModel.setLatitudeText('41', activation: viewModel.activation);
 
           await settleEditorRequest(
-            admitted: viewModel.requestPromote(AdminPromotionTarget.place),
+            admitted: viewModel.requestPromote(
+              AdminPromotionTarget.place,
+              activation: viewModel.activation,
+            ),
           );
-          await settleEditorRequest(admitted: viewModel.requestReject());
+          await settleEditorRequest(
+            admitted: viewModel.requestReject(activation: viewModel.activation),
+          );
 
           expect(viewModel.promoteSnapshot.hasFailure, isTrue);
           expect(viewModel.rejectSnapshot.hasFailure, isTrue);
@@ -2727,17 +3258,21 @@ void main() {
       );
 
       test('successful save clears dirty exactly like other fields', () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
+        );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setCoordinates(41.5, 14.6);
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setCoordinates(41.5, 14.6, activation: viewModel.activation);
         expect(viewModel.isDirty, isTrue);
 
-        await settleEditorRequest(admitted: viewModel.requestSave());
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(viewModel.isDirty, isFalse);
@@ -2746,8 +3281,10 @@ void main() {
       test(
         'loaded coordinates survive unrelated field edits and Save',
         () async {
-          final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(
+          final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
+          );
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 3,
           );
@@ -2755,10 +3292,14 @@ void main() {
           repository.getByIdResults[3] = Result.success(
             sampleAdminSubmission(id: 3, latitude: 41.9, longitude: 14.9),
           );
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
-          viewModel.setName('Nuovo nome');
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          viewModel.setName('Nuovo nome', activation: viewModel.activation);
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           expect(repository.updateIds, <int>[3]);
@@ -2770,16 +3311,28 @@ void main() {
       test(
         'map-selected coordinates survive unrelated field edits and Save',
         () async {
-          final repository = FakeAdminContentSubmissionRepository();
-          final viewModel = createViewModel(repository: repository);
+          final repository = FakeAdminContentSubmissionRepository(
+            echoWrites: true,
+          );
+          final viewModel = await openAdminEditor(repository: repository);
           addTearDown(viewModel.dispose);
 
           viewModel
-            ..setCity('Isernia')
-            ..setName('Museo')
-            ..setCoordinates(41.123456789, 14.987654321)
-            ..setDescription(description: 'Testo', descriptionDelta: null);
-          await settleEditorRequest(admitted: viewModel.requestSave());
+            ..setCity('Isernia', activation: viewModel.activation)
+            ..setName('Museo', activation: viewModel.activation)
+            ..setCoordinates(
+              41.123456789,
+              14.987654321,
+              activation: viewModel.activation,
+            )
+            ..setDescription(
+              description: 'Testo',
+              descriptionDelta: null,
+              activation: viewModel.activation,
+            );
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.completed, isTrue);
           expect(repository.createInputs.single.latitude, 41.123457);
@@ -2789,6 +3342,7 @@ void main() {
 
       test('loaded high-precision coordinates persist bit-exact', () async {
         final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
           getByIdResults: <int, Result<AdminSubmission>>{
             1: Result.success(
               sampleAdminSubmission(
@@ -2798,15 +3352,19 @@ void main() {
             ),
           },
         );
-        final viewModel = createViewModel(
+        final viewModel = await openAdminEditor(
           repository: repository,
           submissionId: 1,
         );
         addTearDown(viewModel.dispose);
-        await settleEditorRequest(admitted: viewModel.requestLoad());
+        await settleEditorRequest(
+          admitted: viewModel.requestLoad(activation: viewModel.activation),
+        );
 
-        viewModel.setName('Solo nome');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+        viewModel.setName('Solo nome', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(repository.updateInputs.single.latitude, 41.5575078123);
@@ -2821,18 +3379,23 @@ void main() {
               1: Result.success(sampleAdminSubmission(latitude: 41.5)),
             },
           );
-          final viewModel = createViewModel(
+          final viewModel = await openAdminEditor(
             repository: repository,
             submissionId: 1,
           );
           addTearDown(viewModel.dispose);
-          await settleEditorRequest(admitted: viewModel.requestLoad());
+          await settleEditorRequest(
+            admitted: viewModel.requestLoad(activation: viewModel.activation),
+          );
 
           expect(viewModel.latitudeText, '41.5');
           expect(viewModel.longitudeText, '');
-          expect(viewModel.isDirty, isFalse);
+          // A half pair never matches a remote projection, so it needs a fix.
+          expect(viewModel.isDirty, isTrue);
 
-          await settleEditorRequest(admitted: viewModel.requestSave());
+          await settleEditorRequest(
+            admitted: viewModel.requestSave(activation: viewModel.activation),
+          );
 
           expect(viewModel.saveSnapshot.hasFailure, isTrue);
           expect(repository.updateIds, isEmpty);
@@ -2840,16 +3403,20 @@ void main() {
       );
 
       test('single decimal comma parses and saves', () async {
-        final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final repository = FakeAdminContentSubmissionRepository(
+          echoWrites: true,
+        );
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('41,55')
-          ..setLongitudeText('14,62');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setLatitudeText('41,55', activation: viewModel.activation)
+          ..setLongitudeText('14,62', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.completed, isTrue);
         expect(repository.createInputs.single.latitude, 41.55);
@@ -2858,15 +3425,17 @@ void main() {
 
       test('multiple commas block persistence', () async {
         final repository = FakeAdminContentSubmissionRepository();
-        final viewModel = createViewModel(repository: repository);
+        final viewModel = await openAdminEditor(repository: repository);
         addTearDown(viewModel.dispose);
 
         viewModel
-          ..setCity('Isernia')
-          ..setName('Museo')
-          ..setLatitudeText('41,55,5')
-          ..setLongitudeText('14,62');
-        await settleEditorRequest(admitted: viewModel.requestSave());
+          ..setCity('Isernia', activation: viewModel.activation)
+          ..setName('Museo', activation: viewModel.activation)
+          ..setLatitudeText('41,55,5', activation: viewModel.activation)
+          ..setLongitudeText('14,62', activation: viewModel.activation);
+        await settleEditorRequest(
+          admitted: viewModel.requestSave(activation: viewModel.activation),
+        );
 
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
         expect(repository.createInputs, isEmpty);

@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
 import '../../../../support/admin_editor_command_harness.dart';
+import '../../../../support/fake_repositories.dart';
 
 void main() {
   const matrix = [
@@ -100,12 +102,33 @@ void main() {
       try {
         await harness.initialize();
         harness.hold();
-        expect(harness.owner.requestPreview(), isTrue);
-        expect(harness.owner.requestFindCandidates(), isTrue);
-        expect(harness.owner.requestKeepCurrent(harness.group), isFalse);
-        expect(harness.owner.requestLoad(), isFalse);
-        expect(harness.owner.requestSave(), isTrue);
-        expect(harness.owner.requestFindCandidates(), isFalse);
+        expect(
+          harness.owner.requestPreview(activation: harness.activation),
+          isTrue,
+        );
+        expect(
+          harness.owner.requestFindCandidates(activation: harness.activation),
+          isTrue,
+        );
+        expect(
+          harness.owner.requestKeepCurrent(
+            harness.group,
+            activation: harness.activation,
+          ),
+          isFalse,
+        );
+        expect(
+          harness.owner.requestLoad(activation: harness.activation),
+          isFalse,
+        );
+        expect(
+          harness.owner.requestSave(activation: harness.activation),
+          isTrue,
+        );
+        expect(
+          harness.owner.requestFindCandidates(activation: harness.activation),
+          isFalse,
+        );
         await pumpEventQueue(times: 4);
         expect(harness.calls[9], 1);
         expect(harness.calls[10], 1);
@@ -125,4 +148,78 @@ void main() {
       }
     },
   );
+
+  test('a Save held at its Update keeps the whole Sv admission row', () async {
+    const saveLane = 1;
+    const candidatesLane = 10;
+    final harness = AdminEditorCommandHarness();
+    final owner = harness.owner;
+    try {
+      await harness.initialize();
+      harness.hold();
+      owner
+        ..setCandidateSearch('query', activation: harness.activation)
+        ..setName('Changed', activation: harness.activation);
+      expect(owner.requestSave(activation: harness.activation), isTrue);
+      final saveId = owner.saveExecutionId;
+      await pumpEventQueue(times: 4);
+
+      expect(harness.repository.updateIds, [1]);
+      expect(harness.repository.updateInputs.single.name, 'Changed');
+      expect(harness.repository.updateExpectedModifiedAt, [sampleAdminVersion]);
+      expect(harness.saveRefreshes, 0);
+
+      final ids = harness.executionIds;
+      final snapshots = harness.snapshots;
+      final calls = harness.calls;
+      var notifications = 0;
+      void count() => notifications++;
+      owner.addListener(count);
+      for (var lane = 0; lane < matrix.length; lane++) {
+        if (matrix[saveLane][lane] == 'Y') continue;
+        final name = AdminEditorCommandHarness.laneNames[lane];
+        expect(harness.requests[lane](), isFalse, reason: name);
+        await pumpEventQueue(times: 4);
+        expect(harness.executionIds, ids, reason: name);
+        for (var other = 0; other < matrix.length; other++) {
+          expect(harness.snapshots[other], same(snapshots[other]));
+        }
+        expect(harness.calls, calls, reason: name);
+        expect(owner.candidateSearch, 'query');
+        expect(notifications, 0, reason: name);
+      }
+      owner.removeListener(count);
+      expect(harness.requests[candidatesLane](), isTrue);
+      await pumpEventQueue(times: 4);
+      expect(harness.calls[candidatesLane], 1);
+      harness.releaseLane(candidatesLane);
+      await pumpEventQueue(times: 4);
+
+      final runs = <bool>[];
+      owner.addListener(() {
+        final running = owner.saveSnapshot.isRunning;
+        if (runs.isEmpty || runs.last != running) runs.add(running);
+      });
+      harness.updateGate.complete(Result.success(harness.submission));
+      await pumpEventQueue(times: 4);
+      expect(harness.saveRefreshes, 1);
+      expect(owner.saveSnapshot.isRunning, isTrue);
+      harness.refreshGate.complete(harness.repository.getByIdResults[1]!);
+      await pumpEventQueue(times: 4);
+      expect(owner.saveSnapshot.completed, isTrue);
+      expect(owner.saveExecutionId, saveId);
+      expect(runs.last, isFalse);
+      expect(runs.where((running) => !running), hasLength(1));
+      expect(harness.saveRefreshes, 1);
+      expect(harness.repository.updateIds, [1]);
+      expect(owner.isDirty, isFalse);
+
+      expect(owner.requestSave(activation: harness.activation), isTrue);
+      expect(owner.saveExecutionId, greaterThan(saveId!));
+    } finally {
+      owner.dispose();
+      harness.release();
+      await pumpEventQueue(times: 4);
+    }
+  });
 }

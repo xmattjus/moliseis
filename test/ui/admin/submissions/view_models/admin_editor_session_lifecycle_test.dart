@@ -8,7 +8,10 @@ import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
@@ -21,12 +24,16 @@ void main() {
   late FakeContentSubmissionRepository content;
   late List<Completer<XFile?>> pickerResults;
   late AdminSubmissionEditorViewModel editor;
+  late ControllableAdminAuth auth;
+  late MockLogger logger;
   const account = AdminEditorSessionHarness.accountA;
   const token = '2026-10-27T12:30:00.123456+00:00';
 
-  setUp(() {
-    addTearDown(installCommandTestReporting(MockLogger()));
+  setUp(() async {
+    logger = MockLogger();
+    addTearDown(installCommandTestReporting(logger));
     final session = AdminEditorSessionHarness().session;
+    auth = startAdminEditorAuth();
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
     pickerResults = [];
@@ -41,9 +48,22 @@ void main() {
           return result.future;
         },
       ),
+      auth: auth.viewModel,
     );
     addTearDown(editor.dispose);
+    await auth.settle();
   });
+
+  /// Replaces the Auth interval, as another moderator signing in does.
+  Future<void> signIn(String accountId) async {
+    auth
+      ..setUser(makeAuthUser(id: accountId, isAdmin: true))
+      ..emit(AuthChangeEvent.signedIn);
+    await pumpEventQueue(times: 4);
+    auth.viewModel.requestVerification();
+    await auth.settle();
+    expect(auth.viewModel.authority?.accountId, accountId);
+  }
 
   Future<void> openExisting() async {
     editor.activate(accountId: account, submissionId: 1);
@@ -151,9 +171,9 @@ void main() {
     await settleEditorRequest(admitted: true);
     expect(remote.updateIds, [1]);
 
-    editor
-      ..revoke()
-      ..activate(accountId: AdminEditorSessionHarness.accountB);
+    editor.revoke();
+    await signIn(AdminEditorSessionHarness.accountB);
+    editor.activate(accountId: AdminEditorSessionHarness.accountB);
     final nextActivation = editor.activation;
     expect(editor.name, isNull);
     reply.complete(
@@ -178,13 +198,15 @@ void main() {
       final firstId = editor.sessionId;
       editor
         ..setName('A1 fields', activation: a1)
-        ..revoke()
-        ..activate(accountId: AdminEditorSessionHarness.accountB);
+        ..revoke();
+      await signIn(AdminEditorSessionHarness.accountB);
+      editor.activate(accountId: AdminEditorSessionHarness.accountB);
       final b = editor.activation;
       editor
         ..setName('B fields', activation: b)
-        ..revoke()
-        ..activate(accountId: account);
+        ..revoke();
+      await signIn(account);
+      editor.activate(accountId: account);
       final a2 = editor.activation;
 
       expect(editor.sessionId, isNot(firstId));
@@ -323,14 +345,7 @@ void main() {
   );
 
   test('logout retires the editor while an entered Update settles', () async {
-    final auth = ControllableAdminAuth(
-      initialUser: makeAuthUser(id: account, isAdmin: true),
-    );
-    addTearDown(auth.dispose);
-    await auth.settle();
-    editor
-      ..bindAuth(auth.viewModel)
-      ..activate(accountId: account, submissionId: 1);
+    editor.activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Original', modifiedAtToken: token),
     );
@@ -356,6 +371,149 @@ void main() {
     expect(editor.selectedAssets, isEmpty);
     expect(remote.updateIds, [1]);
     expect(remote.addAssetCalls, isEmpty);
+  });
+
+  group('Load with unsaved fields', () {
+    const newer = '2026-10-27T12:30:01.123456+00:00';
+
+    Result<AdminSubmission> detail(String name) => Result.success(
+      sampleAdminSubmission(name: name, modifiedAtToken: newer),
+    );
+
+    void expectUnsaved(String name) {
+      expect(editor.name, name);
+      expect(editor.isDirty, isTrue);
+      expect(editor.hasDiscardableWork, isTrue);
+      expect(remote.updateIds, isEmpty);
+    }
+
+    test('edited before it, a compatible response completes', () async {
+      await openExisting();
+      final activation = editor.activation;
+      editor.setName('Mine', activation: activation);
+      remote.getByIdResults[1] = detail('Original');
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: activation),
+      );
+      expect(remote.getByIdIds, [1, 1]);
+      expect(editor.loadSnapshot.completed, isTrue);
+      expectUnsaved('Mine');
+      expect(editor.canRequestSave, isTrue);
+    });
+
+    test('edited before it, a raw failure is reported once', () async {
+      await openExisting();
+      final activation = editor.activation;
+      editor.setName('Mine', activation: activation);
+      final failure = StateError('unexpected read failure');
+      remote.onGetById = (_) => Future<Result<AdminSubmission>>.error(failure);
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: activation),
+      );
+      expect(editor.loadSnapshot.error, same(failure));
+      expect(editor.loadSnapshot.completed, isFalse);
+      expect(logger.calls.map((call) => call.error), [same(failure)]);
+      expectUnsaved('Mine');
+      expect(editor.canRequestSave, isFalse);
+      expect(remote.getByIdIds, [1, 1]);
+      expect(editor.canRequestLoad, isTrue);
+    });
+
+    for (final compatible in [true, false]) {
+      test('edited after admission but before the read '
+          '(compatible: $compatible)', () async {
+        await openExisting();
+        final activation = editor.activation;
+        final reads = remote.getByIdIds.length;
+        final response = Completer<Result<AdminSubmission>>();
+        remote.onGetById = (_) => response.future;
+        int? readsAtEdit;
+        void edit() {
+          if (readsAtEdit != null || !editor.loadSnapshot.isRunning) return;
+          readsAtEdit = remote.getByIdIds.length;
+          editor.setName('Mine', activation: activation);
+        }
+
+        editor.addListener(edit);
+        final admitted = editor.requestLoad(activation: activation);
+        expect(readsAtEdit, reads, reason: 'edited before the read');
+        await settleEditorRequest(admitted: admitted);
+        editor.removeListener(edit);
+        expect(remote.getByIdIds, hasLength(reads + 1));
+
+        response.complete(detail(compatible ? 'Original' : 'Other'));
+        await settleEditorRequest(admitted: admitted);
+        expect(editor.loadSnapshot.completed, compatible);
+        expect(editor.recoveryObservation != null, !compatible);
+        expect(editor.canRequestSave, compatible);
+        expectUnsaved('Mine');
+      });
+    }
+
+    test('edited during the read, only a new read completes', () async {
+      await openExisting();
+      final activation = editor.activation;
+      final response = Completer<Result<AdminSubmission>>();
+      remote.onGetById = (_) => response.future;
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: activation),
+      );
+      expect(remote.getByIdIds, [1, 1]);
+      editor.setName('Mine', activation: activation);
+      response.complete(detail('Original'));
+      await settleEditorRequest(admitted: true);
+      expect(editor.loadSnapshot.isRunning, isFalse);
+      expect(editor.loadSnapshot.completed, isFalse);
+      expectUnsaved('Mine');
+      expect(editor.canRequestSave, isFalse);
+
+      remote
+        ..onGetById = null
+        ..getByIdResults[1] = detail('Original');
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: activation),
+      );
+      expect(editor.loadSnapshot.completed, isTrue);
+      expectUnsaved('Mine');
+      expect(editor.canRequestSave, isTrue);
+    });
+
+    for (final succeeds in [true, false]) {
+      test('authority lost during the read discards them '
+          '(late success: $succeeds)', () async {
+        await openExisting();
+        final activation = editor.activation;
+        editor.setName('Mine', activation: activation);
+        final response = Completer<Result<AdminSubmission>>();
+        remote.onGetById = (_) => response.future;
+        await settleEditorRequest(
+          admitted: editor.requestLoad(activation: activation),
+        );
+        expect(remote.getByIdIds, [1, 1]);
+        expectUnsaved('Mine');
+
+        await signIn(AdminEditorSessionHarness.accountB);
+        expect(editor.activation, isNull);
+        expect(editor.name, isNull);
+        expect(editor.hasDiscardableWork, isFalse);
+        editor.activate(accountId: AdminEditorSessionHarness.accountB);
+        final next = editor.activation;
+        editor.setName('Next', activation: next);
+
+        response.complete(
+          succeeds ? detail('Original') : Result.error(Exception('late')),
+        );
+        await settleEditorRequest(admitted: true);
+        expect(editor.isActivationCurrent(next), isTrue);
+        expect(editor.submissionId, isNull);
+        expect(editor.name, 'Next');
+        expect(editor.status, isNull);
+        expect(editor.hasLoadedDetail, isFalse);
+        expect(editor.loadSnapshot.data, isNull);
+        expect(editor.loadExecutionId, isNull);
+        expect(editor.recoveryState, AdminEditorRecoveryState.none);
+      });
+    }
   });
 }
 

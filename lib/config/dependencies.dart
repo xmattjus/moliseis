@@ -212,7 +212,8 @@ List<SingleChildWidget> providers(
       repository: context.read(),
       contentSubmissionRepository: context.read(),
       editorSession: AdminEditorSession(),
-    )..bindAuth(context.read<AdminAuthViewModel>()),
+      auth: context.read(),
+    ),
   ),
   ChangeNotifierProvider<ThemeViewModel>(
     create: (context) {

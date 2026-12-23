@@ -14,6 +14,7 @@ import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
@@ -30,16 +31,18 @@ const _v3 = '2026-10-27T12:30:02.123456+00:00';
 void main() {
   late FakeAdminContentSubmissionRepository remote;
   late AdminSubmissionEditorViewModel editor;
+  late ControllableAdminAuth auth;
   late FakeContentSubmissionRepository content;
   late FakeImagePicker picker;
   late List<XFile> selections;
   late TestImageFiles files;
   late int lostDataCalls;
 
-  setUp(() {
+  setUp(() async {
     addTearDown(installCommandTestReporting(MockLogger()));
     remote = FakeAdminContentSubmissionRepository();
     final session = AdminEditorSessionHarness().session;
+    auth = startAdminEditorAuth();
     content = FakeContentSubmissionRepository();
     selections = [];
     lostDataCalls = 0;
@@ -58,8 +61,10 @@ void main() {
       contentSubmissionRepository: content,
       imagePicker: picker,
       editorSession: session,
+      auth: auth.viewModel,
     );
     addTearDown(editor.dispose);
+    await auth.settle();
   });
 
   Future<void> pick(XFile file) async {
@@ -416,6 +421,7 @@ void main() {
         contentSubmissionRepository: content,
         imagePicker: batchPicker,
         editorSession: AdminEditorSessionHarness().session,
+        auth: auth.viewModel,
       );
       addTearDown(batchEditor.dispose);
       batchEditor.activate(accountId: _account);
@@ -609,6 +615,7 @@ void main() {
         contentSubmissionRepository: content,
         imagePicker: FakeImagePicker(onPickMultiImage: () => reply.future),
         editorSession: AdminEditorSessionHarness().session,
+        auth: auth.viewModel,
       );
       addTearDown(resumed.dispose);
       resumed.activate(accountId: _account);
@@ -634,11 +641,6 @@ void main() {
   }
 
   test('logout retires the editor while an entered Update settles', () async {
-    final auth = startControllableAdminAuth(
-      initialUser: makeAuthUser(id: _account, isAdmin: true),
-    );
-    await _until(() => auth.viewModel.isAdmin);
-    editor.bindAuth(auth.viewModel);
     final account = auth.viewModel.authority!.accountId;
     editor.activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(

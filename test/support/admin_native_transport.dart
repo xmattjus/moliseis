@@ -14,7 +14,14 @@ final class AdminNativeTransport {
   static const successor = '22222222-2222-4222-8222-222222222222';
   static const cursor = '2026-11-30T12:00:00Z';
 
+  /// Identity and version of the one row a `create` answers with.
+  static const createdId = 43;
+  static const createdAt = '2026-11-30T12:02:00Z';
+
   final requests = <(String, String?)>[];
+
+  /// Target and expected version sent with each `update`.
+  final updates = <(int, String?)>[];
   final verification = Completer<void>();
   Completer<void>? syncResponse;
   Completer<void>? updateResponse;
@@ -24,6 +31,7 @@ final class AdminNativeTransport {
   bool denyAdmin = false;
   String name = 'Disposable place';
   String modifiedAt = cursor;
+  Map<String, dynamic>? _created;
   int syncCalls = 0;
   int userLookups = 0;
 
@@ -87,10 +95,21 @@ final class AdminNativeTransport {
             return json({'code': 'CONTROLLED_FAILURE'}, 500);
           }
         }
+        final input = body['input'] as Map<String, dynamic>?;
+        final onCreated = body['submission_id'] == createdId;
+        if (operation == 'create') _storeCreated(input!, createdAt);
         if (operation == 'update') {
+          updates.add((
+            body['submission_id'] as int,
+            body['expected_modified_at'] as String?,
+          ));
           await updateResponse?.future;
-          name = (body['input'] as Map<String, dynamic>)['name'] as String;
-          modifiedAt = '2026-11-30T12:01:00Z';
+          if (onCreated) {
+            _storeCreated(input!, '2026-11-30T12:03:00Z');
+          } else {
+            name = input!['name'] as String;
+            modifiedAt = '2026-11-30T12:01:00Z';
+          }
         }
         final submission = {
           'id': 42,
@@ -110,7 +129,9 @@ final class AdminNativeTransport {
           'list' => json({
             'submissions': [submission],
           }),
-          'getById' || 'update' => json({'submission': submission}),
+          'create' => json({'submission': _created, 'outcome': 'created'}),
+          'getById' ||
+          'update' => json({'submission': onCreated ? _created : submission}),
           'changeStatus' => json({
             'ok': true,
             'status': 'rejected',
@@ -125,6 +146,15 @@ final class AdminNativeTransport {
         throw StateError('Unexpected fixture endpoint $path');
     }
   }
+
+  void _storeCreated(Map<String, dynamic> input, String version) => _created = {
+    ...input,
+    'id': createdId,
+    'status': 'pending',
+    'assets': <Object>[],
+    'created_at': createdAt,
+    'modified_at': version,
+  };
 
   ({String account, bool admin})? _principal(http.Request request) =>
       _principals[request.headers['authorization']?.substring(

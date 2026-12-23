@@ -230,7 +230,8 @@ List<SingleChildWidget> buildSyncProviders(
         contentSubmissionRepository: context
             .read<ContentSubmissionRepository>(),
         editorSession: adminLocal.session,
-      )..bindAuth(auth.viewModel),
+        auth: auth.viewModel,
+      ),
     ),
     Provider<EventRepository>.value(value: eventRepo),
     Provider<PlaceRepository>.value(value: placeRepo),

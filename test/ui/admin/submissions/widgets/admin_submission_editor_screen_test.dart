@@ -33,6 +33,7 @@ import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 
 import '../../../../support/admin_editor_interactions.dart';
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_moderation_error_cases.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_cache_manager.dart';
@@ -131,7 +132,15 @@ void main() {
     late Widget app;
     late StateSetter rebuildEditor;
 
+    // The callbacks follow the route's contract and record what it receives.
+    late List<int> saveAdmissions;
+    late List<String> moderationCloses;
+    late bool closesAfterModeration;
+
     setUp(() {
+      saveAdmissions = [];
+      moderationCloses = [];
+      closesAfterModeration = true;
       repository = FakeAdminContentSubmissionRepository();
       contentSubmissionRepository = FakeContentSubmissionRepository();
       router = GoRouter(
@@ -144,9 +153,25 @@ void main() {
           GoRoute(
             path: '/editor',
             builder: (_, _) => StatefulBuilder(
-              builder: (_, setState) {
+              builder: (context, setState) {
                 rebuildEditor = setState;
-                return AdminSubmissionEditorScreen(viewModel: viewModel);
+                final owner = viewModel;
+                return AdminSubmissionEditorScreen(
+                  viewModel: owner,
+                  onBack: () => Navigator.maybePop(context),
+                  onSaveAdmitted: (_, execution) =>
+                      saveAdmissions.add(execution),
+                  onModerationClose: (activation, lane, execution) {
+                    moderationCloses.add(lane);
+                    if (!closesAfterModeration ||
+                        !owner.isActivationCurrent(activation)) {
+                      return false;
+                    }
+                    Navigator.of(context).pop(true);
+                    return true;
+                  },
+                  sourceActive: () => owner.activation != null,
+                );
               },
             ),
           ),
@@ -172,6 +197,13 @@ void main() {
     tearDown(() {
       router.dispose();
     });
+
+    /// Holds the next detail read, where a Save without changes enters.
+    Completer<Result<AdminSubmission>> holdRefresh() {
+      final refresh = Completer<Result<AdminSubmission>>();
+      repository.onGetById = (_) => refresh.future;
+      return refresh;
+    }
 
     testOwnerUI(
       'manual lookup shows canonical targets and nonblocking warnings',
@@ -199,12 +231,13 @@ void main() {
             ],
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -287,22 +320,28 @@ void main() {
             ),
           ),
         );
-        repository.previewResult = Result.success(
-          AdminEventMergePreview(
-            targetEventId: 42,
-            submissionVersionToken: 's',
-            eventVersionToken: 'e',
-            groups: [group],
-          ),
-        );
-        viewModel = AdminSubmissionEditorViewModel(
+        repository
+          ..previewResult = Result.success(
+            AdminEventMergePreview(
+              targetEventId: 42,
+              submissionVersionToken: 's',
+              eventVersionToken: 'e',
+              groups: [group],
+            ),
+          )
+          ..echoWrites = true;
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        expect(viewModel.requestPreview(), isTrue);
+        expect(
+          viewModel.requestPreview(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -332,7 +371,7 @@ void main() {
         );
         expect(viewModel.city, 'Termoli');
         expect(viewModel.name, 'Edited after keep');
-        expect(viewModel.requestSave(), isTrue);
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         expect(repository.updateInputs.last.city, 'Termoli');
         expect(repository.updateInputs.last.name, 'Edited after keep');
@@ -355,14 +394,15 @@ void main() {
             message: 'Backend',
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        viewModel.selectTargetEvent(42);
+        viewModel.selectTargetEvent(42, activation: viewModel.activation);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
@@ -406,28 +446,43 @@ void main() {
               ),
             ),
           );
-          repository.previewResult = Result.success(
-            AdminEventMergePreview(
-              targetEventId: 42,
-              submissionVersionToken: 's',
-              eventVersionToken: 'e',
-              groups: [group],
-            ),
-          );
-          viewModel = AdminSubmissionEditorViewModel(
+          repository
+            ..previewResult = Result.success(
+              AdminEventMergePreview(
+                targetEventId: 42,
+                submissionVersionToken: 's',
+                eventVersionToken: 'e',
+                groups: [group],
+              ),
+            )
+            ..echoWrites = true;
+          viewModel = await openAdminEditor(
+            tester: tester,
             repository: repository,
             contentSubmissionRepository: contentSubmissionRepository,
             submissionId: 1,
           );
-          expect(viewModel.requestLoad(), isTrue);
+          expect(
+            viewModel.requestLoad(activation: viewModel.activation),
+            isTrue,
+          );
           await pumpCommandTurns(tester);
-          expect(viewModel.requestPreview(), isTrue);
+          expect(
+            viewModel.requestPreview(activation: viewModel.activation),
+            isTrue,
+          );
           await pumpCommandTurns(tester);
           await tester.pumpWidget(app);
           unawaited(router.push('/editor'));
           await tester.pumpAndSettle();
           await showAdminEditorActions(tester);
-          expect(viewModel.requestKeepCurrent(group), isTrue);
+          expect(
+            viewModel.requestKeepCurrent(
+              group,
+              activation: viewModel.activation,
+            ),
+            isTrue,
+          );
           await pumpCommandTurns(tester);
           await tester.pumpAndSettle();
           final input = find.descendant(
@@ -461,9 +516,18 @@ void main() {
                 groups: [nameGroup],
               ),
             );
-            expect(viewModel.requestPreview(), isTrue);
+            expect(
+              viewModel.requestPreview(activation: viewModel.activation),
+              isTrue,
+            );
             await pumpCommandTurns(tester);
-            expect(viewModel.requestKeepCurrent(nameGroup), isTrue);
+            expect(
+              viewModel.requestKeepCurrent(
+                nameGroup,
+                activation: viewModel.activation,
+              ),
+              isTrue,
+            );
             await pumpCommandTurns(tester);
             await tester.pumpAndSettle();
             final title = find.descendant(
@@ -479,7 +543,10 @@ void main() {
               'New edit',
             );
             expect(viewModel.name, 'New edit');
-            expect(viewModel.requestSave(), isTrue);
+            expect(
+              viewModel.requestSave(activation: viewModel.activation),
+              isTrue,
+            );
             await pumpCommandTurns(tester);
             expect(repository.updateInputs.last.name, 'New edit');
             expect(repository.updateInputs.last.city, currentCity);
@@ -523,28 +590,38 @@ void main() {
               groups: [],
             ),
           );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
         await showAdminEditorActions(tester);
-        expect(viewModel.requestLink(42), isTrue);
+        expect(
+          viewModel.requestLink(42, activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         await tester.pumpAndSettle();
         expect(find.textContaining('La fonte è cambiata'), findsOneWidget);
         await tester.pump(const Duration(seconds: 6));
         await tester.pumpAndSettle();
-        expect(viewModel.requestPreview(), isTrue);
+        expect(
+          viewModel.requestPreview(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         final pending = Completer<Result<AdminEventResolution>>();
         repository.pendingApply = pending;
-        expect(viewModel.requestApply(), isTrue);
+        expect(
+          viewModel.requestApply(activation: viewModel.activation),
+          isTrue,
+        );
         await tester.pump();
         expect(find.textContaining('La fonte è cambiata'), findsNothing);
         pending.complete(
@@ -584,12 +661,13 @@ void main() {
             ),
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -652,14 +730,15 @@ void main() {
             message: 'Changed',
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        viewModel.selectTargetEvent(42);
+        viewModel.selectTargetEvent(42, activation: viewModel.activation);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
@@ -714,8 +793,11 @@ void main() {
         repository.linkResult = const Result.success(
           AdminEventResolution(outcome: 'linked', eventId: 42),
         );
-        viewModel.selectTargetEvent(42);
-        expect(viewModel.requestLink(42), isTrue);
+        viewModel.selectTargetEvent(42, activation: viewModel.activation);
+        expect(
+          viewModel.requestLink(42, activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         await tester.pumpAndSettle();
         expect(repository.sourceOptions.last.$4, 'z');
@@ -740,12 +822,13 @@ void main() {
           ),
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -766,7 +849,10 @@ void main() {
             .onChanged,
         isNull,
       );
-      viewModel.setEventEnabled(enabled: false);
+      viewModel.setEventEnabled(
+        enabled: false,
+        activation: viewModel.activation,
+      );
       expect(viewModel.startDate, isNotNull);
       expect(viewModel.isDirty, isFalse);
     }, disposeOwners: () => viewModel.dispose());
@@ -794,19 +880,20 @@ void main() {
             message: 'Start required',
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
         await showAdminEditorActions(tester);
-        viewModel.setName('Edited');
-        expect(viewModel.requestSave(), isTrue);
+        viewModel.setName('Edited', activation: viewModel.activation);
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpAndSettle();
         expect(
@@ -838,12 +925,13 @@ void main() {
             ),
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -873,12 +961,13 @@ void main() {
           endDate: DateTime.utc(2026, 3, 30, 21, 59, 59, 999, 999),
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -908,7 +997,8 @@ void main() {
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
         );
@@ -946,7 +1036,8 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
       );
@@ -975,12 +1066,13 @@ void main() {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(assets: <AdminSubmissionAsset>[asset]),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -1035,12 +1127,16 @@ void main() {
           repository.getByIdResults[1] = Result.success(
             sampleAdminSubmission(status: status),
           );
-          viewModel = AdminSubmissionEditorViewModel(
+          viewModel = await openAdminEditor(
+            tester: tester,
             repository: repository,
             contentSubmissionRepository: contentSubmissionRepository,
             submissionId: 1,
           );
-          expect(viewModel.requestLoad(), isTrue);
+          expect(
+            viewModel.requestLoad(activation: viewModel.activation),
+            isTrue,
+          );
           await pumpCommandTurns(tester);
           await tester.pumpWidget(app);
           unawaited(router.push('/editor'));
@@ -1062,13 +1158,14 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final pendingPicker = Completer<XFile?>();
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         imagePicker: FakeImagePicker(onPickImage: () => pendingPicker.future),
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1116,12 +1213,13 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1154,12 +1252,13 @@ void main() {
           ),
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1189,12 +1288,13 @@ void main() {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(assets: const <AdminSubmissionAsset>[asset]),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1243,19 +1343,23 @@ void main() {
           assets: const <AdminSubmissionAsset>[asset],
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      expect(viewModel.requestAddAsset(), isTrue);
+      expect(
+        viewModel.requestAddAsset(activation: viewModel.activation),
+        isTrue,
+      );
       await pumpCommandTurns(tester);
       await tester.pump();
       expect(viewModel.addAssetSnapshot.hasFailure, isTrue);
@@ -1265,7 +1369,10 @@ void main() {
       );
       $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
 
-      expect(viewModel.requestDeleteAsset(2), isTrue);
+      expect(
+        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        isTrue,
+      );
       await pumpCommandTurns(tester);
       await tester.pump();
       expect(viewModel.deleteAssetSnapshot.hasFailure, isTrue);
@@ -1293,12 +1400,13 @@ void main() {
             sampleAdminSubmission(assets: const <AdminSubmissionAsset>[asset]),
           )
           ..pendingDeleteAsset = pendingDelete;
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -1309,7 +1417,10 @@ void main() {
           tester,
           find.byType(ContentSubmissionAssetListItem),
         );
-        expect(viewModel.requestDeleteAsset(2), isTrue);
+        expect(
+          viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+          isTrue,
+        );
         await tester.pump();
 
         expect(
@@ -1367,12 +1478,13 @@ void main() {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(assets: const <AdminSubmissionAsset>[asset]),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1383,7 +1495,10 @@ void main() {
         'Isernia',
       );
 
-      expect(viewModel.requestDeleteAsset(2), isTrue);
+      expect(
+        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        isTrue,
+      );
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
 
@@ -1397,12 +1512,14 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      repository.echoWrites = true;
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -1461,12 +1578,14 @@ void main() {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(category: ContentCategory.unknown),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      repository.echoWrites = true;
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1528,16 +1647,14 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final pendingUpdate = Completer<Result<AdminSubmission>>();
-      repository
-        ..getByIdResults[1] = Result.success(sampleAdminSubmission())
-        ..pendingUpdate = pendingUpdate;
-      viewModel = AdminSubmissionEditorViewModel(
+      repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1548,8 +1665,17 @@ void main() {
         find.widgetWithText(FilledButton, 'Salva modifiche'),
       );
 
+      for (final action in ['Pubblica come luogo', 'Rifiuta']) {
+        final button = find.widgetWithText(FilledButton, action);
+        expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      }
+      // Without changes, only the pending Save can disable moderation.
+      final refresh = holdRefresh();
       await tester.tap(find.widgetWithText(FilledButton, 'Salva modifiche'));
-      await tester.pump();
+      await pumpCommandTurns(tester);
+      expect(repository.getByIdIds, [1, 1]);
+      expect(saveAdmissions, [viewModel.saveExecutionId]);
+      expect(viewModel.isDirty, isFalse);
 
       expect(
         tester
@@ -1565,7 +1691,7 @@ void main() {
             .onPressed,
         isNull,
       );
-      pendingUpdate.complete(Result.success(sampleAdminSubmission()));
+      refresh.complete(Result.success(sampleAdminSubmission()));
       await tester.pumpAndSettle();
     }, disposeOwners: () => viewModel.dispose());
 
@@ -1573,16 +1699,14 @@ void main() {
         'during confirmation', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final pendingUpdate = Completer<Result<AdminSubmission>>();
-      repository
-        ..getByIdResults[1] = Result.success(sampleAdminSubmission())
-        ..pendingUpdate = pendingUpdate;
-      viewModel = AdminSubmissionEditorViewModel(
+      repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1598,11 +1722,14 @@ void main() {
         findsOneWidget,
       );
 
-      expect(viewModel.requestSave(), isTrue);
-      await tester.pump();
+      final refresh = holdRefresh();
+      expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+      await pumpCommandTurns(tester);
+      expect(repository.getByIdIds, [1, 1]);
       expect(viewModel.saveSnapshot.isRunning, isTrue);
-      pendingUpdate.complete(Result.success(sampleAdminSubmission()));
+      refresh.complete(Result.success(sampleAdminSubmission()));
       await tester.pumpAndSettle();
+      expect(viewModel.saveSnapshot.completed, isTrue);
 
       expect(
         find.text('Confermi di voler pubblicare questo contributo come luogo?'),
@@ -1624,16 +1751,14 @@ void main() {
           'during its confirmation ($dialogAction)', (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final pendingUpdate = Completer<Result<AdminSubmission>>();
-        repository
-          ..getByIdResults[1] = Result.success(sampleAdminSubmission())
-          ..pendingUpdate = pendingUpdate;
-        viewModel = AdminSubmissionEditorViewModel(
+        repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -1649,11 +1774,14 @@ void main() {
           findsOneWidget,
         );
 
-        expect(viewModel.requestSave(), isTrue);
-        await tester.pump();
+        final refresh = holdRefresh();
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        await pumpCommandTurns(tester);
+        expect(repository.getByIdIds, [1, 1]);
         expect(viewModel.saveSnapshot.isRunning, isTrue);
-        pendingUpdate.complete(Result.success(sampleAdminSubmission()));
+        refresh.complete(Result.success(sampleAdminSubmission()));
         await tester.pumpAndSettle();
+        expect(viewModel.saveSnapshot.completed, isTrue);
 
         await tester.tap(
           find.widgetWithText(
@@ -1675,13 +1803,14 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final pendingPick = Completer<XFile?>();
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         imagePicker: FakeImagePicker(onPickImage: () => pendingPick.future),
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -1692,7 +1821,10 @@ void main() {
       await tester.tap(publish);
       await tester.pumpAndSettle();
 
-      expect(viewModel.requestAddAsset(), isTrue);
+      expect(
+        viewModel.requestAddAsset(activation: viewModel.activation),
+        isTrue,
+      );
       await tester.pump();
       expect(viewModel.addAssetSnapshot.isRunning, isTrue);
       await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
@@ -1712,19 +1844,20 @@ void main() {
       repository
         ..getByIdResults[1] = Result.success(sampleAdminSubmission())
         ..pendingReject = pendingReject;
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      expect(viewModel.requestReject(), isTrue);
+      expect(viewModel.requestReject(activation: viewModel.activation), isTrue);
       await tester.pump();
 
       expect(
@@ -1747,12 +1880,13 @@ void main() {
         repository
           ..getByIdResults[1] = Result.success(sampleAdminSubmission())
           ..updateResult = Result.error(TestException('update failed'));
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         await tester.pumpAndSettle();
@@ -1788,12 +1922,13 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -1825,18 +1960,52 @@ void main() {
       expect(find.text('SHELL_MARKER'), findsOneWidget);
     }, disposeOwners: () => viewModel.dispose());
 
+    for (final closes in [true, false]) {
+      testOwnerUI('asks the route once after moderation (closes: $closes)', (
+        tester,
+      ) async {
+        closesAfterModeration = closes;
+        repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+        viewModel = await openAdminEditor(
+          tester: tester,
+          repository: repository,
+          submissionId: 1,
+          load: true,
+        );
+        await tester.pumpWidget(app);
+        unawaited(router.push('/editor'));
+        await tester.pumpAndSettle();
+
+        expect(
+          viewModel.requestReject(activation: viewModel.activation),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        viewModel.setCandidateSearch('later', activation: viewModel.activation);
+        await tester.pumpAndSettle();
+
+        expect(viewModel.rejectSnapshot.completed, isTrue);
+        expect(moderationCloses, ['reject']);
+        expect(
+          find.byType(AdminSubmissionEditorScreen),
+          closes ? findsNothing : findsOneWidget,
+        );
+      }, disposeOwners: () => viewModel.dispose());
+    }
+
     testOwnerUI('publishes a place draft after explicit confirmation', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -1879,12 +2048,13 @@ void main() {
           endDate: DateTime.utc(2026, 9, 20, 12),
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -1932,14 +2102,18 @@ void main() {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(startDate: DateTime.utc(2026, 3, 29, 0, 30)),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
-      viewModel.setStartClockTime(EventClockTime(2, 30));
+      viewModel.setStartClockTime(
+        EventClockTime(2, 30),
+        activation: viewModel.activation,
+      );
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
       unawaited(router.push('/editor'));
@@ -1966,12 +2140,13 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -2020,7 +2195,13 @@ void main() {
               ),
             );
 
-          expect(viewModel.requestPromote(AdminPromotionTarget.place), isTrue);
+          expect(
+            viewModel.requestPromote(
+              AdminPromotionTarget.place,
+              activation: viewModel.activation,
+            ),
+            isTrue,
+          );
           await pumpCommandTurns(tester);
           await tester.pump();
 
@@ -2054,12 +2235,13 @@ void main() {
           ],
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -2129,19 +2311,23 @@ void main() {
           sampleAdminSubmission(assets: const <AdminSubmissionAsset>[asset]),
         )
         ..pendingDeleteAsset = pendingDelete;
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      expect(viewModel.requestDeleteAsset(2), isTrue);
+      expect(
+        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        isTrue,
+      );
       await tester.pump();
       expect(viewModel.deleteAssetSnapshot.isRunning, isTrue);
 
@@ -2166,16 +2352,14 @@ void main() {
         'interaction afterwards', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final pendingUpdate = Completer<Result<AdminSubmission>>();
-      repository
-        ..getByIdResults[1] = Result.success(sampleAdminSubmission())
-        ..pendingUpdate = pendingUpdate;
-      viewModel = AdminSubmissionEditorViewModel(
+      repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -2186,8 +2370,11 @@ void main() {
         find.widgetWithText(FilledButton, 'Salva modifiche'),
       );
 
-      expect(viewModel.requestSave(), isTrue);
-      await tester.pump();
+      final refresh = holdRefresh();
+      expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+      await pumpCommandTurns(tester);
+      expect(repository.getByIdIds, [1, 1]);
+      expect(viewModel.saveSnapshot.isRunning, isTrue);
 
       // Tapping the city field while saving cannot dirty the editor.
       await tester.tap(
@@ -2198,7 +2385,7 @@ void main() {
       expect(viewModel.isDirty, isFalse);
       expect(viewModel.city, 'Campobasso');
 
-      pendingUpdate.complete(Result.success(sampleAdminSubmission()));
+      refresh.complete(Result.success(sampleAdminSubmission()));
       await tester.pumpAndSettle();
       // Save keeps the editor open for further edits.
       expect(find.text('SHELL_MARKER'), findsNothing);
@@ -2221,12 +2408,13 @@ void main() {
           ],
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -2281,12 +2469,13 @@ void main() {
           ],
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
         submissionId: 1,
       );
-      expect(viewModel.requestLoad(), isTrue);
+      expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
@@ -2333,7 +2522,8 @@ void main() {
           message: 'Profile is incomplete.',
         ),
       );
-      viewModel = AdminSubmissionEditorViewModel(
+      viewModel = await openAdminEditor(
+        tester: tester,
         repository: repository,
         contentSubmissionRepository: contentSubmissionRepository,
       );
@@ -2366,14 +2556,15 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      viewModel =
-          AdminSubmissionEditorViewModel(
-              repository: repository,
-              contentSubmissionRepository: contentSubmissionRepository,
-            )
-            ..setCity('Isernia')
-            ..setName('Sagra del Tartufo')
-            ..setEventEnabled(enabled: true);
+      viewModel = await openAdminEditor(
+        tester: tester,
+        repository: repository,
+        contentSubmissionRepository: contentSubmissionRepository,
+      );
+      viewModel
+        ..setCity('Isernia', activation: viewModel.activation)
+        ..setName('Sagra del Tartufo', activation: viewModel.activation)
+        ..setEventEnabled(enabled: true, activation: viewModel.activation);
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
@@ -2405,12 +2596,13 @@ void main() {
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(startDate: originalStart, endDate: originalEnd),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -2437,7 +2629,7 @@ void main() {
         expect(repository.updateInputs, isEmpty);
         expect(viewModel.validateEventTimeForSave(), isFalse);
         expect(viewModel.eventTimeIssue, EventTimeIssue.invalidRange);
-        expect(viewModel.requestSave(), isTrue);
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         expect(repository.updateInputs, isEmpty);
 
@@ -2467,12 +2659,13 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 2600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         final routeResult = router.push<bool>('/editor');
@@ -2495,21 +2688,29 @@ void main() {
         expect(find.byType(AlertDialog), findsOneWidget);
 
         final first = Completer<Result<AdminSubmission>>();
-        repository.pendingUpdate = first;
-        expect(viewModel.requestSave(), isTrue);
+        repository.onGetById = (_) => first.future;
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         final firstId = viewModel.saveExecutionId;
         await pumpCommandTurns(tester);
+        // A Save without changes enters at its association refresh.
+        expect(repository.getByIdIds, [1, 1]);
         first.complete(Result.success(sampleAdminSubmission()));
         await tester.pumpAndSettle();
         expect(pops, 0);
 
-        if (retrySucceeds) viewModel.setCity('Termoli');
         final second = Completer<Result<AdminSubmission>>();
-        repository.pendingUpdate = second;
-        expect(viewModel.requestSave(), isTrue);
+        if (retrySucceeds) {
+          viewModel.setCity('Termoli', activation: viewModel.activation);
+          repository.pendingUpdate = second;
+        } else {
+          repository.onGetById = (_) => second.future;
+        }
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         final secondId = viewModel.saveExecutionId;
         expect(secondId, greaterThan(firstId!));
         await pumpCommandTurns(tester);
+        expect(repository.updateIds, retrySucceeds ? [1] : isEmpty);
+        expect(repository.getByIdIds, hasLength(retrySucceeds ? 2 : 3));
         second.complete(Result.error(TestException('second save failed')));
         await tester.pumpAndSettle();
         expect(viewModel.saveSnapshot.hasFailure, isTrue);
@@ -2520,7 +2721,10 @@ void main() {
         );
         $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
         await tester.pumpAndSettle();
-        viewModel.setCandidateSearch('unrelated notification');
+        viewModel.setCandidateSearch(
+          'unrelated notification',
+          activation: viewModel.activation,
+        );
         await tester.pumpAndSettle();
         expect(
           find.text('Si è verificato un errore, riprova più tardi'),
@@ -2529,12 +2733,34 @@ void main() {
 
         if (retrySucceeds) {
           final third = Completer<Result<AdminSubmission>>();
-          repository.pendingUpdate = third;
-          expect(viewModel.requestSave(), isTrue);
+          repository
+            ..onGetById = null
+            ..echoWrites = true
+            ..pendingUpdate = third;
+          // The failed Update may have committed: read back, then retry it.
+          expect(
+            viewModel.requestSave(activation: viewModel.activation),
+            isFalse,
+          );
+          expect(
+            viewModel.requestSaveReadBack(activation: viewModel.activation),
+            isTrue,
+          );
+          await tester.pumpAndSettle();
+          expect(pops, 0);
+          expect(
+            viewModel.requestSave(
+              activation: viewModel.activation,
+              resumeCaptured: true,
+            ),
+            isTrue,
+          );
           expect(viewModel.saveExecutionId, greaterThan(secondId!));
           await pumpCommandTurns(tester);
+          expect(repository.updateIds, [1, 1]);
           third.complete(Result.success(sampleAdminSubmission()));
           await tester.pumpAndSettle();
+          expect(viewModel.saveSnapshot.completed, isTrue);
           expect(pops, 0);
         } else {
           expect(viewModel.isDirty, isFalse);
@@ -2575,17 +2801,21 @@ void main() {
             pendingWarnings: const [],
           ),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
-        expect(viewModel.requestFindCandidates(), isTrue);
+        expect(
+          viewModel.requestFindCandidates(activation: viewModel.activation),
+          isTrue,
+        );
         await tester.pumpAndSettle();
         final candidate = find.byKey(
           const ValueKey('admin_event_candidate_42'),
@@ -2597,12 +2827,13 @@ void main() {
         expect(viewModel.candidates, isNull);
         expect(find.text('Chosen Event'), findsNWidgets(2));
         final oldOwner = viewModel;
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         rebuildEditor(() {});
         await tester.pumpAndSettle();
@@ -2629,12 +2860,13 @@ void main() {
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 2)),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -2644,21 +2876,25 @@ void main() {
         await revealAdminEditorWidget(tester, search);
         await tester.enterText(search, 'query A');
         expect(viewModel.candidateSearch, 'query A');
-        viewModel.selectTargetEvent(42);
+        viewModel.selectTargetEvent(42, activation: viewModel.activation);
         await tester.pumpAndSettle();
         expect(
           find.descendant(of: search, matching: find.text('query A')),
           findsOneWidget,
         );
         final oldOwner = viewModel;
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        viewModel.setCandidateSearch('query B');
+        viewModel.setCandidateSearch(
+          'query B',
+          activation: viewModel.activation,
+        );
         oldOwner.dispose();
         rebuildEditor(() {});
         await tester.pumpAndSettle();
@@ -2685,14 +2921,15 @@ void main() {
           commands.Command.detailedStackTraces = detailedStackTraces;
         });
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        expect(viewModel.requestSave(), isTrue);
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         expect(viewModel.saveSnapshot.completed, isTrue);
         await tester.pumpWidget(app);
@@ -2703,14 +2940,17 @@ void main() {
         final oldOwner = viewModel;
         final oldUpdate = Completer<Result<AdminSubmission>>();
         repository.pendingUpdate = oldUpdate;
-        expect(oldOwner.requestSave(), isTrue);
+        oldOwner.setCity('Termoli', activation: oldOwner.activation);
+        expect(oldOwner.requestSave(activation: oldOwner.activation), isTrue);
         await pumpCommandTurns(tester);
-        viewModel = AdminSubmissionEditorViewModel(
+        expect(repository.updateIds, [1]);
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         oldOwner.dispose();
         rebuildEditor(() {});
@@ -2739,7 +2979,7 @@ void main() {
           findsNothing,
         );
         repository.pendingUpdate = null;
-        expect(viewModel.requestSave(), isTrue);
+        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
         await tester.pumpAndSettle();
         expect(find.text('SHELL_MARKER'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -2753,12 +2993,13 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(800, 2600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
@@ -2773,12 +3014,13 @@ void main() {
             .widget<FilledButton>(find.widgetWithText(FilledButton, 'Conferma'))
             .onPressed!;
         final oldOwner = viewModel;
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         oldOwner.dispose();
         rebuildEditor(() {});
@@ -2811,7 +3053,8 @@ void main() {
       testOwnerUI('create screen exposes the Posizione section', (
         tester,
       ) async {
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
         );
@@ -2832,19 +3075,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(GeoMap), findsNothing);
         expect(find.text('Posizione'), findsOneWidget);
-        expect(viewModel.isDirty, isFalse);
+        expect(viewModel.hasDiscardableWork, isFalse);
       }, disposeOwners: () => viewModel.dispose());
 
       testOwnerUI('edit screen exposes the Posizione section after load', (
         tester,
       ) async {
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 
@@ -2858,12 +3102,13 @@ void main() {
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(latitude: 41.5575078, longitude: 14.6485406),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 
@@ -2885,12 +3130,13 @@ void main() {
         tester,
       ) async {
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 
@@ -2906,12 +3152,13 @@ void main() {
       testOwnerUI('a coordinate edit makes the editor dirty and disables '
           'moderation', (tester) async {
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 
@@ -2955,12 +3202,13 @@ void main() {
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(latitude: 12.5, longitude: -3),
         );
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 
@@ -2988,7 +3236,8 @@ void main() {
       testOwnerUI('valid blank drafts permit Save directly from Map mode', (
         tester,
       ) async {
-        viewModel = AdminSubmissionEditorViewModel(
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
         );
@@ -3020,12 +3269,14 @@ void main() {
         tester,
       ) async {
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
-        viewModel = AdminSubmissionEditorViewModel(
+        repository.echoWrites = true;
+        viewModel = await openAdminEditor(
+          tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           submissionId: 1,
         );
-        expect(viewModel.requestLoad(), isTrue);
+        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
         await pushEditor(tester);
 

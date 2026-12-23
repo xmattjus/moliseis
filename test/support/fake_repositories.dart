@@ -96,6 +96,9 @@ final class FakeTransactionCoordinator implements SyncTransactionCoordinator {
 // Admin submission support
 // ---------------------------------------------------------------------------
 
+/// Exact version of [sampleAdminSubmission]; tests of a missing one pass null.
+const sampleAdminVersion = '2026-08-20T00:00:00.000000Z';
+
 /// Creates a deterministic admin submission for dashboard and editor tests.
 AdminSubmission sampleAdminSubmission({
   int id = 1,
@@ -112,7 +115,7 @@ AdminSubmission sampleAdminSubmission({
   AdminSubmissionStatus status = AdminSubmissionStatus.pending,
   DateTime? createdAt,
   DateTime? modifiedAt,
-  String? modifiedAtToken,
+  String? modifiedAtToken = sampleAdminVersion,
   double? latitude,
   double? longitude,
   AdminSubmissionPromotion? promotion,
@@ -160,6 +163,7 @@ final class FakeAdminContentSubmissionRepository
     List<Result<AdminSubmissionPromotion>>? promoteResults,
     Result<AdminSubmissionAsset>? addAssetResult,
     this.deleteAssetResult = const Result.success(null),
+    this.echoWrites = false,
   }) : getByIdResults = getByIdResults ?? {},
        createResult = createResult ?? Result.success(sampleAdminSubmission()),
        updateResult = updateResult ?? Result.success(sampleAdminSubmission()),
@@ -205,6 +209,49 @@ final class FakeAdminContentSubmissionRepository
 
   /// Per-call async overrides preserve the ordinary configured-result defaults.
   Future<Result<AdminSubmission>> Function(int id)? onGetById;
+
+  /// Observes a counted detail read before any configured answer.
+  void Function(int id)? onGetByIdEntry;
+
+  /// Ordinary successful writes answer, and later read back, the submitted
+  /// fields under a new version. The configured or held result then decides
+  /// only the outcome and, for Create, the identity.
+  bool echoWrites;
+  var _echoedVersions = 0;
+
+  Result<AdminSubmission> _echoed(
+    int id,
+    AdminSubmissionInput input,
+    Result<AdminSubmission> outcome,
+  ) {
+    if (!echoWrites || outcome is! Success<AdminSubmission>) return outcome;
+    final current = getByIdResults[id];
+    final row = current is Success<AdminSubmission>
+        ? current.value
+        : outcome.value;
+    final second = '${++_echoedVersions}'.padLeft(2, '0');
+    return getByIdResults[id] = Result.success(
+      sampleAdminSubmission(
+        id: id,
+        category: input.category,
+        city: input.city,
+        name: input.name,
+        description: input.description,
+        descriptionDelta: input.descriptionDelta,
+        allDay: input.allDay,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        status: row.status,
+        modifiedAtToken: '2026-08-20T00:01:$second.000000Z',
+        externalEvent: row.externalEvent,
+        targetEventId: row.targetEventId,
+        assets: row.assets,
+      ),
+    );
+  }
+
   Future<Result<AdminEventCandidates>> Function(
     int id,
     String? searchName,
@@ -265,6 +312,7 @@ final class FakeAdminContentSubmissionRepository
   @override
   Future<Result<AdminSubmission>> getById(int id) async {
     getByIdIds.add(id);
+    onGetByIdEntry?.call(id);
     if (onGetById case final handler?) return await handler(id);
     return getByIdResults[id] ??
         Result.error(TestException('Admin submission $id not configured'));
@@ -275,11 +323,21 @@ final class FakeAdminContentSubmissionRepository
     AdminSubmissionInput input, {
     String? clientSubmissionId,
   }) async {
+    if (clientSubmissionId == null ||
+        !RegExp(
+          '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+          r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ).hasMatch(clientSubmissionId)) {
+      return const Result.error(
+        FormatException('clientSubmissionId must be a UUID-v4'),
+      );
+    }
     createInputs.add(input);
     createClientSubmissionIds.add(clientSubmissionId);
     final pending = pendingCreate;
     final result = pending != null ? await pending.future : createResult;
-    return result.map(
+    final id = result is Success<AdminSubmission> ? result.value.id : 0;
+    return _echoed(id, input, result).map(
       (submission) =>
           AdminSubmissionCreateResult(submission: submission, replayed: false),
     );
@@ -295,8 +353,8 @@ final class FakeAdminContentSubmissionRepository
     updateExpectedModifiedAt.add(expectedModifiedAt);
     updateInputs.add(input);
     final pending = pendingUpdate;
-    if (pending != null) return await pending.future;
-    return updateResult;
+    final result = pending != null ? await pending.future : updateResult;
+    return _echoed(id, input, result);
   }
 
   @override

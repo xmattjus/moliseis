@@ -22,18 +22,18 @@ void main() {
       'before the frame', (tester) async {
     final local = AdminEditorSessionHarness();
     final remote = FakeAdminContentSubmissionRepository();
+    final auth = ControllableAdminAuth(
+      initialUser: makeAuthUser(id: account, isAdmin: true),
+    );
     vm = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: FakeContentSubmissionRepository(),
       editorSession: local.session,
-    );
-    final auth = ControllableAdminAuth(
-      initialUser: makeAuthUser(id: account, isAdmin: true),
+      auth: auth.viewModel,
     );
     try {
       await tester.idle();
       final interval = auth.viewModel.authority!;
-      vm.bindAuth(auth.viewModel);
       expect(vm.activate(accountId: account), isA<Success<void>>());
       final activation = vm.activation!;
       vm
@@ -91,18 +91,18 @@ void main() {
     (tester) async {
       final local = AdminEditorSessionHarness();
       final remote = FakeAdminContentSubmissionRepository();
+      final user = makeAuthUser(id: account, isAdmin: true);
+      final auth = ControllableAdminAuth(initialUser: user);
       vm = AdminSubmissionEditorViewModel(
         repository: remote,
         contentSubmissionRepository: FakeContentSubmissionRepository(),
         editorSession: local.session,
+        auth: auth.viewModel,
       );
-      final user = makeAuthUser(id: account, isAdmin: true);
-      final auth = ControllableAdminAuth(initialUser: user);
       final password = Completer<AuthResponse>();
       try {
         await tester.idle();
         final interval = auth.viewModel.authority!;
-        vm.bindAuth(auth.viewModel);
         expect(vm.activate(accountId: account), isA<Success<void>>());
         final activation = vm.activation!;
         vm.setName('Original unsaved name', activation: activation);

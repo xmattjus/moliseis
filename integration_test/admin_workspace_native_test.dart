@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/data-sources/settings_local_data_source.dart';
 import 'package:moliseis/data/repositories/settings_repository_impl.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/domain/use_cases/set_crash_reporting_use_case.dart';
 import 'package:moliseis/generated/objectbox.g.dart' show openStore;
 import 'package:moliseis/main.dart';
@@ -143,9 +144,10 @@ void main() {
                 create: (context) => AdminSubmissionEditorViewModel(
                   repository: context.read(),
                   contentSubmissionRepository: context.read(),
-                  editorSession: context.read(),
+                  editorSession: AdminEditorSession(),
                   imagePicker: picker,
-                )..bindAuth(context.read<AdminAuthViewModel>()),
+                  auth: context.read<AdminAuthViewModel>(),
+                ),
               ),
           ],
           child: const MoliseIsApp(),
@@ -379,16 +381,40 @@ void main() {
         privateNavigator,
         isNot(same(Navigator.of(editorElement, rootNavigator: true))),
       );
+
+      /// Saves and proves that Progress shows that Save as completed.
+      Future<int> saveAndComplete(String label) async {
+        final owner = tester
+            .widget<AdminSubmissionEditorRoute>(editor)
+            .viewModel;
+        final save = find.widgetWithText(FilledButton, label);
+        if (save.hitTestable().evaluate().isEmpty) {
+          final decisions = find.byKey(const ValueKey('admin_open_decisions'));
+          if (decisions.hitTestable().evaluate().isNotEmpty) {
+            await tap(decisions);
+          }
+        }
+        if (save.evaluate().isNotEmpty) await tester.ensureVisible(save);
+        await tap(save);
+        await until(
+          () => progress.evaluate().isNotEmpty,
+          'Save Progress opened',
+        );
+        await visible(find.textContaining('Contributo salvato.'));
+        final shown = tester.widget<AdminSubmissionSaveProgressScreen>(
+          progress,
+        );
+        expect(shown.sessionId, owner.sessionId);
+        expect(shown.attemptId, owner.saveExecutionId);
+        expect(owner.savePhase, AdminSavePhase.completed);
+        expect(owner.recoveryState, AdminEditorRecoveryState.none);
+        expect(owner.recoveryObservation, isNull);
+        return shown.attemptId!;
+      }
+
       await editName('Native update');
       await tester.pump();
-      final save = find.widgetWithText(FilledButton, 'Salva modifiche');
-      if (save.hitTestable().evaluate().isEmpty) {
-        final decisions = find.byKey(const ValueKey('admin_open_decisions'));
-        if (decisions.hitTestable().evaluate().isNotEmpty) await tap(decisions);
-      }
-      if (save.evaluate().isNotEmpty) await tester.ensureVisible(save);
-      await tap(save);
-      await until(() => progress.evaluate().isNotEmpty, 'Save Progress opened');
+      await saveAndComplete('Salva modifiche');
       expect(Navigator.of(tester.element(progress)), same(privateNavigator));
       expect(router.state.uri.path, RoutePaths.admin);
       await tap(find.text('Torna all’editor'));
@@ -436,6 +462,52 @@ void main() {
       expect(tester.widget<TextField>(name).controller?.text, 'Native update');
       await tap(editorBack);
       await waitForEditorDeparture();
+
+      // A new submission: Create, then an Update of the adopted target. The
+      // transport keeps the earlier row, so later steps are unaffected.
+      final beforeCreate = transport.requests.length;
+      final updatesBeforeCreate = transport.updates.length;
+      await tap(find.text('Nuovo contributo'));
+      await editName('Native create');
+      final city = find.widgetWithText(TextField, 'Città');
+      await tester.ensureVisible(city);
+      await tester.enterText(city, 'Campobasso');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final createElement = tester.element(editor);
+      final creating = tester
+          .widget<AdminSubmissionEditorRoute>(editor)
+          .viewModel;
+      final createSession = creating.sessionId;
+      final createAttempt = await saveAndComplete('Crea contributo');
+      expect(creating.submissionId, AdminNativeTransport.createdId);
+      expect(creating.sessionId, createSession);
+      await tap(find.text('Torna all’editor'));
+      await visible(name);
+      expect(tester.element(editor), same(createElement));
+      await editName('Native create updated');
+      final updateAttempt = await saveAndComplete('Salva modifiche');
+      expect(updateAttempt, greaterThan(createAttempt));
+      expect(creating.submissionId, AdminNativeTransport.createdId);
+      expect(creating.sessionId, createSession);
+      expect(
+        transport.requests
+            .skip(beforeCreate)
+            .map((request) => request.$1)
+            .where((operation) => operation != 'list'),
+        // Each Save ends with its refresh of the saved row.
+        ['create', 'getById', 'update', 'getById'],
+      );
+      expect(transport.updates.skip(updatesBeforeCreate), [
+        (AdminNativeTransport.createdId, AdminNativeTransport.createdAt),
+      ]);
+      await tap(find.text('Torna all’editor'));
+      await visible(name);
+      expect(tester.element(editor), same(createElement));
+      await tap(editorBack);
+      await waitForEditorDeparture();
+      await visible(updated);
+
       await tap(dashboardBack);
       await visible(find.text('Impostazioni'));
       expect(tester.element(settingsPage), same(retainedSettings));
