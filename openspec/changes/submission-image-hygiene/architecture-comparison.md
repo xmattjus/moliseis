@@ -43,7 +43,7 @@ Kept from the work done so far:
 
 | Point | Why it matters | How it is settled |
 |---|---|---|
-| Copy latency | `submit-content` makes no Cloudinary call today; up to 5 images (`MAX_SUBMISSION_ASSETS`) per submission, under the 20 s Cloudinary timeout and the 150 s wall-clock limit | `measure_cloudinary_copy_latency.ts` on the real account with a real phone photo |
+| Copy latency | `submit-content` makes no Cloudinary call today; up to 5 images (`MAX_SUBMISSION_ASSETS`) per submission, under the 20 s Cloudinary timeout and the 150 s wall-clock limit | `measure_cloudinary_copy_latency.ts` (in the PR history) on the real account with a real phone photo |
 | Copies made before a replay or a failed RPC | They are orphans in the unique namespace | Unique cleanup with a margin. Optionally, resolve replay before copying |
 | Storage | Staging and copy coexist until the staging cleanup runs | Bounded by the 48-hour grace |
 | Lost deduplication | Each submission owns its copy | Not a requirement; shrinks the blast radius of a deletion |

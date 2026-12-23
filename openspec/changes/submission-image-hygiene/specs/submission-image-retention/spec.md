@@ -88,7 +88,7 @@ The cleanup SHALL require a dedicated operator secret, distinct from other cron 
 - **THEN** it responds unauthorized without reading or changing any state
 
 ### Requirement: The cleanup supports a dry run and reports its state
-The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record, per prefix, how many images it examined, kept, destroyed and failed, the number of consecutive failed runs and the time of the last complete scan. The operator SHALL check this status manually, independently of whether the job runs.
+The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record when it started and ended, whether it was complete, and per prefix how many images it listed, kept, destroyed and left undestroyed. The operator SHALL check these records manually, independently of whether the job runs.
 
 #### Scenario: Dry run
 - **WHEN** the operator runs the cleanup in dry-run mode
@@ -96,31 +96,25 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 
 #### Scenario: Job stops running
 - **WHEN** the cron is no longer invoked
-- **THEN** the operator's periodic check finds the last complete scan older than three days
+- **THEN** the operator's periodic check finds no complete run in the last three days
 
-### Requirement: Scans do not systematically skip images
-Pagination, time budgets and rate limits SHALL NOT keep any image from being evaluated on later runs, and neither prefix SHALL starve the other. A scan SHALL cover its whole prefix, whatever the listing order: an image within its grace period SHALL NOT end it. A run that stops mid-page SHALL repeat that page. A complete scan SHALL record the candidates it left undestroyed and the creation time of the oldest.
-
-#### Scenario: Referenced images fill the budget
-- **GIVEN** the images a run can reach within its budget are all referenced
-- **WHEN** later runs execute
-- **THEN** they reach the images beyond that point instead of restarting from the same ones
+### Requirement: No image is skipped silently
+Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs. The record SHALL show when the number of listed images exceeds half of what a run can list.
 
 #### Scenario: A recent image is listed before an old one
 - **GIVEN** an image within its grace period is listed before an unreferenced image past it
-- **WHEN** the scan completes
+- **WHEN** the run completes
 - **THEN** the recent image is kept and the old one is destroyed
 
-#### Scenario: Image added behind a scan in progress
-- **GIVEN** a scan spans several runs and an image is added before the point it reached
-- **WHEN** the image is unreferenced and its grace period has passed
-- **THEN** a later scan evaluates it
-
-#### Scenario: Run stops mid-page
-- **WHEN** the budget ends before every candidate of a page was attempted
-- **THEN** the next run processes that page again and no candidate is skipped
+#### Scenario: Time ends before every candidate was attempted
+- **WHEN** the budget ends with candidates not attempted
+- **THEN** the run records them as undestroyed, and later runs evaluate them again
 
 #### Scenario: Destroys keep failing
-- **GIVEN** a candidate's destroy fails on every run
-- **WHEN** the scans complete
-- **THEN** each complete scan reports it as undestroyed with its creation time, so the operator's check sees it
+- **GIVEN** enough failing destroys to use up the budget of a run
+- **WHEN** later runs execute
+- **THEN** the other candidates of both prefixes are attempted too, and the failing ones stay recorded as undestroyed
+
+#### Scenario: More images than a run can list
+- **WHEN** a run reaches its listing limit
+- **THEN** it is recorded as incomplete, and the operator's periodic check finds it

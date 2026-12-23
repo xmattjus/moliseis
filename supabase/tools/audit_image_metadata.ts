@@ -1,7 +1,7 @@
 // Read-only audit of personal metadata in referenced images. It downloads each
 // URL from the public CDN and inspects it with ExifTool. It prints counts only;
 // the per-URL list for manual work goes to a local file that must stay private.
-import { exifTool } from "./verify_cloudinary_image_hygiene.ts";
+type ExifToolRecord = Record<string, unknown>;
 
 type Category =
   | "location"
@@ -211,6 +211,26 @@ export function parseUrlList(text: string): string[] {
   )
     .filter((line) => line !== "" && line !== "url");
   return [...new Set(urls)];
+}
+
+export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
+  const path = await Deno.makeTempFile({ prefix: "moliseis-audit-" });
+  try {
+    await Deno.writeFile(path, bytes);
+    const output = await new Deno.Command("exiftool", {
+      args: ["-j", "-a", "-G1", "-n", path],
+      stdout: "piped",
+      stderr: "null",
+    }).output();
+    if (!output.success) throw new Error("exiftool failed");
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(output.stdout));
+    if (!Array.isArray(parsed) || !parsed[0] || typeof parsed[0] !== "object") {
+      throw new Error("exiftool returned an unexpected shape");
+    }
+    return parsed[0] as ExifToolRecord;
+  } finally {
+    await Deno.remove(path);
+  }
 }
 
 if (import.meta.main) {

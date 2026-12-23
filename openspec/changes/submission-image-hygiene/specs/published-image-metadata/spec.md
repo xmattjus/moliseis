@@ -41,6 +41,14 @@ Promotion SHALL refuse a submission with any asset whose URL is an upload name u
 - **WHEN** the Admin deletes that photo and adds it again, creating a copy, and promotes the submission
 - **THEN** the promotion publishes the copy, without personal metadata
 
+### Requirement: Imports from before the rollout are audited before promotion
+After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy.
+
+#### Scenario: Pending import with personal metadata
+- **GIVEN** an event imported before the rollout holds an image with personal metadata
+- **WHEN** the release audit reports it
+- **THEN** an Admin replaces the photo with a copy before promoting the submission
+
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`, on its stored original, and SHALL report as not verified any image it cannot check. It SHALL also check a list of retired URLs exactly as stored. Fixing historical references is outside this change, and invariant 19 SHALL NOT be declared satisfied for historical images until that separate change passes its audit.
 

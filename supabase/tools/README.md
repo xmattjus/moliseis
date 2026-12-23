@@ -120,97 +120,6 @@ with actual production evidence under M9: its counts are initially unknown and
 production audit/backfill/cut-over remain **NOT_EXECUTED** in this
 implementation.
 
-## Cloudinary image hygiene check
-
-`verify_cloudinary_image_hygiene.ts` runs tasks 1.1–1.3 of the
-`submission-image-hygiene` change against the real Cloudinary account.
-
-- It reports the content preset's incoming transformation and allowed formats.
-- It uploads the synthetic images in `fixtures/cloudinary_hygiene/` (fake GPS,
-  author, device and capture time) in four variants:
-  - `current` and `current_no_limits`: today's signed contracts, with and
-    without size limits, which signatures issued before the rollout still
-    send. They strip metadata only if the preset itself carries the flag, and
-    `old_signatures_stripped` reports whether it does.
-  - `candidate`: the signed contract with the flag added.
-  - `candidate_no_limits`: the flag alone, as a client that nulls both size
-    limits gets it.
-  - `import_candidate`: the external event import path, without the preset.
-- It downloads each stored original, inspects it with ExifTool and checks the
-  orientation by pixels.
-- It destroys a test object through the Upload API by `asset_id` with CDN
-  invalidation, trying `/destroy` and then `/image/destroy`, and falls back to
-  `public_id`. It waits for the delivery URL to answer 404, re-uploads the same
-  `public_id` and downloads the new object. After a destruction by `asset_id`
-  it retries it and requires the new object to survive.
-- `--flag` takes any transformation; the default is `fl_force_strip,f_webp`, the preset's.
-- It reports whether Cloudinary lists backup versions.
-- It signs uploads with timestamps 55, 65 and 120 minutes old and requires
-  only the first to be accepted, the others refused as stale (task 1.4).
-  `--signature-only` runs this check alone.
-
-`--check` runs one of the gates of tasks 1.6–1.8 alone instead:
-
-- `copy` (1.6): uploads each fixture without stripping under
-  `content_submissions/`, requires it to keep its metadata, copies it by URL
-  from `v<version>/<public_id>` into `submissions/<uuid>` with
-  `overwrite=false`, the flag and `allowed_formats`, then checks the copy's
-  original with the sentinel and with the audit tool's classification, plus
-  WebP format, size and orientation by pixels.
-- `cdn-forms` (1.7): warms the versioned original, the unversioned URL with
-  and without extension and a `w_400` derivative of an upload and of its copy,
-  destroys each by `public_id` with invalidation, and reports the seconds until
-  each form answers 404. The app requests stored versioned URLs unchanged;
-  `w_400` stands for a transformed form. A form still served after
-  `--cdn-wait` fails the gate.
-- `listing-start` and `listing-resume` (1.8): the first creates three objects
-  under `moliseis_listing_check/<run>/`, named in the reverse of their creation
-  order, lists the prefix with `direction=asc` and reports whether the order
-  is by creation time or by name. Whatever the order, it saves `next_cursor` to
-  a new `--state` file, prints its path as `state_file` and keeps the objects;
-  if it cannot save it, it fails and destroys them. It waits up to 40 attempts
-  for new uploads to be listed. The last line printed is `State saved` or
-  `FAILED:` with the reason. Run the second at least 20
-  hours later: it adds a fourth object, resumes from the saved cursor, reports
-  whether the cursor was accepted and continued where the first page stopped,
-  then destroys all four and deletes the file. A resume that is too early, or
-  that fails for any reason other than a refused cursor, keeps the three
-  objects and the file, so it can be repeated. Pages hold two objects, not 100,
-  so three objects produce a cursor.
-
-Every object it creates is registered before upload, destroyed at the end and
-tagged `moliseis_hygiene_check`. The output contains results only: no secrets,
-URLs or metadata values. It exits with status 1 if:
-
-- any candidate variant keeps personal metadata or shows the wrong orientation;
-- the CDN still serves the destroyed object within `--cdn-wait`;
-- a task 1.2 property fails;
-- a signature older than one hour is accepted, or one of 55 minutes is refused;
-- the final cleanup fails;
-- with `--check`, the chosen gate fails.
-
-The sentinel check only detects the synthetic fixtures; it is not a policy for
-deciding which real images to sanitize.
-
-```sh
-export CLOUDINARY_CLOUD_NAME=… CLOUDINARY_API_KEY=… CLOUDINARY_API_SECRET=…
-export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
-deno run --allow-env --allow-net=api.cloudinary.com,res.cloudinary.com \
-  --allow-read --allow-write --allow-run=exiftool \
-  supabase/tools/verify_cloudinary_image_hygiene.ts \
-  [--flag fl_force_strip,f_webp] [--cdn-wait 300] [--skip-destroy] [--signature-only]
-  # or: --check copy | --check cdn-forms | --check listing-start --state <file>
-  #   | --check listing-resume --state <file>
-deno test --allow-read --allow-write --allow-run=exiftool \
-  supabase/tools/verify_cloudinary_image_hygiene_test.ts
-```
-
-Requires ExifTool on `PATH`. `fixtures/cloudinary_hygiene/make_fixtures.sh`
-regenerates the images (JPEG, PNG, WebP, HEIC and GIF) with ImageMagick,
-ExifTool and Python with `pillow-heif`. Whether backup is enabled must also
-be confirmed in the Cloudinary console, because a missing versions list does not
-prove that older backups are absent.
-
 ## Personal metadata audit of referenced images
 
 `audit_image_metadata.ts` is read-only. It downloads each referenced image
@@ -260,21 +169,11 @@ deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
   supabase/tools/audit_image_metadata.ts --retired retired.csv retired-report.json
 ```
 
-## Cloudinary copy latency
-
-`measure_cloudinary_copy_latency.ts` measures the server-side copy of
-alternative B in `openspec/changes/submission-image-hygiene/architecture-comparison.md`.
-It stages one image five times through the content preset, as an installed app
-does. Then it copies by URL into unique public IDs with `fl_force_strip,f_webp`:
-one at a time, then as a batch of five, both in parallel and sequentially. It
-also measures a no-op round trip as the network baseline from where it runs.
-It prints timings only, and destroys every object it created (tag
-`moliseis_copy_latency_check`). Pass a real phone photo, so that the staged
-size is realistic.
+Its tests use the synthetic images in `fixtures/image_metadata/` (fake GPS,
+author, device and capture time), which `make_fixtures.sh` regenerates with
+ImageMagick and ExifTool. The two that need ExifTool run only when it is granted:
 
 ```sh
-export CLOUDINARY_CLOUD_NAME=… CLOUDINARY_API_KEY=… CLOUDINARY_API_SECRET=…
-export CLOUDINARY_CONTENT_UPLOAD_PRESET=…
-deno run --allow-env --allow-net=api.cloudinary.com --allow-read \
-  supabase/tools/measure_cloudinary_copy_latency.ts --image photo.jpg [--runs 10]
+deno test --allow-read --allow-write --allow-run=exiftool \
+  supabase/tools/audit_image_metadata_test.ts
 ```

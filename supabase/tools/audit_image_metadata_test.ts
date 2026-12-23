@@ -3,17 +3,17 @@ import { assertEquals } from "jsr:@std/assert@1";
 import {
   auditUrls,
   checkRetiredUrls,
+  exifTool,
   originalUrl,
   parseUrlList,
   personalMetadataCategories,
   summarize,
 } from "./audit_image_metadata.ts";
-import { exifTool } from "./verify_cloudinary_image_hygiene.ts";
 
 // CI runs every tool test without ExifTool; this one runs only when granted.
 const ignore = Deno.permissions.querySync({ name: "run", command: "exiftool" })
   .state !== "granted";
-const fixtures = new URL("./fixtures/cloudinary_hygiene/", import.meta.url);
+const fixtures = new URL("./fixtures/image_metadata/", import.meta.url);
 
 Deno.test("categories cover location, author, device and capture time", () => {
   assertEquals(

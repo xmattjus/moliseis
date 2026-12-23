@@ -11,9 +11,9 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 - **Uploads become staging.** The upload contract of installed apps does not change, but an object under `content_submissions/` is now only a staging upload. No new row references it.
 - **Server-owned copies.** When `submit-content` or `admin-content-submissions` (staged Save and addition to a saved submission) associates an image, the server copies it by URL into a unique, never-reused name (`submissions/<uuid>`) and strips personal metadata during the copy. The row stores the copy's URL and dimensions. A copy can receive its first reference only within one hour of its creation, enforced in the database. Replay is resolved before copying. Once the cleanup has destroyed anything, the boundary is permanent: rollback is forward-only and never reopens references to upload names.
 - **Recoverable refusal.** If the staging object no longer exists, the association is refused with the recoverable `ASSET_UNAVAILABLE` (409), and the image is uploaded again. If the copy fails for another reason, the refusal is the retryable `ASSET_COPY_UNAVAILABLE` (503). Installed Public apps already treat both as unconfirmed: they keep the form and upload again on retry.
-- **Promotion block.** Promotion refuses a submission that still holds an upload name, uploaded before stripping existed, with `asset_not_sanitized`, until the historical-images change replaces it or an Admin re-adds the photo.
+- **Promotion block.** Promotion refuses a submission that still holds an upload name, uploaded before stripping existed, with `asset_not_sanitized`, until the historical-images change replaces it or an Admin re-adds the photo. Images imported before the rollout are covered by an audit of the pending submissions at release.
 - **Admin acknowledgement.** The Admin editor accepts the server copy as the acknowledged association, instead of requiring the receipt's URL back. Replay of a staged association is keyed by the image's upload identity, so a re-upload of the same file returns the same copy. An unavailable receipt is discarded and its image is uploaded again, once per Save.
-- **Daily cleanup.** A daily job, authorized by a dedicated cron secret, destroys, with CDN invalidation:
+- **Daily cleanup.** A daily job, authorized by a dedicated cron secret, reads both names in full at each run and destroys, with CDN invalidation:
   - staging objects without references, uploaded more than 48 hours ago;
   - copies without references, created more than 24 hours ago.
 
@@ -24,7 +24,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the content preset and the signed upload contract, so staging objects are clean too;
   - the import upload.
 - **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is change 2B, recorded in #69 as a prerequisite of change 4; this change is 2A. Images hotlinked from third-party hosts are out of scope, as recorded in #69.
-- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy passed between 2026-12-19 and 2026-12-23; whether a listing cursor survives a day is still to run, and gates only the cleanup function.
+- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy all passed between 2026-12-19 and 2026-12-23. The measurement scripts are not part of the change; they stay in the history of its PR.
 
 ## Capabilities
 
@@ -37,12 +37,12 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 
 - `submission-image-upload`: association copies staged images server-side, uploads strip personal metadata, and association can fail with the recoverable `ASSET_UNAVAILABLE` or the retryable `ASSET_COPY_UNAVAILABLE`.
 - `admin-submission-save-idempotency`: staged association replay is identified by the staged receipt and returns the server copy. An unavailable receipt is uploaded again once.
-- `content-submission-server-idempotency`: replay of a committed Public submission is resolved before any copy.
+- `content-submission-server-idempotency`: replay of a committed Public submission, and an exhausted quota, are resolved before any copy.
 
 ## Impact
 
 - **Database:** two migrations.
-  - The first adds the canonical identity function with expression indexes, the source receipt of Admin associations, the copy-window check, the promotion block, read-only replay lookups, the per-page reference RPC and the cleanup status table.
+  - The first adds the canonical identity function with expression indexes, the source receipt of Admin associations, the copy-window check, the promotion block, read-only replay lookups, the reference RPC and the cleanup run table.
   - The second, after the Edge Functions are deployed, makes `add_submission_assets` refuse new references to staging names.
   - A review of every other writer of `submissions_assets` and `media`, and database tests.
 - **Edge Functions:**

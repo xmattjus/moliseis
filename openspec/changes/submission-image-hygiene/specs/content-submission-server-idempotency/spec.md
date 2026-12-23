@@ -17,3 +17,14 @@ For an already committed client identity, the server SHALL return the original i
 #### Scenario: New submission with an unavailable image
 - **WHEN** a request with a new client identity includes an upload that no longer exists
 - **THEN** the whole submission is refused as `ASSET_UNAVAILABLE` and no quota is consumed
+
+### Requirement: An exhausted quota is refused before any copy
+When a request is not a replay and the user's daily quota is already used up, the server SHALL answer with the existing rate-limit error before copying any image. The transactional check in the database SHALL remain the authority on the quota.
+
+#### Scenario: Caller already at the quota
+- **WHEN** a user with no quota left sends a submission with a new client identity and five images
+- **THEN** the rate-limit error is returned, nothing is copied and nothing is written
+
+#### Scenario: Retry of a committed submission at the quota
+- **WHEN** a user with no quota left retries a submission that was committed
+- **THEN** the original identifier is returned
