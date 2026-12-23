@@ -518,7 +518,7 @@ for (const priorAttempt of ["removed", "failed", "unknown"] as const) {
               destroyCloudinaryImage: () => Promise.resolve(),
             }),
           Error,
-          "Legacy upload failed",
+          "Cloudinary upload failed",
         );
         assertEquals(legacyAttempts, 1);
       }

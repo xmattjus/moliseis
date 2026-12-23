@@ -121,7 +121,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Tests requiring Supabase/PostgreSQL live under supabase/tests/.
+          # Tests requiring Supabase/PostgreSQL run in the steps below.
           mapfile -d '' test_files < <(
             find supabase/functions supabase/tools -type f -name '*_test.ts' \
               -print0 | sort -z
@@ -138,3 +138,31 @@ jobs:
             --allow-run="$(command -v deno)" \
             --reporter=dot \
             "${test_files[@]}"
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: "3.8.0"
+
+      - name: Start local Supabase
+        # stdout lists the local API keys; progress and errors go to stderr.
+        run: >-
+          supabase start
+          -x studio,imgproxy,vector,logflare,mailpit,realtime,supavisor,postgres-meta,edge-runtime
+          > /dev/null
+
+      # The runners share one database, so they must not run in parallel.
+      - name: Run Supabase database tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=()
+          for runner in supabase/tests/run_*_test.sh; do
+            echo "::group::$runner"
+            bash "$runner" || failed+=("$runner")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} > 0 )); then
+            printf 'Failed: %s\n' "${failed[@]}"
+            exit 1
+          fi

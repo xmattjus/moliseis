@@ -1166,6 +1166,7 @@ Deno.test("M4 committed real Link handler/store and Apply RPC recover lost respo
           body: JSON.stringify({
             operation: "update",
             submission_id: Number(source.pending_submission_id),
+            expected_modified_at: beforeSave.row.modified_at,
             input: {
               ...state,
               description_delta: null,
@@ -1526,6 +1527,7 @@ Deno.test("M5 source snapshot→enqueue→actual Admin load→no-op Save yields 
     const saved = await send({
       operation: "update",
       submission_id: Number(source.pending_submission_id),
+      expected_modified_at: detail.submission.modified_at,
       input: { ...input, start_calendar_date: null, end_calendar_date: null },
     });
     assertEquals(saved.status, 200);
