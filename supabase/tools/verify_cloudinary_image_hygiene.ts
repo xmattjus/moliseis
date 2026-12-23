@@ -730,6 +730,24 @@ export function listingOrder(
   return "other";
 }
 
+/** New uploads may take a while to be listed: waits, or says what is missing. */
+async function waitUntilListed(
+  config: Config,
+  prefix: string,
+  count: number,
+  pauseMs: number,
+) {
+  let listed = 0;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    listed = (await listOldestFirst(config, prefix, 10)).ids.length;
+    if (listed === count) return;
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+  }
+  throw new Error(
+    `Cloudinary lists ${listed} of the ${count} uploaded objects after 40 attempts`,
+  );
+}
+
 /**
  * Task 1.8, day one: three objects, the first page and its cursor. The order is
  * a finding, not a condition: whatever it is, the cursor is saved, because its
@@ -756,9 +774,12 @@ export async function listingStart(
       // Distinct creation times, so the order is observable.
       await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
+    await waitUntilListed(config, prefix, ids.length, pauseMs);
     const page = await listOldestFirst(config, prefix, LISTING_PAGE);
     if (page.nextCursor === null) {
-      throw new Error("listing returned no next_cursor; state not saved");
+      throw new Error(
+        `a page of ${page.ids.length} of ${ids.length} objects has no next_cursor`,
+      );
     }
     const state: ListingState = {
       prefix,
@@ -791,6 +812,7 @@ export async function listingResume(
   flag: string,
   statePath: string,
   created: Set<string>,
+  pauseMs = 1500,
 ) {
   const state = JSON.parse(await Deno.readTextFile(statePath)) as ListingState;
   const hours = Math.round(
@@ -804,6 +826,12 @@ export async function listingResume(
   const later = `${state.prefix}${LISTING_LATER_NAME}`;
   created.add(later);
   await upload(config, FIXTURE_LIST[0], later, flag, { usePreset: false });
+  await waitUntilListed(
+    config,
+    state.prefix,
+    state.public_ids.length + 1,
+    pauseMs,
+  );
   let page: Listing | null = null;
   let refusal: string | undefined;
   try {
@@ -1163,6 +1191,10 @@ if (import.meta.main) {
   }
   if (check !== "all") {
     console.log(JSON.stringify(report, null, 2));
+    if (report.error) console.error(`\nFAILED: ${report.error}`);
+    if (check === "listing-start" && report.listing) {
+      console.error(`\nState saved. Resume in ${LISTING_RESUME_MIN_HOURS} h.`);
+    }
     if (report.error || !gatePass || cleanupFailed) Deno.exit(1);
     Deno.exit(0);
   }

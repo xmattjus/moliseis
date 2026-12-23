@@ -286,7 +286,7 @@ Deno.test("listing order tells creation order from name order", () => {
 });
 
 /** A Cloudinary that sorts a prefix by name, as its documentation says. */
-function fakeCloudinary(cursorStatus = 200) {
+function fakeCloudinary(cursorStatus = 200, unlistedReads = 0) {
   const stored = new Set<string>();
   const fetchImpl = (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -307,13 +307,15 @@ function fakeCloudinary(cursorStatus = 200) {
       );
     }
     const max = Number(url.searchParams.get("max_results"));
-    const rest = [...stored].sort().filter((id) => !cursor || id > cursor);
+    // The newest object is listed late.
+    const visible = [...stored].slice(0, unlistedReads-- > 0 ? -1 : undefined);
+    const rest = visible.sort().filter((id) => !cursor || id > cursor);
     return Promise.resolve(Response.json({
       resources: rest.slice(0, max).map((public_id) => ({ public_id })),
       ...(rest.length > max ? { next_cursor: rest[max - 1] } : {}),
     }));
   };
-  return fetchImpl as typeof fetch;
+  return Object.assign(fetchImpl as typeof fetch, { stored });
 }
 
 Deno.test("the listing gate saves its cursor whatever the order", {
@@ -331,9 +333,14 @@ Deno.test("the listing gate saves its cursor whatever the order", {
   const start = (created: Set<string>) =>
     listingStart(config, "run", "f_webp", path, created, 0);
   const resume = (created: Set<string>) =>
-    listingResume(config, "f_webp", path, created);
+    listingResume(config, "f_webp", path, created, 0);
   try {
-    globalThis.fetch = fakeCloudinary();
+    // An object that is never listed: the reason is named, no file is left.
+    globalThis.fetch = fakeCloudinary(200, Infinity);
+    await assertRejects(() => start(new Set()), Error, "2 of the 3");
+    await assertRejects(() => Deno.stat(path), Deno.errors.NotFound);
+
+    globalThis.fetch = fakeCloudinary(200, 3);
     const created = new Set<string>();
     const started = await start(created);
     assertEquals([started.order, started.pass], ["public_id_asc", true]);
@@ -353,9 +360,14 @@ Deno.test("the listing gate saves its cursor whatever the order", {
     assertEquals(created.size, 4);
 
     // A refused cursor is a verdict; a rate limit is not.
-    globalThis.fetch = fakeCloudinary(400);
+    const failing = (status: number) => {
+      const fake = fakeCloudinary(status);
+      saved.public_ids.forEach((id: string) => fake.stored.add(id));
+      return fake;
+    };
+    globalThis.fetch = failing(400);
     assertEquals((await resume(new Set())).cursor_accepted, false);
-    globalThis.fetch = fakeCloudinary(420);
+    globalThis.fetch = failing(420);
     const kept = new Set<string>();
     await assertRejects(() => resume(kept), Error, "HTTP 420");
     assertEquals([...kept], [`${saved.prefix}e`]);

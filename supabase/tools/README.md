@@ -168,7 +168,9 @@ implementation.
   order, lists the prefix with `direction=asc` and reports whether the order
   is by creation time or by name. Whatever the order, it saves `next_cursor` to
   a new `--state` file, prints its path as `state_file` and keeps the objects;
-  if it cannot save it, it fails and destroys them. Run the second at least 20
+  if it cannot save it, it fails and destroys them. It waits up to 40 attempts
+  for new uploads to be listed. The last line printed is `State saved` or
+  `FAILED:` with the reason. Run the second at least 20
   hours later: it adds a fourth object, resumes from the saved cursor, reports
   whether the cursor was accepted and continued where the first page stopped,
   then destroys all four and deletes the file. A resume that is too early, or
