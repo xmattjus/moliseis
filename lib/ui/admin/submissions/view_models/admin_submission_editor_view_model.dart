@@ -877,7 +877,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Enables or disables event mode without inventing an instant.
   /// Changes precision without restoring an old or technical clock.
-  void setAllDay({required bool allDay, AdminEditorActivation? activation}) {
+  void setAllDay({
+    required bool allDay,
+    required AdminEditorActivation? activation,
+  }) {
     if (!_authority(activation)) return;
     _applyTemporalEdit(
       _eventTimePolicy.changeAllDay(_eventDates, allDay: allDay),
