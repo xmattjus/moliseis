@@ -20,7 +20,7 @@
 - [x] 3.4 Keep the `main` ruleset at its three required checks, without the path-filtered Android build; verify through the rules API
 - [x] 3.5 Add the manual `.github/workflows/ios-verification.yml` (iOS Profile and Release builds without signing, Release `Info.plist` check, native acceptance phases on an iOS simulator) and document it in `.github/CI.md`; verify a run succeeds
 - [x] 3.6 Add the merged manifest step to the Android Debug build job with an explicit profiling-metadata policy; exercise it on fixture manifests and confirm the criterion on the first CI run
-- [ ] 3.7 After this change is merged into `main`, dispatch `ios-verification.yml` manually and record the result; it covers the native test as simplified in `a5b9715`
+- [x] 3.7 After this change is merged into `main`, dispatch `ios-verification.yml` manually and record the result; it covers the native test as simplified in `a5b9715`
 
 ## 4. Verification campaign
 
@@ -66,6 +66,7 @@ Summaries only; logs, mutation diffs and envelope dumps are not committed.
 - 2026-12-21, run on `127b2a6`, `macos-26`, Xcode 26.6, Flutter 3.47.5: Profile and Release builds passed; the Release `Info.plist` check found no Sentry or profiling keys; `prepare` and `disabled` passed with `starts=0`, `requests=0`; `active` passed with `starts=1`, `requests=4`, `envelopes=4`.
 - 2026-12-21, run on `9f49e16` (only `tasks.md` differs): inconclusive. `prepare` passed; `active` logged nothing for about 35 minutes after its Xcode build and the run was cancelled. Cause unknown.
 - 2026-12-22, run on `a5b9715`: not executed. Two attempts were cancelled after 15 minutes in the queue without a macOS runner (GitHub capacity). This commit only drops a redundant assertion from the native test; `lib/`, `ios/` and `android/` are unchanged since `127b2a6`. The owner deferred the iOS run to a manual dispatch after merge.
+- 2026-12-23, manual run [51435777606](https://github.com/xmattjus/moliseis/actions/runs/51435777606) on `main` at `b6da2ea` (merge of PR #77), one attempt: Profile and Release builds passed; the Release `Info.plist` check found no Sentry or profiling keys; the simplified native test passed in three processes (`starts / requests / envelopes`): `prepare` `0 / 0 / 0`, `active` `1 / 4 / 4`, `disabled` `0 / 0 / 0`. The `active` stall seen on `9f49e16` did not recur; its cause remains unknown.
 - Not observed: an iOS Release (AOT) launch on a physical device, and the event in the real Sentry project.
 
 ### Android Kotlin mutation (task 4.2, 2026-12-21)

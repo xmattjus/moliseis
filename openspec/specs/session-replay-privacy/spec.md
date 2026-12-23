@@ -21,3 +21,9 @@ The app SHALL disable both ordinary and error-triggered Session Replay on Androi
 - **WHEN** the installed SDK or provider retains recordings acquired before the release
 - **THEN** the new-capture prohibition does not establish historical deletion or prevent SDK-owned delivery of previously acquired artifacts
 - **AND** release disclosures distinguish the two
+
+#### Scenario: Replay configuration regresses
+
+- **WHEN** a change enables either the session or the error Replay sample rate in the shared production configuration, or overrides it in the native acceptance initialization
+- **THEN** an automatic pre-merge check fails
+- **AND** overrides elsewhere fail in representative cases, while deliberate workarounds of the automatic checks are left to review
