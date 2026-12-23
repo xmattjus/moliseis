@@ -112,7 +112,8 @@ void main() {
           repository: repository,
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           editorSession: sessions().session,
-        )..bindAuth(auth.viewModel);
+          auth: auth.viewModel,
+        );
     late int backs;
     bool? editorChanged;
 

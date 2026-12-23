@@ -78,7 +78,8 @@ final class AdminEditorCommandHarness {
       contentSubmissionRepository: content,
       imagePicker: picker,
       editorSession: AdminEditorSession(),
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
   }
 
   static const laneNames = [

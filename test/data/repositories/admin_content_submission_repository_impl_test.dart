@@ -119,7 +119,8 @@ void main() {
           ),
           contentSubmissionRepository: FakeContentSubmissionRepository(),
           editorSession: local.session,
-        )..bindAuth(auth);
+          auth: auth,
+        );
         addTearDown(editor.dispose);
         Future<void> untilSettled(bool Function() running) async {
           final settled = Completer<void>();

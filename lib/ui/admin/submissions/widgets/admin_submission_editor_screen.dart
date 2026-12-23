@@ -30,10 +30,10 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   /// Creates an editor backed by application-owned [viewModel] state.
   const AdminSubmissionEditorScreen({
     required this.viewModel,
-    this.onBack,
-    this.onSaveAdmitted,
-    this.onModerationClose,
-    this.sourceActive,
+    required this.onBack,
+    required this.onSaveAdmitted,
+    required this.onModerationClose,
+    required this.sourceActive,
     super.key,
   });
 
@@ -41,17 +41,17 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   final AdminSubmissionEditorViewModel viewModel;
 
   /// Explicit Back enters the owning route policy.
-  final VoidCallback? onBack;
+  final VoidCallback onBack;
 
   /// Presents local Progress for the Save this screen just admitted.
-  final void Function(AdminEditorActivation activation, int execution)?
+  final void Function(AdminEditorActivation activation, int execution)
   onSaveAdmitted;
 
   /// Allows only the consumed, source-qualified successful moderation effect.
-  final bool Function(AdminEditorActivation?, String, int?)? onModerationClose;
+  final bool Function(AdminEditorActivation?, String, int?) onModerationClose;
 
   /// Checks the originating route and live Admin authority for private effects.
-  final bool Function()? sourceActive;
+  final bool Function() sourceActive;
 
   @override
   State<AdminSubmissionEditorScreen> createState() =>
@@ -155,7 +155,7 @@ class _AdminSubmissionEditorScreenState
   bool _owns(AdminSubmissionEditorViewModel owner) =>
       mounted &&
       (_sourceRoute == null || _sourceRoute!.isActive) &&
-      widget.sourceActive?.call() != false &&
+      widget.sourceActive() &&
       identical(_owner, owner) &&
       identical(widget.viewModel, owner) &&
       !owner.isDisposed &&
@@ -229,13 +229,7 @@ class _AdminSubmissionEditorScreenState
     int? execution,
   ) {
     if (!_hasRouteEffectAuthority(owner)) return;
-    final close = widget.onModerationClose;
-    if (close != null) {
-      _routeExited = close(_boundActivation, lane, execution);
-    } else {
-      _routeExited = true;
-      Navigator.of(context).pop(true);
-    }
+    _routeExited = widget.onModerationClose(_boundActivation, lane, execution);
   }
 
   void _consume<T>(
@@ -843,7 +837,7 @@ class _AdminSubmissionEditorScreenState
     }
     // Save holds its synchronous reservation until deferred settlement.
     final execution = owner.saveExecutionId;
-    if (execution != null) widget.onSaveAdmitted?.call(activation, execution);
+    if (execution != null) widget.onSaveAdmitted(activation, execution);
   }
 
   String _recoveryMessage(AdminEditorRecoveryState state) => switch (state) {

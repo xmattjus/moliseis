@@ -61,7 +61,8 @@ void main() {
       contentSubmissionRepository: content,
       imagePicker: picker,
       editorSession: session,
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
     addTearDown(editor.dispose);
     await auth.settle();
   });
@@ -420,7 +421,8 @@ void main() {
         contentSubmissionRepository: content,
         imagePicker: batchPicker,
         editorSession: AdminEditorSessionHarness().session,
-      )..bindAuth(auth.viewModel);
+        auth: auth.viewModel,
+      );
       addTearDown(batchEditor.dispose);
       batchEditor.activate(accountId: _account);
       await settleEditorRequest(
@@ -613,7 +615,8 @@ void main() {
         contentSubmissionRepository: content,
         imagePicker: FakeImagePicker(onPickMultiImage: () => reply.future),
         editorSession: AdminEditorSessionHarness().session,
-      )..bindAuth(auth.viewModel);
+        auth: auth.viewModel,
+      );
       addTearDown(resumed.dispose);
       resumed.activate(accountId: _account);
       final activation = resumed.activation;

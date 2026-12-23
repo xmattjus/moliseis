@@ -94,7 +94,8 @@ void main() {
       repository: remote,
       contentSubmissionRepository: content,
       editorSession: local.session,
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
   });
   tearDown(() => vm.dispose());
 
@@ -714,7 +715,8 @@ void main() {
       repository: remote,
       contentSubmissionRepository: content,
       editorSession: local.session,
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
     await openExisting();
     expect(local.session.state!.fieldWriteIntent, isNull);
     expect(vm.canResumeCapturedSave, isFalse);
@@ -1066,7 +1068,8 @@ void main() {
         repository: remote,
         contentSubmissionRepository: content,
         editorSession: local.session,
-      )..bindAuth(auth.viewModel);
+        auth: auth.viewModel,
+      );
       await openExisting();
       expect(vm.canRequestSave, isFalse);
       expect(vm.canResumeCapturedSave, isFalse);

@@ -29,7 +29,8 @@ void main() {
       repository: remote,
       contentSubmissionRepository: FakeContentSubmissionRepository(),
       editorSession: local.session,
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
     try {
       await tester.idle();
       final interval = auth.viewModel.authority!;
@@ -96,7 +97,8 @@ void main() {
         repository: remote,
         contentSubmissionRepository: FakeContentSubmissionRepository(),
         editorSession: local.session,
-      )..bindAuth(auth.viewModel);
+        auth: auth.viewModel,
+      );
       final password = Completer<AuthResponse>();
       try {
         await tester.idle();

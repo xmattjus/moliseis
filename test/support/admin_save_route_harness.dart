@@ -8,6 +8,7 @@ import 'package:moliseis/domain/repositories/admin_content_submission_repository
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/routing/router.dart';
+import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
@@ -25,6 +26,7 @@ typedef AdminEditorViewModelBuilder =
       required AdminContentSubmissionRepository repository,
       required ContentSubmissionRepository contentSubmissionRepository,
       required AdminEditorSession editorSession,
+      required AdminAuthViewModel auth,
       ImagePicker? imagePicker,
     });
 
@@ -55,7 +57,8 @@ final class AdminSaveRouteHarness {
       contentSubmissionRepository: content,
       editorSession: local.session,
       imagePicker: imagePicker,
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
     router = buildAppRouter(syncViewModel: sync.viewModel);
   }
 
@@ -87,11 +90,13 @@ final class AdminSaveRouteHarness {
     required AdminContentSubmissionRepository repository,
     required ContentSubmissionRepository contentSubmissionRepository,
     required AdminEditorSession editorSession,
+    required AdminAuthViewModel auth,
     ImagePicker? imagePicker,
   }) => AdminSubmissionEditorViewModel(
     repository: repository,
     contentSubmissionRepository: contentSubmissionRepository,
     editorSession: editorSession,
+    auth: auth,
     imagePicker: imagePicker,
   );
 

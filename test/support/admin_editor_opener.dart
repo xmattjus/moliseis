@@ -38,7 +38,8 @@ Future<AdminSubmissionEditorViewModel> openAdminEditor({
         contentSubmissionRepository ?? FakeContentSubmissionRepository(),
     imagePicker: imagePicker,
     editorSession: AdminEditorSession(),
-  )..bindAuth(auth.viewModel);
+    auth: auth.viewModel,
+  );
   await auth.settle();
   expect(
     editor.activate(

@@ -13,7 +13,7 @@ class AdminSubmissionSaveProgressScreen extends StatefulWidget {
     required this.viewModel,
     required this.sessionId,
     required this.attemptId,
-    this.originActive,
+    required this.originActive,
     super.key,
   });
 
@@ -22,7 +22,7 @@ class AdminSubmissionSaveProgressScreen extends StatefulWidget {
   final int? attemptId;
 
   /// Qualifies the covered Editor and its enclosing Workspace.
-  final bool Function()? originActive;
+  final bool Function() originActive;
 
   @override
   State<AdminSubmissionSaveProgressScreen> createState() =>
@@ -37,7 +37,7 @@ class _AdminSubmissionSaveProgressScreenState
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.viewModel,
     builder: (context, _) {
-      if (widget.originActive?.call() == false) {
+      if (!widget.originActive()) {
         return const SizedBox.shrink();
       }
       final viewModel = widget.viewModel;
@@ -54,7 +54,7 @@ class _AdminSubmissionSaveProgressScreenState
       final terminal = !running;
       bool ownsPresentation() =>
           mounted &&
-          widget.originActive?.call() != false &&
+          widget.originActive() &&
           ModalRoute.of(context)?.isCurrent == true &&
           sessionId != null &&
           sessionId == viewModel.sessionId &&
@@ -62,9 +62,7 @@ class _AdminSubmissionSaveProgressScreenState
           _attemptId == viewModel.saveExecutionId &&
           viewModel.isActivationCurrent(activation);
       void returnToEditor() {
-        if (!mounted ||
-            widget.originActive?.call() == false ||
-            viewModel.isSaveRunning) {
+        if (!mounted || !widget.originActive() || viewModel.isSaveRunning) {
           return;
         }
         if (ModalRoute.of(context)?.isCurrent != true) return;

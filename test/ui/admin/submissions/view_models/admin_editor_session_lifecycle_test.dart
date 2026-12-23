@@ -45,7 +45,8 @@ void main() {
           return result.future;
         },
       ),
-    )..bindAuth(auth.viewModel);
+      auth: auth.viewModel,
+    );
     addTearDown(editor.dispose);
     await auth.settle();
   });
