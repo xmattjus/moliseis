@@ -35,7 +35,7 @@
 - [x] 1.7 Extend the destroy check to the delivered URL forms: after an invalidating destroy of an upload and of a copy, request the versioned original, an unversioned URL and a transformed URL like those the app requests. Verify by recording in the PR how long each form takes to answer 404. A form still served after `--cdn-wait` blocks 5.3 until the design is revised.
 
   Recorded on 2026-12-23: for the upload and for the copy, the versioned, unversioned (with and without extension) and `w_400` forms all answered 404 at the first repeated request, 15-16 s after the destroy (the check polls every 15 s, from one location).
-- [ ] 1.8 Verify the resource listing the cleanup relies on: listing by prefix oldest first (`direction=asc`) with `max_results=100`, and a `next_cursor` saved and reused one day later. Verify by recording in the PR the order observed and whether the old cursor was accepted. If the order is not by creation time, or the cursor expires, revise the cleanup's progress rules before 3.4.
+- [ ] 1.8 Verify the resource listing the cleanup relies on: the order of a listing by prefix, and a `next_cursor` saved and reused one day later. Verify by recording in the PR the order observed and whether the old cursor was accepted. The design holds for any order. If the cursor is refused, revise the cleanup's progress rules before 3.4, so that a prefix larger than one run is still scanned to its end.
 
 ## 2. Database
 
@@ -63,7 +63,7 @@
 
 - [ ] 3.1 In `_shared/cloudinary.ts`:
   - add the shared copy helper: a signed upload by URL from `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, built from validated values, with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`; and its failure classification with `lookupCloudinaryImage` (authoritative 404 → unavailable, anything else → copy unavailable);
-  - add paged resource listing by prefix, oldest first, 100 per page, with `next_cursor`;
+  - add paged resource listing by prefix, 100 per page, with `next_cursor`;
   - make the destroy send `invalidate=true` through the Upload API, by `public_id`, distinguishing `ok`, `not found`, definite errors and unknown outcomes;
   - add `allowed_formats` and `fl_force_strip,f_webp` (from 1.1) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
 
@@ -82,17 +82,17 @@
   - a promotion refused with `asset_not_sanitized`.
 - [ ] 3.4 Add `cleanup-submission-images` with:
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
-  - per-prefix listing oldest first, ending at the first object younger than the grace period, with the cursor saved only after a page is fully attempted, a restart on a refused cursor, and a cap on Admin API calls per run;
+  - per-prefix listing to its end, keeping objects younger than the grace period without stopping at them, with the cursor saved only after a page is fully attempted, a restart on a refused cursor, and a cap on Admin API calls per run;
   - destroy of each candidate, at most 10 at a time, counting `ok` and `not found` as destroyed and anything else as failed;
   - half of the time budget per prefix, with unused time passed on;
-  - dry run, the status row (cursor, scan start, counts, cursor restarts, undestroyed candidates of the last complete scan and the oldest's creation time) and a summary log line with counts only.
+  - dry run, the status row (cursor, scan start and undestroyed candidates so far, counts, cursor restarts, undestroyed candidates of the last complete scan and the oldest's creation time) and a summary log line with counts only.
 
   Verify with function tests using fake Cloudinary and store dependencies:
   - a missing, wrong or user-token caller, unauthorized with no state read;
-  - a recent and an old orphan in each prefix;
+  - a recent and an old orphan in each prefix, with the recent one listed first;
   - a shared upload and a promoted copy referenced from two tables;
   - a reference check failure, which destroys nothing;
-  - a scan over several pages; a budget that ends mid-page, whose page is repeated; objects added to the listing between runs; a refused cursor;
+  - a scan over several pages; a budget that ends mid-page, whose page is repeated; objects added before and after the cursor between runs; a refused cursor;
   - a destroy that fails on every run, reported as undestroyed by each complete scan;
   - both prefixes with old orphans and a budget too small for one of them, where neither starves;
   - a dry run that destroys nothing.

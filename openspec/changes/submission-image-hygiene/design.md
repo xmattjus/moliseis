@@ -138,24 +138,24 @@ Each run scans two prefixes:
 | `content_submissions/` | created more than 48 hours ago, and no row references its canonical identity |
 | `submissions/` | created more than 24 hours ago, and no row references its canonical identity |
 
-Each prefix is listed through the Admin API resource listing, oldest first (`direction=asc` by creation time), 100 per page, with Cloudinary's `next_cursor`. For each page, one read-only RPC returns the candidates, and the run destroys them through the Upload API by `public_id` with `invalidate=true` (task 1.2), at most 10 at a time, so a page fits well within the budget. There is no lock, reservation or confirmation: the two properties above make a destroy of a candidate safe at any time. Outcomes:
+Each prefix is listed in full through the Admin API resource listing, 100 per page, with Cloudinary's `next_cursor`. Cloudinary sorts a prefix by public ID and ignores `direction` ([documentation](https://cloudinary.com/documentation/admin_api_resources_get_resources.md)), and the names are hashes and UUIDs, so a page's position says nothing about its age. For each page, one read-only RPC returns the candidates, and the run destroys them through the Upload API by `public_id` with `invalidate=true` (task 1.2), at most 10 at a time, so a page fits well within the budget. There is no lock, reservation or confirmation: the two properties above make a destroy of a candidate safe at any time. Outcomes:
 
-- `ok` and `not found` count as destroyed. `not found` cannot invalidate cached CDN copies left by an earlier call whose answer was lost; task 1.7 checks which delivered URL forms an invalidating destroy clears;
+- `ok` and `not found` count as destroyed. `not found` cannot invalidate cached CDN copies left by an earlier call whose answer was lost; task 1.7 showed that an invalidating destroy clears every delivered URL form;
 - a definite error or an unknown outcome counts as failed, and the next scan evaluates the object again.
 
 Progress:
 
-- **Cursor.** The run saves a prefix's `next_cursor` only after every candidate of the page was attempted. A run that stops mid-page repeats that page next time, which is harmless because destroys are idempotent and destroyed objects leave the listing. Objects added later appear after the cursor, because the listing is oldest first. If Cloudinary refuses a saved cursor, the prefix restarts from the beginning and the restart is counted. Task 1.8 checks that a cursor saved one day earlier still works.
-- **Early end.** The listing is oldest first, so the first object younger than the prefix's grace period ends the scan: everything after it is too young.
+- **Cursor.** The run saves a prefix's `next_cursor` only after every candidate of the page was attempted. A run that stops mid-page repeats that page next time, which is harmless because destroys are idempotent and destroyed objects leave the listing. If Cloudinary refuses a saved cursor, the prefix restarts from the beginning and the restart is counted. A cursor is needed only when a prefix does not fit in one run. Task 1.8 checks that one saved a day earlier still works; if it does not, a prefix larger than one run would never be scanned to its end.
+- **Full scan.** An object younger than the prefix's grace period is kept and the scan goes on, because older objects may follow it. An object added during a scan, before or after the cursor, is too young to be a candidate or is evaluated by the next scan, which starts from the beginning. The same holds if destroying a page shifts the following ones. Safety does not depend on the order: the two properties above hold for every candidate, whenever it is evaluated.
 - **Budget.** Each prefix gets half of the run's time budget, and a prefix that finishes early leaves its time to the other, so neither can starve. The listing makes at most a fixed number of Admin API calls per run, leaving room in the hourly Admin API limit for preparation lookups.
-- **Completion and failures.** A prefix's scan is complete when it reaches the early end. A complete scan records the number of candidates it left undestroyed and the creation time of the oldest of them, so a completed scan cannot hide failed destroys.
+- **Completion and failures.** A prefix's scan is complete when a page has no `next_cursor` and all its candidates were attempted. A complete scan records the number of candidates it left undestroyed over all its pages, and the creation time of the oldest of them, so a completed scan cannot hide failed destroys. A restart resets these partial values.
 
 The 48-hour staging grace lets a prepared or uploaded image be submitted within two days without a second upload. The 24-hour copy grace is a margin well beyond the one-hour window and any clock skew.
 
 A `dry_run` flag reads but never destroys. A one-row status table holds, per prefix:
 
 - the last run and the last complete scan;
-- the saved cursor and the start time of the scan in progress;
+- the saved cursor, the start time and the undestroyed candidates so far of the scan in progress;
 - the counts (examined, kept, destroyed, failed) and the cursor restarts;
 - the undestroyed candidates of the last complete scan and the creation time of the oldest;
 - the number of consecutive failed runs.
@@ -232,4 +232,4 @@ Rollback is forward-only:
 
 ## Open Questions
 
-None. Copy latency, stripping, destroy and backup were verified on the real account before this design; tasks 1.6–1.8 verify the remaining Cloudinary behavior before any code depends on it.
+One: whether a `next_cursor` saved a day earlier still works (task 1.8). It affects only the cleanup of a prefix that does not fit in one run, and is settled before task 3.4. Stripping, destroy, backup, copy latency, the copy step and the delivered URL forms were verified on the real account.

@@ -99,12 +99,22 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 - **THEN** the operator's periodic check finds the last complete scan older than three days
 
 ### Requirement: Scans do not systematically skip images
-Pagination, time budgets and rate limits SHALL NOT keep any image from being evaluated on later runs, and neither prefix SHALL starve the other. A run that stops mid-page SHALL repeat that page, not skip it. A complete scan SHALL record the candidates it left undestroyed and the creation time of the oldest.
+Pagination, time budgets and rate limits SHALL NOT keep any image from being evaluated on later runs, and neither prefix SHALL starve the other. A scan SHALL cover its whole prefix, whatever the listing order: an image within its grace period SHALL NOT end it. A run that stops mid-page SHALL repeat that page. A complete scan SHALL record the candidates it left undestroyed and the creation time of the oldest.
 
 #### Scenario: Referenced images fill the budget
 - **GIVEN** the images a run can reach within its budget are all referenced
 - **WHEN** later runs execute
 - **THEN** they reach the images beyond that point instead of restarting from the same ones
+
+#### Scenario: A recent image is listed before an old one
+- **GIVEN** an image within its grace period is listed before an unreferenced image past it
+- **WHEN** the scan completes
+- **THEN** the recent image is kept and the old one is destroyed
+
+#### Scenario: Image added behind a scan in progress
+- **GIVEN** a scan spans several runs and an image is added before the point it reached
+- **WHEN** the image is unreferenced and its grace period has passed
+- **THEN** a later scan evaluates it
 
 #### Scenario: Run stops mid-page
 - **WHEN** the budget ends before every candidate of a page was attempted

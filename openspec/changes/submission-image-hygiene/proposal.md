@@ -24,7 +24,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the content preset and the signed upload contract, so staging objects are clean too;
   - the import upload.
 - **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is change 2B, recorded in #69 as a prerequisite of change 4; this change is 2A. Images hotlinked from third-party hosts are out of scope, as recorded in #69.
-- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup and copy latency passed on 2026-12-19 and 2026-12-20; the exact copy step, the delivered URL forms after a destroy and the listing cursor are still to run.
+- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy passed between 2026-12-19 and 2026-12-23; whether a listing cursor survives a day is still to run, and gates only the cleanup function.
 
 ## Capabilities
 
