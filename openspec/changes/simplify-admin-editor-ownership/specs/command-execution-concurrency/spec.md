@@ -24,13 +24,13 @@ Public detail loading SHALL be exclusive with other operations. Unsaved fields a
 
 #### Scenario: Compatible response with earlier unsaved fields
 
-- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is compatible with the accepted baseline, with no unresolved write or field decision
+- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is a usable detail with an exact field token, compatible with the accepted baseline, with no unresolved write or field decision
 - **THEN** the response becomes the qualifying observation and the Load succeeds
 - **AND** the local fields remain in the editor as unsaved work
 
 #### Scenario: Incompatible response with earlier unsaved fields
 
-- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is incompatible with the accepted baseline
+- **WHEN** fields are already unsaved when the detail read begins, including edits made after Load admission, do not change during the read, and the response is a usable detail with an exact field token, incompatible with the accepted baseline
 - **THEN** the local fields remain unsaved and the Load does not succeed
 - **AND** a pending remote submission follows `Admin conflict comparison allows a later versioned Save` in `admin-submission-editor`
 
