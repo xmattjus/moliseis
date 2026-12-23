@@ -1,17 +1,22 @@
 import 'dart:async';
 
 import 'package:command_it/command_it.dart' as commands;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
+import 'admin_editor_opener.dart';
+import 'admin_editor_session_harness.dart';
 import 'command_test_support.dart';
 import 'fake_image_picker.dart';
 import 'fake_repositories.dart';
+import 'mock_gotrue_client.dart';
 
 /// Controlled real editor owner shared by admission and receipt regressions.
 final class AdminEditorCommandHarness {
@@ -56,14 +61,24 @@ final class AdminEditorCommandHarness {
     repository = FakeAdminContentSubmissionRepository(
       getByIdResults: {1: Result.success(submission)},
     )..previewResult = Result.success(preview);
+    repository
+      ..echoWrites = true
+      ..onGetByIdEntry = (_) {
+        // The reservation, not the call, tells a Load from a Save's refresh.
+        if (owner.loading) {
+          _loadReads++;
+        } else if (owner.isSaveRunning) {
+          saveRefreshes++;
+        }
+      };
     content = FakeContentSubmissionRepository();
     picker = FakeImagePicker(onPickImage: () => pickerGate.future);
     owner = AdminSubmissionEditorViewModel(
       repository: repository,
       contentSubmissionRepository: content,
       imagePicker: picker,
-      submissionId: 1,
-    );
+      editorSession: AdminEditorSession(),
+    )..bindAuth(auth.viewModel);
   }
 
   static const laneNames = [
@@ -80,15 +95,24 @@ final class AdminEditorCommandHarness {
     'Fc',
   ];
 
+  final ControllableAdminAuth auth = startAdminEditorAuth();
   late final AdminSubmissionEditorViewModel owner;
+
+  /// Captured when the editor opened; requests keep acting for it.
+  late final AdminEditorActivation activation;
   late final FakeAdminContentSubmissionRepository repository;
   late final FakeContentSubmissionRepository content;
   late final FakeImagePicker picker;
   late final AdminSubmission submission;
   late final AdminEventMergeGroup group;
   late final AdminEventMergePreview preview;
+  int _loadReads = 0;
+
+  /// Association refreshes, the only remote entry of a Save without changes.
+  int saveRefreshes = 0;
   final loadGate = Completer<Result<AdminSubmission>>();
-  final saveGate = Completer<Result<AdminSubmission>>();
+  final refreshGate = Completer<Result<AdminSubmission>>();
+  final updateGate = Completer<Result<AdminSubmission>>();
   final rejectGate = Completer<Result<void>>();
   final promoteGate = Completer<Result<AdminSubmissionPromotion>>();
   final linkGate = Completer<Result<AdminEventResolution>>();
@@ -98,16 +122,38 @@ final class AdminEditorCommandHarness {
   final deleteGate = Completer<Result<void>>();
   final pickerGate = Completer<XFile?>();
 
-  /// Hydrates and installs a valid preview before barriers are attached.
+  /// Authorizes and activates submission 1 without starting remote work.
+  Future<void> open() async {
+    await auth.settle();
+    expect(
+      owner.activate(
+        accountId: AdminEditorSessionHarness.accountA,
+        submissionId: 1,
+      ),
+      isA<Success<void>>(),
+    );
+    activation = owner.activation!;
+  }
+
+  /// Opens, hydrates and installs a valid preview before barriers are attached.
   Future<void> initialize() async {
-    await settleEditorRequest(admitted: owner.requestLoad());
-    await settleEditorRequest(admitted: owner.requestPreview());
+    await open();
+    await settleEditorRequest(
+      admitted: owner.requestLoad(activation: activation),
+    );
+    await settleEditorRequest(
+      admitted: owner.requestPreview(activation: activation),
+    );
   }
 
   /// Installs independent physical barriers without replacing repository fakes.
   void hold() {
-    repository.onGetById = (_) => loadGate.future;
-    repository.pendingUpdate = saveGate;
+    repository.onGetById = (id) => owner.loading
+        ? loadGate.future
+        : owner.isSaveRunning
+        ? refreshGate.future
+        : Future.value(repository.getByIdResults[id]);
+    repository.pendingUpdate = updateGate;
     repository.pendingReject = rejectGate;
     repository.pendingPromote = promoteGate;
     repository.onLink =
@@ -120,17 +166,20 @@ final class AdminEditorCommandHarness {
   }
 
   List<bool Function()> get requests => [
-    owner.requestLoad,
-    owner.requestSave,
-    owner.requestReject,
-    () => owner.requestPromote(AdminPromotionTarget.event),
-    () => owner.requestLink(42),
-    owner.requestApply,
-    () => owner.requestKeepCurrent(group),
-    owner.requestAddAsset,
-    () => owner.requestDeleteAsset(7),
-    owner.requestPreview,
-    owner.requestFindCandidates,
+    () => owner.requestLoad(activation: activation),
+    () => owner.requestSave(activation: activation),
+    () => owner.requestReject(activation: activation),
+    () => owner.requestPromote(
+      AdminPromotionTarget.event,
+      activation: activation,
+    ),
+    () => owner.requestLink(42, activation: activation),
+    () => owner.requestApply(activation: activation),
+    () => owner.requestKeepCurrent(group, activation: activation),
+    () => owner.requestAddAsset(activation: activation),
+    () => owner.requestDeleteAsset(7, activation: activation),
+    () => owner.requestPreview(activation: activation),
+    () => owner.requestFindCandidates(activation: activation),
   ];
 
   List<commands.CommandResult<void, Result<dynamic>?>> get snapshots => [
@@ -162,9 +211,12 @@ final class AdminEditorCommandHarness {
   ];
 
   /// Physical calls in matrix order; excludes initialization already completed.
+  ///
+  /// A Save without changes enters at its association refresh. KeepCurrent
+  /// changes a field, so it enters at its Update.
   List<int> get calls => [
-    repository.getByIdIds.length - 1,
-    repository.updateIds.length,
+    _loadReads - 1,
+    saveRefreshes,
     repository.rejectIds.length,
     repository.promoteCalls.length,
     repository.linkCalls.length,
@@ -177,7 +229,6 @@ final class AdminEditorCommandHarness {
   ];
 
   /// Releases one lane with an expected failure unless a raw failure is given.
-  /// KeepCurrent shares its private Save phase's barrier.
   void releaseLane(int lane, {Object? error, StackTrace? stackTrace}) {
     void complete<T>(Completer<Result<T>> gate) {
       if (gate.isCompleted) return;
@@ -191,8 +242,8 @@ final class AdminEditorCommandHarness {
     switch (lane) {
       case 0:
         complete(loadGate);
-      case 1 || 6:
-        complete(saveGate);
+      case 1:
+        complete(refreshGate);
       case 2:
         complete(rejectGate);
       case 3:
@@ -201,6 +252,8 @@ final class AdminEditorCommandHarness {
         complete(linkGate);
       case 5:
         complete(applyGate);
+      case 6:
+        complete(updateGate);
       case 7:
         if (!pickerGate.isCompleted) {
           if (error == null) {

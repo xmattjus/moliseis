@@ -11,9 +11,11 @@ import 'package:moliseis/domain/repositories/admin_content_submission_repository
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
+import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
 
 typedef _LiveFields = ({
@@ -53,13 +55,16 @@ void main() {
   late FakeAdminContentSubmissionRepository remote;
   late FakeContentSubmissionRepository content;
   late AdminSubmissionEditorViewModel vm;
+  late ControllableAdminAuth auth;
   late _LiveFields unresolved;
   _LiveFields? seed;
   late AdminRemoteBaseline baseline;
 
-  setUp(() {
+  setUp(() async {
     addTearDown(installCommandTestReporting(MockLogger()));
     local = AdminEditorSessionHarness();
+    auth = startAdminEditorAuth();
+    await auth.settle();
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
     baseline = AdminRemoteBaseline(
@@ -89,7 +94,7 @@ void main() {
       repository: remote,
       contentSubmissionRepository: content,
       editorSession: local.session,
-    );
+    )..bindAuth(auth.viewModel);
   });
   tearDown(() => vm.dispose());
 
@@ -709,7 +714,7 @@ void main() {
       repository: remote,
       contentSubmissionRepository: content,
       editorSession: local.session,
-    );
+    )..bindAuth(auth.viewModel);
     await openExisting();
     expect(local.session.state!.fieldWriteIntent, isNull);
     expect(vm.canResumeCapturedSave, isFalse);
@@ -1061,7 +1066,7 @@ void main() {
         repository: remote,
         contentSubmissionRepository: content,
         editorSession: local.session,
-      );
+      )..bindAuth(auth.viewModel);
       await openExisting();
       expect(vm.canRequestSave, isFalse);
       expect(vm.canResumeCapturedSave, isFalse);

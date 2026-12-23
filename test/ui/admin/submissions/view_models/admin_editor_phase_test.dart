@@ -37,7 +37,10 @@ void main() {
               ),
             )
             ..onGetById = (id) => id == 1 ? original.future : followup.future;
-          expect(harness.owner.requestLink(42), isTrue);
+          expect(
+            harness.owner.requestLink(42, activation: harness.activation),
+            isTrue,
+          );
           await pumpEventQueue(times: 4);
           expect(harness.repository.getByIdIds, [1, 1]);
           if (failingPhase == 'original') {
@@ -118,11 +121,17 @@ void main() {
             harness.owner.dispose();
           }
         });
-        expect(harness.owner.requestKeepCurrent(harness.group), isTrue);
+        expect(
+          harness.owner.requestKeepCurrent(
+            harness.group,
+            activation: harness.activation,
+          ),
+          isTrue,
+        );
         await pumpEventQueue(times: 4);
         if (phase == 'save pending') harness.owner.dispose();
         if (phase == 'saved notify' || phase == 'preview pending') {
-          harness.saveGate.complete(Result.success(harness.submission));
+          harness.updateGate.complete(Result.success(harness.submission));
           await pumpEventQueue(times: 4);
         }
         if (phase == 'preview pending') {
@@ -168,7 +177,10 @@ void main() {
           await harness.initialize();
           harness.content.uploadImageTaskResult = upload;
           harness.repository.pendingAddAsset = association;
-          expect(harness.owner.requestAddAsset(), isTrue);
+          expect(
+            harness.owner.requestAddAsset(activation: harness.activation),
+            isTrue,
+          );
           await pumpEventQueue(times: 4);
           if (phase != 'picker') {
             harness.pickerGate.complete(
@@ -231,19 +243,28 @@ void main() {
     try {
       await harness.initialize();
       harness.hold();
-      expect(harness.owner.requestPreview(), isTrue);
+      expect(
+        harness.owner.requestPreview(activation: harness.activation),
+        isTrue,
+      );
       final first = harness.owner.previewExecutionId;
       await pumpEventQueue(times: 4);
       harness.owner
-        ..selectTargetEvent(43)
-        ..selectTargetEvent(42);
-      expect(harness.owner.requestPreview(), isFalse);
+        ..selectTargetEvent(43, activation: harness.activation)
+        ..selectTargetEvent(42, activation: harness.activation);
+      expect(
+        harness.owner.requestPreview(activation: harness.activation),
+        isFalse,
+      );
       harness.previewGate.complete(Result.success(harness.preview));
       await pumpEventQueue(times: 4);
       expect(harness.owner.mergePreview, isNull);
       expect(harness.owner.previewSnapshot.completed, isFalse);
       harness.repository.pendingPreview = null;
-      expect(harness.owner.requestPreview(), isTrue);
+      expect(
+        harness.owner.requestPreview(activation: harness.activation),
+        isTrue,
+      );
       await pumpEventQueue(times: 4);
       expect(harness.owner.previewExecutionId, isNot(first));
       expect(harness.owner.mergePreview, same(harness.preview));
@@ -260,22 +281,35 @@ void main() {
       'Q4 Preview then Save succeeds with $first completing first',
       () async {
         final harness = AdminEditorCommandHarness();
+        void completeSave() {
+          harness.updateGate.complete(Result.success(harness.submission));
+          harness.repository.onGetById = null;
+        }
+
         try {
           await harness.initialize();
           harness.hold();
-          expect(harness.owner.requestPreview(), isTrue);
+          expect(
+            harness.owner.requestPreview(activation: harness.activation),
+            isTrue,
+          );
           await pumpEventQueue(times: 4);
-          expect(harness.owner.requestSave(), isTrue);
+          // A changed field makes this Save enter at its Update.
+          harness.owner.setName('Changed', activation: harness.activation);
+          expect(
+            harness.owner.requestSave(activation: harness.activation),
+            isTrue,
+          );
           await pumpEventQueue(times: 4);
           if (first == 'preview') {
             harness.previewGate.complete(Result.success(harness.preview));
           } else {
-            harness.saveGate.complete(Result.success(harness.submission));
+            completeSave();
           }
           await pumpEventQueue(times: 4);
           expect(harness.owner.mergePreview, isNull);
           if (first == 'preview') {
-            harness.saveGate.complete(Result.success(harness.submission));
+            completeSave();
           } else {
             harness.previewGate.complete(Result.success(harness.preview));
           }
@@ -316,10 +350,15 @@ void main() {
         ],
       );
       harness.repository.previewResult = Result.success(replacement);
-      await settleEditorRequest(admitted: harness.owner.requestPreview());
+      await settleEditorRequest(
+        admitted: harness.owner.requestPreview(activation: harness.activation),
+      );
       expect(harness.owner.mergePreview, same(replacement));
       await settleEditorRequest(
-        admitted: harness.owner.requestKeepCurrent(harness.group),
+        admitted: harness.owner.requestKeepCurrent(
+          harness.group,
+          activation: harness.activation,
+        ),
       );
       expect(harness.owner.keepCurrentSnapshot.hasFailure, isTrue);
       expect(harness.repository.updateIds, isEmpty);
@@ -343,18 +382,34 @@ void main() {
         try {
           await harness.initialize();
           harness.repository.applyResult = Result.error(error);
-          await settleEditorRequest(admitted: harness.owner.requestApply());
+          await settleEditorRequest(
+            admitted: harness.owner.requestApply(
+              activation: harness.activation,
+            ),
+          );
           expect(harness.owner.applySnapshot.domainError, same(error));
           expect(harness.owner.mergePreview, isNull);
           expect(harness.repository.applyCalls, [(1, harness.preview)]);
-          await settleEditorRequest(admitted: harness.owner.requestApply());
+          await settleEditorRequest(
+            admitted: harness.owner.requestApply(
+              activation: harness.activation,
+            ),
+          );
           expect(harness.owner.applySnapshot.hasFailure, isTrue);
           expect(harness.repository.applyCalls, hasLength(1));
-          await settleEditorRequest(admitted: harness.owner.requestPreview());
+          await settleEditorRequest(
+            admitted: harness.owner.requestPreview(
+              activation: harness.activation,
+            ),
+          );
           harness.repository.applyResult = const Result.success(
             AdminEventResolution(outcome: 'applied', eventId: 42),
           );
-          await settleEditorRequest(admitted: harness.owner.requestApply());
+          await settleEditorRequest(
+            admitted: harness.owner.requestApply(
+              activation: harness.activation,
+            ),
+          );
           expect(harness.repository.applyCalls, [
             (1, harness.preview),
             (1, harness.preview),
@@ -380,10 +435,16 @@ void main() {
         try {
           await harness.initialize();
           harness.hold();
-          expect(harness.owner.requestKeepCurrent(harness.group), isTrue);
+          expect(
+            harness.owner.requestKeepCurrent(
+              harness.group,
+              activation: harness.activation,
+            ),
+            isTrue,
+          );
           await pumpEventQueue(times: 4);
           expect(harness.repository.updateIds, [1]);
-          harness.saveGate.complete(Result.success(harness.submission));
+          harness.updateGate.complete(Result.success(harness.submission));
           await pumpEventQueue(times: 4);
           expect(harness.repository.previewCalls, [(1, 42), (1, 42)]);
           if (failure == 'raw') {
@@ -436,7 +497,10 @@ void main() {
         harness.hold();
         harness.repository.onGetById = (id) =>
             id == 1 ? harness.loadGate.future : followup.future;
-        expect(harness.owner.requestLink(42), isTrue);
+        expect(
+          harness.owner.requestLink(42, activation: harness.activation),
+          isTrue,
+        );
         await pumpEventQueue(times: 4);
         if (phase == 'invalidation notify') {
           harness.owner.addListener(harness.owner.dispose);

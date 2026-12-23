@@ -8,7 +8,9 @@ import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
+import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
@@ -21,12 +23,14 @@ void main() {
   late FakeContentSubmissionRepository content;
   late List<Completer<XFile?>> pickerResults;
   late AdminSubmissionEditorViewModel editor;
+  late ControllableAdminAuth auth;
   const account = AdminEditorSessionHarness.accountA;
   const token = '2026-10-27T12:30:00.123456+00:00';
 
-  setUp(() {
+  setUp(() async {
     addTearDown(installCommandTestReporting(MockLogger()));
     final session = AdminEditorSessionHarness().session;
+    auth = startAdminEditorAuth();
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
     pickerResults = [];
@@ -41,9 +45,21 @@ void main() {
           return result.future;
         },
       ),
-    );
+    )..bindAuth(auth.viewModel);
     addTearDown(editor.dispose);
+    await auth.settle();
   });
+
+  /// Replaces the Auth interval, as another moderator signing in does.
+  Future<void> signIn(String accountId) async {
+    auth
+      ..setUser(makeAuthUser(id: accountId, isAdmin: true))
+      ..emit(AuthChangeEvent.signedIn);
+    await pumpEventQueue(times: 4);
+    auth.viewModel.requestVerification();
+    await auth.settle();
+    expect(auth.viewModel.authority?.accountId, accountId);
+  }
 
   Future<void> openExisting() async {
     editor.activate(accountId: account, submissionId: 1);
@@ -151,9 +167,9 @@ void main() {
     await settleEditorRequest(admitted: true);
     expect(remote.updateIds, [1]);
 
-    editor
-      ..revoke()
-      ..activate(accountId: AdminEditorSessionHarness.accountB);
+    editor.revoke();
+    await signIn(AdminEditorSessionHarness.accountB);
+    editor.activate(accountId: AdminEditorSessionHarness.accountB);
     final nextActivation = editor.activation;
     expect(editor.name, isNull);
     reply.complete(
@@ -178,13 +194,15 @@ void main() {
       final firstId = editor.sessionId;
       editor
         ..setName('A1 fields', activation: a1)
-        ..revoke()
-        ..activate(accountId: AdminEditorSessionHarness.accountB);
+        ..revoke();
+      await signIn(AdminEditorSessionHarness.accountB);
+      editor.activate(accountId: AdminEditorSessionHarness.accountB);
       final b = editor.activation;
       editor
         ..setName('B fields', activation: b)
-        ..revoke()
-        ..activate(accountId: account);
+        ..revoke();
+      await signIn(account);
+      editor.activate(accountId: account);
       final a2 = editor.activation;
 
       expect(editor.sessionId, isNot(firstId));
@@ -323,14 +341,7 @@ void main() {
   );
 
   test('logout retires the editor while an entered Update settles', () async {
-    final auth = ControllableAdminAuth(
-      initialUser: makeAuthUser(id: account, isAdmin: true),
-    );
-    addTearDown(auth.dispose);
-    await auth.settle();
-    editor
-      ..bindAuth(auth.viewModel)
-      ..activate(accountId: account, submissionId: 1);
+    editor.activate(accountId: account, submissionId: 1);
     remote.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Original', modifiedAtToken: token),
     );
