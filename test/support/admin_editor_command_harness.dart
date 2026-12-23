@@ -99,8 +99,8 @@ final class AdminEditorCommandHarness {
   final ControllableAdminAuth auth = startAdminEditorAuth();
   late final AdminSubmissionEditorViewModel owner;
 
-  /// Captured when the editor opened; requests keep acting for it.
-  late final AdminEditorActivation activation;
+  /// Captured by the last [open]; requests keep acting for it.
+  late AdminEditorActivation activation;
   late final FakeAdminContentSubmissionRepository repository;
   late final FakeContentSubmissionRepository content;
   late final FakeImagePicker picker;
