@@ -23,7 +23,6 @@ import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/logging/log_event.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../test/support/admin_native_transport.dart';
 import '../test/support/fake_cache_manager.dart';
@@ -44,18 +43,10 @@ void main() {
         SettingsLocalDataSource(local.store, logger: logger),
       );
       expect((await settings.initialize()).isSuccess, isTrue);
-      final supabase = await Supabase.initialize(
-        url: 'https://${AdminNativeTransport.host}',
-        publishableKey: 'fixture-only',
-        authOptions: const FlutterAuthClientOptions(
-          autoRefreshToken: false,
-          persistSession: false,
-        ),
-        httpClient: transport.client,
-        debug: false,
+      final supabaseClient = await initializeNativeTestSupabase(
+        transport.client,
       );
-      addTearDown(supabase.dispose);
-      await supabase.client.auth.recoverSession(
+      await supabaseClient.auth.recoverSession(
         transport.sessionJson(AdminNativeTransport.original),
       );
 
@@ -71,7 +62,7 @@ void main() {
             providers: [
               ...providers(
                 logger,
-                supabase,
+                supabaseClient,
                 TestObjectBox(local.store),
                 transport.client,
                 settings,
@@ -199,7 +190,7 @@ void main() {
           required Element oldEditor,
           required bool Function() authorityIsLive,
         }) async {
-          await supabase.client.auth.recoverSession(
+          await supabaseClient.auth.recoverSession(
             transport.sessionJson(account),
           );
           await tester.pump();
@@ -374,11 +365,11 @@ void main() {
         final moderationCount = transport.requests
             .where((request) => request.$1 == 'changeStatus')
             .length;
-        final replaced = supabase.client.auth.recoverSession(
+        final replaced = supabaseClient.auth.recoverSession(
           transport.sessionJson(AdminNativeTransport.successor),
         );
         expect(
-          supabase.client.auth.currentUser?.id,
+          supabaseClient.auth.currentUser?.id,
           AdminNativeTransport.successor,
         );
         confirm();

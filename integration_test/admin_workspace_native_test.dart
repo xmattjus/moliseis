@@ -34,7 +34,6 @@ import 'package:moliseis/ui/sync/widgets/sync_screen.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../test/support/admin_native_transport.dart';
 import '../test/support/command_test_support.dart';
@@ -106,18 +105,8 @@ void main() {
       SettingsLocalDataSource(store, logger: logger),
     );
     expect((await settings.initialize()).isSuccess, isTrue);
-    final supabase = await Supabase.initialize(
-      url: 'https://${AdminNativeTransport.host}',
-      publishableKey: 'fixture-only',
-      authOptions: const FlutterAuthClientOptions(
-        autoRefreshToken: false,
-        persistSession: false,
-      ),
-      httpClient: transport.client,
-      debug: false,
-    );
-    addTearDown(supabase.dispose);
-    await supabase.client.auth.recoverSession(
+    final supabaseClient = await initializeNativeTestSupabase(transport.client);
+    await supabaseClient.auth.recoverSession(
       transport.sessionJson(AdminNativeTransport.original),
     );
     final consent = SetCrashReportingUseCase(
@@ -132,7 +121,7 @@ void main() {
           providers: [
             ...providers(
               logger,
-              supabase,
+              supabaseClient,
               TestObjectBox(store),
               transport.client,
               settings,
@@ -533,7 +522,7 @@ void main() {
               replacementStarted = true;
               unawaited(() async {
                 try {
-                  await supabase.client.auth.recoverSession(
+                  await supabaseClient.auth.recoverSession(
                     transport.sessionJson(
                       AdminNativeTransport.original,
                       admin: false,
@@ -572,7 +561,7 @@ void main() {
           await until(() => editor.evaluate().isEmpty, 'resume retired Editor');
           expect(dashboard, findsNothing);
           expect(transport.requests, hasLength(requests));
-          await supabase.client.auth.recoverSession(
+          await supabaseClient.auth.recoverSession(
             transport.sessionJson(AdminNativeTransport.original),
           );
           router.go(RoutePaths.settings);
@@ -636,7 +625,7 @@ void main() {
       expect(transport.syncCalls, 3);
       expect(router.state.uri.path, RoutePaths.settings);
 
-      final auth = supabase.client.auth;
+      final auth = supabaseClient.auth;
       final beforeSwitch = transport.requests.length;
       await auth.recoverSession(
         transport.sessionJson(AdminNativeTransport.successor),

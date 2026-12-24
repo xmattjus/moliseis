@@ -11,7 +11,7 @@ import 'package:moliseis/utils/result.dart';
 final class FailingWriteMediaRepository extends MediaRepositoryImpl {
   FailingWriteMediaRepository({
     required super.logger,
-    required super.supabaseI,
+    required super.supabaseClient,
     required super.objectBoxI,
   });
 

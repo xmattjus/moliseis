@@ -77,7 +77,7 @@ final GlobalKey<ScaffoldMessengerState> $scaffoldMessengerKey =
 /// Call this only after startup services are ready in the app entrypoint.
 List<SingleChildWidget> providers(
   Logger logger,
-  Supabase supabase,
+  SupabaseClient supabaseClient,
   ObjectBox objectBox,
   http.Client httpClient,
   SettingsRepository settingsRepository,
@@ -118,7 +118,7 @@ List<SingleChildWidget> providers(
   // The sole Admin authority owner precedes its privileged dispatch boundary.
   ChangeNotifierProvider<AdminAuthViewModel>(
     create: (context) => AdminAuthViewModel(
-      authClient: supabase.client.auth,
+      authClient: supabaseClient.auth,
       admission: context.read(),
       logger: context.read(),
     ),
@@ -126,7 +126,7 @@ List<SingleChildWidget> providers(
   Provider<GuestIdentityRepository>(
     create: (context) =>
         GuestIdentityRepositoryImpl(
-              authClient: supabase.client.auth,
+              authClient: supabaseClient.auth,
               admission: context.read(),
               logger: context.read(),
             )
@@ -138,7 +138,7 @@ List<SingleChildWidget> providers(
     create: (context) =>
         AdminContentSubmissionRepositoryImpl(
               logger: context.read(),
-              supabaseClient: supabase.client,
+              supabaseClient: supabaseClient,
               dispatchAuthority: context.read<AdminAuthViewModel>(),
             )
             as AdminContentSubmissionRepository,
@@ -147,7 +147,7 @@ List<SingleChildWidget> providers(
     create: (context) =>
         PlaceRepositoryImpl(
               logger: context.read(),
-              supabaseI: supabase,
+              supabaseClient: supabaseClient,
               objectBoxI: objectBox,
             )
             as PlaceRepository,
@@ -156,7 +156,7 @@ List<SingleChildWidget> providers(
     create: (context) =>
         EventRepositoryImpl(
               logger: context.read(),
-              supabaseI: supabase,
+              supabaseClient: supabaseClient,
               objectBoxI: objectBox,
             )
             as EventRepository,
@@ -165,7 +165,7 @@ List<SingleChildWidget> providers(
     create: (context) =>
         MediaRepositoryImpl(
               logger: context.read(),
-              supabaseI: supabase,
+              supabaseClient: supabaseClient,
               objectBoxI: objectBox,
             )
             as MediaRepository,
@@ -174,7 +174,7 @@ List<SingleChildWidget> providers(
     create: (context) =>
         CityRepositoryImpl(
               logger: context.read(),
-              supabaseI: supabase,
+              supabaseClient: supabaseClient,
               objectBoxI: objectBox,
             )
             as CityRepository,
@@ -191,13 +191,13 @@ List<SingleChildWidget> providers(
         logger: context.read(),
         cloudName: Env.cloudinaryProdCloudName,
         preparationClient: SupabaseCloudinaryUploadPreparationClient(
-          client: supabase.client,
+          client: supabaseClient,
         ),
       );
 
       return ContentSubmissionRepositoryImpl(
             logger: context.read(),
-            supabaseClient: supabase.client,
+            supabaseClient: supabaseClient,
             cloudinaryUploadClient: cloudinaryUploadClient,
           )
           as ContentSubmissionRepository;
@@ -229,7 +229,7 @@ List<SingleChildWidget> providers(
         mediaRepository: context.read(),
         placeRepository: context.read(),
         settingsRepository: context.read(),
-        cursorSource: SupabaseSyncCursorSource(supabase.client, logger: logger),
+        cursorSource: SupabaseSyncCursorSource(supabaseClient, logger: logger),
         transactionCoordinator: ObjectBoxSyncTransactionCoordinator(
           objectBox.store,
           logger: logger,

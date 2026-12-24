@@ -25,15 +25,13 @@ import '../../support/mock_supabase.dart';
 import '../../support/objectbox_test_store.dart';
 
 void main() {
-  setUpAll(setUpMockSupabase);
-
   test('Event remote nulls persist through lifecycle and replay', () async {
     final environment = await TestObjectBoxEnvironment.create();
     addTearDown(environment.dispose);
     final remote = MockSupabaseEnvironment();
     final repository = EventRepositoryImpl(
       logger: MockLogger(),
-      supabaseI: remote.mockSupabase,
+      supabaseClient: remote.client,
       objectBoxI: TestObjectBox(environment.store),
     );
     final box = environment.store.box<EventEntity>();
@@ -121,7 +119,7 @@ void main() {
         );
       final repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: remote.mockSupabase,
+        supabaseClient: remote.client,
         objectBoxI: TestObjectBox(environment.store),
       );
       final result = await repository.prepareSync(
@@ -156,7 +154,7 @@ void main() {
       mockLogger = MockLogger();
       repository = EventRepositoryImpl(
         logger: mockLogger,
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -485,7 +483,7 @@ void main() {
 
         mockRepository = EventRepositoryImpl(
           logger: mockLogger,
-          supabaseI: MockSupabase(),
+          supabaseClient: MockSupabaseEnvironment().client,
           objectBoxI: MockObjectBox(mockStore),
         );
       });
@@ -658,7 +656,7 @@ void main() {
       eventBox = objectBoxEnvironment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -897,7 +895,7 @@ void main() {
       eventBox = objectBoxEnvironment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -1087,7 +1085,7 @@ void main() {
       eventBox = objectBoxEnvironment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: mockLogger,
-        supabaseI: supabaseEnv.mockSupabase,
+        supabaseClient: supabaseEnv.client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -1156,7 +1154,7 @@ void main() {
       supabaseEnv = MockSupabaseEnvironment();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: supabaseEnv.mockSupabase,
+        supabaseClient: supabaseEnv.client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -1284,7 +1282,7 @@ void main() {
       eventBox = objectBoxEnvironment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
         nowUtc: () => fixedNowUtc,
       );
@@ -1383,7 +1381,7 @@ void main() {
       eventBox = environment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(environment.store),
         nowUtc: () => throw StateError('Discovery must not read its own clock'),
       );
@@ -1794,7 +1792,7 @@ void main() {
       eventBox = environment.store.box<EventEntity>();
       repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(environment.store),
         nowUtc: () => DateTime.utc(2026, 12, 31, 23, 30),
       );
@@ -2031,13 +2029,13 @@ void main() {
 
       final repositoryFor2026 = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(environment.store),
         nowUtc: () => DateTime.utc(2026, 6),
       );
       final repositoryFor2027 = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(environment.store),
         nowUtc: () => DateTime.utc(2027, 6),
       );
@@ -2066,7 +2064,7 @@ void main() {
       final remote = MockSupabaseEnvironment();
       final repository = EventRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: remote.mockSupabase,
+        supabaseClient: remote.client,
         objectBoxI: TestObjectBox(env.store),
         nowUtc: () => fixedNowUtc,
       );

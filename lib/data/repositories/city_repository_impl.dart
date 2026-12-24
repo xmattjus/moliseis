@@ -13,13 +13,13 @@ class CityRepositoryImpl extends BaseSyncRepository<CityDto, CityEntity>
     implements CityRepository {
   CityRepositoryImpl({
     required Logger logger,
-    required Supabase supabaseI,
+    required SupabaseClient supabaseClient,
     required ObjectBox objectBoxI,
-  }) : _supabase = supabaseI,
+  }) : _supabaseClient = supabaseClient,
        _box = objectBoxI.store.box<CityEntity>(),
        super(logger);
 
-  final Supabase _supabase;
+  final SupabaseClient _supabaseClient;
   final Box<CityEntity> _box;
 
   @override
@@ -31,7 +31,7 @@ class CityRepositoryImpl extends BaseSyncRepository<CityDto, CityEntity>
   @override
   Future<List<CityDto>> fetchRemote({DateTime? modifiedAtOrAfter}) =>
       fetchPaginatedSyncDtos(
-        _supabase.client,
+        _supabaseClient,
         tableName,
         CityDtoMapper.fromMap,
         modifiedAtOrAfter: modifiedAtOrAfter,

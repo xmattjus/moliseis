@@ -8,8 +8,6 @@ import '../../support/mock_logger.dart';
 import '../../support/mock_supabase.dart';
 
 void main() {
-  setUpAll(setUpMockSupabase);
-
   test('scalar offset cursor becomes UTC with microsecond precision', () async {
     final env = MockSupabaseEnvironment()
       ..stubRpcResponse('2026-10-12T14:01:02.123456+02:00');
@@ -26,7 +24,6 @@ void main() {
   test('catalog sync reads as anon without creating a session', () async {
     final env = MockSupabaseEnvironment()
       ..stubRpcResponse('2026-10-12T12:00:00Z');
-    addTearDown(env.client.dispose);
     expect(env.client.auth.currentSession, isNull);
     final result = await SupabaseSyncCursorSource(
       env.client,

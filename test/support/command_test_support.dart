@@ -24,6 +24,21 @@ Future<void> pumpCommandTurns(WidgetTester tester) async {
   }
 }
 
+/// Alternates real async work, such as SDK isolates and HTTP, with the widget
+/// clock until [condition] holds.
+///
+/// Fails the test when [condition] is still false after 100 turns.
+Future<void> settleRealAsync(
+  WidgetTester tester,
+  bool Function() condition,
+) async {
+  for (var turn = 0; turn < 100 && !condition(); turn++) {
+    await tester.runAsync(pumpEventQueue);
+    await pumpCommandTurns(tester);
+  }
+  expect(condition(), isTrue);
+}
+
 /// Drains deferred command entry and microtask/event settlement after admission.
 ///
 /// Advances four event turns, matching [pumpCommandTurns]. This does not

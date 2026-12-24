@@ -17,13 +17,13 @@ class PlaceRepositoryImpl extends BaseSyncRepository<PlaceDto, PlaceEntity>
     implements PlaceRepository {
   PlaceRepositoryImpl({
     required Logger logger,
-    required Supabase supabaseI,
+    required SupabaseClient supabaseClient,
     required ObjectBox objectBoxI,
-  }) : _supabase = supabaseI,
+  }) : _supabaseClient = supabaseClient,
        _box = objectBoxI.store.box<PlaceEntity>(),
        super(logger);
 
-  final Supabase _supabase;
+  final SupabaseClient _supabaseClient;
   final Box<PlaceEntity> _box;
 
   @override
@@ -35,7 +35,7 @@ class PlaceRepositoryImpl extends BaseSyncRepository<PlaceDto, PlaceEntity>
   @override
   Future<List<PlaceDto>> fetchRemote({DateTime? modifiedAtOrAfter}) =>
       fetchPaginatedSyncDtos(
-        _supabase.client,
+        _supabaseClient,
         tableName,
         PlaceDtoMapper.fromMap,
         modifiedAtOrAfter: modifiedAtOrAfter,

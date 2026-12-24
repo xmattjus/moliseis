@@ -13,6 +13,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../support/mock_gotrue_client.dart';
 import '../../support/mock_logger.dart';
+import '../../support/mock_supabase.dart';
 import '../../support/recording_supabase_functions_http_client.dart';
 
 void main() {
@@ -392,13 +393,7 @@ void main() {
 
     setUp(() async {
       http = RecordingSupabaseFunctionsHttpClient();
-      client = SupabaseClient(
-        'https://test-project.supabase.co',
-        'test-key',
-        httpClient: http,
-        authOptions: const AuthClientOptions(autoRefreshToken: false),
-      );
-      addTearDown(client.dispose);
+      client = createTestSupabaseClient(http);
       recovering = GuestIdentityRepositoryImpl(
         authClient: client.auth,
         admission: SupabaseAuthAdmission(),

@@ -39,7 +39,6 @@ void main() {
   late SentryLoggingFlag consent;
   late List<String> console;
 
-  setUpAll(setUpMockSupabase);
   setUp(() async {
     transport = RecordingSentryTransport();
     console = [];
