@@ -1,24 +1,44 @@
 import 'dart:convert';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:mocktail/mocktail.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-class MockSupabase extends Mock implements Supabase {}
+/// Creates a real SDK client on a controlled [httpClient], without automatic
+/// session refresh, and disposes it when the current test ends.
+///
+/// The SDK never closes an injected [httpClient]; its creator still owns it.
+/// Call this from `setUp` or a plain test body, not inside `testWidgets`:
+/// disposal waits for an isolate that the fake-async zone would never start.
+SupabaseClient createTestSupabaseClient(
+  http.Client httpClient, {
+  String url = 'https://test-project.supabase.co',
+}) {
+  final client = SupabaseClient(
+    url,
+    'test-publishable-key',
+    httpClient: httpClient,
+    authOptions: const AuthClientOptions(autoRefreshToken: false),
+  );
+  addTearDown(client.dispose);
+  return client;
+}
 
 /// Configurable HTTP stub for `SupabaseClient` query calls.
 ///
 /// Intercepts every HTTP request from the Supabase client and returns either a
 /// configured success payload or a [PostgrestException]-shaped error response.
 /// All responses use `application/json; charset=utf-8` so that postgrest can
-/// parse them correctly.
+/// parse them correctly. A request that no test configured throws a
+/// [StateError], which repositories never convert into a `Result`.
 final class _StubHttpClient extends http.BaseClient {
-  List<Map<String, dynamic>> _data = [];
+  List<Map<String, dynamic>>? _data;
   List<List<Map<String, dynamic>>>? _pages;
   int _pageIndex = 0;
   int? _errorPage;
   PostgrestException? _error;
-  Object? _rpcResponse;
+  Exception? _networkError;
+  String? _rpcBody;
   PostgrestException? _rpcError;
   Exception? _rpcNetworkError;
   final requests = <Uri>[];
@@ -27,6 +47,7 @@ final class _StubHttpClient extends http.BaseClient {
     _data = data;
     _pages = null;
     _error = null;
+    _networkError = null;
   }
 
   void configurePages(
@@ -38,22 +59,34 @@ final class _StubHttpClient extends http.BaseClient {
     _pageIndex = 0;
     _errorPage = errorPage;
     _error = error;
+    _networkError = null;
   }
 
   void configureError(PostgrestException error) {
     _error = error;
     _errorPage = null;
     _pages = null;
+    _networkError = null;
+  }
+
+  void configureNetworkError(Exception error) {
+    _networkError = error;
+    _error = null;
+    _pages = null;
   }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request.url);
-    if (request.url.path.contains('/rpc/')) {
+    if (request.url.path.startsWith('/rest/v1/rpc/')) {
       if (_rpcNetworkError != null) throw _rpcNetworkError!;
       if (_rpcError != null) return _errorResponse(_rpcError!, request);
-      return _stream(jsonEncode(_rpcResponse), 200, request: request);
+      return _stream(_rpcBody ?? _unexpected(request), 200, request: request);
     }
+    if (!request.url.path.startsWith('/rest/v1/') || request.method != 'GET') {
+      _unexpected(request);
+    }
+    if (_networkError != null) throw _networkError!;
     final pageIndex = _pageIndex++;
     if (_error != null && (_errorPage == null || _errorPage == pageIndex)) {
       return _errorResponse(_error!, request);
@@ -65,7 +98,7 @@ final class _StubHttpClient extends http.BaseClient {
       return _stream(jsonEncode(page), 200, request: request);
     }
     final parameters = request.url.queryParameters;
-    var rows = List<Map<String, dynamic>>.of(_data);
+    var rows = List<Map<String, dynamic>>.of(_data ?? _unexpected(request));
     final idFilter = parameters['id'];
     if (idFilter != null && idFilter.startsWith('gt.')) {
       final lastId = int.parse(idFilter.substring(3));
@@ -86,6 +119,9 @@ final class _StubHttpClient extends http.BaseClient {
     if (limit != null) rows = rows.take(limit).toList();
     return _stream(jsonEncode(rows), 200, request: request);
   }
+
+  static Never _unexpected(http.BaseRequest request) =>
+      throw StateError('Unexpected ${request.method} ${request.url}');
 
   static http.StreamedResponse _errorResponse(
     PostgrestException error,
@@ -113,17 +149,9 @@ final class _StubHttpClient extends http.BaseClient {
   );
 }
 
-/// Pre-configured mock Supabase environment for repository tests.
-///
-/// Creates a [MockSupabase] whose `.client` getter returns a real
-/// [SupabaseClient] backed by an in-memory [_StubHttpClient]. This makes
-/// `from(table).select()` type-safe and testable without a live backend.
-///
-/// ## Usage
+/// Real [SupabaseClient] backed by an in-memory [_StubHttpClient].
 ///
 /// ```dart
-/// setUpAll(setUpMockSupabase);
-///
 /// test('synchronize inserts a new city', () async {
 ///   final env = MockSupabaseEnvironment()
 ///     ..stubSelectResponse([
@@ -135,43 +163,23 @@ final class _StubHttpClient extends http.BaseClient {
 ///       },
 ///     ]);
 ///
-///   final repo = CityRepositoryImpl(supabaseI: env.mockSupabase, ...);
-///   expect(await repo.synchronize(), isA<Success<void>>());
+///   final repo = CityRepositoryImpl(supabaseClient: env.client, ...);
+///   expect(await repo.prepareSync(), isA<Success<List<CityDto>>>());
 /// });
 /// ```
 ///
-/// ## Important notes
-///
-/// - [setUpMockSupabase] **must** be called (via `setUpAll`) before
-///   constructing any [MockSupabaseEnvironment]; otherwise mocktail will
-///   throw `MissingFallbackValueError`.
-/// - By default, `select()` returns an empty list. Configure the response
-///   first via [stubSelectResponse] or [stubSelectError].
-/// - Create a fresh instance in `setUp()` or directly inside each test.
-///   Do not reuse instances across tests.
+/// Create a fresh instance in `setUp` or directly inside each test; its client
+/// is disposed when that test ends. An unconfigured environment suits local
+/// tests: any request fails with a [StateError].
 class MockSupabaseEnvironment {
   MockSupabaseEnvironment() {
-    _httpClient = _StubHttpClient();
-    _supabaseClient = SupabaseClient(
-      'http://localhost',
-      'test-anon-key',
-      httpClient: _httpClient,
-    );
-    when(() => mockSupabase.client).thenAnswer((_) {
-      if (_unavailable) {
-        throw Exception('Supabase unavailable (test stub)');
-      }
-      return _supabaseClient;
-    });
+    client = createTestSupabaseClient(_httpClient);
   }
 
-  final mockSupabase = MockSupabase();
-  late final _StubHttpClient _httpClient;
-  late final SupabaseClient _supabaseClient;
-  bool _unavailable = false;
+  final _httpClient = _StubHttpClient();
 
   /// Real client backed by this environment's recording transport.
-  SupabaseClient get client => _supabaseClient;
+  late final SupabaseClient client;
 
   /// Request URIs in arrival order, including cursor RPC calls.
   List<Uri> get requests => List.unmodifiable(_httpClient.requests);
@@ -187,7 +195,7 @@ class MockSupabaseEnvironment {
 
   /// Configures a scalar RPC result, including malformed or null payloads.
   void stubRpcResponse(Object? value) {
-    _httpClient._rpcResponse = value;
+    _httpClient._rpcBody = jsonEncode(value);
     _httpClient._rpcError = null;
     _httpClient._rpcNetworkError = null;
   }
@@ -214,17 +222,12 @@ class MockSupabaseEnvironment {
     _httpClient.configureError(error);
   }
 
-  /// Makes `mockSupabase.client` throw, simulating a client-side failure
-  /// (e.g., Supabase not yet initialised). This does **not** simulate a
-  /// network-level outage; for that, use [stubSelectError] with a
-  /// [PostgrestException].
-  void stubUnavailable() {
-    _unavailable = true;
+  /// Makes `from(table).select()` throw [error] before any response.
+  ///
+  /// `SupabaseClient.from` ignores the client's PostgREST retry options, so
+  /// the SDK retries a failed GET with 1, 2 and 4 second delays. Await the
+  /// result under a fake clock.
+  void stubSelectNetworkError(Exception error) {
+    _httpClient.configureNetworkError(error);
   }
-}
-
-/// Registers fallback values for [MockSupabaseEnvironment] verification
-/// with mocktail. Call once per test suite in `setUpAll`.
-void setUpMockSupabase() {
-  registerFallbackValue('');
 }

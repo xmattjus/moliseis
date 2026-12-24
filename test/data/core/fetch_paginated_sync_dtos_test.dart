@@ -6,7 +6,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../support/mock_supabase.dart';
 
 void main() {
-  setUpAll(setUpMockSupabase);
   final marker = DateTime.utc(2026);
   final row = <String, dynamic>{
     'id': 1,
@@ -120,7 +119,7 @@ void main() {
   );
 
   test('empty first page makes exactly one request', () async {
-    final env = MockSupabaseEnvironment();
+    final env = MockSupabaseEnvironment()..stubSelectResponse([]);
     expect(
       await fetchPaginatedSyncDtos(env.client, 'cities', CityDtoMapper.fromMap),
       isEmpty,

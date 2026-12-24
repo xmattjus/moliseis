@@ -22,7 +22,6 @@ import '../../support/objectbox_test_store.dart';
 import '../../support/sync_integration_test_support.dart';
 
 void main() {
-  setUpAll(setUpMockSupabase);
   final oldMarker = DateTime.utc(2026, 10, 10, 10);
   final oldCompletion = DateTime.utc(2026, 10, 10, 11);
   final serverCursor = DateTime.utc(2026, 10, 12, 12);
@@ -124,24 +123,24 @@ void main() {
     final objectBox = TestObjectBox(env.store);
     mediaRepository = FailingWriteMediaRepository(
       logger: logger,
-      supabaseI: media.mockSupabase,
+      supabaseClient: media.client,
       objectBoxI: objectBox,
     );
     useCase = SyncUseCase(
       logger: logger,
       cityRepository: CityRepositoryImpl(
         logger: logger,
-        supabaseI: cities.mockSupabase,
+        supabaseClient: cities.client,
         objectBoxI: objectBox,
       ),
       placeRepository: PlaceRepositoryImpl(
         logger: logger,
-        supabaseI: places.mockSupabase,
+        supabaseClient: places.client,
         objectBoxI: objectBox,
       ),
       eventRepository: EventRepositoryImpl(
         logger: logger,
-        supabaseI: events.mockSupabase,
+        supabaseClient: events.client,
         objectBoxI: objectBox,
       ),
       mediaRepository: mediaRepository,

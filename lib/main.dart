@@ -109,7 +109,7 @@ Future<void> _main() async {
       final app = MultiProvider(
         providers: providers(
           _logger,
-          supabase,
+          supabase.client,
           objectBox,
           httpClient,
           settingsRepository,

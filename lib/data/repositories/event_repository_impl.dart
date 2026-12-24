@@ -19,15 +19,15 @@ class EventRepositoryImpl extends BaseSyncRepository<EventDto, EventEntity>
     implements EventRepository {
   EventRepositoryImpl({
     required Logger logger,
-    required Supabase supabaseI,
+    required SupabaseClient supabaseClient,
     required ObjectBox objectBoxI,
     DateTime Function()? nowUtc,
-  }) : _supabase = supabaseI,
+  }) : _supabaseClient = supabaseClient,
        _box = objectBoxI.store.box<EventEntity>(),
        _nowUtc = nowUtc ?? DateTime.now,
        super(logger);
 
-  final Supabase _supabase;
+  final SupabaseClient _supabaseClient;
   final Box<EventEntity> _box;
   final DateTime Function() _nowUtc;
   final EventTimePolicy _eventTimePolicy = EventTimePolicy();
@@ -43,7 +43,7 @@ class EventRepositoryImpl extends BaseSyncRepository<EventDto, EventEntity>
   @override
   Future<List<EventDto>> fetchRemote({DateTime? modifiedAtOrAfter}) =>
       fetchPaginatedSyncDtos(
-        _supabase.client,
+        _supabaseClient,
         tableName,
         EventDtoMapper.fromMap,
         modifiedAtOrAfter: modifiedAtOrAfter,

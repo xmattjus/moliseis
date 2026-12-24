@@ -1,11 +1,34 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'mock_gotrue_client.dart';
 import 'recording_tile_http_client.dart';
+
+/// Initializes the Flutter SDK for [AdminNativeTransport.host] on a controlled
+/// [httpClient], without session persistence or automatic refresh.
+///
+/// The SDK is disposed when the current test ends; [httpClient] is not closed.
+Future<SupabaseClient> initializeNativeTestSupabase(
+  http.Client httpClient,
+) async {
+  final supabase = await Supabase.initialize(
+    url: 'https://${AdminNativeTransport.host}',
+    publishableKey: 'fixture-only',
+    authOptions: const FlutterAuthClientOptions(
+      autoRefreshToken: false,
+      persistSession: false,
+    ),
+    httpClient: httpClient,
+    debug: false,
+  );
+  addTearDown(supabase.dispose);
+  return supabase.client;
+}
 
 /// Controlled responses for the production Supabase SDK and repositories.
 final class AdminNativeTransport {

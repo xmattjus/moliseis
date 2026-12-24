@@ -9,7 +9,6 @@ import 'package:command_it/command_it.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:mocktail/mocktail.dart';
 import 'package:moliseis/data/core/supabase_sync_cursor_source.dart';
 import 'package:moliseis/data/repositories/city_repository_impl.dart';
 import 'package:moliseis/data/repositories/guest_identity_repository_impl.dart';
@@ -23,7 +22,6 @@ import 'package:sentry_supabase/sentry_supabase.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
-import '../../support/mock_supabase.dart';
 import '../../support/objectbox_test_store.dart';
 import '../../support/recording_sentry_transport.dart';
 
@@ -35,13 +33,10 @@ void main() {
   late SentryOptions sdkOptions;
   late SupabaseClient client;
   late AppLogger logger;
-  late MockSupabase mockSupabase;
   late TestObjectBoxEnvironment objectBox;
   var responseStatus = 200;
   Exception? requestException;
   StateError? requestError;
-
-  setUpAll(setUpMockSupabase);
 
   setUp(() async {
     responseStatus = 200;
@@ -89,9 +84,9 @@ void main() {
         client: innerClient,
         enableErrors: false,
       ),
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
     );
-    mockSupabase = MockSupabase();
-    when(() => mockSupabase.client).thenReturn(client);
+    addTearDown(client.dispose);
     objectBox = await TestObjectBoxEnvironment.create();
     logger = AppLogger(
       Talker(settings: TalkerSettings(useConsoleLogs: false)),
@@ -197,7 +192,7 @@ void main() {
     responseStatus = 500;
     final repository = CityRepositoryImpl(
       logger: logger,
-      supabaseI: mockSupabase,
+      supabaseClient: client,
       objectBoxI: TestObjectBox(objectBox.store),
     );
 
@@ -228,7 +223,7 @@ void main() {
       requestError = failure;
       final repository = CityRepositoryImpl(
         logger: logger,
-        supabaseI: mockSupabase,
+        supabaseClient: client,
         objectBoxI: TestObjectBox(objectBox.store),
       );
       configureCommandReporting(logger);

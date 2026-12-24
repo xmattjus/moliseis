@@ -21,6 +21,7 @@ import '../../support/application_reporting_harness.dart';
 import '../../support/fake_cloudinary_upload_client.dart';
 import '../../support/mock_gotrue_client.dart';
 import '../../support/mock_logger.dart';
+import '../../support/mock_supabase.dart';
 import '../../support/recording_sentry_transport.dart';
 import '../../support/recording_supabase_functions_http_client.dart';
 
@@ -50,12 +51,7 @@ void main() {
   setUp(() async {
     httpClient = RecordingSupabaseFunctionsHttpClient();
     logger = MockLogger();
-    client = SupabaseClient(
-      'https://test-project.supabase.co',
-      'test-publishable-key',
-      httpClient: httpClient,
-      authOptions: const AuthClientOptions(autoRefreshToken: false),
-    );
+    client = createTestSupabaseClient(httpClient);
     guestSession = makeAuthSession(makeAuthUser(id: guest, isAnonymous: true));
     await client.auth.setInitialSession(jsonEncode(guestSession.toJson()));
     repository = ContentSubmissionRepositoryImpl(
@@ -64,8 +60,6 @@ void main() {
       cloudinaryUploadClient: FakeCloudinaryUploadClient(),
     );
   });
-
-  tearDown(() => client.dispose());
 
   for (final replayed in [false, true]) {
     for (final failure in [

@@ -117,7 +117,7 @@ void main() {
             MultiProvider(
               providers: providers(
                 logger,
-                supabase,
+                supabase.client,
                 TestObjectBox(local.store),
                 transport,
                 settings,

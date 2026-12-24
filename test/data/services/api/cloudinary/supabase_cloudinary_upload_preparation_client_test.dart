@@ -12,6 +12,7 @@ import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../support/mock_gotrue_client.dart';
+import '../../../../support/mock_supabase.dart';
 import '../../../../support/recording_supabase_functions_http_client.dart';
 
 void main() {
@@ -435,15 +436,9 @@ void main() {
 
     setUp(() {
       authHttp = RecordingSupabaseFunctionsHttpClient();
-      authenticated = SupabaseClient(
-        'https://test-project.supabase.co',
-        'test-publishable-key',
-        httpClient: authHttp,
-        authOptions: const AuthClientOptions(autoRefreshToken: false),
-      );
+      authenticated = createTestSupabaseClient(authHttp);
       bound = SupabaseCloudinaryUploadPreparationClient(client: authenticated);
     });
-    tearDown(() => authenticated.dispose());
 
     Future<Session> install(String account) async {
       final session = makeAuthSession(

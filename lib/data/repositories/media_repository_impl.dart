@@ -15,13 +15,13 @@ class MediaRepositoryImpl extends BaseSyncRepository<MediaDto, MediaEntity>
     implements MediaRepository {
   MediaRepositoryImpl({
     required Logger logger,
-    required Supabase supabaseI,
+    required SupabaseClient supabaseClient,
     required ObjectBox objectBoxI,
-  }) : _supabase = supabaseI,
+  }) : _supabaseClient = supabaseClient,
        _box = objectBoxI.store.box<MediaEntity>(),
        super(logger);
 
-  final Supabase _supabase;
+  final SupabaseClient _supabaseClient;
   final Box<MediaEntity> _box;
 
   @override
@@ -33,7 +33,7 @@ class MediaRepositoryImpl extends BaseSyncRepository<MediaDto, MediaEntity>
   @override
   Future<List<MediaDto>> fetchRemote({DateTime? modifiedAtOrAfter}) =>
       fetchPaginatedSyncDtos(
-        _supabase.client,
+        _supabaseClient,
         tableName,
         MediaDtoMapper.fromMap,
         modifiedAtOrAfter: modifiedAtOrAfter,

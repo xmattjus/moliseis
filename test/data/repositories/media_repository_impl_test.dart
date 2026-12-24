@@ -1,6 +1,8 @@
 // Test readability benefits from separate statements over cascades.
 // ignore_for_file: cascade_invocations
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moliseis/data/core/relation_update.dart';
@@ -24,15 +26,13 @@ import '../../support/mock_supabase.dart';
 import '../../support/objectbox_test_store.dart';
 
 void main() {
-  setUpAll(setUpMockSupabase);
-
   test('Media remote nulls persist through lifecycle and replay', () async {
     final environment = await TestObjectBoxEnvironment.create();
     addTearDown(environment.dispose);
     final remote = MockSupabaseEnvironment();
     final repository = MediaRepositoryImpl(
       logger: MockLogger(),
-      supabaseI: remote.mockSupabase,
+      supabaseClient: remote.client,
       objectBoxI: TestObjectBox(environment.store),
     );
     final box = environment.store.box<MediaEntity>();
@@ -130,7 +130,7 @@ void main() {
         );
       final repository = MediaRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: remote.mockSupabase,
+        supabaseClient: remote.client,
         objectBoxI: TestObjectBox(environment.store),
       );
       final result = await repository.prepareSync(
@@ -167,7 +167,7 @@ void main() {
       mediaBox = objectBoxEnvironment.store.box<MediaEntity>();
       repository = MediaRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
       );
     });
@@ -249,7 +249,7 @@ void main() {
       mediaBox = objectBoxEnvironment.store.box<MediaEntity>();
       repository = MediaRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
       );
     });
@@ -328,10 +328,10 @@ void main() {
     setUp(() async {
       objectBoxEnvironment = await TestObjectBoxEnvironment.create();
       mockLogger = MockLogger();
-      supabaseEnv = MockSupabaseEnvironment()..stubUnavailable();
+      supabaseEnv = MockSupabaseEnvironment();
       repository = MediaRepositoryImpl(
         logger: mockLogger,
-        supabaseI: supabaseEnv.mockSupabase,
+        supabaseClient: supabaseEnv.client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
       );
     });
@@ -340,16 +340,33 @@ void main() {
       await objectBoxEnvironment.dispose();
     });
 
-    test('returns Error when Supabase throws an exception', () async {
-      final result = await repository.prepareSync();
+    testWidgets('returns and reports the original transport failure', (
+      tester,
+    ) async {
+      const failure = SocketException('offline');
+      supabaseEnv.stubSelectNetworkError(failure);
 
-      expect(result, isA<Error<List<MediaDto>>>());
-      final failedCall = mockLogger.firstCallOfType<SyncFailure>();
-      expect(failedCall, isNotNull);
-      final event = failedCall!.event as SyncFailure;
+      final pending = repository.prepareSync();
+      // The SDK retries after 1, 2 and 4 seconds.
+      await tester.pump(const Duration(seconds: 7));
+      final result = await pending;
+
+      expect((result as Error<List<MediaDto>>).error, same(failure));
+      expect(
+        supabaseEnv.requests.map((uri) => uri.path),
+        List.filled(4, '/rest/v1/media'),
+      );
+      expect(mockLogger.eventsOfType<SyncFailure>(), hasLength(1));
+      final failedCall = mockLogger.firstCallOfType<SyncFailure>()!;
+      final event = failedCall.event as SyncFailure;
       expect(event.owner, SyncFailureOwner.prepare);
-      expect(failedCall.error, same((result as Error<List<MediaDto>>).error));
-      expect(failedCall.stackTrace, isNotNull);
+      expect(event.category, SyncFailureCategory.connectivity);
+      expect(failedCall.error, same(failure));
+      expect(
+        failedCall.stackTrace.toString(),
+        contains('_StubHttpClient.send'),
+      );
+      expect(objectBoxEnvironment.store.box<MediaEntity>().isEmpty(), isTrue);
     });
   });
 
@@ -371,7 +388,7 @@ void main() {
       mediaBox = objectBoxEnvironment.store.box<MediaEntity>();
       repository = MediaRepositoryImpl(
         logger: mockLogger,
-        supabaseI: supabaseEnv.mockSupabase,
+        supabaseClient: supabaseEnv.client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
       );
     });
@@ -567,7 +584,7 @@ void main() {
       mediaBox = objectBoxEnvironment.store.box<MediaEntity>();
       repository = MediaRepositoryImpl(
         logger: MockLogger(),
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: TestObjectBox(objectBoxEnvironment.store),
       );
     });
@@ -641,7 +658,7 @@ void main() {
 
       repository = MediaRepositoryImpl(
         logger: mockLogger,
-        supabaseI: MockSupabase(),
+        supabaseClient: MockSupabaseEnvironment().client,
         objectBoxI: MockObjectBox(mockStore),
       );
     });

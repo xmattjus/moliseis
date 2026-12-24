@@ -132,7 +132,8 @@ repository may evolve after this skill is written.
 | `fake_image_picker.dart` | Callback-driven `FakeImagePicker` |
 | `fake_cache_manager.dart` | Fail-fast `FakeCacheManager` for image and gallery tests |
 | `mock_logger.dart` | Recording `MockLogger` and its event-inspection methods |
-| `mock_supabase.dart` | `MockSupabaseEnvironment`, response/error stubs, and `setUpMockSupabase` |
+| `mock_supabase.dart` | `createTestSupabaseClient` for a controlled transport, and `MockSupabaseEnvironment` with select/RPC response and failure stubs |
+| `admin_native_transport.dart` | `AdminNativeTransport` responses and `initializeNativeTestSupabase` for native integration tests |
 | `mock_objectbox.dart` | Narrow mocked ObjectBox store and box types |
 | `objectbox_test_store.dart` | Real temporary `TestObjectBoxEnvironment` and `TestObjectBox` wrapper |
 | `fake_cloudinary_server.dart` | Loopback Cloudinary server, request recording, queued responses, errors, and controlled slow uploads |

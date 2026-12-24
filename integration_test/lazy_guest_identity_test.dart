@@ -24,7 +24,6 @@ import 'package:moliseis/ui/explore/widgets/explore_screen.dart';
 import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../test/support/admin_native_transport.dart';
 import '../test/support/command_test_support.dart';
@@ -61,20 +60,12 @@ void main() {
           allowGuestSignup: firstContribution,
         );
         addTearDown(transport.client.close);
-        final supabase = await Supabase.initialize(
-          url: 'https://${AdminNativeTransport.host}',
-          publishableKey: 'fixture-only',
-          authOptions: const FlutterAuthClientOptions(
-            persistSession: false,
-            autoRefreshToken: false,
-          ),
-          httpClient: transport.client,
-          debug: false,
+        final supabaseClient = await initializeNativeTestSupabase(
+          transport.client,
         );
-        addTearDown(supabase.dispose);
 
         if (guest) {
-          await supabase.client.auth.recoverSession(
+          await supabaseClient.auth.recoverSession(
             jsonEncode(
               LazyGuestNativeTransport.session(LazyGuestNativeTransport.guest),
             ),
@@ -83,7 +74,7 @@ void main() {
         if (guest || firstContribution) {
           _installImageFixture(binding.defaultBinaryMessenger);
         }
-        final auth = supabase.client.auth;
+        final auth = supabaseClient.auth;
         String currentPrincipal() =>
             LazyGuestNativeTransport.label(auth.currentUser?.id);
         final initial = guest ? 'A' : 'none';
@@ -128,7 +119,7 @@ void main() {
           MultiProvider(
             providers: providers(
               logger,
-              supabase,
+              supabaseClient,
               TestObjectBox(local.store),
               transport.client,
               settings,

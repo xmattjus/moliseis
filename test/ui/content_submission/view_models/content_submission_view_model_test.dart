@@ -30,6 +30,7 @@ import '../../../support/fake_repositories.dart';
 import '../../../support/fixtures.dart';
 import '../../../support/mock_gotrue_client.dart';
 import '../../../support/mock_logger.dart';
+import '../../../support/mock_supabase.dart';
 import '../../../support/ordinary_view_model_lifecycle_support.dart';
 import '../../../support/recording_supabase_functions_http_client.dart';
 
@@ -2001,13 +2002,7 @@ void main() {
                 status: failure == 'rejection' ? 429 : 200,
               );
             }
-            final client = SupabaseClient(
-              'https://test-project.supabase.co',
-              'test-key',
-              httpClient: httpClient,
-              authOptions: const AuthClientOptions(autoRefreshToken: false),
-            );
-            addTearDown(client.dispose);
+            final client = createTestSupabaseClient(httpClient);
             final guest = makeAuthSession(
               makeAuthUser(id: 'test-guest', isAnonymous: true),
             );

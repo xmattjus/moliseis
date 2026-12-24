@@ -23,7 +23,6 @@ import 'package:moliseis/ui/settings/widgets/settings_screen.dart';
 import 'package:moliseis/utils/sentry_logging_flag.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../test/support/admin_native_transport.dart';
 import '../test/support/command_test_support.dart';
@@ -61,18 +60,10 @@ void main() {
         SettingsLocalDataSource(local.store, logger: logger),
       );
       expect((await settings.initialize()).isSuccess, isTrue);
-      final supabase = await Supabase.initialize(
-        url: 'https://${AdminNativeTransport.host}',
-        publishableKey: 'fixture-only',
-        authOptions: const FlutterAuthClientOptions(
-          autoRefreshToken: false,
-          persistSession: false,
-        ),
-        httpClient: transport.client,
-        debug: false,
+      final supabaseClient = await initializeNativeTestSupabase(
+        transport.client,
       );
-      addTearDown(supabase.dispose);
-      final auth = supabase.client.auth;
+      final auth = supabaseClient.auth;
       await auth.recoverSession(
         transport.sessionJson(AdminNativeTransport.original),
       );
@@ -88,7 +79,7 @@ void main() {
           MultiProvider(
             providers: providers(
               logger,
-              supabase,
+              supabaseClient,
               TestObjectBox(local.store),
               transport.client,
               settings,
