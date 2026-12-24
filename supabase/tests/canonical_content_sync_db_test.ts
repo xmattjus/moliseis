@@ -299,8 +299,9 @@ Deno.test("INSERT wall-clock defaults and old full-row reads preserve tombstone 
       ],
     };
     for (const table of tables) {
+      // Bind as text: postgres.js truncates timestamptz parameters to milliseconds.
       const [inserted] =
-        await sql`select modified_at between ${before.timestamp}::timestamptz and ${after.timestamp}::timestamptz as live_default, created_at=transaction_timestamp() as transaction_creation from ${
+        await sql`select modified_at between ${before.timestamp}::text::timestamptz and ${after.timestamp}::text::timestamptz as live_default, created_at=transaction_timestamp() as transaction_creation from ${
           sql(`public.${table}`)
         } where id=${ids[table]}`;
       assert(inserted.live_default);

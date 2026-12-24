@@ -13,6 +13,7 @@ class ContentNameAndCity extends StatelessWidget {
     this.cityNameStyle,
     this.color,
     this.overflow,
+    this.maxLines,
     super.key,
   }) : assert(
          color == null || nameStyle == null && cityNameStyle == null,
@@ -27,6 +28,9 @@ class ContentNameAndCity extends StatelessWidget {
   final Color? color;
   final TextOverflow? overflow;
 
+  /// The most lines [name] and [cityName] can each take.
+  final int? maxLines;
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -40,6 +44,7 @@ class ContentNameAndCity extends StatelessWidget {
               nameStyle ??
               context.textTheme.titleMedium?.copyWith(color: color),
           overflow: overflow,
+          maxLines: maxLines,
         ),
         CustomRichText(
           Text(cityName ?? 'Molise'),
@@ -48,6 +53,7 @@ class ContentNameAndCity extends StatelessWidget {
               context.textTheme.bodyMedium?.copyWith(color: color),
           icon: const Icon(Symbols.place),
           overflow: overflow,
+          maxLines: maxLines,
         ),
       ],
     );

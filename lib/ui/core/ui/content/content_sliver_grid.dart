@@ -16,6 +16,19 @@ class ContentSliverGrid extends StatelessWidget {
   final List<ContentBase> items;
   final void Function(ContentBase content) onPressed;
 
+  /// Card geometry of the non-compact grid, growing with enlarged text.
+  static SliverGridDelegate cardDelegate(BuildContext context) {
+    final enlargement = context.textEnlargement;
+    return SliverGridDelegateWithMaxCrossAxisExtent(
+      // With enlarged text a row is split only where every column gets at
+      // least 280 dp: the date, favourite button and name need that width.
+      maxCrossAxisExtent: enlargement > 1 ? 2 * 280 - 1 : kGridViewCardWidth,
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      mainAxisExtent: kGridViewCardHeight * enlargement,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) {
@@ -72,18 +85,11 @@ class ContentSliverGrid extends StatelessWidget {
       );
     }, childCount: items.length);
 
-    const gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: kGridViewCardWidth,
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      mainAxisExtent: kGridViewCardHeight,
-    );
-
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverGrid(
         delegate: childrenDelegate,
-        gridDelegate: gridDelegate,
+        gridDelegate: cardDelegate(context),
       ),
     );
   }

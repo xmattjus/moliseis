@@ -61,40 +61,44 @@ class FavouriteButton extends StatelessWidget {
             final feedbackColor = colorScheme.onSurfaceVariant;
             final splashColor = colorScheme.onSurface;
 
-            return Tooltip(
-              message: "${isSaved ? 'Rimuovi dai' : 'Salva nei'} preferiti",
-              child: AnimatedSwitcher(
-                duration: Durations.short3,
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(opacity: animation, child: child);
-                },
-                child: BlurredBox(
-                  backgroundColor: isSaved
-                      ? Color.alphaBlend(
-                          Colors.red.withAlpha(36),
-                          colorScheme.surfaceContainer.withAlpha(64),
-                        )
-                      : null,
-                  borderRadius: shape.borderRadius as BorderRadius?,
-                  child: IconButton(
-                    key: ValueKey<bool>(isSaved),
-                    onPressed: isUpdating
-                        ? null
-                        : () => unawaited(
-                            _handlePressed(context, content, viewModel),
-                          ),
-                    focusColor: feedbackColor.withValues(alpha: 0.08),
-                    hoverColor: feedbackColor.withValues(alpha: 0.08),
-                    splashColor: splashColor.withValues(alpha: 0.1),
-                    constraints: const BoxConstraints.expand(
-                      width: 40,
-                      height: 40,
-                    ),
-                    icon: Icon(
-                      isSaved ? Symbols.favorite : Symbols.favorite_border,
-                      fill: isSaved ? 1.0 : 0.0,
-                      color: isSaved ? Colors.redAccent : color,
-                      size: 24,
+            // Keeps the tooltip on the button: it would otherwise label the
+            // enclosing content's own tap action.
+            return MergeSemantics(
+              child: Tooltip(
+                message: "${isSaved ? 'Rimuovi dai' : 'Salva nei'} preferiti",
+                child: AnimatedSwitcher(
+                  duration: Durations.short3,
+                  transitionBuilder: (child, animation) {
+                    return FadeTransition(opacity: animation, child: child);
+                  },
+                  child: BlurredBox(
+                    backgroundColor: isSaved
+                        ? Color.alphaBlend(
+                            Colors.red.withAlpha(36),
+                            colorScheme.surfaceContainer.withAlpha(64),
+                          )
+                        : null,
+                    borderRadius: shape.borderRadius as BorderRadius?,
+                    child: IconButton(
+                      key: ValueKey<bool>(isSaved),
+                      onPressed: isUpdating
+                          ? null
+                          : () => unawaited(
+                              _handlePressed(context, content, viewModel),
+                            ),
+                      focusColor: feedbackColor.withValues(alpha: 0.08),
+                      hoverColor: feedbackColor.withValues(alpha: 0.08),
+                      splashColor: splashColor.withValues(alpha: 0.1),
+                      constraints: const BoxConstraints.expand(
+                        width: 40,
+                        height: 40,
+                      ),
+                      icon: Icon(
+                        isSaved ? Symbols.favorite : Symbols.favorite_border,
+                        fill: isSaved ? 1.0 : 0.0,
+                        color: isSaved ? Colors.redAccent : color,
+                        size: 24,
+                      ),
                     ),
                   ),
                 ),

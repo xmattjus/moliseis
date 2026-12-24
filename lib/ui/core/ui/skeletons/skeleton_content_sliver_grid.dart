@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/ui/core/ui/content/content_sliver_grid.dart';
 import 'package:moliseis/ui/core/ui/skeletons/app_pulse_effect.dart';
 import 'package:moliseis/ui/core/ui/skeletons/skeleton_content_grid_item.dart';
 import 'package:moliseis/utils/constants.dart';
@@ -56,12 +57,14 @@ class SkeletonContentSliverGrid extends StatelessWidget {
       );
     });
 
-    final gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: itemWidth,
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      mainAxisExtent: itemHeight,
-    );
+    final gridDelegate = isCompact
+        ? SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: itemWidth,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            mainAxisExtent: itemHeight,
+          )
+        : ContentSliverGrid.cardDelegate(context);
 
     return SliverSkeletonizer(
       effect: AppPulseEffect(
