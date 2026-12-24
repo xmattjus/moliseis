@@ -249,8 +249,14 @@ void main() {
       });
     }
 
-    // Landscape is supported on iOS; the carousel is then only 167 dp tall.
-    for (final size in [..._portrait, const Size(844, 390)]) {
+    // In landscape the carousel is only 167 dp tall, or 136 dp on the smallest
+    // phones, where even single lines reach the height of the favourite button.
+    for (final size in [
+      ..._portrait,
+      const Size(844, 390),
+      const Size(640, 360),
+      const Size(568, 320),
+    ]) {
       testWidgets('carousel stays readable: $size, ${scale}x', (tester) async {
         await pumpCompactContent(
           tester,

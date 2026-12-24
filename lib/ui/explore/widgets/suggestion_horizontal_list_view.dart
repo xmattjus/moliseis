@@ -22,8 +22,8 @@ import 'package:skeletonizer/skeletonizer.dart';
 
 const double _itemWidth = kGridViewCardWidth * 0.8;
 
-/// Top inset plus the 48 dp target of the favourite button.
-const double _favouriteBottom = 56;
+/// Inset plus the 48 dp target of the favourite button, from the top and right.
+const double _favouriteExtent = 56;
 
 class SuggestiondHorizontalListView extends StatelessWidget {
   const SuggestiondHorizontalListView({required this.viewModel, super.key});
@@ -164,15 +164,16 @@ class _CarouselViewItem extends StatelessWidget {
         this.borderRadius ?? context.appShapes.circular.cornerExtraLarge;
 
     // The viewport height is fixed, so enlarged text gains a second line only
-    // where two of each still fit below the favourite button.
+    // where two of each still fit below the favourite button. Where not even
+    // one fits, the text stays to the left of the button.
     final enlargement = context.textEnlargement;
     final padding = enlargement > 1 ? 8.0 : 16.0;
     double lineHeight(TextStyle style) =>
         style.fontSize! * style.height! * enlargement;
     final TextTheme(:titleMedium!, :bodyMedium!) = context.textTheme;
     final lineHeights = lineHeight(titleMedium) + lineHeight(bodyMedium);
-    final fitsTwoLines =
-        height >= _favouriteBottom + 2 * lineHeights + 4 + padding;
+    bool fits(int lines) =>
+        height >= _favouriteExtent + lines * lineHeights + 4 + padding;
 
     return ClipRRect(
       borderRadius: borderRadius,
@@ -222,14 +223,14 @@ class _CarouselViewItem extends StatelessWidget {
           ),
           Positioned(
             left: padding,
-            right: padding,
+            right: fits(1) ? padding : _favouriteExtent,
             bottom: padding,
             child: IgnorePointer(
               child: ContentNameAndCity(
                 name: content.name,
                 cityName: content.city?.name,
                 color: Colors.white,
-                maxLines: enlargement > 1 && fitsTwoLines ? 2 : 1,
+                maxLines: enlargement > 1 && fits(2) ? 2 : 1,
               ),
             ),
           ),
