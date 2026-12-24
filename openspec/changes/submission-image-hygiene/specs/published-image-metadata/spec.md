@@ -38,16 +38,24 @@ Promotion SHALL refuse a submission with any asset whose URL is an upload name u
 - **THEN** the promotion is refused with `asset_not_sanitized` and nothing is published
 
 #### Scenario: Photo re-added by the Admin
-- **WHEN** the Admin deletes that photo and adds it again, creating a copy, and promotes the submission
+- **WHEN** the Admin adds that photo again, creating a copy, deletes the old one and promotes the submission
 - **THEN** the promotion publishes the copy, without personal metadata
 
 ### Requirement: Imports from before the rollout are audited before promotion
-After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy.
+After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy. The audit SHALL start only after every import run started before the rollout has ended. A photo SHALL stay recoverable until its replacement is confirmed on the submission.
 
 #### Scenario: Pending import with personal metadata
 - **GIVEN** an event imported before the rollout holds an image with personal metadata
 - **WHEN** the release audit reports it
 - **THEN** an Admin replaces the photo with a copy before promoting the submission
+
+#### Scenario: Import run in progress at the rollout
+- **WHEN** an import run started before the rollout is still running
+- **THEN** the audit waits for it to end, so no image it attaches escapes the audit
+
+#### Scenario: Replacement interrupted
+- **WHEN** adding the replacement photo fails
+- **THEN** the original photo is still on the submission, or its file was saved before the deletion, and the submission is not promoted
 
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`, on its stored original, and SHALL report as not verified any image it cannot check. It SHALL also check a list of retired URLs exactly as stored. Fixing historical references is outside this change, and invariant 19 SHALL NOT be declared satisfied for historical images until that separate change passes its audit.
