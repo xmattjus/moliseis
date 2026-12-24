@@ -34,6 +34,9 @@ final class LazyGuestNativeTransport {
   };
 
   final catalog = AdminNativeTransport();
+
+  /// Every SDK request in arrival order, with the headers it was sent with.
+  final received = <http.Request>[];
   final loginEntered = Completer<void>();
   final releaseLogin = Completer<void>();
   final releaseSignup = Completer<void>();
@@ -46,6 +49,7 @@ final class LazyGuestNativeTransport {
   late final http.Client client = MockClient(_respond);
 
   Future<http.Response> _respond(http.Request request) async {
+    received.add(request);
     http.Response json(Object? body, [int status = 200]) => http.Response(
       jsonEncode(body),
       status,

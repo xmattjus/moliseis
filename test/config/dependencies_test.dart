@@ -237,6 +237,8 @@ void main() {
       final guests = context.read<GuestIdentityRepository>();
       final adminAuth = context.read<AdminAuthViewModel>();
       final submissions = context.read<ContentSubmissionRepository>();
+      final adminSubmissions = context.read<AdminContentSubmissionRepository>();
+      final syncOwner = context.read<SyncViewModel>();
       const credentials = (
         email: 'editor@example.invalid',
         password: 'synthetic-password',
@@ -244,6 +246,23 @@ void main() {
       transport.releaseSignup.complete();
       transport.releaseLogin.complete();
       transport.releasePreparation.complete();
+
+      // Every consumer exists by now, so only those holding this exact client
+      // send the marker; an equivalent client on the same transport does not.
+      const markerHeader = 'x-test-client';
+      const marker = 'app-owned';
+      supabaseClient.headers = {
+        ...supabaseClient.headers,
+        markerHeader: marker,
+      };
+      List<(String, String?)> takeRequests() {
+        final requests = [
+          for (final request in transport.received)
+            (request.url.path, request.headers[markerHeader]),
+        ];
+        transport.received.clear();
+        return requests;
+      }
 
       // One reservation refuses both session-changing owners.
       final holder = Object();
@@ -257,10 +276,20 @@ void main() {
       admission.release(holder);
 
       // Sync reads the cursor and every content table without a session.
-      final sync = context.read<SyncViewModel>().sync..run(true);
-      await _settle(tester, () => !sync.isRunningSync.value);
+      final sync = syncOwner.sync..run(true);
+      await settleRealAsync(tester, () => !sync.isRunningSync.value);
       expect(sync.results.value.data, isA<Success<void>>());
       expect(transport.catalog.syncCalls, 1);
+      expect(
+        takeRequests(),
+        unorderedEquals([
+          ('/rest/v1/rpc/get_content_sync_cursor', marker),
+          ('/rest/v1/cities', marker),
+          ('/rest/v1/places', marker),
+          ('/rest/v1/events', marker),
+          ('/rest/v1/media', marker),
+        ]),
+      );
       expect(supabaseClient.auth.currentSession, isNull);
 
       // A guest created by one owner is the session every other one uses.
@@ -270,7 +299,8 @@ void main() {
       );
       expect((identity! as Success<String>).value, guest);
       expect(supabaseClient.auth.currentUser?.id, guest);
-      await _settle(tester, () => adminAuth.currentUser?.id == guest);
+      await settleRealAsync(tester, () => adminAuth.currentUser?.id == guest);
+      expect(takeRequests(), [('/auth/v1/signup', marker)]);
 
       final images = TestImageFiles.create();
       addTearDown(images.dispose);
@@ -289,26 +319,42 @@ void main() {
       );
       expect(submitted, isA<Success<void>>());
       expect(transport.attempts, [('prepare', 'A'), ('submit', 'A')]);
+      expect(takeRequests(), [
+        ('/functions/v1/prepare-cloudinary-upload', marker),
+        ('/functions/v1/submit-content', marker),
+      ]);
 
       // Admin login replaces that shared session and authorizes dispatch.
       final admin = LazyGuestNativeTransport.admin.id;
       expect(adminAuth.requestLogin(credentials), isTrue);
-      await _settle(tester, () => adminAuth.isAdmin && admission.isAvailable);
-      expect(guests.currentIdentity, admin);
-      final listed = await tester.runAsync(
-        context.read<AdminContentSubmissionRepository>().list,
+      await settleRealAsync(
+        tester,
+        () => adminAuth.isAdmin && admission.isAvailable,
       );
+      expect(guests.currentIdentity, admin);
+      expect(takeRequests(), [('/auth/v1/token', marker)]);
+      final listed = await tester.runAsync(adminSubmissions.list);
       expect(listed, isA<Success<List<AdminSubmission>>>());
       expect(transport.catalog.requests, [('list', admin)]);
+      expect(takeRequests(), [
+        ('/functions/v1/admin-content-submissions', marker),
+      ]);
+
+      // Unmounting the owners leaves the caller's client open. Sign-out needs
+      // the Auth event stream, which a disposed client has closed.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpCommandTurns(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(pumpEventQueue);
+      await pumpCommandTurns(tester);
+      expect(supabaseClient.auth.currentUser?.id, admin);
+      final rows = await tester.runAsync(
+        () => supabaseClient.from('cities').select(),
+      );
+      expect(rows, isEmpty);
+      await tester.runAsync(supabaseClient.auth.signOut);
+      expect(supabaseClient.auth.currentSession, isNull);
+      expect(transport.logoutPrincipals, ['B']);
     }, timeout: const Timeout(Duration(seconds: 30)));
   });
-}
-
-/// Alternates real SDK work with the widget clock until [condition] holds.
-Future<void> _settle(WidgetTester tester, bool Function() condition) async {
-  for (var turn = 0; turn < 100 && !condition(); turn++) {
-    await tester.runAsync(pumpEventQueue);
-    await pumpCommandTurns(tester);
-  }
-  expect(condition(), isTrue);
 }
