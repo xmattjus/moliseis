@@ -54,9 +54,7 @@ After the rollout, the operator SHALL audit the Cloudinary images of every pendi
 - **THEN** the audit waits for it to end, so no image it attaches escapes the audit
 
 ### Requirement: An unfinished photo replacement cannot be lost
-A photo SHALL stay on its submission until its replacement is confirmed there, unless the submission is at its photo limit.
-
-At the limit, before deleting the photo, the operator SHALL save its original file and record the repair in a durable private record outside the repository, naming the submission and the original asset. The repair SHALL stay open until the replacement is confirmed on that submission. While it is open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete, even if every current reference is clean.
+A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit MAY it be deleted first, after the operator saves its original file and records the repair, naming the submission and the original asset, in a durable private record outside the repository. The repair SHALL stay open until the replacement is confirmed on that submission. While it is open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.
 
 #### Scenario: Replacement interrupted
 - **GIVEN** a submission below its photo limit
