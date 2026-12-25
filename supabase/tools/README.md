@@ -119,3 +119,61 @@ percentage is accepted. Populate `external_event_cutover_report.template.json`
 with actual production evidence under M9: its counts are initially unknown and
 production audit/backfill/cut-over remain **NOT_EXECUTED** in this
 implementation.
+
+## Personal metadata audit of referenced images
+
+`audit_image_metadata.ts` is read-only. It downloads each referenced image
+from the public CDN and inspects it with ExifTool. It needs no Cloudinary or
+Supabase credentials and makes no Admin API calls. It prints counts by status
+(`clean`, `personal`, `unavailable` for a 404, `error`, which includes invalid
+URLs) and by category (`location`, `author`, `device`, `capture_time`, and
+`description` for free-text fields, which need a manual look). Any other tag
+that is not known technical metadata counts as `unreviewed`: unknown is never
+clean. Cloudinary URLs are audited on the stored original, without their
+delivery transformations; a transformed URL without a version, a file that
+ExifTool does not read as an image, and an ExifTool error or warning are
+`unverified`. An empty list is never `verified`: compare `total` with a
+`select count(*)` of the same export.
+`verified` is true only when every URL was checked and found clean: use the
+first run for discovery, and require `verified` for the final check. The per-URL list of images
+that are not clean goes to the report file: keep it private and out of the
+repository.
+
+Export the URLs from the Supabase SQL editor as CSV, one query per table, so
+that published images are counted apart from submission images:
+
+```sql
+select distinct url from public.media;              -- media.csv, published (soft-deleted included)
+select distinct url from public.submissions_assets; -- submissions.csv
+```
+
+```sh
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  --allow-run=exiftool supabase/tools/audit_image_metadata.ts \
+  media.csv media-report.json
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  --allow-run=exiftool supabase/tools/audit_image_metadata.ts \
+  submissions.csv submissions-report.json
+```
+
+If `media` holds URLs from other hosts, widen `--allow-net` to those hosts or
+they are reported as `error`.
+
+With `--retired`, the tool requests each URL of a list of retired URLs exactly
+as stored, transformations included, and inspects nothing. Each URL is
+`unavailable` (404), `served` or `error`; `verified` is true only when every
+URL is `unavailable`.
+
+```sh
+deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
+  supabase/tools/audit_image_metadata.ts --retired retired.csv retired-report.json
+```
+
+Its tests use the synthetic images in `fixtures/image_metadata/` (fake GPS,
+author, device and capture time), which `make_fixtures.sh` regenerates with
+ImageMagick and ExifTool. The two that need ExifTool run only when it is granted:
+
+```sh
+deno test --allow-read --allow-write --allow-run=exiftool \
+  supabase/tools/audit_image_metadata_test.ts
+```
