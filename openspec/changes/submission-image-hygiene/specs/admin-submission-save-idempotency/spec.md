@@ -32,19 +32,19 @@ For Admin staged Save, one parent plus the canonical upload identity of the rece
 ## ADDED Requirements
 
 ### Requirement: The editor acknowledges the server copy
-The Admin editor SHALL accept, as the confirmed association of a staged receipt, the server copy that the response returns, whose URL and dimensions may differ from the receipt. It SHALL persist the confirmed copy with the receipt, and SHALL recognize the association in later asset lists by its identifier and confirmed values.
+The Admin editor SHALL accept, as the confirmed association of a staged receipt, the server copy that the response returns, whose URL and dimensions may differ from the receipt. It SHALL keep the confirmed copy with the receipt in the memory of the open editor session, and SHALL recognize the association in later asset lists of that session by its identifier and confirmed values.
 
 #### Scenario: Association returns a copy
 - **WHEN** staged association succeeds and returns a copy with a different URL from the receipt
 - **THEN** the editor records the association as confirmed and does not upload or associate the image again
 
-#### Scenario: Progress saved before this change
-- **GIVEN** a persisted association progress without confirmed copy values
-- **WHEN** the editor checks it against the current asset list
-- **THEN** it compares the receipt's URL and dimensions, as before
+#### Scenario: Retry after a confirmed copy
+- **GIVEN** an image's association is confirmed with a copy that differs from its receipt, and a later step of the Save failed
+- **WHEN** the same open editor observes the current asset list and the Admin retries
+- **THEN** it recognizes the association and starts no other upload or association for that image
 
 ### Requirement: An unavailable staged receipt is uploaded again once
-When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL invalidate, persistently, only that image's upload receipt. It SHALL keep the local file and the Admin session, upload the image again, and retry its association. It SHALL NOT repeat confirmed uploads or associations of other images. A second `ASSET_UNAVAILABLE` for the same image in the same Save SHALL stop the Save recoverably, without another upload.
+When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL discard only that image's unassociated upload receipt. It SHALL keep the selected file and the open editor session, upload the image again, and retry its association. It SHALL NOT repeat confirmed uploads or associations of other images. A second `ASSET_UNAVAILABLE` for the same image in the same Save SHALL stop the Save recoverably, without another upload.
 
 #### Scenario: Upload destroyed between attempts
 - **GIVEN** a confirmed receipt was kept after an earlier association failure, and the cleanup has since destroyed its upload
@@ -54,6 +54,11 @@ When staged association fails with `ASSET_UNAVAILABLE`, the Admin editor SHALL i
 #### Scenario: Refused again after the re-upload
 - **WHEN** the association of the re-uploaded image is refused as unavailable again
 - **THEN** the Save stops in a recoverable state with the file kept, and no further upload starts until the Admin saves again
+
+#### Scenario: Authority lost during recovery
+- **GIVEN** an association was refused with `ASSET_UNAVAILABLE`
+- **WHEN** the editor's authority is revoked or its activation becomes obsolete before the image is uploaded or associated again
+- **THEN** the authority checks of the admitted Save still apply: no further upload or association starts, and a late result is not recorded
 
 #### Scenario: Copy unavailable
 - **WHEN** staged association fails with `ASSET_COPY_UNAVAILABLE`

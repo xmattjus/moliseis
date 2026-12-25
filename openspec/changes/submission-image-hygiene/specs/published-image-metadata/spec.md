@@ -42,7 +42,7 @@ Promotion SHALL refuse a submission with any asset whose URL is an upload name u
 - **THEN** the promotion publishes the copy, without personal metadata
 
 ### Requirement: Imports from before the rollout are audited before promotion
-After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy. The audit SHALL start only after every import run started before the rollout has ended. A photo SHALL stay recoverable until its replacement is confirmed on the submission.
+After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy. The audit SHALL start only after every import run started before the rollout has ended.
 
 #### Scenario: Pending import with personal metadata
 - **GIVEN** an event imported before the rollout holds an image with personal metadata
@@ -53,9 +53,20 @@ After the rollout, the operator SHALL audit the Cloudinary images of every pendi
 - **WHEN** an import run started before the rollout is still running
 - **THEN** the audit waits for it to end, so no image it attaches escapes the audit
 
+### Requirement: An unfinished photo replacement cannot be lost
+A photo SHALL stay on its submission until its replacement is confirmed there, unless the submission is at its photo limit.
+
+At the limit, before deleting the photo, the operator SHALL save its original file and record the repair in a durable private record outside the repository, naming the submission and the original asset. The repair SHALL stay open until the replacement is confirmed on that submission. While it is open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete, even if every current reference is clean.
+
 #### Scenario: Replacement interrupted
+- **GIVEN** a submission below its photo limit
 - **WHEN** adding the replacement photo fails
-- **THEN** the original photo is still on the submission, or its file was saved before the deletion, and the submission is not promoted
+- **THEN** the original photo is still on the submission, and the submission is not promoted
+
+#### Scenario: Replacement interrupted at the photo limit
+- **GIVEN** the original photo was deleted to make room and its replacement was not confirmed
+- **WHEN** the audit is repeated and every current reference is clean
+- **THEN** the open repair still identifies the submission and the saved file, the audit is not complete, and the submission is not promoted until the replacement is confirmed
 
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every image referenced by `media` or `submissions_assets`, on its stored original, and SHALL report as not verified any image it cannot check. It SHALL also check a list of retired URLs exactly as stored. Fixing historical references is outside this change, and invariant 19 SHALL NOT be declared satisfied for historical images until that separate change passes its audit.

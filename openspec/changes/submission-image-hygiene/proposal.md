@@ -51,7 +51,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the signed contract in `prepare-cloudinary-upload`;
   - the import upload;
   - a new cleanup function.
-- **Flutter:** the Admin repository and `AdminSubmissionEditorViewModel` accept and persist the server copy, re-upload an unavailable receipt once, and report the new errors of `addAsset` and promotion. Public needs no code change, only a test of the retry path. The in-app Admin has no users (#69), so it ships together with the server.
+- **Flutter:** the Admin repository and `AdminSubmissionEditorViewModel` accept the server copy and keep it in the open editor session, re-upload an unavailable receipt once, and report the new errors of `addAsset` and promotion. Public needs no code change, only a test of the retry path. The in-app Admin has no users (#69), so it ships together with the server.
 - **Operations:**
   - the Cloudinary checks, already passed;
   - the preset flag;

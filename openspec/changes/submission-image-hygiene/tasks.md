@@ -102,18 +102,18 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 ## 4. Flutter
 
 - [ ] 4.1 In the Admin repository, accept a staged association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL, without requiring the receipt's URL or dimensions. In `AdminSubmissionEditorViewModel`:
-  - persist the confirmed copy with the receipt, and recognize the association by its `id` and confirmed values, falling back to the receipt for progress saved before this change;
-  - add a session operation that clears one staged asset's progress, and on `ASSET_UNAVAILABLE` from staged association clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
+  - keep the confirmed copy with the receipt in the in-memory editor session, and recognize the association by its `id` and confirmed values;
+  - add a session operation, guarded by the activation, that clears one unassociated staged asset's progress, and on `ASSET_UNAVAILABLE` from staged association clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
   - on `ASSET_COPY_UNAVAILABLE`, keep the receipt and stop recoverably;
   - for `addAsset`, report `ASSET_UNAVAILABLE` and `ASSET_COPY_UNAVAILABLE` as recoverable failures without automatic re-upload;
   - report `asset_not_sanitized` from promotion, keeping the submission pending.
 
   Verify with repository and ViewModel tests:
-  - a copy with another URL is confirmed and survives a restart;
-  - legacy progress still matches by receipt;
+  - a copy with another URL and dimensions is confirmed, and later observations and retries in the same open editor neither upload nor associate it again;
   - a successful re-upload leaves other confirmed images untouched;
   - a second refusal stops without a third upload;
   - a 503 keeps the receipt;
+  - authority revoked or an obsolete activation during the re-upload starts no further call and records nothing;
   - `addAsset` and promotion report the new errors.
 
   Run `flutter analyze` and the affected tests.
@@ -126,7 +126,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 
 ## 5. Release
 
-- [ ] 5.1 Suspend the importer's cron and wait at least 400 seconds, so that no run of the old function is in progress. Deploy the migration from 2.2. Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and release the Admin app with 4.1, together. Resume the importer's cron. Then deploy the migration from 2.3. Then export the image URLs of every pending submission and run the audit tool on them. For each Cloudinary photo that is not clean, an Admin adds it again, checks that the new photo is on the submission, and only then deletes the old one (at the five-photo limit: saves the original file, deletes, adds, checks), and promotes no import from before the rollout until the audit is repeated and clean. Verify against production that:
+- [ ] 5.1 Suspend the importer's cron and wait at least 400 seconds, so that no run of the old function is in progress. Deploy the migration from 2.2. Add the stripping transformation and the `allowed_formats` list from 1.1 to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and release the Admin app with 4.1, together. Resume the importer's cron. Then deploy the migration from 2.3. Then export the image URLs of every pending submission and run the audit tool on them. For each Cloudinary photo that is not clean, an Admin adds it again, checks that the new photo is on the submission, and only then deletes the old one (at the five-photo limit: saves the original file and opens an entry with the submission, the asset and the file in a private checklist outside the repository, then deletes, adds and checks, and only then closes the entry), and promotes no import from before the rollout until the audit is repeated and clean and no entry is open. After an interruption, reconcile the open entries first; a submission with an open entry is never promoted. Do not commit the checklist, the files or the URLs. Verify against production that:
   - a new Public submission stores a copy under `submissions/` with no personal metadata, checked with the audit tool;
   - its retry with the same payload is a replay;
   - an Admin association returns a copy and its replay returns the same one;
