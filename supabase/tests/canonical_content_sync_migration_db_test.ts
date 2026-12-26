@@ -4,7 +4,7 @@ import postgres from "npm:postgres@3.4.5";
 const url = Deno.env.get("SUPABASE_DB_URL") ?? "";
 const parsedUrl = new URL(url);
 assert(["localhost", "127.0.0.1"].includes(parsedUrl.hostname));
-assertEquals(parsedUrl.port, "55432"); // Dedicated disposable historical stack.
+assertEquals(parsedUrl.port, "15432"); // Dedicated disposable historical stack.
 const migration = await Deno.readTextFile(
   new URL(
     "../migrations/20261012165537_optimize_content_sync_delta_retrieval.sql",
