@@ -20,7 +20,8 @@ python3 - "$upgrade_root/supabase/config.toml" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text().replace('project_id = "moliseis_v2"', 'project_id = "canonical_sync_upgrade"')
-for old, new in [(54320,55430),(54321,55431),(54322,55432),(54323,55433),(54324,55434),(54327,55437),(54329,55439)]:
+# Below 32768: Linux hands out higher ports to outgoing connections, which can take them first.
+for old, new in [(54320,15430),(54321,15431),(54322,15432),(54323,15433),(54324,15434),(54327,15437),(54329,15439)]:
     text = text.replace(f'port = {old}', f'port = {new}')
 path.write_text(text)
 PY
@@ -33,7 +34,7 @@ if ! supabase db start --workdir "$upgrade_root" > "$upgrade_root/start.log" 2>&
   cat "$upgrade_root/start.log" >&2
   exit 1
 fi
-export SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:55432/postgres'
+export SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:15432/postgres'
 exec_status=0
 deno test --allow-env --allow-net --allow-read \
   "$repository_root/supabase/tests/canonical_content_sync_migration_db_test.ts" || exec_status=$?

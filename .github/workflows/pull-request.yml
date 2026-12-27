@@ -145,11 +145,13 @@ jobs:
           version: "3.8.0"
 
       - name: Start local Supabase
+        # Keep outgoing connections from taking the ports of supabase/config.toml.
         # stdout lists the local API keys; progress and errors go to stderr.
-        run: >-
-          supabase start
-          -x studio,imgproxy,vector,logflare,mailpit,realtime,supavisor,postgres-meta,edge-runtime
-          > /dev/null
+        run: |
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+          supabase start \
+            -x studio,imgproxy,vector,logflare,mailpit,realtime,supavisor,postgres-meta,edge-runtime \
+            > /dev/null
 
       # The runners share one database, so they must not run in parallel.
       - name: Run Supabase database tests
