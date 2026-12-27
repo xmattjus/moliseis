@@ -15,6 +15,7 @@ import {
   destroyCloudinaryImage,
   uploadRemoteImage,
 } from "../_shared/cloudinary.ts";
+import { safeEqual } from "../_shared/safe_equal.ts";
 import {
   discoverFutureStartDates,
   fetchEventsForDate,
@@ -198,19 +199,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-function safeEqual(left: string, right: string): boolean {
-  const encoder = new TextEncoder();
-  const a = encoder.encode(left);
-  const b = encoder.encode(right);
-  if (a.length !== b.length) return false;
-
-  let difference = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    difference |= a[index] ^ b[index];
-  }
-  return difference === 0;
 }
 
 async function readJsonBody(request: Request): Promise<unknown> {

@@ -1,6 +1,12 @@
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
+import { createClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Sql } from "npm:postgres@3.4.5";
 
+import type { Database } from "../functions/_shared/database.types.ts";
+import {
+  createCleanupStore,
+  createHandler,
+} from "../functions/cleanup-submission-images/index.ts";
 import {
   addAssets,
   assetCount,
@@ -467,6 +473,75 @@ Deno.test("cleanup candidates are past their grace period and referenced by no r
       await unreferenced(sql, images(old, upload, copyId)),
       [upload, copyId],
     );
+  });
+});
+
+Deno.test("a cleanup run through PostgREST keeps every referenced image and records its counts", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const upload = newUploadId();
+    const legacy = newUploadId();
+    await insertAsset(sql, id, receipt(legacy));
+    const stored = await associate(
+      sql,
+      id,
+      copy({ sourceReceipt: receipt(upload) }),
+    );
+    const orphan = `submissions/${crypto.randomUUID()}`;
+    const createdAt = minutesFromNow(-72 * 60);
+    const listed = [
+      [upload, legacy],
+      [publicIdOf(stored.url!), orphan],
+    ].map((ids) => ids.map((publicId) => ({ publicId, createdAt })));
+    const destroyed: string[] = [];
+    const handler = createHandler({
+      secret: "secret",
+      createStore: () =>
+        createCleanupStore(createClient<Database>(
+          Deno.env.get("API_URL")!,
+          Deno.env.get("SERVICE_ROLE_KEY")!,
+          { auth: { persistSession: false, autoRefreshToken: false } },
+        )),
+      listImages: ({ prefix }) =>
+        Promise.resolve({
+          images: listed[prefix === "submissions/" ? 1 : 0],
+          pages: 1,
+          complete: true,
+        }),
+      destroyImage: (publicId) => {
+        destroyed.push(publicId);
+        return Promise.resolve("ok");
+      },
+      now: () => performance.now(),
+      random: Math.random,
+      logSummary: () => {},
+      logFailure: () => {},
+    });
+    const response = await handler(
+      new Request("https://example.test/", {
+        method: "POST",
+        headers: { "x-cleanup-secret": "secret" },
+        body: JSON.stringify({ dry_run: false }),
+      }),
+    );
+    const body = await response.json();
+    assertEquals(response.status, 200);
+    try {
+      assertEquals(destroyed.sort(), [orphan, upload].sort());
+      const [run] = await sql`
+        select complete, dry_run, ended_at >= started_at as ended,
+          array[uploads_listed, uploads_kept, uploads_destroyed, uploads_undestroyed,
+            copies_listed, copies_kept, copies_destroyed, copies_undestroyed] as counts
+        from public.submission_image_cleanup_runs where id = ${body.run_id}
+      `;
+      assertEquals({ ...run }, {
+        complete: true,
+        dry_run: false,
+        ended: true,
+        counts: [2, 1, 1, 0, 2, 1, 1, 0],
+      });
+    } finally {
+      await sql`delete from public.submission_image_cleanup_runs where id = ${body.run_id}`;
+    }
   });
 });
 
