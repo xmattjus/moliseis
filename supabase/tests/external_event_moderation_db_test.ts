@@ -583,6 +583,8 @@ Deno.test("M3 actual Admin store/PostgREST stale acknowledgement preserves obser
         created_at: "2026-10-02T10:00:00Z",
       }),
     createStore: () => createAdminSubmissionStore(client),
+    cloudName: "test",
+    copyAsset: () => Promise.reject(new Error("No copy expected")),
     nowIso: () => "2026-10-02T10:00:00Z",
   });
   const request = (body: unknown) =>

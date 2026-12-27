@@ -1,5 +1,5 @@
 import type { Database, Json } from "../_shared/database.types.ts";
-import { parseCloudinaryDeliveryUrl } from "../_shared/cloudinary.ts";
+import { parseCloudinaryUploadSource } from "../_shared/cloudinary.ts";
 import { validateSubmissionDates } from "../_shared/submission_dates.ts";
 
 export const MAX_REQUEST_BODY_BYTES = 128 * 1024;
@@ -356,24 +356,9 @@ function parsePublicSubmissionAsset(
 ): ValidationResult<{ asset: ValidatedSubmissionAsset; publicId: string }> {
   const parsedAsset = parseSubmissionAsset(value);
   if (!parsedAsset.ok) return parsedAsset;
-  if (!parseCloudinaryDeliveryUrl(parsedAsset.value.url, cloudName)) {
-    return invalid("asset url is not valid");
-  }
-  const urlPattern = new RegExp(
-    `^https://res\\.cloudinary\\.com/${
-      escapeRegExp(cloudName)
-    }/image/upload/v[1-9][0-9]*/content_submissions/([0-9a-f]{64})\\.[a-z0-9]+$`,
-  );
-  const match = urlPattern.exec(parsedAsset.value.url);
-  if (!match) return invalid("asset url is not valid");
-  return valid({
-    asset: parsedAsset.value,
-    publicId: `content_submissions/${match[1]}`,
-  });
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const source = parseCloudinaryUploadSource(parsedAsset.value.url, cloudName);
+  if (!source) return invalid("asset url is not valid");
+  return valid({ asset: parsedAsset.value, publicId: source.publicId });
 }
 
 function parseAssets(

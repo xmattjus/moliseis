@@ -15,7 +15,13 @@ import {
 } from "npm:@supabase/supabase-js@2.112.3";
 import { corsHeaders } from "npm:@supabase/supabase-js@2.112.3/cors";
 
+import { parseCloudinaryUploadSource } from "../_shared/cloudinary.ts";
 import type { Database, Json } from "../_shared/database.types.ts";
+import {
+  assetCopyFailure,
+  type CopiedSubmissionAsset,
+  copySubmissionAsset,
+} from "../_shared/submission_asset_copy.ts";
 import {
   readJsonBodyWithLimit,
   RequestBodyTooLargeError,
@@ -23,6 +29,7 @@ import {
 import {
   type AdminSubmissionStore,
   AdminSubmissionStoreError,
+  type AssociateStagedAssetStoreResult,
   createAdminSubmissionStore,
   type EventResolutionStoreResult,
   type PromoteStoreResult,
@@ -74,6 +81,8 @@ type AdminSubmissionWire = {
 
 export type HandlerDependencies = {
   authenticate: (authorizationHeader: string) => Promise<User | null>;
+  cloudName: string;
+  copyAsset: (uploadUrl: string) => Promise<CopiedSubmissionAsset>;
   createStore: () => AdminSubmissionStore;
   nowIso: () => string;
 };
@@ -216,6 +225,12 @@ function promotionResponse(
       return errorResponse(
         "PROMOTION_INVALID_ASSET",
         "A submission asset violates publication requirements.",
+        422,
+      );
+    case "asset_not_sanitized":
+      return errorResponse(
+        "PROMOTION_ASSET_NOT_SANITIZED",
+        "A submission image may still contain personal metadata.",
         422,
       );
     case "category_required":
@@ -564,6 +579,21 @@ export function createHandler(
         return errorResponse("VALIDATION_ERROR", parsed.message, 400);
       }
 
+      if (
+        (parsed.value.operation === "addAsset" ||
+          parsed.value.operation === "associateStagedAsset") &&
+        !parseCloudinaryUploadSource(
+          parsed.value.asset.url,
+          dependencies.cloudName,
+        )
+      ) {
+        return errorResponse(
+          "VALIDATION_ERROR",
+          "asset url is not valid",
+          400,
+        );
+      }
+
       const store = dependencies.createStore();
       switch (parsed.value.operation) {
         case "listIgnoredSources":
@@ -825,15 +855,24 @@ export function createHandler(
         }
         case "addAsset":
         case "associateStagedAsset": {
-          const result = parsed.value.operation === "associateStagedAsset"
-            ? await store.associateStagedAsset(
-              parsed.value.submission_id,
-              parsed.value.asset,
-            )
-            : await store.addAsset(
-              parsed.value.submission_id,
-              parsed.value.asset,
-            );
+          const { operation, submission_id, asset } = parsed.value;
+          const staged = operation === "associateStagedAsset";
+          let result: AssociateStagedAssetStoreResult | null = staged
+            ? await store.findStagedAssociation(submission_id, asset)
+            : null;
+          if (!result) {
+            let copy: CopiedSubmissionAsset;
+            try {
+              copy = await dependencies.copyAsset(asset.url);
+            } catch (error) {
+              const { code, message, status } = assetCopyFailure([error]);
+              console.error("admin-content-submissions copy failed", code);
+              return errorResponse(code, message, status);
+            }
+            result = staged
+              ? await store.associateStagedAsset(submission_id, asset, copy)
+              : await store.addAsset(submission_id, copy);
+          }
           if (result.outcome === "not_found") {
             return errorResponse("NOT_FOUND", "Submission not found.", 404);
           }
@@ -859,9 +898,7 @@ export function createHandler(
             );
           }
           return jsonResponse({
-            ...(parsed.value.operation === "associateStagedAsset"
-              ? { outcome: result.outcome }
-              : {}),
+            ...(staged ? { outcome: result.outcome } : {}),
             asset: toAssetWire(result.asset),
           });
         }
@@ -916,7 +953,24 @@ export function createProductionDependencies(): HandlerDependencies {
     keyName: "default",
   });
 
+  const cloudinary = {
+    cloudName: requireTrimmedValue(
+      Deno.env.get("CLOUDINARY_CLOUD_NAME"),
+      "CLOUDINARY_CLOUD_NAME",
+    ),
+    apiKey: requireTrimmedValue(
+      Deno.env.get("CLOUDINARY_API_KEY"),
+      "CLOUDINARY_API_KEY",
+    ),
+    apiSecret: requireTrimmedValue(
+      Deno.env.get("CLOUDINARY_API_SECRET"),
+      "CLOUDINARY_API_SECRET",
+    ),
+  };
+
   return {
+    cloudName: cloudinary.cloudName,
+    copyAsset: (uploadUrl) => copySubmissionAsset(uploadUrl, cloudinary),
     authenticate: async (authorizationHeader) => {
       const userClient: SupabaseClient<Database> = createClient<Database>(
         supabaseUrl,

@@ -1278,6 +1278,14 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
     mime_type: "image/jpeg",
     duration_seconds: null,
   };
+  const copy = {
+    url: "https://res.cloudinary.com/demo/image/upload/v2/submissions/b.webp",
+    width: 90,
+    height: 70,
+    mime_type: "image/webp" as const,
+    duration_seconds: null,
+    copy_created_at: "2026-12-27T10:00:00Z",
+  };
   for (
     const outcome of [
       "created",
@@ -1294,20 +1302,23 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
       data: [{
         outcome,
         id: success ? 3 : null,
-        url: success ? receipt.url : null,
-        width: success ? 100 : null,
-        height: success ? 80 : null,
+        url: success ? copy.url : null,
+        width: success ? 90 : null,
+        height: success ? 70 : null,
       }],
       error: null,
     });
     const store = createAdminSubmissionStore(
       client as unknown as SupabaseClient<Database>,
     );
-    const result = await store.associateStagedAsset(7, receipt);
+    const result = await store.associateStagedAsset(7, receipt, copy);
     assertEquals(result.outcome, outcome);
     assertEquals(client.rpcCalls, [{
       functionName: "add_admin_submission_asset_once",
-      args: { p_submission_id: 7, p_asset: receipt },
+      args: {
+        p_submission_id: 7,
+        p_asset: { ...copy, source_receipt: receipt },
+      },
     }]);
     assertEquals(client.queries, []);
   }
@@ -1315,15 +1326,15 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
     const rows of [[], [{ outcome: "unknown" }], [{
       outcome: "replayed",
       id: null,
-      url: receipt.url,
-      width: 100,
-      height: 80,
+      url: copy.url,
+      width: 90,
+      height: 70,
     }], [{
-      outcome: "replayed",
+      outcome: "created",
       id: 3,
       url: "https://wrong.test/a.jpg",
-      width: 100,
-      height: 80,
+      width: 90,
+      height: 70,
     }], [{
       outcome: "metadata_conflict",
       id: 3,
@@ -1333,10 +1344,10 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
     }], [{
       outcome: "created",
       id: 3,
-      url: receipt.url,
-      width: 100,
-      height: 80,
-    }, { outcome: "created", id: 4, url: receipt.url, width: 100, height: 80 }]]
+      url: copy.url,
+      width: 90,
+      height: 70,
+    }, { outcome: "created", id: 4, url: copy.url, width: 90, height: 70 }]]
   ) {
     const client = new FakeAdminClient();
     client.queueRpc({ data: rows, error: null });
@@ -1344,9 +1355,55 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
       client as unknown as SupabaseClient<Database>,
     );
     await assertRejects(
-      () => store.associateStagedAsset(7, receipt),
+      () => store.associateStagedAsset(7, receipt, copy),
       AdminSubmissionStoreError,
     );
+  }
+});
+
+Deno.test("staged association lookup returns the stored row or nothing", async () => {
+  const receipt = {
+    url: "https://res.cloudinary.com/demo/image/upload/v1/a.jpg",
+    width: 100,
+    height: 80,
+    mime_type: "image/jpeg",
+    duration_seconds: null,
+  };
+  const lookup = async (response: { data: unknown; error: unknown }) => {
+    const client = new FakeAdminClient();
+    client.queueRpc(response);
+    const result = await createAdminSubmissionStore(
+      client as unknown as SupabaseClient<Database>,
+    ).findStagedAssociation(7, receipt);
+    assertEquals(client.rpcCalls, [{
+      functionName: "find_admin_submission_asset",
+      args: { p_submission_id: 7, p_receipt: receipt },
+    }]);
+    return result;
+  };
+  const stored = { id: 3, url: "https://stored.test/a", width: 90, height: 70 };
+  const none = { id: null, url: null, width: null, height: null };
+  assertEquals(await lookup({ data: [], error: null }), null);
+  assertEquals(
+    await lookup({ data: [{ outcome: "replayed", ...stored }], error: null }),
+    { outcome: "replayed", asset: stored },
+  );
+  assertEquals(
+    await lookup({
+      data: [{ outcome: "metadata_conflict", ...none }],
+      error: null,
+    }),
+    { outcome: "metadata_conflict" },
+  );
+  for (
+    const response of [
+      { data: null, error: { message: "database unavailable" } },
+      { data: null, error: null },
+      { data: [{ outcome: "created", ...stored }], error: null },
+      { data: [{ outcome: "replayed", ...none }], error: null },
+    ]
+  ) {
+    await assertRejects(() => lookup(response), AdminSubmissionStoreError);
   }
 });
 

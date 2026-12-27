@@ -2,7 +2,9 @@
  * Sole authenticated write path for community content submissions.
  *
  * Request parsing is complete before the privileged store is constructed. The
- * store's single RPC call owns quota, idempotency, content, and asset writes.
+ * store's `submit_content` RPC owns quota, idempotency, content, and asset
+ * writes. Uploaded images are copied before it, once a read-only lookup has
+ * ruled out a replay and an exhausted quota.
  */
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
@@ -13,6 +15,11 @@ import {
 import { corsHeaders } from "npm:@supabase/supabase-js@2.112.3/cors";
 
 import type { Database } from "../_shared/database.types.ts";
+import {
+  assetCopyFailure,
+  type CopiedSubmissionAsset,
+  copySubmissionAsset,
+} from "../_shared/submission_asset_copy.ts";
 import {
   parseContentSubmission,
   readJsonBodyWithLimit,
@@ -26,14 +33,20 @@ import {
 
 const JSON_HEADERS = { ...corsHeaders, "Content-Type": "application/json" };
 
+type FailureOutcome =
+  | "persistence_failed"
+  | "invalid_outcome"
+  | "asset_copy_failed";
+
 type FailureLog = (
   operation: "submit_content",
-  outcome: "persistence_failed" | "invalid_outcome",
+  outcome: FailureOutcome,
 ) => void;
 
 export type HandlerDependencies = {
   authenticate: (authorizationHeader: string) => Promise<User | null>;
   cloudName: string;
+  copyAsset: (uploadUrl: string) => Promise<CopiedSubmissionAsset>;
   createStore: () => SubmissionStore;
   logFailure: FailureLog;
 };
@@ -56,15 +69,22 @@ export function validationErrorResponse(message: string): Response {
   return errorResponse("VALIDATION_ERROR", message, 400);
 }
 
-function persistenceFailure(
+function logFailure(
   dependencies: HandlerDependencies,
-  outcome: "persistence_failed" | "invalid_outcome",
-): Response {
+  outcome: FailureOutcome,
+): void {
   try {
     dependencies.logFailure("submit_content", outcome);
   } catch {
     // Logging must not change the stable failure response.
   }
+}
+
+function persistenceFailure(
+  dependencies: HandlerDependencies,
+  outcome: "persistence_failed" | "invalid_outcome",
+): Response {
+  logFailure(dependencies, outcome);
   return errorResponse(
     "INTERNAL_ERROR",
     "Unable to save submission",
@@ -147,10 +167,37 @@ export function createHandler(
       return validationErrorResponse(parsedSubmission.message);
     }
 
+    const submission = parsedSubmission.value;
     try {
-      const result = await dependencies.createStore().submit({
+      const store = dependencies.createStore();
+      if (submission.assets.length > 0) {
+        const known = await store.findReplay({
+          userId: user.id,
+          clientSubmissionId: submission.client_submission_id,
+        });
+        if (known) return responseForResult(known, dependencies);
+      }
+
+      const copies = await Promise.allSettled(
+        submission.assets.map((asset) => dependencies.copyAsset(asset.url)),
+      );
+      const failures = copies.filter((copy) => copy.status === "rejected");
+      if (failures.length > 0) {
+        logFailure(dependencies, "asset_copy_failed");
+        const { code, message, status } = assetCopyFailure(
+          failures.map((failure) => failure.reason),
+        );
+        return errorResponse(code, message, status);
+      }
+
+      const result = await store.submit({
         userId: user.id,
-        submission: parsedSubmission.value,
+        submission: {
+          ...submission,
+          assets: copies.flatMap((copy) =>
+            copy.status === "fulfilled" ? [copy.value] : []
+          ),
+        },
       });
       return responseForResult(result, dependencies);
     } catch {
@@ -164,8 +211,14 @@ export function createProductionDependencies(): HandlerDependencies {
   const anonKey = requiredEnv("SUPABASE_ANON_KEY");
   const serviceRoleKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY");
   const cloudName = requiredEnv("CLOUDINARY_CLOUD_NAME");
+  const cloudinary = {
+    cloudName,
+    apiKey: requiredEnv("CLOUDINARY_API_KEY"),
+    apiSecret: requiredEnv("CLOUDINARY_API_SECRET"),
+  };
   return {
     cloudName,
+    copyAsset: (uploadUrl) => copySubmissionAsset(uploadUrl, cloudinary),
     authenticate: async (authorizationHeader) => {
       const userClient: SupabaseClient<Database> = createClient<Database>(
         supabaseUrl,

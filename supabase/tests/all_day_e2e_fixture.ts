@@ -47,7 +47,7 @@ try {
     if (!parsed.ok) throw new Error(parsed.message);
     const outcome = await createSubmissionStore(client).submit({
       userId,
-      submission: parsed.value,
+      submission: { ...parsed.value, assets: [] },
     });
     if (outcome.outcome !== "created") {
       throw new Error("Atomic submission failed");

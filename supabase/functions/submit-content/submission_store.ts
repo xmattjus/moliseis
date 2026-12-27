@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 
 import type { Database, Json } from "../_shared/database.types.ts";
+import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
 import {
   deltaAsJson,
   type ValidatedContentSubmission,
@@ -11,10 +12,22 @@ export type SubmissionStoreResult =
   | { outcome: "replayed"; submissionId: number }
   | { outcome: "rate_limited" };
 
+export type PersistedContentSubmission =
+  & Omit<ValidatedContentSubmission, "assets">
+  & { assets: CopiedSubmissionAsset[] };
+
 export interface SubmissionStore {
+  /**
+   * Answers without writing when the submission is already committed or the
+   * quota is used up; null means that `submit` decides.
+   */
+  findReplay(params: {
+    userId: string;
+    clientSubmissionId: string;
+  }): Promise<SubmissionStoreResult | null>;
   submit(params: {
     userId: string;
-    submission: ValidatedContentSubmission;
+    submission: PersistedContentSubmission;
   }): Promise<SubmissionStoreResult>;
 }
 
@@ -74,6 +87,21 @@ export function createSubmissionStore(
   client: SupabaseClient<Database>,
 ): SubmissionStore {
   return {
+    async findReplay({ userId, clientSubmissionId }) {
+      const { data, error } = await client.rpc(
+        "find_content_submission_replay",
+        { p_user_id: userId, p_client_submission_id: clientSubmissionId },
+      );
+      if (error) throw new SubmissionStoreError(error);
+      if (Array.isArray(data) && data.length === 0) return null;
+      const result = parseResult(data);
+      if (result.outcome === "created") {
+        throw new SubmissionStoreError(
+          new Error("Submission replay lookup returned a created outcome"),
+        );
+      }
+      return result;
+    },
     async submit({ userId, submission }): Promise<SubmissionStoreResult> {
       // `supabase gen types` currently renders nullable SQL function inputs as
       // non-null. The values remain deliberately null at runtime so the RPC,

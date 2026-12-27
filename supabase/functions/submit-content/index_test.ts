@@ -1,9 +1,14 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import type { User } from "npm:@supabase/supabase-js@2.112.3";
 
-import type { ValidatedContentSubmission } from "./submission_validation.ts";
+import {
+  CloudinaryAssetUnavailableError,
+  CloudinaryCopyUnavailableError,
+} from "../_shared/cloudinary.ts";
+import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
 import { createHandler, type HandlerDependencies } from "./index.ts";
 import type {
+  PersistedContentSubmission,
   SubmissionStore,
   SubmissionStoreResult,
 } from "./submission_store.ts";
@@ -14,6 +19,34 @@ const canonicalAssetUrl =
   `https://res.cloudinary.com/${cloudName}/image/upload/v1/content_submissions/${
     "a".repeat(64)
   }.jpg`;
+
+const uploadUrl = (digit: string) =>
+  `https://res.cloudinary.com/${cloudName}/image/upload/v1/content_submissions/${
+    digit.repeat(64)
+  }.jpg`;
+
+/** Distinct per upload, with dimensions the client never reported. */
+const copyOf = (url: string): CopiedSubmissionAsset => ({
+  url: `https://res.cloudinary.com/${cloudName}/image/upload/v2/submissions/${
+    url.at(-5)
+  }.webp`,
+  width: 640,
+  height: 480,
+  mime_type: "image/webp",
+  duration_seconds: null,
+  copy_created_at: "2026-12-27T10:00:00Z",
+});
+
+const submissionWithImages = (...digits: string[]) => ({
+  ...validSubmission(),
+  assets: digits.map((digit) => ({
+    url: uploadUrl(digit),
+    width: 1600,
+    height: 1200,
+    mime_type: "image/jpeg",
+    duration_seconds: null,
+  })),
+});
 
 const validSubmission = () => ({
   client_submission_id: "00000000-0000-4000-8000-000000000001",
@@ -49,13 +82,25 @@ function request(
 }
 
 class FakeStore implements SubmissionStore {
-  calls: Array<{ userId: string; submission: ValidatedContentSubmission }> = [];
+  calls: Array<{ userId: string; submission: PersistedContentSubmission }> = [];
+  lookups: Array<{ userId: string; clientSubmissionId: string }> = [];
+  known: SubmissionStoreResult | null = null;
+  lookupError: Error | null = null;
   result: SubmissionStoreResult = { outcome: "created", submissionId: 7 };
   error: Error | null = null;
 
+  async findReplay(params: {
+    userId: string;
+    clientSubmissionId: string;
+  }): Promise<SubmissionStoreResult | null> {
+    this.lookups.push(params);
+    if (this.lookupError) throw this.lookupError;
+    return this.known;
+  }
+
   async submit(params: {
     userId: string;
-    submission: ValidatedContentSubmission;
+    submission: PersistedContentSubmission;
   }): Promise<SubmissionStoreResult> {
     this.calls.push(params);
     if (this.error) throw this.error;
@@ -65,9 +110,18 @@ class FakeStore implements SubmissionStore {
 
 function createHarness(overrides: Partial<HandlerDependencies> = {}) {
   const store = new FakeStore();
-  const calls = { authenticate: 0, stores: 0, logs: [] as string[] };
+  const calls = {
+    authenticate: 0,
+    stores: 0,
+    logs: [] as string[],
+    copies: [] as string[],
+  };
   const dependencies: HandlerDependencies = {
     cloudName,
+    copyAsset: async (uploadUrl) => {
+      calls.copies.push(uploadUrl);
+      return copyOf(uploadUrl);
+    },
     authenticate: async () => {
       calls.authenticate += 1;
       return user();
@@ -101,7 +155,12 @@ Deno.test("OPTIONS and unsupported methods return before authentication or store
     code: "METHOD_NOT_ALLOWED",
     message: "GET is not allowed",
   });
-  assertEquals(calls, { authenticate: 0, stores: 0, logs: [] });
+  assertEquals(calls, {
+    authenticate: 0,
+    stores: 0,
+    logs: [],
+    copies: [],
+  });
 });
 
 Deno.test("authentication gates invalid requests before body parsing or store construction", async () => {
@@ -117,7 +176,12 @@ Deno.test("authentication gates invalid requests before body parsing or store co
       code: "UNAUTHORIZED",
       message: "Missing bearer token",
     });
-    assertEquals(calls, { authenticate: 0, stores: 0, logs: [] });
+    assertEquals(calls, {
+      authenticate: 0,
+      stores: 0,
+      logs: [],
+      copies: [],
+    });
   }
 
   for (
@@ -402,4 +466,105 @@ Deno.test("all-day first attempts and replay requests reach the store only as no
     assertEquals(Object.hasOwn(submission, "start_calendar_date"), false);
     assertEquals(Object.hasOwn(submission, "end_calendar_date"), false);
   }
+});
+
+Deno.test("a new submission stores server copies in order after one replay lookup", async () => {
+  const harness = createHarness();
+  const response = await harness.handler(
+    request(submissionWithImages("a", "b", "c")),
+  );
+
+  assertEquals(response.status, 201);
+  assertEquals(harness.store.lookups, [{
+    userId,
+    clientSubmissionId: validSubmission().client_submission_id,
+  }]);
+  assertEquals(harness.calls.stores, 1);
+  assertEquals(
+    harness.store.calls[0].submission.assets,
+    ["a", "b", "c"].map((digit) => copyOf(uploadUrl(digit))),
+  );
+});
+
+Deno.test("a known replay or exhausted quota answers without copying or writing", async () => {
+  for (
+    const [known, status, body] of [
+      [
+        { outcome: "replayed", submissionId: 7 },
+        200,
+        { submission_id: 7, replayed: true },
+      ],
+      [{ outcome: "rate_limited" }, 429, {
+        code: "RATE_LIMIT_EXCEEDED",
+        message: "Maximum 5 submissions per 24 hours exceeded",
+      }],
+    ] as const
+  ) {
+    // A copy would fail: the upload is gone.
+    const harness = createHarness({
+      copyAsset: () => Promise.reject(new CloudinaryAssetUnavailableError()),
+    });
+    harness.store.known = known;
+    const response = await harness.handler(request(submissionWithImages("a")));
+    assertEquals(response.status, status);
+    assertEquals(await responseJson(response), body);
+    assertEquals(harness.store.calls, []);
+    assertEquals(harness.calls.logs, []);
+  }
+});
+
+Deno.test("a failed replay lookup copies nothing and keeps the retryable error", async () => {
+  const harness = createHarness();
+  harness.store.lookupError = new Error("database details");
+  const response = await harness.handler(request(submissionWithImages("a")));
+  assertEquals(response.status, 500);
+  assertEquals(
+    (await responseJson(response) as { code: string }).code,
+    "INTERNAL_ERROR",
+  );
+  assertEquals(harness.calls.copies, []);
+  assertEquals(harness.store.calls, []);
+});
+
+Deno.test("one failed copy refuses the whole submission without calling the RPC", async () => {
+  const gone = () => new CloudinaryAssetUnavailableError();
+  const uncertain = () => new CloudinaryCopyUnavailableError(new Error("x"));
+  for (
+    const [failures, status, code] of [
+      [{ b: gone }, 409, "ASSET_UNAVAILABLE"],
+      [{ b: uncertain }, 503, "ASSET_COPY_UNAVAILABLE"],
+      [{ a: uncertain, b: gone }, 409, "ASSET_UNAVAILABLE"],
+      [{ a: () => new Error("bug") }, 503, "ASSET_COPY_UNAVAILABLE"],
+    ] as Array<[Record<string, () => Error>, number, string]>
+  ) {
+    const harness = createHarness({
+      copyAsset: async (url) => {
+        const failure = failures[url.at(-5)!];
+        if (failure) throw failure();
+        return copyOf(url);
+      },
+    });
+    const response = await harness.handler(
+      request(submissionWithImages("a", "b", "c")),
+    );
+    assertEquals(response.status, status);
+    assertEquals(
+      (await responseJson(response) as { code: string }).code,
+      code,
+    );
+    assertEquals(harness.store.calls, []);
+    assertEquals(harness.calls.logs, ["submit_content:asset_copy_failed"]);
+  }
+});
+
+Deno.test("a concurrent duplicate that copied its images receives the replay", async () => {
+  const harness = createHarness();
+  harness.store.result = { outcome: "replayed", submissionId: 7 };
+  const response = await harness.handler(request(submissionWithImages("a")));
+  assertEquals(response.status, 200);
+  assertEquals(await responseJson(response), {
+    submission_id: 7,
+    replayed: true,
+  });
+  assertEquals(harness.calls.copies, [uploadUrl("a")]);
 });
