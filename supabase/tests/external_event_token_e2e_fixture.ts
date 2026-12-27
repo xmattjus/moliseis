@@ -32,6 +32,10 @@ const client = createClient(apiUrl, privilegedKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 const sql = postgres(dbUrl, { max: 1, onnotice: () => {} });
+// Required by the function; this flow never copies an image.
+for (const name of ["CLOUD_NAME", "API_KEY", "API_SECRET"]) {
+  Deno.env.set(`CLOUDINARY_${name}`, "local-placeholder");
+}
 const handler = createHandler(createProductionDependencies());
 const fakeKey = "local-token-e2e-public-placeholder";
 const importerId = crypto.randomUUID();
