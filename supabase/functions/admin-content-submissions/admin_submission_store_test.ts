@@ -1361,6 +1361,43 @@ Deno.test("staged association uses its singleton RPC and rejects malformed repla
   }
 });
 
+Deno.test("a transactional replay returns the stored copy, not the one just made", async () => {
+  const receipt = {
+    url: "https://res.cloudinary.com/demo/image/upload/v1/a.jpg",
+    width: 100,
+    height: 80,
+    mime_type: "image/jpeg",
+    duration_seconds: null,
+  };
+  const copyB = {
+    url: "https://res.cloudinary.com/demo/image/upload/v3/submissions/b.webp",
+    width: 90,
+    height: 70,
+    mime_type: "image/webp" as const,
+    duration_seconds: null,
+    copy_created_at: "2026-12-27T10:00:00Z",
+  };
+  const copyA = {
+    id: 3,
+    url: "https://res.cloudinary.com/demo/image/upload/v2/submissions/a.webp",
+    width: 60,
+    height: 40,
+  };
+  const associate = (outcome: string) => {
+    const client = new FakeAdminClient();
+    client.queueRpc({ data: [{ outcome, ...copyA }], error: null });
+    return createAdminSubmissionStore(
+      client as unknown as SupabaseClient<Database>,
+    ).associateStagedAsset(7, receipt, copyB);
+  };
+  assertEquals(await associate("replayed"), {
+    outcome: "replayed",
+    asset: copyA,
+  });
+  // The same row as a new association is not what was asked to be stored.
+  await assertRejects(() => associate("created"), AdminSubmissionStoreError);
+});
+
 Deno.test("staged association lookup returns the stored row or nothing", async () => {
   const receipt = {
     url: "https://res.cloudinary.com/demo/image/upload/v1/a.jpg",

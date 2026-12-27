@@ -27,6 +27,7 @@ Future<AdminSubmissionEditorViewModel> openAdminEditor({
   FakeAdminContentSubmissionRepository? repository,
   FakeContentSubmissionRepository? contentSubmissionRepository,
   ImagePicker? imagePicker,
+  AdminEditorSession? editorSession,
   int? submissionId,
   bool load = false,
   WidgetTester? tester,
@@ -37,7 +38,7 @@ Future<AdminSubmissionEditorViewModel> openAdminEditor({
     contentSubmissionRepository:
         contentSubmissionRepository ?? FakeContentSubmissionRepository(),
     imagePicker: imagePicker,
-    editorSession: AdminEditorSession(),
+    editorSession: editorSession ?? AdminEditorSession(),
     auth: auth.viewModel,
   );
   await auth.settle();

@@ -2681,6 +2681,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     return associatedIds.length + unconfirmedCount;
   }
 
+  /// Whether another photo fits, or null while the remote count is unverified.
+  bool? get hasPhotoCapacity =>
+      _context.remoteUnavailable || _editorSession.capacityContext == null
+      ? null
+      : imageCount < kMaximumSubmissionAssetCount;
+
   Exception? _assetGuard({required bool add}) {
     if (submissionId == null) {
       if (add) {

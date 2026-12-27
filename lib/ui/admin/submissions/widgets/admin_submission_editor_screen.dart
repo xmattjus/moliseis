@@ -381,11 +381,12 @@ class _AdminSubmissionEditorScreenState
         !_hasStatusDialogEffectAuthority(_owner)) {
       return;
     }
-    final message = switch (result) {
+    final code = switch (result) {
       Error(:final AdminContentSubmissionApiException error) =>
-        _moderationErrorMessage(error.code),
+        error.code?.toUpperCase(),
       _ => null,
     };
+    final message = _moderationErrorMessage(code);
     if (message == null) {
       showSnackBarGenericError(context: context);
     } else {
@@ -393,6 +394,10 @@ class _AdminSubmissionEditorScreenState
         context: context,
         textContent: message,
         type: SnackBarType.error,
+        // A procedure, longer to read than the other messages.
+        duration: code == 'PROMOTION_ASSET_NOT_SANITIZED'
+            ? SnackBarDuration.long
+            : SnackBarDuration.medium,
       );
     }
   }
@@ -409,8 +414,7 @@ class _AdminSubmissionEditorScreenState
 
   /// Maps known promotion failure codes to actionable Italian copy; unknown
   /// codes fall back to the generic snackbar.
-  String? _moderationErrorMessage(String? code) => switch (code
-      ?.toUpperCase()) {
+  String? _moderationErrorMessage(String? code) => switch (code) {
     'ADMIN_PROFILE_INCOMPLETE' =>
       "Il profilo amministratore richiede un nome e un'email validi.",
     'COORDINATES_REQUIRED' ||
@@ -435,9 +439,21 @@ class _AdminSubmissionEditorScreenState
       'Inserisci un nome valido e salva prima di pubblicare.',
     'PROMOTION_INVALID_ASSET' =>
       'Una foto associata non è valida e impedisce la pubblicazione.',
-    'PROMOTION_ASSET_NOT_SANITIZED' =>
-      'Una foto può contenere dati personali. Aggiungila di nuovo, poi '
-          'elimina la foto precedente.',
+    'PROMOTION_ASSET_NOT_SANITIZED' => switch (_owner.hasPhotoCapacity) {
+      true =>
+        'Una foto può contenere dati personali. Aggiungila di nuovo, '
+            'controlla che ci sia, poi elimina la precedente.',
+      // Deleting first leaves no trace in the database if it is interrupted.
+      false =>
+        'Una foto può contenere dati personali e non c’è posto per altre. '
+            'Prima di eliminarla salva il file originale e annota la '
+            'sostituzione nella checklist privata. Poi aggiungila di nuovo e '
+            'chiudi la voce solo quando la vedi nel contributo.',
+      null =>
+        'Una foto può contenere dati personali. Non eliminarla ancora: '
+            'ricarica il contributo per verificare il numero di foto, poi '
+            'riprova a pubblicare.',
+    },
     'ASSET_UNAVAILABLE' =>
       'La foto caricata non è più disponibile. Prova di nuovo.',
     'ASSET_COPY_UNAVAILABLE' =>

@@ -21,6 +21,7 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_recovery_panel.dart';
@@ -29,6 +30,7 @@ import 'package:moliseis/ui/content_submission/widgets/content_submission_asset_
 import 'package:moliseis/ui/core/ui/custom_circular_progress_indicator.dart';
 import 'package:moliseis/ui/core/ui/media/app_network_image.dart';
 import 'package:moliseis/ui/geo_map/widgets/geo_map.dart';
+import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 import 'package:provider/provider.dart';
@@ -2141,15 +2143,30 @@ void main() {
       Future<void> pumpPendingEditor(
         WidgetTester tester, {
         ImagePicker? imagePicker,
+        AdminEditorSession? editorSession,
+        int assetCount = 0,
       }) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
+        repository.getByIdResults[1] = Result.success(
+          sampleAdminSubmission(
+            assets: [
+              for (var id = 1; id <= assetCount; id++)
+                AdminSubmissionAsset(
+                  id: id,
+                  url: 'https://example.com/photo-$id.jpg',
+                  width: 640,
+                  height: 480,
+                ),
+            ],
+          ),
+        );
         viewModel = await openAdminEditor(
           tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
           imagePicker: imagePicker,
+          editorSession: editorSession,
           submissionId: 1,
         );
         expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
@@ -2202,6 +2219,75 @@ void main() {
         $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
       }, disposeOwners: () => viewModel.dispose());
 
+      for (final (name, assetCount, readPending, message) in [
+        (
+          'below the photo limit, adds before deleting',
+          kMaximumSubmissionAssetCount - 1,
+          false,
+          'Una foto può contenere dati personali. Aggiungila di nuovo, '
+              'controlla che ci sia, poi elimina la precedente.',
+        ),
+        (
+          'at the photo limit, saves and records before deleting',
+          kMaximumSubmissionAssetCount,
+          false,
+          'Una foto può contenere dati personali e non c’è posto per altre. '
+              'Prima di eliminarla salva il file originale e annota la '
+              'sostituzione nella checklist privata. Poi aggiungila di nuovo e '
+              'chiudi la voce solo quando la vedi nel contributo.',
+        ),
+        (
+          'without a verified photo count, deletes nothing',
+          kMaximumSubmissionAssetCount - 1,
+          true,
+          'Una foto può contenere dati personali. Non eliminarla ancora: '
+              'ricarica il contributo per verificare il numero di foto, poi '
+              'riprova a pubblicare.',
+        ),
+      ]) {
+        testOwnerUI('an unsanitized photo $name', (tester) async {
+          final session = AdminEditorSession();
+          await pumpPendingEditor(
+            tester,
+            editorSession: session,
+            assetCount: assetCount,
+          );
+          // An unsettled read makes the last known count unreliable.
+          if (readPending) expect(session.admitHydration(), isNotNull);
+          expect(
+            viewModel.hasPhotoCapacity,
+            readPending ? isNull : assetCount < kMaximumSubmissionAssetCount,
+          );
+          expect(viewModel.assets, hasLength(assetCount));
+          repository.promoteResults
+            ..clear()
+            ..add(
+              const Result.error(
+                AdminContentSubmissionApiException(
+                  statusCode: 422,
+                  code: 'PROMOTION_ASSET_NOT_SANITIZED',
+                  message: 'API failure',
+                ),
+              ),
+            );
+          expect(
+            viewModel.requestPromote(
+              AdminPromotionTarget.place,
+              activation: viewModel.activation,
+            ),
+            isTrue,
+          );
+          await pumpCommandTurns(tester);
+          await tester.pump();
+
+          expect(find.text(message), findsOneWidget);
+          expect(viewModel.status, AdminSubmissionStatus.pending);
+          expect(viewModel.assets, hasLength(assetCount));
+          $scaffoldMessengerKey.currentState!.clearSnackBars();
+          $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
+        }, disposeOwners: () => viewModel.dispose());
+      }
+
       testOwnerUI('maps readiness codes to actionable Italian copy', (
         tester,
       ) async {
@@ -2226,11 +2312,6 @@ void main() {
           (
             'PROMOTION_CATEGORY_REQUIRED',
             'Seleziona una categoria e salva prima di pubblicare.',
-          ),
-          (
-            'PROMOTION_ASSET_NOT_SANITIZED',
-            'Una foto può contenere dati personali. Aggiungila di nuovo, poi '
-                'elimina la foto precedente.',
           ),
         ]) {
           await pumpPendingEditor(tester);
