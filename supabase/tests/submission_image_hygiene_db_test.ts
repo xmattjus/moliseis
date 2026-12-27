@@ -14,6 +14,7 @@ import {
   summarize,
 } from "../tools/audit_image_metadata.ts";
 import {
+  accept,
   check,
   dryRun,
   execute,
@@ -938,7 +939,7 @@ Deno.test("the repair batch replaces photos under the real rules of the database
     await insert(id, shared);
     const kept = services.addImage({ label: "kept" });
     for (const url of [shared, kept, kept, kept, kept]) await insert(full, url);
-    // Its association is the replay of any new upload of the same bytes.
+    // An upload under the name of the same bytes would replay this row.
     const upload = image("own");
     await insert(
       own,
@@ -981,6 +982,11 @@ Deno.test("the repair batch replaces photos under the real rules of the database
       );
       assertEquals(await state(), before);
 
+      // As announced, only the photo at the limit goes before its copy.
+      services.before = async () => {
+        assert((await photosOf(sql, id)).length >= 1);
+        assert((await photosOf(sql, own)).length >= 1);
+      };
       // Every change loses its answer once: the batch must find it again.
       const lost = new Set<string>();
       let runs = 0;
@@ -1020,6 +1026,7 @@ Deno.test("the repair batch replaces photos under the real rules of the database
         ).sort(),
         copies.map((copy) => copy.id).sort(),
       );
+      await accept(workspace, { project, count: 3 });
       assertEquals(
         (await check(dependencies, workspace, { project })).accepted,
         true,

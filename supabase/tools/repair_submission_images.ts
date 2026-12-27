@@ -19,8 +19,11 @@ import { parseCloudinaryUploadSource } from "../functions/_shared/cloudinary.ts"
  * - replacing: the original may be gone, only the saved file is certain;
  * - associated: the new photo is on the submission, not verified;
  * - verified: the new photo is clean, the original may be gone;
- * - done: both were confirmed on the submission;
- * - settled: closed by the operator after a manual repair.
+ * - done: both were confirmed on the submission. Nobody compared the pictures;
+ * - accepted: a person saw that the new photo shows the original;
+ * - contested: a person refused a closed repair. Only `settle` closes it again;
+ * - removed: the photo was left out on purpose, with a recorded decision;
+ * - rejected: the submission was rejected, so nothing of it is published.
  */
 type State =
   | "planned"
@@ -30,7 +33,10 @@ type State =
   | "associated"
   | "verified"
   | "done"
-  | "settled";
+  | "accepted"
+  | "contested"
+  | "removed"
+  | "rejected";
 
 type Receipt = {
   url: string;
@@ -52,13 +58,17 @@ export type Entry = {
   original?: {
     file: string;
     sha256: string;
-    width: number;
-    height: number;
+    width?: number;
+    height?: number;
     /** What a person must compare by eye. */
     look_at: string[];
   };
   receipt?: Receipt;
   replacement?: { id: number; url: string };
+  /** Who decided to leave the photo out, and why. */
+  removal?: string;
+  /** Who decided to go on although the original cannot be saved, and why. */
+  without_original?: string;
 };
 
 export type Manifest = {
@@ -93,7 +103,7 @@ export class Stop extends Error {
 }
 const refuse = (code: string) => new Stop(code, true);
 
-const VERSION = 1;
+const VERSION = 2;
 const MAX_PHOTOS = 5;
 const MAX_BATCH = 25;
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -340,22 +350,24 @@ function imageSize(record: Record<string, unknown>): [number, number] | null {
 
 const fileName = (entry: Entry) => `${entry.submission_id}-${entry.asset_id}`;
 
-async function saveOriginal(
-  dependencies: Dependencies,
+/** Keeps the original file. It never replaces one with other content. */
+async function storeOriginal(
   workspace: string,
   entry: Entry,
+  bytes: Uint8Array,
+  record: Record<string, unknown>,
 ): Promise<void> {
-  const { status, bytes, record } = await auditStored(dependencies, entry.url);
-  if (status === "error") throw refuse("download_failed");
-  if (status === "clean") throw refuse("original_already_clean");
-  if (!bytes || !record) throw refuse("original_unavailable");
-  const extension = EXTENSIONS[String(record["File:MIMEType"])];
-  const size = imageSize(record);
-  if (!extension || !size) throw refuse("unsupported_format");
-
+  const mime = String(record["File:MIMEType"]);
+  if (!mime.startsWith("image/")) throw refuse("original_not_an_image");
+  const hash = await sha256(bytes as Uint8Array<ArrayBuffer>);
+  if (entry.original && entry.original.sha256 !== hash) {
+    throw refuse("original_differs");
+  }
   // The server applies the orientation to the pixels of the copy.
   const orientation = Number(record["IFD0:Orientation"] ?? 1);
-  const [width, height] = orientation >= 5 ? size.reverse() : size;
+  const size = imageSize(record);
+  const [width, height] = (orientation >= 5 ? size?.reverse() : size) ?? [];
+  const extension = EXTENSIONS[mime] ?? "bin";
   const look_at: string[] = [];
   if (orientation !== 1 || extension === "heic") look_at.push("orientation");
   if (
@@ -367,13 +379,26 @@ async function saveOriginal(
   const file = `originals/${fileName(entry)}.${extension}`;
   await Deno.mkdir(`${workspace}/originals`, { recursive: true, mode: 0o700 });
   await writeDurably(`${workspace}/${file}`, bytes);
-  entry.original = {
-    file,
-    sha256: await sha256(bytes as Uint8Array<ArrayBuffer>),
-    width,
-    height,
-    look_at,
-  };
+  entry.original = { file, sha256: hash, width, height, look_at };
+  delete entry.without_original;
+}
+
+async function saveOriginal(
+  dependencies: Dependencies,
+  workspace: string,
+  entry: Entry,
+): Promise<void> {
+  const { status, bytes, record } = await auditStored(dependencies, entry.url);
+  if (status === "error") throw refuse("download_failed");
+  if (!bytes || !record) throw refuse("original_unavailable");
+  // Before any refusal: a repair by hand needs the file too.
+  await storeOriginal(workspace, entry, bytes, record);
+  if (status === "clean" && !isUploadName(entry.url)) {
+    throw refuse("original_already_clean");
+  }
+  if (
+    entry.original!.width === undefined || entry.original!.file.endsWith(".bin")
+  ) throw refuse("unsupported_format");
 }
 
 /** The saved original, only if it is still the file that was downloaded. */
@@ -390,6 +415,9 @@ async function readOriginal(
   throw refuse("saved_original_damaged");
 }
 
+const isSaved = (workspace: string, entry: Entry) =>
+  readOriginal(workspace, entry).then(() => true, () => false);
+
 function sameSize(
   entry: Entry,
   width: unknown,
@@ -403,7 +431,11 @@ function sameSize(
       height === original.width);
 }
 
-/** Uploads the saved original, or finds the same bytes already uploaded. */
+/**
+ * Uploads the saved original under a name that only this repair uses. The name
+ * of its bytes is shared with the apps, whose digest nobody verifies: it can
+ * hold another picture, or make the server answer with another photo.
+ */
 async function uploadOriginal(
   dependencies: Dependencies,
   workspace: string,
@@ -411,16 +443,19 @@ async function uploadOriginal(
   entry: Entry,
 ): Promise<void> {
   const bytes = await readOriginal(workspace, entry);
-  const hash = entry.original!.sha256;
+  const name = await sha256(encode(
+    `repair/${entry.submission_id}/${entry.asset_id}/${entry.original!.sha256}`,
+  ));
   const prepared = await invoke(
     dependencies,
     manifest,
     "prepare-cloudinary-upload",
-    { content_sha256: hash, max_width: null, max_height: null },
+    { content_sha256: name, max_width: null, max_height: null },
   );
   if (prepared.status !== 200) throw refuse("upload_not_prepared");
 
   let uploaded: Record<string, unknown>;
+  // A duplicate is the upload of an earlier run, whose answer was lost.
   if (prepared.body.outcome === "duplicate" && isRecord(prepared.body.asset)) {
     uploaded = prepared.body.asset;
   } else if (
@@ -436,7 +471,7 @@ async function uploadOriginal(
       `https://api.cloudinary.com/v1_1/${manifest.cloud}/image/upload`,
       { body: form },
     );
-    // The name is the content and is never overwritten, so repeating is safe.
+    // The upload is never overwritten, so repeating is safe.
     if (!answer) throw new Stop("outcome_unknown");
     if (answer.status !== 200) throw refuse("upload_refused");
     uploaded = {
@@ -453,12 +488,9 @@ async function uploadOriginal(
   if (
     typeof url !== "string" || typeof mime_type !== "string" ||
     parseCloudinaryUploadSource(url, manifest.cloud)?.publicId !==
-      `content_submissions/${hash}`
+      `content_submissions/${name}`
   ) throw refuse("upload_not_recognized");
-  // An old upload can still depend on its orientation tag, unlike its copy.
-  if (!sameSize(entry, width, height) && !sameSize(entry, height, width)) {
-    throw refuse("size_changed");
-  }
+  if (!sameSize(entry, width, height)) throw refuse("size_changed");
   entry.receipt = {
     url,
     width: width as number,
@@ -535,7 +567,10 @@ async function deleteOriginal(
   }
 }
 
-/** The new photo must be another row, not used by another repair. */
+/**
+ * The new photo must be another row, not used by another repair. An answer with
+ * a known row says nothing about its picture: it is not proof of a duplicate.
+ */
 function assertNewCopy(
   manifest: Manifest,
   entry: Entry,
@@ -547,7 +582,7 @@ function assertNewCopy(
     manifest.entries.some((other) =>
       other !== entry && other.replacement?.id === replacement.id
     )
-  ) throw refuse("replay_of_another_photo");
+  ) throw refuse("photo_not_new");
   if (
     !replacement.url.startsWith(prefix) ||
     !/^[1-9]\d*\/submissions\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.webp$/
@@ -605,7 +640,7 @@ async function repairEntry(
   ) {
     // Nothing of it can be published, and its photos cannot be changed.
     delete entry.replacement;
-    return await advance("settled");
+    return await advance("rejected");
   }
 
   if (["planned", "saved", "uploaded"].includes(entry.state)) {
@@ -627,13 +662,9 @@ async function repairEntry(
 
   let added: { id: number; url: string } | "limit_reached" | undefined;
   if (entry.state === "uploaded") {
-    // The original can be this very upload. The server would then replay the
-    // original for ever: no copy can be added before it is gone.
-    const isThisUpload = originalUrl(entry.url)!
-      .endsWith(`/content_submissions/${entry.original!.sha256}`);
     // At the limit the refusal comes after the copy, so it proves that the
     // photo can be copied before the original is deleted.
-    added = isThisUpload ? "limit_reached" : await add();
+    added = await add();
     if (added === "limit_reached") await advance("replacing");
   }
   if (entry.state === "replacing") {
@@ -718,6 +749,11 @@ function isResolvable(url: string, cloud: string): boolean {
     originalUrl(url)?.split("/")[3] === encodeURIComponent(cloud);
 }
 
+/** Promotion refuses these names, even when the image is clean. */
+const isUploadName = (url: string) =>
+  URL.canParse(url) &&
+  /\/content_submissions\/[^/]+$/.test(originalUrl(url) ?? "");
+
 function countBy(values: string[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const value of values) counts[value] = (counts[value] ?? 0) + 1;
@@ -729,15 +765,13 @@ function progress(manifest: Manifest) {
   return {
     entries: entries.length,
     unresolved: entries.filter(isOpen).length,
+    to_compare: entries.filter(({ state }) => state === "done").length,
     by_state: countBy(entries.map(({ state }) => state)),
-    problems: countBy(
-      entries.flatMap(({ problem, state }) =>
-        problem && state !== "settled" ? [problem] : []
-      ),
-    ),
+    problems: countBy(entries.flatMap(({ problem }) => problem ?? [])),
   };
 }
-const isOpen = ({ state }: Entry) => state !== "done" && state !== "settled";
+const isOpen = ({ state }: Entry) =>
+  !["done", "accepted", "removed", "rejected"].includes(state);
 
 export async function plan(
   dependencies: Dependencies,
@@ -771,7 +805,10 @@ export async function plan(
   const submissions = Map.groupBy(rows, (row) => row.submission_id);
   const entries = rows.flatMap((row): Entry[] => {
     const status = statuses.get(row.url)!;
-    if (status === "clean" || status === "out_of_scope") return [];
+    if (
+      status === "out_of_scope" ||
+      (status === "clean" && !isUploadName(row.url))
+    ) return [];
     const problem = !isResolvable(row.url, options.cloud)
       ? "unsupported_reference"
       : status === "unavailable"
@@ -838,7 +875,10 @@ async function selectBatch(workspace: string, options: Selection) {
   }
   const mayLackPhoto = ({ state }: Entry) =>
     ["replacing", "associated", "verified"].includes(state);
-  const open = manifest.entries.filter(isOpen);
+  // A contested repair is for a person: the same steps gave the wrong picture.
+  const open = manifest.entries.filter((entry) =>
+    isOpen(entry) && entry.state !== "contested"
+  );
   // A submission that may lack its photo, or have it twice, goes before
   // anything else, whatever the operator selected.
   const urgent = open.filter(mayLackPhoto);
@@ -850,6 +890,31 @@ async function selectBatch(workspace: string, options: Selection) {
     Number(a.state === "planned") - Number(b.state === "planned")
   );
   return { manifest, batch: [...urgent, ...others].slice(0, options.limit) };
+}
+
+/** What `execute` would do to a photo, if its submission does not change. */
+function nextAction(
+  manifest: Manifest,
+  entry: Entry,
+  submission: Submission | null,
+): string {
+  if (submission?.status !== "pending") return "submission_not_pending";
+  const original = hasOriginal(submission, entry);
+  switch (entry.state) {
+    case "replacing":
+      return original ? "delete_then_add" : "add_missing_photo";
+    case "associated":
+    case "verified":
+      return original ? "verify_then_delete" : "confirm";
+  }
+  if (!original) return "original_missing";
+  if (!isResolvable(entry.url, manifest.cloud)) return "unsupported_reference";
+  if (submission.assets.length < MAX_PHOTOS) return "add_then_delete";
+  // At the limit, one of the photos can be the copy of a lost answer.
+  return entry.state === "uploaded" &&
+      submission.assets.some(({ id }) => !entry.known_ids.includes(id))
+    ? "undetermined"
+    : "delete_then_add";
 }
 
 /** What `execute` would start with. It only reads the submissions. */
@@ -866,17 +931,7 @@ export async function dryRun(
       manifest,
       entry.submission_id,
     );
-    actions.push(
-      submission?.status !== "pending"
-        ? "submission_not_pending"
-        : entry.state !== "planned"
-        ? `resume_from_${entry.state}`
-        : !hasOriginal(submission, entry)
-        ? "original_missing"
-        : submission.assets.length >= MAX_PHOTOS
-        ? "delete_then_add"
-        : "add_then_delete",
-    );
+    actions.push(nextAction(manifest, entry, submission));
   }
   return {
     dry_run: true,
@@ -922,46 +977,103 @@ export async function execute(
   };
 }
 
-/** Closes an entry that a person repaired, only if the server agrees. */
-export async function settle(
-  dependencies: Dependencies,
-  workspace: string,
-  options: {
-    project: string;
-    submission: number;
-    asset: number;
-    replacement?: number;
-    removed?: boolean;
-  },
-) {
+type Target = { project: string; submission: number; asset: number };
+
+async function findEntry(workspace: string, options: Target) {
   const manifest = await loadManifest(workspace);
   checkTarget(manifest, options.project);
   const entry = manifest.entries.find((candidate) =>
     candidate.submission_id === options.submission &&
-    candidate.asset_id === options.asset && isOpen(candidate)
+    candidate.asset_id === options.asset
   );
-  if (!entry) throw new Stop("entry_not_open");
+  if (!entry) throw new Stop("entry_not_found");
+  return { manifest, entry };
+}
+
+/** Saves the original of a repair by hand: downloaded, or from a local file. */
+export async function save(
+  dependencies: Dependencies,
+  workspace: string,
+  options: Target & { file?: string },
+) {
+  const { manifest, entry } = await findEntry(workspace, options);
+  if (options.file !== undefined) {
+    const bytes = await Deno.readFile(options.file);
+    await storeOriginal(
+      workspace,
+      entry,
+      bytes,
+      await dependencies.inspect(bytes),
+    );
+  } else if (!await isSaved(workspace, entry)) {
+    const { bytes, record } = await auditStored(dependencies, entry.url);
+    if (!bytes || !record) throw new Stop("original_unavailable");
+    await storeOriginal(workspace, entry, bytes, record);
+  }
+  await saveManifest(workspace, manifest);
+  return progress(manifest);
+}
+
+/**
+ * Closes an entry that a person repaired, only if the server agrees and the
+ * original is saved for the comparison and the review of its usage conditions.
+ */
+export async function settle(
+  dependencies: Dependencies,
+  workspace: string,
+  options: Target & {
+    replacement?: number;
+    removed?: string;
+    withoutOriginal?: string;
+  },
+) {
+  const { manifest, entry } = await findEntry(workspace, options);
+  if (!isOpen(entry)) throw new Stop("entry_not_open");
   const submission = await getSubmission(
     dependencies,
     manifest,
     entry.submission_id,
   );
   if (submission?.status === "accepted") throw new Stop("submission_accepted");
-  if (submission?.status === "pending") {
-    if (hasOriginal(submission, entry)) {
-      throw new Stop("original_still_present");
-    }
-    if ((options.replacement === undefined) !== (options.removed === true)) {
+  if (submission?.status === "rejected") {
+    delete entry.replacement;
+    entry.state = "rejected";
+  } else {
+    if (
+      (options.replacement === undefined) === (options.removed === undefined)
+    ) {
       throw new Stop("replacement_or_removed_required");
     }
+    if (options.withoutOriginal !== undefined) {
+      if (await isSaved(workspace, entry)) throw new Stop("original_is_saved");
+      entry.without_original = options.withoutOriginal;
+    } else if (entry.without_original === undefined) {
+      if (!entry.original) throw new Stop("original_not_saved");
+      await readOriginal(workspace, entry);
+    }
+    // A missing one is confirmed as removed, because another project would
+    // answer the same.
+    if (submission === null && options.removed === undefined) {
+      throw new Stop("submission_missing");
+    }
+    if (submission && hasOriginal(submission, entry)) {
+      throw new Stop("original_still_present");
+    }
+    // An earlier copy can stay only if it is the one that closes the entry,
+    // and never after a person refused it.
+    if (
+      submission?.assets.some(({ id }) => id === entry.replacement?.id) &&
+      (entry.state === "contested" ||
+        options.replacement !== entry.replacement?.id)
+    ) throw new Stop("earlier_copy_still_present");
     if (options.replacement !== undefined) {
-      const replacement = submission.assets.find(({ id }) =>
+      const replacement = submission!.assets.find(({ id }) =>
         id === options.replacement
       );
       if (!replacement) throw new Stop("replacement_missing");
       const checked = {
         ...entry,
-        // A person compared it: the Admin app can have reduced its size.
+        // A person compares it: the Admin app can have reduced its size.
         original: undefined,
         replacement: { id: replacement.id, url: replacement.url },
       };
@@ -972,18 +1084,48 @@ export async function settle(
       );
       await verifyReplacement(dependencies, workspace, checked);
       entry.replacement = checked.replacement;
+      entry.state = "done";
     } else {
       delete entry.replacement;
+      entry.removal = options.removed;
+      entry.state = "removed";
     }
-  } else {
-    // Rejected or deleted: nothing of it can be published. A missing one is
-    // confirmed by hand, because another project would answer the same.
-    if (submission === null && !options.removed) {
-      throw new Stop("submission_missing");
-    }
-    delete entry.replacement;
   }
-  entry.state = "settled";
+  entry.problem = null;
+  await saveManifest(workspace, manifest);
+  return progress(manifest);
+}
+
+/** Reopens a closed repair whose result a person refuses. */
+export async function contest(workspace: string, options: Target) {
+  const { manifest, entry } = await findEntry(workspace, options);
+  if (isOpen(entry) || entry.state === "rejected") {
+    throw new Stop("entry_not_closed");
+  }
+  entry.state = "contested";
+  delete entry.removal;
+  await saveManifest(workspace, manifest);
+  return progress(manifest);
+}
+
+/**
+ * Records that a person compared every copy still to compare with its original.
+ * Their number must be the one that the person saw, so none is added unseen.
+ */
+export async function accept(
+  workspace: string,
+  options: { project: string; count: number },
+) {
+  const manifest = await loadManifest(workspace);
+  checkTarget(manifest, options.project);
+  const compared = manifest.entries.filter(({ state }) => state === "done");
+  if (compared.length !== options.count) throw new Stop("count_mismatch");
+  for (const entry of compared) {
+    if (entry.without_original === undefined) {
+      await readOriginal(workspace, entry);
+    }
+    entry.state = "accepted";
+  }
   await saveManifest(workspace, manifest);
   return progress(manifest);
 }
@@ -997,6 +1139,7 @@ export async function check(
   const manifest = await loadManifest(workspace);
   checkTarget(manifest, options.project);
   let inconsistent = 0;
+  const originals = { saved: 0, without_original: 0, missing: 0 };
   for (const entry of manifest.entries) {
     if (isOpen(entry)) continue;
     const submission = await getSubmission(
@@ -1004,21 +1147,29 @@ export async function check(
       manifest,
       entry.submission_id,
     );
-    if (submission === null) {
-      if (entry.state !== "settled" || entry.replacement) inconsistent++;
+    if (entry.state === "rejected") {
+      if (submission && submission.status !== "rejected") inconsistent++;
       continue;
     }
+    // The review of the usage conditions needs each file.
+    if (entry.without_original !== undefined) originals.without_original++;
+    else if (await isSaved(workspace, entry)) originals.saved++;
+    else originals.missing++;
     // A rejected submission publishes nothing.
-    if (submission.status === "rejected") continue;
+    if (submission?.status === "rejected") continue;
     if (
-      submission.assets.some(({ id }) => id === entry.asset_id) ||
-      (entry.replacement && !hasReplacement(submission, entry))
+      submission === null
+        ? entry.state !== "removed"
+        : submission.assets.some(({ id }) => id === entry.asset_id) ||
+          (entry.state !== "removed" && !hasReplacement(submission, entry))
     ) inconsistent++;
   }
   const summary = progress(manifest);
   return {
-    accepted: summary.unresolved === 0 && inconsistent === 0,
+    accepted: summary.unresolved === 0 && summary.to_compare === 0 &&
+      inconsistent === 0 && originals.missing === 0,
     inconsistent,
+    originals,
     ...summary,
   };
 }
@@ -1027,7 +1178,11 @@ const USAGE =
   `Usage: repair_submission_images.ts <command> <workspace> --project <ref>
   plan   --cloud <name> --export <associations.csv>
   run    [--limit <1-${MAX_BATCH}, default 3>] [--submission <id>] [--retry] [--execute]
-  settle --submission <id> --asset <id> (--replacement <id> | --removed)
+  accept --count <pairs that a person compared>
+  contest --submission <id> --asset <id>
+  save   --submission <id> --asset <id> [--file <original>]
+  settle --submission <id> --asset <id> (--replacement <id> | --removed <decision>)
+         [--without-original <decision>]
   check`;
 
 /** Every argument must be known: a mistyped option never runs as another. */
@@ -1037,13 +1192,23 @@ export function parseArguments(args: string[], command: string) {
   const allowed: Record<string, [string[], string[]]> = {
     plan: [["project", "cloud", "export"], []],
     run: [["project", "limit", "submission"], ["execute", "retry"]],
-    settle: [["project", "submission", "asset", "replacement"], ["removed"]],
+    accept: [["project", "count"], []],
+    contest: [["project", "submission", "asset"], []],
+    save: [["project", "submission", "asset", "file"], []],
+    settle: [[
+      "project",
+      "submission",
+      "asset",
+      "replacement",
+      "removed",
+      "without-original",
+    ], []],
     check: [["project"], []],
   };
   const [withValue, withoutValue] = allowed[command] ?? [[], []];
   for (let index = 0; index < args.length; index++) {
     const name = args[index].replace(/^--/, "");
-    const value = args[index + 1];
+    const value = args[index + 1]?.trim();
     if (withoutValue.includes(name) && args[index] === `--${name}`) {
       flags.add(name);
     } else if (
@@ -1093,16 +1258,30 @@ export async function main(
             retry: flags.has("retry"),
           },
         );
+      case "accept": {
+        const count = id("count");
+        if (!count) throw new Stop("usage");
+        return await accept(workspace, { project, count });
+      }
+      case "contest":
+      case "save":
       case "settle": {
         const submission = id("submission");
         const asset = id("asset");
         if (!submission || !asset) throw new Stop("usage");
+        const target = { project, submission, asset };
+        if (command === "contest") return await contest(workspace, target);
+        if (command === "save") {
+          return await save(dependencies, workspace, {
+            ...target,
+            file: values.file,
+          });
+        }
         return await settle(dependencies, workspace, {
-          project,
-          submission,
-          asset,
+          ...target,
           replacement: id("replacement"),
-          removed: flags.has("removed"),
+          removed: values.removed,
+          withoutOriginal: values["without-original"],
         });
       }
       case "check":

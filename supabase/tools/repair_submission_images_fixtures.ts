@@ -116,6 +116,15 @@ export class Services {
     return `${delivery}/v1/${name}.png`;
   }
 
+  /** Stores a sanitized copy, as the server names it. */
+  addCopy(label: string): string {
+    const url = this.addImage(
+      { label, mime: "image/webp" },
+      `submissions/${crypto.randomUUID()}`,
+    );
+    return url.replace(".png", ".webp");
+  }
+
   async uploadName(image: FakeImage): Promise<string> {
     return `content_submissions/${await hashOf(encodeImage(image))}`;
   }

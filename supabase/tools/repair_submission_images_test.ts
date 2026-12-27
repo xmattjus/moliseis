@@ -3,7 +3,9 @@ import { crc32 } from "node:zlib";
 
 import { exifTool } from "./audit_image_metadata.ts";
 import {
+  accept,
   check,
+  contest,
   dryRun,
   type Entry,
   execute,
@@ -11,6 +13,7 @@ import {
   main,
   parseExport,
   plan,
+  save,
   type Selection,
   settle,
   Stop,
@@ -62,8 +65,15 @@ type Bench = {
   settle: (
     submission: number,
     asset: number,
-    how: { replacement?: number; removed?: boolean },
+    how: { replacement?: number; removed?: string; withoutOriginal?: string },
   ) => ReturnType<typeof settle>;
+  save: (
+    submission: number,
+    asset: number,
+    file?: string,
+  ) => ReturnType<typeof save>;
+  accept: (count: number) => ReturnType<typeof accept>;
+  contest: (submission: number, asset: number) => ReturnType<typeof contest>;
   check: () => ReturnType<typeof check>;
   entries: () => Promise<Entry[]>;
 };
@@ -90,6 +100,11 @@ async function bench(test: (bench: Bench) => Promise<void>): Promise<void> {
       dryRun: () => dryRun(dependencies, workspace, { project, limit: 10 }),
       settle: (submission, asset, how) =>
         settle(dependencies, workspace, { project, submission, asset, ...how }),
+      save: (submission, asset, file) =>
+        save(dependencies, workspace, { project, submission, asset, file }),
+      accept: (count) => accept(workspace, { project, count }),
+      contest: (submission, asset) =>
+        contest(workspace, { project, submission, asset }),
       check: () => check(dependencies, workspace, { project }),
       entries: async () => (await loadManifest(workspace)).entries,
     });
@@ -233,6 +248,100 @@ Deno.test("without --execute nothing changes, remotely or in the manifest", () =
     );
   }));
 
+Deno.test("the dry run announces the real order of the changes", async () => {
+  const order = (services: Services, from: number) => {
+    const calls = services.calls.slice(from);
+    const deleted = calls.indexOf("admin deleteAsset");
+    const added = calls.lastIndexOf("admin associateStagedAsset");
+    return deleted < 0
+      ? "add"
+      : deleted < added
+      ? "delete_then_add"
+      : added < 0
+      ? "delete"
+      : "add_then_delete";
+  };
+  for (const scenario of scenarios) {
+    await bench(async ({ services, plan, run, dryRun }) => {
+      await scenario.prepare(services);
+      await plan();
+      const { actions } = await dryRun();
+      const from = services.calls.length;
+      assertEquals((await run()).completed, 1);
+      assertEquals(actions, { [order(services, from)]: 1 }, scenario.name);
+      assertEquals(
+        scenario.deletesFirst,
+        "delete_then_add" in actions,
+        scenario.name,
+      );
+    });
+  }
+  // A repair that already started, at each point where it can stop.
+  const stops: [number, string, Fault, number, string, string][] = [
+    [0, "upload", "lost_response", 1, "add_then_delete", "add_then_delete"],
+    [
+      0,
+      "admin associateStagedAsset",
+      "lost_response",
+      1,
+      "add_then_delete",
+      "add_then_delete",
+    ],
+    [1, "upload", "lost_request", 1, "delete_then_add", "delete_then_add"],
+    [
+      1,
+      "admin deleteAsset",
+      "lost_request",
+      1,
+      "delete_then_add",
+      "delete_then_add",
+    ],
+    [1, "admin deleteAsset", "lost_response", 1, "add_missing_photo", "add"],
+    [
+      1,
+      "admin associateStagedAsset",
+      "lost_response",
+      2,
+      "add_missing_photo",
+      "add",
+    ],
+    [0, "download", "lost_request", 2, "verify_then_delete", "delete"],
+    [0, "admin deleteAsset", "lost_response", 1, "confirm", ""],
+  ];
+  for (const [index, name, fault, nth, action, expected] of stops) {
+    await bench(async ({ services, plan, run, dryRun }) => {
+      await scenarios[index].prepare(services);
+      await plan();
+      let count = 0;
+      services.fault = (call) =>
+        call.name === name && ++count === nth ? fault : undefined;
+      assertEquals((await run()).stopped === null, false);
+      services.fault = () => undefined;
+      assertEquals((await dryRun()).actions, { [action]: 1 }, name);
+      const from = services.calls.length;
+      assertEquals((await run()).completed, 1);
+      if (expected) assertEquals(order(services, from), expected, name);
+      else {
+        assert(!services.calls.slice(from).some((n) => MUTATIONS.includes(n)));
+      }
+    });
+  }
+  // Four photos, and a lost answer. At five, only the server knows whether the
+  // fifth is the copy.
+  await bench(async ({ services, plan, run, dryRun }) => {
+    services.addSubmission(1, [
+      services.addImage(dirty("target")),
+      ...[1, 2, 3].map((n) => services.addImage(clean(`${n}`))),
+    ]);
+    await plan();
+    once(services, "admin associateStagedAsset", "lost_response");
+    await run();
+    assertEquals((await dryRun()).actions, { undetermined: 1 });
+    assertEquals((await run()).completed, 1);
+    assertEquals(services.labels(1), ["1", "2", "3", "target"]);
+  });
+});
+
 Deno.test("the command line needs the target and refuses what it does not know", () =>
   bench(async ({ services, workspace, plan }) => {
     services.addSubmission(1, [services.addImage(dirty("a"))]);
@@ -293,7 +402,7 @@ const scenarios: Scenario[] = [{
   labels: ["1", "2", "4", "5", "target"],
   deletesFirst: true,
 }, {
-  // The replay of the server would return the original itself.
+  // An upload under the same name would only be answered with the original.
   name: "of an original stored under the name of its own bytes",
   prepare: async (services) => {
     const image = dirty("target");
@@ -302,7 +411,7 @@ const scenarios: Scenario[] = [{
     ]);
   },
   labels: ["target"],
-  deletesFirst: true,
+  deletesFirst: false,
 }];
 
 for (const scenario of scenarios) {
@@ -324,6 +433,7 @@ for (const scenario of scenarios) {
         stopped: null,
         entries: 1,
         unresolved: 0,
+        to_compare: 1,
         by_state: { done: 1 },
         problems: {},
       });
@@ -350,6 +460,10 @@ for (const scenario of scenarios) {
       for (
         const path of [saved, `${workspace}/manifest.json`]
       ) assertEquals((await Deno.stat(path)).mode! & 0o777, 0o600);
+      // Clean and of the right size is not yet the right picture.
+      assertEquals((await bench.check()).accepted, false);
+      assertEquals(await stopCode(() => bench.accept(2)), "count_mismatch");
+      await bench.accept(1);
       assertEquals((await bench.check()).accepted, true);
 
       // Nothing is left to do, and nothing is repeated.
@@ -402,6 +516,7 @@ for (const scenario of scenarios) {
           assertEquals([resumed.stopped, resumed.unresolved], [null, 0], name);
           assertEquals(services.labels(1), scenario.labels, name);
           assertEquals(services.photos(1).length, count, name);
+          await bench.accept(1);
           assertEquals((await bench.check()).accepted, true, name);
         });
       }
@@ -411,8 +526,22 @@ for (const scenario of scenarios) {
   });
 }
 
+Deno.test("a clean photo under an upload name is replaced too", () =>
+  bench(async ({ services, plan, run, entries }) => {
+    const image = clean("target");
+    services.addSubmission(1, [
+      services.addImage(image, await services.uploadName(image)),
+      services.addImage(clean("import")),
+    ]);
+    assertEquals((await plan()).to_repair.associations, 1);
+    assertEquals((await run()).completed, 1);
+    assertEquals(services.labels(1), ["import", "target"]);
+    assert(services.photos(1)[1].url.includes("/submissions/"));
+    assert((await entries())[0].original);
+  }));
+
 Deno.test("the same photo of several submissions gets one copy in each", () =>
-  bench(async ({ services, plan, run, check }) => {
+  bench(async ({ services, plan, run, accept, check }) => {
     const shared = services.addImage(dirty("shared"));
     services.addSubmission(1, [shared]);
     services.addSubmission(2, [shared]);
@@ -425,37 +554,82 @@ Deno.test("the same photo of several submissions gets one copy in each", () =>
       1,
     ]);
     assert(first.url !== second.url);
-    // One upload is enough for both.
-    assertEquals(services.calls.filter((name) => name === "upload").length, 1);
+    await accept(2);
     assertEquals((await check()).accepted, true);
   }));
 
-Deno.test("a photo twice in a submission is never replaced by the same copy", () =>
-  bench(async ({ services, plan, run, settle, check, entries }) => {
+Deno.test("a photo twice in a submission stays there twice", () =>
+  bench(async ({ services, plan, run, accept, check }) => {
     const twice = services.addImage(dirty("twice"));
-    const [, second] = services.addSubmission(1, [twice, twice]);
+    services.addSubmission(1, [twice, twice]);
     await plan();
-    const result = await run();
-    assertEquals([result.completed, result.stopped], [
-      1,
-      "replay_of_another_photo",
-    ]);
-    assert(services.photos(1).some(({ id }) => id === second));
-    // It waits for a person, and does not stop the other repairs.
-    assertEquals((await run()).selected, 0);
-    assertEquals(
-      await stopCode(() => settle(1, second, { removed: true })),
-      "original_still_present",
-    );
-    services.rows = services.rows.filter(({ id }) => id !== second);
-    const copy = (await entries())[0].replacement!.id;
-    assertEquals(
-      await stopCode(() => settle(1, second, { replacement: copy })),
-      "replay_of_another_photo",
-    );
-    await settle(1, second, { removed: true });
+    assertEquals((await run()).completed, 2);
+    const [first, second] = services.photos(1);
+    assert(first.url !== second.url);
+    assertEquals(services.labels(1), ["twice", "twice"]);
+    await accept(2);
     assertEquals((await check()).accepted, true);
   }));
+
+Deno.test("an answer with another photo is not proof of a duplicate", async () => {
+  // The photo that the server answers with: known, or of another repair.
+  for (const known of [true, false]) {
+    await bench(async (bench) => {
+      const { services, plan, run, settle, check } = bench;
+      const [b, a] = services.addSubmission(1, [
+        services.addImage(known ? clean("B") : dirty("B")),
+        services.addImage(dirty("A")),
+      ]);
+      await plan();
+      let other = b;
+      if (!known) {
+        await run({ limit: 1 });
+        other = services.photos(1).at(-1)!.id;
+        await bench.accept(1);
+      }
+      once(
+        services,
+        "admin associateStagedAsset",
+        Response.json({
+          asset: services.photos(1).find(({ id }) => id === other),
+        }),
+      );
+      assertEquals((await run()).stopped, "photo_not_new");
+      assertEquals(services.labels(1).sort(), ["A", "B"]);
+      // It waits for a person, and nothing closes it with that photo.
+      assertEquals((await run()).selected, 0);
+      const removed = "owner 2026-12-28: left out";
+      assertEquals(
+        await stopCode(() => settle(1, a, { removed })),
+        "original_still_present",
+      );
+      const before = structuredClone(services.rows);
+      services.rows = services.rows.filter(({ id }) => id !== a);
+      assertEquals(
+        await stopCode(() => settle(1, a, { replacement: other })),
+        "photo_not_new",
+      );
+      assertEquals((await check()).accepted, false);
+
+      // Either the photo is replaced after all, or it is left out on purpose
+      // and the final check says so.
+      if (known) {
+        services.rows = before;
+        assertEquals((await run({ retry: true })).completed, 1);
+        assertEquals(services.labels(1), ["B", "A"]);
+      } else {
+        assertEquals((await settle(1, a, { removed })).by_state, {
+          accepted: 1,
+          removed: 1,
+        });
+        assertEquals((await bench.entries())[1].removal, removed);
+        const final = await check();
+        assertEquals([final.accepted, final.by_state.removed], [true, 1]);
+        assertEquals(final.originals.saved, 2);
+      }
+    });
+  }
+});
 
 Deno.test("a photo that was already there is never taken for the new one", () =>
   bench(async ({ services, workspace, plan, run, settle }) => {
@@ -468,13 +642,38 @@ Deno.test("a photo that was already there is never taken for the new one", () =>
     const [copy] = services.photos(1);
     services.rows.unshift({ ...copy, id, url, receipt: null });
     await plan();
-    assertEquals((await run()).stopped, "replay_of_another_photo");
+    assertEquals((await run()).stopped, "photo_not_new");
     assertEquals(services.photos(1).length, 2);
     services.rows.shift();
     assertEquals(
       await stopCode(() => settle(1, id, { replacement: copy.id })),
-      "replay_of_another_photo",
+      "photo_not_new",
     );
+  }));
+
+Deno.test("an upload shared with the apps is never taken for the original", () =>
+  bench(async ({ services, plan, run }) => {
+    const image = dirty("target");
+    // Anyone who is logged in can declare a digest and upload something else.
+    services.addImage(
+      { label: "another picture", mime: "image/webp" },
+      await services.uploadName(image),
+    );
+    services.addSubmission(1, [services.addImage(image)]);
+    // And another photo can be on the submission with that digest as receipt.
+    const [target] = services.addSubmission(2, [
+      services.addImage(image),
+      services.addImage(clean("B")),
+    ]);
+    services.photos(2)[1].receipt = {
+      url: services.addImage(clean("B"), await services.uploadName(image))
+        .replace(".png", ".webp"),
+    };
+    await plan();
+    assertEquals((await run()).completed, 2);
+    assertEquals(services.labels(1), ["target"]);
+    assertEquals(services.labels(2), ["B", "target"]);
+    assert(services.photos(2).every(({ id }) => id !== target));
   }));
 
 Deno.test("a refused upload or copy leaves the original where it is", async () => {
@@ -550,9 +749,22 @@ Deno.test("a rotated photo is compared with the size it is shown at", () =>
         tags: { "IFD0:Orientation": 6 },
       })]);
       await plan();
+      const right = services.strip;
       services.strip = ({ label, size }) => ({ label, size });
       assertEquals((await run()).stopped, "size_changed");
+      assertEquals(services.photos(1).length, 1);
+      // The upload is right, and only the copy is not.
+      services.stored.forEach((_, name) => {
+        if (name.startsWith("content_submissions/")) {
+          services.stored.delete(name);
+        }
+      });
+      let images = 0;
+      services.strip = (image) =>
+        ++images === 1 ? right(image) : { label: image.label };
+      assertEquals((await run({ retry: true })).stopped, "size_changed");
       assertEquals(services.photos(1).length, 2);
+      assert(!services.calls.includes("admin deleteAsset"));
     })
   ));
 
@@ -650,9 +862,29 @@ Deno.test("a rejected submission needs no repair", () =>
     services.addSubmission(1, [services.addImage(dirty("target"))]);
     await plan();
     services.statuses.set(1, "rejected");
-    assertEquals((await run()).by_state, { settled: 1 });
+    assertEquals((await run()).by_state, { rejected: 1 });
     assertEquals(mutations(services), []);
     assertEquals((await check()).accepted, true);
+    services.statuses.set(1, "pending");
+    assertEquals((await check()).inconsistent, 1);
+  }));
+
+Deno.test("a submission that is gone is never counted as repaired", () =>
+  bench(async ({ services, plan, run, accept, contest, settle, check }) => {
+    const [id] = services.addSubmission(1, [services.addImage(dirty("A"))]);
+    await plan();
+    await run();
+    await accept(1);
+    services.statuses.delete(1);
+    assertEquals((await check()).inconsistent, 1);
+    await contest(1, id);
+    assertEquals(
+      await stopCode(() => settle(1, id, { replacement: 1 })),
+      "submission_missing",
+    );
+    await settle(1, id, { removed: "owner: deleted" });
+    const final = await check();
+    assertEquals([final.accepted, final.by_state], [true, { removed: 1 }]);
   }));
 
 Deno.test("another session cannot make the batch lose or duplicate a photo", async () => {
@@ -715,7 +947,7 @@ Deno.test("another session cannot make the batch lose or duplicate a photo", asy
     assertEquals((await run()).stopped, "submission_not_pending");
     const [{ asset_id }] = await entries();
     assertEquals(
-      await stopCode(() => settle(1, asset_id, { removed: true })),
+      await stopCode(() => settle(1, asset_id, { removed: "owner" })),
       "submission_accepted",
     );
   });
@@ -750,8 +982,8 @@ Deno.test("a missing, damaged, edited or incompatible manifest stops everything"
     const damaged: [string, string][] = [
       ["manifest_corrupt", text.slice(0, -20)],
       ["manifest_corrupt", text.replace('"planned"', '"done"')],
-      ["manifest_corrupt", '{"version":1}'],
-      ["manifest_incompatible", text.replace('"version": 1', '"version": 2')],
+      ["manifest_corrupt", '{"version":2}'],
+      ["manifest_incompatible", text.replace('"version": 2', '"version": 1')],
       ["manifest_incompatible", "null"],
     ];
     for (const [code, value] of damaged) {
@@ -792,7 +1024,7 @@ Deno.test("a damaged saved original blocks the deletion", () =>
   }));
 
 Deno.test("the final check trusts the server, not the manifest", () =>
-  bench(async ({ services, plan, run, check, entries }) => {
+  bench(async ({ services, plan, run, accept, check, entries }) => {
     const url = services.addImage(dirty("target"));
     services.addSubmission(1, [url]);
     services.addSubmission(2, [url]);
@@ -801,15 +1033,18 @@ Deno.test("the final check trusts the server, not the manifest", () =>
     const partial = await check();
     assertEquals([partial.accepted, partial.unresolved], [false, 1]);
     await run();
+    await accept(2);
     assertEquals((await check()).accepted, true);
     // The submission lost its photo afterwards: the audit would not notice.
     const removed = services.rows.pop()!;
     assertEquals(await check(), {
       accepted: false,
       inconsistent: 1,
+      originals: { saved: 2, without_original: 0, missing: 0 },
       entries: 2,
       unresolved: 0,
-      by_state: { done: 2 },
+      to_compare: 0,
+      by_state: { accepted: 2 },
       problems: {},
     });
     services.rows.push(removed);
@@ -819,14 +1054,41 @@ Deno.test("the final check trusts the server, not the manifest", () =>
   }));
 
 Deno.test("a manual repair is settled only when the server confirms it", () =>
-  bench(async ({ services, plan, run, settle, check }) => {
+  bench(async (bench) => {
+    const { services, workspace, plan, run, settle, check } = bench;
     const odd = `https://res.cloudinary.com/${cloud}/image/upload/v1/a.b.png`;
     const [id] = services.addSubmission(1, [odd]);
     await plan();
     assertEquals((await run({ retry: true })).stopped, "unsupported_reference");
     assertEquals(
-      await stopCode(() => settle(1, 7, { removed: true })),
-      "entry_not_open",
+      await stopCode(() => settle(1, 7, { removed: "owner" })),
+      "entry_not_found",
+    );
+    services.rows = [];
+    const [copy] = services.addSubmission(1, [services.addCopy("manual")]);
+    assertEquals(
+      await stopCode(() => settle(1, id, { replacement: copy })),
+      "original_not_saved",
+    );
+    assertEquals(
+      await stopCode(() => bench.save(1, id)),
+      "original_unavailable",
+    );
+    const file = `${workspace}/by-hand.png`;
+    await Deno.writeTextFile(
+      file,
+      JSON.stringify({ label: "x", mime: "text/html" }),
+    );
+    assertEquals(
+      await stopCode(() => bench.save(1, id, file)),
+      "original_not_an_image",
+    );
+    await Deno.writeTextFile(file, JSON.stringify(dirty("manual")));
+    await bench.save(1, id, file);
+    await Deno.writeTextFile(file, JSON.stringify(dirty("other")));
+    assertEquals(
+      await stopCode(() => bench.save(1, id, file)),
+      "original_differs",
     );
     services.rows = [];
     assertEquals(
@@ -834,25 +1096,220 @@ Deno.test("a manual repair is settled only when the server confirms it", () =>
       "replacement_or_removed_required",
     );
     assertEquals(
+      await stopCode(() => settle(1, id, { replacement: 9, removed: "x" })),
+      "replacement_or_removed_required",
+    );
+    assertEquals(
       await stopCode(() => settle(1, id, { replacement: 9 })),
       "replacement_missing",
     );
-    const [raw] = services.addSubmission(1, [
+    const [raw, good] = services.addSubmission(1, [
       services.addImage(dirty("raw")),
+      services.addCopy("manual"),
     ]);
     assertEquals(
       await stopCode(() => settle(1, id, { replacement: raw })),
       "replacement_not_a_copy",
     );
-    const name = `submissions/${crypto.randomUUID()}`;
-    const image = { label: "manual", mime: "image/webp" };
-    const [copy] = services.addSubmission(1, [
-      (services.addImage(image, name)).replace(".png", ".webp"),
-    ]);
-    await settle(1, id, { replacement: copy });
+    await settle(1, id, { replacement: good });
+    // The copy is ready for the comparison, which nothing replaces.
+    assertEquals((await check()).accepted, false);
+    assertEquals(
+      JSON.parse(
+        await Deno.readTextFile(`${workspace}/copies/1-${id}.webp`),
+      ).label,
+      "manual",
+    );
+    await bench.accept(1);
     assertEquals((await check()).accepted, true);
     services.rows = [];
     assertEquals((await check()).accepted, false);
+  }));
+
+// Comparison by a person ------------------------------------------------------
+
+for (const name of ["below the limit", "at the limit"]) {
+  Deno.test(`a clean copy of the wrong picture is contested and corrected ${name}`, () =>
+    bench(async (bench) => {
+      const { services, workspace, plan, run, settle, check } = bench;
+      services.addSubmission(2, [services.addImage(dirty("fine"))]);
+      const [a] = services.addSubmission(1, [
+        services.addImage(dirty("A")),
+        ...(name === "at the limit"
+          ? [1, 2, 3, 4].map((n) => services.addImage(clean(`${n}`)))
+          : []),
+      ]);
+      await plan();
+      services.strip = ({ label }) => ({ label: label === "A" ? "B" : label });
+      assertEquals((await run()).completed, 2);
+      const wrong = services.photos(1).at(-1)!;
+      assertEquals(services.imageAt(wrong.url).label, "B");
+
+      // Accepted by mistake, then refused: only that repair is open again.
+      await bench.accept(2);
+      assertEquals((await check()).accepted, true);
+      assertEquals((await bench.contest(1, a)).by_state, {
+        accepted: 1,
+        contested: 1,
+      });
+      assertEquals(
+        await stopCode(() => bench.contest(1, a)),
+        "entry_not_closed",
+      );
+      assertEquals(await stopCode(() => bench.accept(1)), "count_mismatch");
+      assertEquals((await check()).accepted, false);
+      // The batch does not touch it, whatever it is told.
+      const changes = mutations(services).length;
+      assertEquals((await run({ retry: true, submission: 1 })).selected, 0);
+      assertEquals(mutations(services).length, changes);
+
+      // Neither the refused copy nor its presence can close it.
+      assertEquals(
+        await stopCode(() => settle(1, a, { replacement: wrong.id })),
+        "earlier_copy_still_present",
+      );
+      const [right] = services.addSubmission(1, [services.addCopy("A")]);
+      for (const how of [{ replacement: right }, { removed: "owner" }]) {
+        assertEquals(
+          await stopCode(() => settle(1, a, how)),
+          "earlier_copy_still_present",
+        );
+      }
+      services.rows = services.rows.filter(({ id }) => id !== wrong.id);
+      assertEquals(
+        await stopCode(() => settle(1, a, { replacement: wrong.id })),
+        "replacement_missing",
+      );
+
+      // Interrupted at each request, it stays open and the original is there.
+      for (const request of ["admin getById", "download"]) {
+        for (const lost of ["lost_request", "lost_response"] as const) {
+          once(services, request, lost);
+          await stopCode(() => settle(1, a, { replacement: right }));
+          const entry = (await bench.entries()).find(({ asset_id }) =>
+            asset_id === a
+          )!;
+          assertEquals(entry.state, "contested");
+          assertEquals(
+            await hashOf(
+              await Deno.readFile(`${workspace}/${entry.original!.file}`),
+            ),
+            entry.original!.sha256,
+          );
+          assertEquals((await check()).accepted, false);
+        }
+      }
+      await settle(1, a, { replacement: right });
+      assertEquals(
+        await stopCode(() => settle(1, a, { replacement: right })),
+        "entry_not_open",
+      );
+      assertEquals((await check()).accepted, false);
+      await bench.accept(1);
+      assertEquals((await check()).accepted, true);
+      assertEquals(services.labels(2), ["fine"]);
+      assertEquals(services.labels(1).at(-1), "A");
+      assertEquals((await run({ retry: true })).selected, 0);
+      assertEquals(mutations(services).length, changes);
+    }));
+}
+
+Deno.test("a copy that a person adds never hides the one of the tool", () =>
+  bench(async ({ services, plan, run, settle }) => {
+    const [a] = services.addSubmission(1, [services.addImage(dirty("A"))]);
+    await plan();
+    services.strip = ({ label }) => ({ label, tags: { "IFD0:Artist": "x" } });
+    assertEquals((await run()).stopped, "replacement_not_clean");
+    services.rows = services.rows.filter(({ id }) => id !== a);
+    const [manual] = services.addSubmission(1, [services.addCopy("A")]);
+    assertEquals(
+      await stopCode(() => settle(1, a, { replacement: manual })),
+      "earlier_copy_still_present",
+    );
+  }));
+
+// Originals ------------------------------------------------------------------
+
+Deno.test("no manual repair is closed without its original", () =>
+  bench(async (bench) => {
+    const { services, workspace, plan, run, settle, check } = bench;
+    // The server takes no TIFF. The tool keeps it before it says so.
+    const [a, b] = services.addSubmission(1, [
+      services.addImage({ ...dirty("A"), mime: "image/tiff" }),
+      services.addImage(dirty("B")),
+    ]);
+    await plan();
+    const tiff = services.rows[0].url.replace(/^.*\/v1\/|\.png$/g, "");
+    assertEquals((await run({ limit: 1 })).stopped, "unsupported_format");
+    const [entry] = await bench.entries();
+    assertEquals(entry.original!.file, `originals/1-${a}.bin`);
+    const path = `${workspace}/${entry.original!.file}`;
+
+    services.rows = [];
+    const [copyA, copyB] = services.addSubmission(1, [
+      services.addCopy("A"),
+      services.addCopy("B"),
+    ]);
+    // Lost or damaged on this machine: it comes back from its stored original.
+    await Deno.writeTextFile(path, "damaged");
+    assertEquals(
+      await stopCode(() => settle(1, a, { replacement: copyA })),
+      "saved_original_damaged",
+    );
+    await bench.save(1, a);
+    await settle(1, a, { replacement: copyA });
+    // Nobody had saved this one. Its old association is gone, not its file.
+    for (const how of [{ replacement: copyB }, { removed: "owner" }]) {
+      assertEquals(
+        await stopCode(() => settle(1, b, how)),
+        "original_not_saved",
+      );
+    }
+    await bench.save(1, b);
+    assertEquals(
+      await stopCode(() =>
+        settle(1, b, { replacement: copyB, withoutOriginal: "owner" })
+      ),
+      "original_is_saved",
+    );
+    await settle(1, b, { replacement: copyB });
+
+    await Deno.remove(path);
+    assertEquals(
+      await stopCode(() => bench.accept(2)),
+      "saved_original_damaged",
+    );
+    assertEquals((await bench.entries())[1].state, "done");
+    await bench.save(1, a);
+    await bench.accept(2);
+    assertEquals((await check()).accepted, true);
+    await Deno.remove(path);
+    const final = await check();
+    assertEquals([final.accepted, final.inconsistent, final.originals], [
+      false,
+      0,
+      { saved: 1, without_original: 0, missing: 1 },
+    ]);
+    // A stored original that is gone too needs the owner, not silence.
+    services.stored.delete(tiff);
+    await bench.save(1, b);
+    assertEquals(
+      await stopCode(() => bench.save(1, a)),
+      "original_unavailable",
+    );
+    await bench.contest(1, a);
+    services.rows = services.rows.filter(({ id }) => id !== copyA);
+    const [again] = services.addSubmission(1, [services.addCopy("A")]);
+    await settle(1, a, {
+      replacement: again,
+      withoutOriginal: "owner 2026-12-28: may be published",
+    });
+    await bench.accept(1);
+    const excepted = await check();
+    assertEquals([excepted.accepted, excepted.originals], [
+      true,
+      { saved: 1, without_original: 1, missing: 0 },
+    ]);
   }));
 
 // Private data ---------------------------------------------------------------
