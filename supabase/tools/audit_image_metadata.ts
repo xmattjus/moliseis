@@ -81,20 +81,20 @@ export type AuditEntry = {
 /**
  * The stored original of a Cloudinary delivery URL: transformations between
  * `/upload/` and the version are dropped, since a derived copy can be clean
- * while the original is not. Null when a transformation has no version after
- * it, so the original cannot be told apart. Other URLs are returned unchanged.
+ * while the original is not. Null when a transformation or a signature has no
+ * version after it, so the original cannot be told apart. Other URLs are
+ * returned unchanged.
  */
 export function originalUrl(url: string): string | null {
-  const match = url.match(
-    /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/([^/]+)\//,
-  );
-  if (match && /^[a-z]{1,3}_/.test(match[1]) && !/\/v\d+\//.test(url)) {
-    return null;
-  }
-  return url.replace(
-    /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?:[^/]+\/)+?(v\d+\/)/,
-    "$1$2",
-  );
+  // Parsed, so a port or upper case cannot hide a transformation.
+  const { hostname, origin, pathname, search } = new URL(url);
+  const match = hostname === "res.cloudinary.com" &&
+    pathname.match(/^(\/[^/]+\/image\/upload\/)(.+)$/);
+  if (!match) return url;
+  const [, delivery, rest] = match;
+  const versioned = rest.match(/^(?:[^/]+\/)*?(v\d+\/.+)$/);
+  if (!versioned && /^(?:[a-z]{1,3}_|s--|\$)/.test(rest)) return null;
+  return `${origin}${delivery}${versioned?.[1] ?? rest}${search}`;
 }
 
 /** ExifTool read the file as an image without an error or warning. */

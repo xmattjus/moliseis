@@ -54,11 +54,13 @@ begin
   end if;
 
   -- Uploads are shared by content and may be destroyed as soon as no row
-  -- references them, so no new row may reference one.
+  -- references them, so no new row may reference one, nor hold a URL that may
+  -- name one.
   if exists (
     select 1
     from jsonb_to_recordset(p_assets) as asset(url text)
     where public.managed_image_public_id(asset.url) like 'content\_submissions/%'
+      or public.is_ambiguous_managed_image_url(asset.url)
   ) then
     raise exception 'asset_upload_not_copied' using errcode = '22023';
   end if;

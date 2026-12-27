@@ -96,6 +96,26 @@ Deno.test("Cloudinary URLs are audited on the stored original", () => {
   );
 });
 
+Deno.test("URL forms that the database accepts are audited on the same original", () => {
+  const original =
+    "https://res.cloudinary.com/c/image/upload/v12/content_submissions/a.webp";
+  for (
+    const url of [
+      "https://res.cloudinary.com:443/c/image/upload/w_400/v12/content_submissions/a.webp",
+      "https://res.cloudinary.com:/c/image/upload/v12/content_submissions/a.webp",
+      "HTTPS://RES.CLOUDINARY.COM/c/image/upload/w_400/v12/content_submissions/a.webp",
+      "https://res.cloudinary.com/c/image/upload/s--AbC-_12--/w_400/v12/content_submissions/a.webp",
+    ]
+  ) assertEquals(originalUrl(url), original, url);
+  for (
+    const url of [
+      "https://res.cloudinary.com:443/c/image/upload/w_400/content_submissions/a.webp",
+      "https://res.cloudinary.com/c/image/upload/s--AbC-_12--/w_400/content_submissions/a.webp",
+      "https://res.cloudinary.com/c/image/upload/$w_400/content_submissions/a.webp",
+    ]
+  ) assertEquals(originalUrl(url), null, url);
+});
+
 Deno.test("retired URLs are requested exactly as stored", async () => {
   const requested: string[] = [];
   const transformed =

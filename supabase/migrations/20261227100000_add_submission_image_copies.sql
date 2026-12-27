@@ -4,7 +4,8 @@
 -- next migration refuses them.
 
 -- Canonical identity of an app upload or of its server-owned copy, whatever
--- the cloud name, version, transformations or extension. Null for any other
+-- the cloud name, version, transformations or extension, and with or without an
+-- explicit port, which the Admin validator accepted before. Null for any other
 -- URL. Transformation segments always contain an underscore, signatures are
 -- s--...--; any other segment is a folder, so another image.
 create function public.managed_image_public_id(p_url text)
@@ -14,11 +15,51 @@ immutable
 parallel safe
 as $function$
   select lower(substring(
-    p_url from '(?i)^https://res\.cloudinary\.com/[^/?#]+/image/upload/(?:(?:s--[^/?#]+--|[^/?#]*_[^/?#]*)/)*(?:v[0-9]+/)?(content_submissions/[0-9a-f]{64}|submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.[a-z0-9]+)?(?:[?#].*)?$'
+    p_url from '(?i)^https://res\.cloudinary\.com(?::[0-9]*)?/[^/?#]+/image/upload/(?:(?:s--[^/?#]+--|[^/?#]*_[^/?#]*)/)*(?:v[0-9]+/)?(content_submissions/[0-9a-f]{64}|submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.[a-z0-9]+)?(?:[?#].*)?$'
   ));
 $function$;
 revoke all on function public.managed_image_public_id(text) from public, anon, authenticated;
 grant execute on function public.managed_image_public_id(text) to service_role;
+
+-- The URL seems to name an upload or a copy, but in a form that
+-- managed_image_public_id does not recognize, so nobody can tell which image it
+-- needs. Before copies the Admin validator checked only the parsed hostname and
+-- stored the raw text: escapes, dot segments, backslashes, credentials or
+-- another delivery type all passed. This is not a URL parser: it looks for the
+-- name in the unescaped text, and callers refuse instead of guessing.
+create function public.is_ambiguous_managed_image_url(p_url text)
+returns boolean
+language sql
+immutable
+parallel safe
+set search_path = ''
+as $function$
+  select public.managed_image_public_id(p_url) is null
+    and exists (
+      select 1
+      from (
+        select string_agg(
+          coalesce(
+            chr(nullif(get_byte(decode(piece.part[1], 'hex'), 0), 0)),
+            piece.part[2]
+          ),
+          '' order by piece.position
+        ) as url
+        from regexp_matches(
+          regexp_replace(p_url, '[[:space:][:cntrl:]]', '', 'g'),
+          '%([0-9a-f]{2})|(.)', 'gi'
+        ) with ordinality as piece(part, position)
+      ) as unescaped
+      -- A host with other than ASCII characters can stand for Cloudinary's.
+      where (
+          unescaped.url ~* 'cloudinary'
+          or unescaped.url ~ '^[^:]*:[/\\]*[^/\\?#]*[^!-~]'
+        )
+        and unescaped.url ~* 'submissions[/\\].*([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+    );
+$function$;
+revoke all on function public.is_ambiguous_managed_image_url(text) from public, anon, authenticated;
+grant execute on function public.is_ambiguous_managed_image_url(text) to service_role;
 
 create index submissions_assets_managed_image_idx
   on public.submissions_assets (public.managed_image_public_id(url));
@@ -270,13 +311,27 @@ grant execute on function public.find_content_submission_replay(uuid, uuid) to s
 
 -- Cleanup candidates among the listed images ([{public_id, created_at}]): past
 -- their grace period and referenced by no row, soft-deleted media and rejected
--- submissions included. One statement, so one snapshot for the whole batch.
+-- submissions included. STABLE, so the whole batch sees one snapshot. While any
+-- row holds an ambiguous reference no image is provably unreferenced, so the
+-- check fails and the run destroys nothing.
 create function public.unreferenced_submission_images(p_images jsonb)
 returns table (public_id text)
-language sql
+language plpgsql
 stable
 set search_path = ''
 as $function$
+begin
+  if exists (
+    select 1 from public.submissions_assets as asset
+    where public.is_ambiguous_managed_image_url(asset.url)
+  ) or exists (
+    select 1 from public.media
+    where public.is_ambiguous_managed_image_url(media.url)
+  ) then
+    raise exception 'ambiguous_image_reference' using errcode = '55000';
+  end if;
+
+  return query
   select image.public_id
   from jsonb_to_recordset(p_images) as image(public_id text, created_at timestamptz)
   where (
@@ -297,6 +352,7 @@ as $function$
       select 1 from public.media
       where public.managed_image_public_id(media.url) = image.public_id
     );
+end;
 $function$;
 revoke all on function public.unreferenced_submission_images(jsonb) from public, anon, authenticated;
 grant execute on function public.unreferenced_submission_images(jsonb) to service_role;
@@ -523,13 +579,16 @@ begin
   end if;
 
   -- Uploads made before stripping existed can hold personal metadata: publish
-  -- only their sanitized copies.
+  -- only their sanitized copies. An ambiguous URL may name such an upload.
   if exists (
     select 1
     from public.submissions_assets
     where submissions_assets.content_submission_id = p_submission_id
-      and public.managed_image_public_id(submissions_assets.url)
-        like 'content\_submissions/%'
+      and (
+        public.managed_image_public_id(submissions_assets.url)
+          like 'content\_submissions/%'
+        or public.is_ambiguous_managed_image_url(submissions_assets.url)
+      )
   ) then
     return query select 'asset_not_sanitized'::text, null::text, null::bigint;
     return;

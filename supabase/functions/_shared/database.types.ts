@@ -646,6 +646,10 @@ export type Database = {
           record_id: number;
         }[];
       };
+      is_ambiguous_managed_image_url: {
+        Args: { p_url: string };
+        Returns: boolean;
+      };
       link_content_submission_to_event: {
         Args: {
           p_acknowledge_current_source?: boolean;

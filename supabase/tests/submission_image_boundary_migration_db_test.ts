@@ -7,6 +7,7 @@ import {
   copy,
   minutesFromNow,
   promote,
+  type Receipt,
   receipt,
   submit,
   withSubmission,
@@ -20,6 +21,12 @@ const migration = await Deno.readTextFile(
     import.meta.url,
   ),
 );
+
+/** The same upload, in a form that the Admin validator accepted before copies. */
+const withPort = (value: Receipt): Receipt => ({
+  ...value,
+  url: value.url.replace(".com/", ".com:443/"),
+});
 
 Deno.test("the second migration refuses new uploads and keeps every earlier association", async () => {
   await withSubmission(async (sql, { id, userId }) => {
@@ -57,6 +64,9 @@ Deno.test("the second migration refuses new uploads and keeps every earlier asso
         () => addAssets(sql, id, [receipt()]),
         () => associate(sql, id, receipt()),
         () => submit(sql, userId, other, [receipt()]),
+        () => addAssets(sql, id, [withPort(receipt())]),
+        () => associate(sql, id, withPort(receipt())),
+        () => submit(sql, userId, other, [withPort(receipt())]),
       ]
     ) await assertRejects(write, Error, "asset_upload_not_copied");
     assertEquals(await assetCount(sql, id), 3);

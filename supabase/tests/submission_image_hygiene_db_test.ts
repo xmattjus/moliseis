@@ -34,6 +34,20 @@ async function identity(sql: Sql, url: string): Promise<string | null> {
   return row.id;
 }
 
+async function ambiguous(sql: Sql, url: string): Promise<boolean> {
+  const [row] = await sql<{ value: boolean }[]>`
+    select public.is_ambiguous_managed_image_url(${url}) as value
+  `;
+  return row.value;
+}
+
+/** What the Admin validator accepted before copies, storing the raw string. */
+function acceptedBeforeCopies(url: string): boolean {
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" &&
+    parsed.hostname === "res.cloudinary.com";
+}
+
 async function unreferenced(
   sql: Sql,
   images: { public_id: string; created_at: string | null }[],
@@ -87,16 +101,27 @@ Deno.test("canonical identity ignores cloud, version, extension, transformations
           `demo/image/upload/v1/${publicId}#fragment`,
         ]
       ) {
-        assertEquals(
-          await identity(sql, `https://res.cloudinary.com/${path}`),
-          publicId,
-          path,
-        );
+        for (
+          const host of [
+            "https://res.cloudinary.com",
+            "https://res.cloudinary.com:443",
+            "https://res.cloudinary.com:",
+            "https://res.cloudinary.com:0443",
+            "HTTPS://RES.CLOUDINARY.COM:443",
+          ]
+        ) {
+          const url = `${host}/${path}`;
+          assert(acceptedBeforeCopies(url), url);
+          assertEquals(await identity(sql, url), publicId, url);
+          assertEquals(await ambiguous(sql, url), false, url);
+        }
       }
       for (
         const url of [
           `https://example.test/demo/image/upload/v1/${publicId}.jpg`,
           `https://res.cloudinary.com.example.test/demo/image/upload/v1/${publicId}.jpg`,
+          `https://res.cloudinary.com:443.example.test/demo/image/upload/v1/${publicId}.jpg`,
+          `https://res.cloudinary.com:443@example.test/demo/image/upload/v1/${publicId}.jpg`,
           `https://example.test/?u=https://res.cloudinary.com/demo/image/upload/v1/${publicId}.jpg`,
           `https://res.cloudinary.com/demo/image/upload/v1/folder/${publicId}.jpg`,
           `https://res.cloudinary.com/demo/image/upload/folder/${publicId}.jpg`,
@@ -117,6 +142,162 @@ Deno.test("canonical identity ignores cloud, version, extension, transformations
   } finally {
     await sql.end();
   }
+});
+
+/** Forms accepted before copies that name an upload without an identity. */
+const ambiguousForms = (upload: string) => {
+  const [folder, name] = upload.split("/");
+  const at = "https://res.cloudinary.com/demo/image/upload/v1";
+  return [
+    `https://user:secret@res.cloudinary.com/demo/image/upload/v1/${upload}.jpg`,
+    `https://res%2Ecloudinary.com/demo/image/upload/v1/${upload}.jpg`,
+    `https://res.\uff43loudinary.com/demo/image/upload/v1/${upload}.jpg`,
+    `https:///res.cloudinary.com/demo/image/upload/v1/${upload}.jpg`,
+    `https://res.cloudinary.com/demo//image/upload/v1/${upload}.jpg`,
+    `https://res.cloudinary.com/demo\\image/upload/v1/${folder}\\${name}.jpg`,
+    `https://res.cloudinary.com/demo/image/private/v1/${upload}.jpg`,
+    `https://res.cloudinary.com/demo/iu/v1/${upload}.jpg`,
+    `${at}/./${upload}.jpg`,
+    `${at}/x/../${upload}.jpg`,
+    `${at}/${folder}/x/%2e%2e/${name}.jpg`,
+    `${at}/${folder.replace("s", "%73")}/${name}.jpg`,
+    `${at}/${folder}%2F${name}.jpg`,
+    `${at}/${folder}/%${name.charCodeAt(0).toString(16)}${name.slice(1)}.jpg`,
+    `${at}/${folder}/${name.slice(0, 9)}\n${name.slice(9)}.jpg`,
+    `${at}/${upload}.jpg `,
+  ];
+};
+
+Deno.test("a managed image named in an unrecognized form is ambiguous, and nothing else is", async () => {
+  const sql = databaseClient();
+  try {
+    for (
+      const publicId of [`content_submissions/${hash}`, `submissions/${uuid}`]
+    ) {
+      for (const url of ambiguousForms(publicId)) {
+        assert(acceptedBeforeCopies(url), url);
+        assertEquals(await identity(sql, url), null, url);
+        assertEquals(await ambiguous(sql, url), true, url);
+      }
+      // A page of another site that shows one of our images also needs it.
+      assertEquals(
+        await ambiguous(
+          sql,
+          `https://example.test/?u=${
+            encodeURIComponent(
+              `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.jpg`,
+            )
+          }`,
+        ),
+        true,
+      );
+      assertEquals(
+        await ambiguous(
+          sql,
+          `https://example.test/demo/image/upload/v1/${publicId}.jpg`,
+        ),
+        false,
+      );
+    }
+    for (
+      const url of [
+        "https://res.cloudinary.com/demo/image/upload/v1/random.webp",
+        "https://res.cloudinary.com/demo/image/upload/v1/Castello%20di%20Citt%C3%A0%2Funo.jpg",
+        `https://res.cloudinary.com/demo/image/upload/v1/${uuid}.jpg`,
+        "https://res.cloudinary.com/other/image/fetch/https%3A%2F%2Fexample.test%2Fa.jpg",
+        "https://www.citt\u00e0.example.test/foto%2Fa.jpg",
+        "https://example.test/100%.jpg",
+        "https://example.test/%00%ff.jpg",
+      ]
+    ) assertEquals(await ambiguous(sql, url), false, url);
+  } finally {
+    await sql.end();
+  }
+});
+
+Deno.test("an explicit HTTPS port cannot hide an image from the cleanup or from promotion", async () => {
+  await withSubmission(async (sql, { id, city }) => {
+    const upload = newUploadId();
+    const legacy = receipt(upload);
+    legacy.url = legacy.url.replace(".com/", ".com:443/");
+    const listed = [
+      { public_id: upload, created_at: minutesFromNow(-72 * 60) },
+    ];
+    assertEquals(await unreferenced(sql, listed), [upload]);
+    const assetId = await insertAsset(sql, id, legacy);
+    assertEquals(await unreferenced(sql, listed), []);
+    assertEquals(
+      (await promote(sql, id)).outcome,
+      "asset_not_sanitized",
+    );
+    // The same upload under its usual URL replays the historical row.
+    assertEquals(
+      await associate(sql, id, copy({ sourceReceipt: receipt(upload, 2) })),
+      {
+        outcome: "replayed",
+        id: assetId,
+        url: legacy.url,
+        width: legacy.width,
+        height: legacy.height,
+      },
+    );
+
+    await sql`
+      with place as (
+        insert into public.places (name, latitude, longitude, city_id)
+        select 'Image hygiene', 41, 14, id from public.cities where name = ${city}
+        returning id
+      )
+      insert into public.media (url, width, height, place_id)
+      select ${legacy.url}, 1, 1, id from place
+    `;
+    await sql`delete from public.submissions_assets where id = ${assetId}`;
+    assertEquals(await unreferenced(sql, listed), []);
+    await sql`delete from public.media where url = ${legacy.url}`;
+    assertEquals(await unreferenced(sql, listed), [upload]);
+  });
+});
+
+Deno.test("an ambiguous reference stops every destruction, and its promotion", async () => {
+  await withSubmission(async (sql, { id, city }) => {
+    const orphan = newUploadId();
+    const listed = [
+      { public_id: orphan, created_at: minutesFromNow(-72 * 60) },
+    ];
+    for (const url of ambiguousForms(newUploadId())) {
+      const assetId = await insertAsset(sql, id, { ...receipt(), url });
+      await assertRejects(
+        () => unreferenced(sql, listed),
+        Error,
+        "ambiguous_image_reference",
+      );
+      assertEquals(
+        (await promote(sql, id)).outcome,
+        "asset_not_sanitized",
+        url,
+      );
+      await sql`delete from public.submissions_assets where id = ${assetId}`;
+      assertEquals(await unreferenced(sql, listed), [orphan]);
+    }
+    // Soft-deleted media count too.
+    const [url] = ambiguousForms(newUploadId());
+    await sql`
+      with place as (
+        insert into public.places (name, latitude, longitude, city_id)
+        select 'Image hygiene', 41, 14, id from public.cities where name = ${city}
+        returning id
+      )
+      insert into public.media (url, width, height, place_id, deleted_at)
+      select ${url}, 1, 1, id, now() from place
+    `;
+    await assertRejects(
+      () => unreferenced(sql, listed),
+      Error,
+      "ambiguous_image_reference",
+    );
+    await sql`delete from public.media where url = ${url}`;
+    assertEquals(await unreferenced(sql, listed), [orphan]);
+  });
 });
 
 Deno.test("a copy is accepted only within its one-hour window", async () => {
@@ -178,6 +359,8 @@ Deno.test("a new row never references an upload, whatever its URL form", async (
         upload.url,
         upload.url.replace("/test/", "/other/"),
         upload.url.replace("/v1/", "/w_400/"),
+        upload.url.replace(".com/", ".com:443/"),
+        ...ambiguousForms(newUploadId()),
       ]
     ) {
       const asset = { ...copy(), url };
@@ -601,6 +784,7 @@ Deno.test("the privileged image contracts are service_role only", async () => {
     for (
       const signature of [
         "public.managed_image_public_id(text)",
+        "public.is_ambiguous_managed_image_url(text)",
         "public.find_admin_submission_asset(bigint,jsonb)",
         "public.find_content_submission_replay(uuid,uuid)",
         "public.unreferenced_submission_images(jsonb)",
