@@ -276,11 +276,16 @@ final class AdminContentSubmissionRepositoryImpl
         throw const FormatException('association outcome is invalid');
       }
       final confirmed = adminSubmissionAssetFromWire(envelope['asset']);
+      // The server stores its own copy, so nothing here equals the receipt.
+      final uri = Uri.tryParse(confirmed.url);
       if (confirmed.id <= 0 ||
-          confirmed.url != asset.secureUrl ||
-          confirmed.width != asset.width ||
-          confirmed.height != asset.height) {
-        throw const FormatException('association receipt does not match');
+          uri == null ||
+          uri.scheme != 'https' ||
+          uri.host != 'res.cloudinary.com' ||
+          !uri.path.contains('/image/upload/') ||
+          confirmed.width <= 0 ||
+          confirmed.height <= 0) {
+        throw const FormatException('association asset is invalid');
       }
       try {
         _logger.log(
@@ -368,6 +373,7 @@ final class AdminContentSubmissionRepositoryImpl
                   (409, 'INVALID_STATUS_TRANSITION'),
                   (409, 'ASSET_LIMIT_REACHED'),
                   (409, 'ASSET_METADATA_CONFLICT'),
+                  (409, 'ASSET_UNAVAILABLE'),
                   (413, 'REQUEST_TOO_LARGE'),
                 }.contains((error.statusCode, error.code))
             ? AssociationOutcome.rejected

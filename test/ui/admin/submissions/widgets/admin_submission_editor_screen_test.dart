@@ -1,4 +1,5 @@
 import 'dart:async' show Completer, unawaited;
+import 'dart:typed_data';
 
 import 'package:cached_network_image_ce/cached_network_image.dart'
     show CacheManager;
@@ -19,6 +20,7 @@ import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
+import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_recovery_panel.dart';
@@ -2136,7 +2138,10 @@ void main() {
     }, disposeOwners: () => viewModel.dispose());
 
     group('promotion error messages', () {
-      Future<void> pumpPendingEditor(WidgetTester tester) async {
+      Future<void> pumpPendingEditor(
+        WidgetTester tester, {
+        ImagePicker? imagePicker,
+      }) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         repository.getByIdResults[1] = Result.success(sampleAdminSubmission());
@@ -2144,6 +2149,7 @@ void main() {
           tester: tester,
           repository: repository,
           contentSubmissionRepository: contentSubmissionRepository,
+          imagePicker: imagePicker,
           submissionId: 1,
         );
         expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
@@ -2153,6 +2159,48 @@ void main() {
         await tester.pumpAndSettle();
         await showAdminEditorActions(tester);
       }
+
+      testOwnerUI('names an uploaded photo that is no longer available', (
+        tester,
+      ) async {
+        repository.addAssetResult = const Result.error(
+          AdminContentSubmissionApiException(
+            statusCode: 409,
+            code: 'ASSET_UNAVAILABLE',
+            message: 'API failure',
+          ),
+        );
+        // Created here, so that it completes in fake time.
+        contentSubmissionRepository.uploadImageTaskResult =
+            FakeImageUploadTask.completed(
+              const Result.success(
+                SubmissionAsset(
+                  secureUrl: 'https://example.com/upload.jpg',
+                  width: 1,
+                  height: 1,
+                ),
+              ),
+            );
+        await pumpPendingEditor(
+          tester,
+          imagePicker: FakeImagePicker(
+            onPickImage: () async =>
+                XFile.fromData(Uint8List.fromList([1]), name: 'photo.jpg'),
+          ),
+        );
+        expect(
+          viewModel.requestAddAsset(activation: viewModel.activation),
+          isTrue,
+        );
+        await pumpCommandTurns(tester);
+        await tester.pump();
+        expect(repository.addAssetCalls, hasLength(1));
+        expect(
+          find.text('La foto caricata non è più disponibile. Prova di nuovo.'),
+          findsOneWidget,
+        );
+        $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
+      }, disposeOwners: () => viewModel.dispose());
 
       testOwnerUI('maps readiness codes to actionable Italian copy', (
         tester,
@@ -2178,6 +2226,11 @@ void main() {
           (
             'PROMOTION_CATEGORY_REQUIRED',
             'Seleziona una categoria e salva prima di pubblicare.',
+          ),
+          (
+            'PROMOTION_ASSET_NOT_SANITIZED',
+            'Una foto può contenere dati personali. Aggiungila di nuovo, poi '
+                'elimina la foto precedente.',
           ),
         ]) {
           await pumpPendingEditor(tester);
@@ -2206,6 +2259,7 @@ void main() {
           await tester.pump();
 
           expect(find.text(entry.$2), findsOneWidget);
+          expect(viewModel.status, AdminSubmissionStatus.pending);
           $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
           router.go('/shell');
           await tester.pumpAndSettle();

@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 
 /// A private, verified file selected by one live Admin editor.
@@ -43,15 +44,15 @@ final class AdminSelectedAsset {
 /// Confirmed remote progress for the live selection.
 @immutable
 final class AdminSelectedAssetProgress {
-  /// Requires an HTTPS upload receipt and a positive optional association ID.
-  AdminSelectedAssetProgress({required this.upload, this.associationId}) {
+  /// Requires an HTTPS upload receipt and a positive ID in any [association].
+  AdminSelectedAssetProgress({required this.upload, this.association}) {
     final uri = Uri.tryParse(upload.secureUrl);
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         upload.width <= 0 ||
         upload.height <= 0 ||
-        (associationId != null && associationId! <= 0)) {
+        (association != null && association!.id <= 0)) {
       throw ArgumentError('Invalid upload receipt.');
     }
   }
@@ -59,15 +60,19 @@ final class AdminSelectedAssetProgress {
   /// Confirmed Cloudinary response, independent of database association.
   final SubmissionAsset upload;
 
-  /// Confirmed database row, absent until association is acknowledged.
-  final int? associationId;
+  /// Confirmed database row, absent until association is acknowledged. Its URL
+  /// and dimensions are those of the server copy, not of [upload].
+  final AdminSubmissionAsset? association;
+
+  /// Identifier of the confirmed [association].
+  int? get associationId => association?.id;
 
   @override
   bool operator ==(Object other) =>
       other is AdminSelectedAssetProgress &&
       upload == other.upload &&
-      associationId == other.associationId;
+      association == other.association;
 
   @override
-  int get hashCode => Object.hash(upload, associationId);
+  int get hashCode => Object.hash(upload, association);
 }

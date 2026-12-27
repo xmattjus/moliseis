@@ -346,7 +346,9 @@ class _AdminSubmissionEditorScreenState
       owner.addAssetExecutionId,
       owner.addAssetSnapshot,
       () {
-        if (owner.addAssetSnapshot.hasFailure) _showModerationError(null);
+        if (owner.addAssetSnapshot.hasFailure) {
+          _showModerationError(owner.addAssetSnapshot.data);
+        }
       },
     );
     _consume(
@@ -433,6 +435,13 @@ class _AdminSubmissionEditorScreenState
       'Inserisci un nome valido e salva prima di pubblicare.',
     'PROMOTION_INVALID_ASSET' =>
       'Una foto associata non è valida e impedisce la pubblicazione.',
+    'PROMOTION_ASSET_NOT_SANITIZED' =>
+      'Una foto può contenere dati personali. Aggiungila di nuovo, poi '
+          'elimina la foto precedente.',
+    'ASSET_UNAVAILABLE' =>
+      'La foto caricata non è più disponibile. Prova di nuovo.',
+    'ASSET_COPY_UNAVAILABLE' =>
+      'Al momento non è possibile salvare la foto. Prova di nuovo.',
     'PROMOTION_CATEGORY_REQUIRED' =>
       'Seleziona una categoria e salva '
           'prima di pubblicare.',
