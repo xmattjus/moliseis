@@ -70,7 +70,7 @@ The release audit SHALL be accepted only when every URL has one recorded status,
 - **THEN** the release audit is accepted with no image in scope recorded, not as a clean audit
 
 ### Requirement: An unfinished photo replacement cannot be lost
-A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit MAY it be deleted first, after the operator saves its original file and records the repair, naming the submission and the original asset, in a durable private record outside the repository. The repair SHALL stay open until the replacement is confirmed on that submission. While it is open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.
+A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit, or when the server would answer the addition with that same photo, MAY it be deleted first, after its original file and an open repair naming the submission and the asset are saved privately outside the repository. Until the replacement is confirmed there, the repair SHALL stay open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.
 
 #### Scenario: Replacement interrupted
 - **GIVEN** a submission below its photo limit
@@ -81,6 +81,31 @@ A photo SHALL stay on its submission until its replacement is confirmed there. O
 - **GIVEN** the original photo was deleted to make room and its replacement was not confirmed
 - **WHEN** the audit is repeated and every current reference is clean
 - **THEN** the open repair still identifies the submission and the saved file, the audit is not complete, and the submission is not promoted until the replacement is confirmed
+
+### Requirement: Batch repairs are explicit and recoverable
+The tool that replaces the photos of pending submissions in batches SHALL change nothing unless execution is requested for a named project. It SHALL work on photo associations, from a complete and recent export. It SHALL read the server state before every change, and SHALL close a repair only when the server shows the replacement, audited clean on its stored original, and no longer the original photo. It SHALL print no URL, identity or secret.
+
+#### Scenario: Execution not requested
+- **WHEN** the operator runs a planned batch without requesting its execution
+- **THEN** it reports what it would do, and uploads, copies, adds, deletes and records nothing
+
+#### Scenario: Short export
+- **WHEN** the export holds fewer associations than the total that its rows declare
+- **THEN** no plan is made
+
+#### Scenario: Lost answer
+- **GIVEN** the server added a replacement or deleted an original, and the answer was lost
+- **WHEN** the batch is resumed
+- **THEN** it finds what happened, and the photo is on the submission once
+
+#### Scenario: Replacement that is not clean
+- **WHEN** the stored original of a replacement does not pass the audit
+- **THEN** the original photo is not deleted because of it, the batch stops and the repair stays open
+
+#### Scenario: Photo lost after its repair
+- **GIVEN** every repair is recorded as closed
+- **WHEN** a replacement is no longer on its submission
+- **THEN** the final check is not accepted, although every current reference is clean
 
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every Cloudinary image referenced by `media` or `submissions_assets` on its stored original, never on a derived or converted one. It SHALL report as not verified any image it cannot check, and as out of scope the images of other sites. It SHALL also check a list of retired URLs exactly as stored. Invariant 19 SHALL NOT be declared satisfied for historical images, whose fix is a separate change, until that change passes its audit.

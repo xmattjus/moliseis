@@ -176,3 +176,27 @@ ImageMagick and ExifTool. The two that need ExifTool run only when it is granted
 deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/audit_image_metadata_test.ts
 ```
+
+## Repair of the pending photos that do not pass the audit
+
+`repair_submission_images.ts` replaces them with sanitized copies through the
+deployed Admin and upload functions. Its only documented use is step 1.13 of
+[the image hygiene runbook](submission_image_hygiene_runbook.md#repair-of-the-photos-that-block-the-audit-step-113),
+which defines the `repair` command, the login and every step.
+
+- `plan` audits the photos of an export of associations and writes the manifest;
+- `run` reports what a batch would do, and does it only with `--execute`;
+- `settle` closes an entry repaired by hand, if the server agrees;
+- `check` compares every closed entry with the server.
+
+All of them need `--project`. The workspace must be a private folder outside the
+repository: it holds the manifest, the original photos and their copies.
+
+Its tests need no service. The one that reads a real PNG runs only when ExifTool
+is granted. `supabase/tests/run_submission_image_hygiene_db_test.sh` runs a batch
+with the real database functions of a local Supabase.
+
+```sh
+deno test --allow-env --allow-read --allow-write --allow-run=exiftool \
+  supabase/tools/repair_submission_images_test.ts
+```

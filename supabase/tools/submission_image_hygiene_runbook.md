@@ -7,7 +7,7 @@ explicit go-ahead. Run the steps in order; when one fails, stop there. Record
 the outcome and the time of each step privately as you finish it.
 
 Never commit or paste in a PR image URLs, submission identities, image files,
-the audit report, the repair checklist or a secret. Evidence recorded in a PR is
+the audit report, the repair workspace or a secret. Evidence recorded in a PR is
 counts, times and outcomes only.
 
 The shell commands run in one `bash` session from the repository root. Set
@@ -23,7 +23,7 @@ done
 ```
 
 **If the rollout is interrupted**, the hold of step 1.1 stays in force. Read
-where it stands, reconcile the open entries of the repair checklist, and go on
+where it stands, finish the open entries of the repair of step 1.13, and go on
 from the first step without evidence:
 
 ```sql
@@ -54,6 +54,9 @@ select
   1.7: follow the end of step 1.8.
 - Waits and the check of step 1.11 can be repeated at any time; a later time
   only makes them stricter.
+- If steps 1.1 to 1.11 are recorded and the audit of step 1.12 was rejected, go
+  on from step 1.13. Nothing before it is repeated, as long as the query above
+  shows both migrations and an active importer.
 
 ## 1. Release copies and stripping (task 5.1)
 
@@ -290,25 +293,226 @@ select
     that the audit was clean. With `expected` at zero there is nothing to audit:
     check that the export is empty too, record `expected 0`, and do not run the
     tool. An empty export with any other `expected` is a failed export.
-13. Repair each photo that blocks the audit, and each one whose promotion is
-    refused with `asset_not_sanitized`:
-    - normally, add the photo again in the Admin app, check that the new one is
-      on the submission, and only then delete the old one;
-    - at the five-photo limit, first save the original file and open an entry in
-      the private checklist (submission, original asset, where the file is
-      saved). Then delete, add and check. Close the entry only when the new
-      photo is on that submission.
-
-    After an interruption, reconcile the open entries before anything else.
+13. Repair each photo that blocks the audit with the
+    [repair batch](#repair-of-the-photos-that-block-the-audit-step-113), and by
+    hand each one that it cannot, or whose promotion is refused with
+    `asset_not_sanitized` although it is clean. It ends when `repair check` answers
+    `"accepted": true` and all of step 12 was repeated and accepted after it.
     Never promote a submission with an open entry: promotion accepts a
-    submission without photos and nothing else reports the missing one. Then
-    repeat all of step 12.
+    submission without photos and nothing else reports the missing one.
 14. Check that an Admin association returns a copy, and that its replay returns
     the same one. Then reject the synthetic submissions still pending.
 15. **Finish the section.** Only when the last audit is accepted, the preflight
-    of step 4 returns no row and no repair entry is open, lift the hold of
-    step 1. The section is complete only if step 8 is verified too, or its
-    missing evidence was settled by a reviewed change. Record in the PR the outcomes of steps 4, 8, 9, 11, 12 and 14.
+    of step 4 returns no row, no repair entry is open and the usage conditions
+    of the repaired photos were reviewed, lift the hold of step 1. The section
+    is complete only if step 8 is verified too, or its missing evidence was
+    settled by a reviewed change. Record in the PR the outcomes of steps 4, 8,
+    9, 11, 12, 13 and 14: of step 13, only the counts.
+
+### Repair of the photos that block the audit (step 1.13)
+
+`repair_submission_images.ts` replaces each photo with a sanitized copy through
+the deployed Admin and upload functions, one at a time, as an Admin would. It
+changes nothing without `--execute`. For each photo it downloads the stored
+original into the private folder, uploads it, associates the copy, audits the
+copy that was stored, and only then deletes the old photo.
+
+When a submission already has five photos the old one has to go first. The tool
+then deletes it only after three things: the original file is saved, the open
+repair is recorded, and the server has just copied the same photo and refused it
+only for the limit. The same order is used when the old photo is stored under
+the name of its own bytes, because the server would answer with the old photo
+instead of making a copy.
+
+**Exclusion.** From the plan to the last `repair check`:
+
+- the hold of step 1 covers every submission with an open entry, imported or not;
+- one person runs the batch, with one workspace, and nobody else edits photos or
+  moderates pending submissions in the Admin app, whose open editors are closed
+  first. No server lock covers an
+  addition and a deletion together: if another session deleted the new photo in
+  that instant, the tool would notice, but only after deleting the old one, and
+  the photo would have to come back from the saved file;
+- the importer stays active. It never touches the photos of a pending submission
+  that has some. At worst it adds its own photo to a submission whose only photo
+  is being replaced, and nothing is lost.
+
+1. Define the commands. `evidence` must be an absolute path, `release_project_ref`
+   is the project that every command is limited to, and `SUPABASE_PUBLISHABLE_KEY`
+   and `CLOUDINARY_CLOUD_NAME` are those of step 5.
+
+   ```sh
+   # repair commands
+   ! git -C "${evidence:?}" rev-parse 2> /dev/null || echo "choose a folder outside every repository"
+   repair_workspace="${repair_workspace:-$evidence/repair}"
+   mkdir -p "$repair_workspace" && chmod 700 "$repair_workspace"
+   repair() { # a command, then its options
+     TMPDIR="$repair_workspace" deno run --no-prompt \
+       --allow-read="$evidence" --allow-write="$repair_workspace" --allow-run=exiftool \
+       --allow-env=ADMIN_ACCESS_TOKEN,SUPABASE_PUBLISHABLE_KEY \
+       --allow-net="res.cloudinary.com,api.cloudinary.com,${release_project_ref:?}.supabase.co" \
+       supabase/tools/repair_submission_images.ts "${1:?}" "$repair_workspace" \
+       --project "$release_project_ref" "${@:2}"
+   }
+   admin_login() { # asks for an Admin account, and prints neither password nor token
+     local email password token
+     read -rp 'Admin email: ' email && read -rsp 'Password: ' password && echo || return 1
+     token="$(email="$email" password="$password" jq -n '{email: env.email, password: env.password}' |
+       curl -fsS "https://${release_project_ref:?}.supabase.co/auth/v1/token?grant_type=password" \
+         -H "apikey: ${SUPABASE_PUBLISHABLE_KEY:?}" -H 'Content-Type: application/json' -d @- |
+       jq -er .access_token)" &&
+       export ADMIN_ACCESS_TOKEN="$token" && echo "logged in"
+   }
+   open_entries() { # private: submission, photo, state and problem of each open entry
+     jq -r '.body.entries[] | select(.state != "done" and .state != "settled") |
+       [.submission_id, .asset_id, .state, .problem] | @tsv' \
+       "$repair_workspace/manifest.json" > "$evidence/open-entries.tsv"
+   }
+   ```
+
+   The token stays in this shell and lasts about one hour. Never write it to a
+   file. When you finish, `unset ADMIN_ACCESS_TOKEN`.
+2. Export the photos of the pending submissions, one row for each association,
+   and save the result with its header as `pending-associations.csv` in the
+   `evidence` folder. Every row carries the total, so a shortened export is
+   refused, and so is one older than an hour.
+
+   ```sql
+   -- association export
+   select
+     submission.id as submission_id,
+     asset.id as asset_id,
+     count(*) over () as associations,
+     extract(epoch from statement_timestamp())::bigint as exported_at,
+     asset.url
+   from public.submissions_assets as asset
+   join public.content_submissions as submission
+     on submission.id = asset.content_submission_id
+   where submission.status = 'pending'
+   order by submission.id, asset.id;
+   ```
+
+3. Plan. It audits every photo again, so it needs no earlier report, and changes
+   nothing outside the workspace.
+
+   ```sh
+   repair plan --cloud "${CLOUDINARY_CLOUD_NAME:?}" --export "$evidence/pending-associations.csv"
+   ```
+
+   Check in the answer that `project` is the right one, that
+   `population.associations` is the number of rows of the export, and that
+   `audit.by_status` is close to the rejected audit. `to_repair` counts the
+   associations, their distinct URLs, the submissions, those at the five-photo
+   limit and those whose photos will be in another order: a new photo goes
+   last, and the app shows the first one as the cover. `blocked` counts what
+   needs a repair by hand. `audit_incomplete` means that a photo could not be
+   downloaded or read: plan again, and if it repeats look for `error` in the
+   private report of step 1.12. `open_entries` writes the detail to `open-entries.tsv`.
+4. Dry run. It reads the submissions as they are now and changes nothing.
+
+   ```sh
+   admin_login && repair run --limit 25
+   ```
+
+   `actions` says what would be done: `add_then_delete`, `delete_then_add`, or
+   why not.
+5. **Pilot**, only with the go-ahead of the owner on the plan. Choose from
+   `open-entries.tsv` one submission below the limit and one at the limit, and
+   repair one after the other:
+
+   ```sh
+   repair run --submission "${pilot_submission:?}" --limit 5 --execute
+   ```
+
+   `stopped` must be `null` and `completed` equal to `selected`. Then verify,
+   for each pilot submission:
+   - `repair check` answers `"inconsistent": 0` (`accepted` is still false,
+     because other entries are open);
+   - the files with the same name in `originals` and `copies` show the same
+     picture. The manifest lists under `look_at` what to compare with care;
+   - in the Admin app the submission has the same number of photos, still
+     pending, with an acceptable cover.
+
+   If anything is wrong, stop: do not start the next batch.
+6. Go on, a few photos at a time, until `selected` is 0. Look at the copies of
+   each batch as in the pilot.
+
+   ```sh
+   repair run --limit 10 --execute
+   ```
+
+   To stop, wait for the end of a batch, or interrupt it: every change is
+   recorded before the next one starts. To resume, run the same command. A photo
+   that may be missing or double on its submission always goes first, and nothing
+   already done is repeated. In a new shell repeat step 1 and `admin_login`.
+   Never copy, edit or delete the workspace while an entry is open. If it is
+   lost, stop: compare the Admin app with the last `open-entries.tsv` before you
+   plan again.
+7. The first failure ends a batch, with its reason in `stopped`:
+
+   | `stopped` | What to do |
+   | --- | --- |
+   | `authentication_refused`, `credentials_missing` | `admin_login`, then the same command. |
+   | `outcome_unknown`, `original_not_deleted`, `replacement_not_inspected` | The same command: it reads the real state before it goes on. After the third time, stop. |
+   | `download_failed`, `upload_not_prepared`, `upload_refused`, `asset_unavailable`, `asset_copy_unavailable` | The entry waits and the others go on: try it again later with `--retry`. If its photo may already be missing, every batch starts with it instead, until it succeeds. |
+   | `place_taken` | Someone added a photo. Agree with them which one goes, then the same command. |
+   | `replay_of_another_photo` | The submission has this photo twice. Delete the one of this entry and settle it with `--removed`. |
+   | `unsupported_reference`, `original_unavailable`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
+   | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`, `saved_original_damaged` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
+   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. |
+
+   The other answers (`manifest_corrupt`, `project_mismatch`, `workspace_in_use`,
+   `export_stale` and the like) come before any change.
+8. **By hand**, for the entries that the tool leaves open:
+   - normally, add the photo again in the Admin app, check that the new one is
+     on the submission, and only then delete the old one;
+   - at the five-photo limit, or if no second photo appears because the server
+     recognized the same file, first check that the original is in `originals`
+     or save it there. Then delete, add and check;
+   - if the manifest already has a `replacement` that the tool did not accept,
+     delete that photo before you add another, or the server answers with it.
+
+   Then close the entry. The tool closes it only if the old photo is gone and
+   the new one, added after the plan, is a clean copy: read its ID in a new
+   export of step 2. Use
+   `--removed` instead of `--replacement` only for a photo left out on purpose.
+
+   ```sh
+   repair settle --submission "${submission:?}" --asset "${old_photo:?}" --replacement "${new_photo:?}"
+   ```
+9. **Review the usage conditions.** A copy has no author, licence or
+   instructions left, and a clean audit is not a permission to publish. This
+   lists those of the saved originals, named by submission and photo:
+
+   ```sh
+   # usage conditions
+   exiftool -csv -G1 '-*Instructions*' '-*Copyright*' '-*Rights*' '-*License*' \
+     '-*Usage*' '-*Credit*' '-*Source*' '-*Creator*' '-*Author*' '-*Artist*' '-*By-line*' \
+     --ICC_Profile:all --System:all "${repair_workspace:?}/originals" > "$evidence/usage-conditions.csv"
+   ```
+
+   A person reads each row and records the decision in that private file:
+   nothing to keep, attribution to add to the content, or not to be published.
+   Do it before the promotion of that submission. The link to the source and
+   the provenance of imported submissions do not change.
+10. **Finish.** `repair check` reads every repaired submission again:
+
+    ```sh
+    repair check
+    ```
+
+    It must answer `"accepted": true`. Then repeat all of step 1.12, with a new
+    count and a new export. **Go on to step 1.14 only when both are accepted.**
+    If one is not, the hold stays, task 5.1 stays open and section 2 does not
+    start. A photo that is not in the plan, for example of a later submission,
+    needs a new plan, made after this check with `repair_workspace` set to another
+    empty folder inside `evidence`.
+
+Keep the workspace until section 3 is finished, then delete it with the rest of
+the `evidence` folder: it holds the original photos and their metadata. The
+batch leaves uploads and, at the five-photo limit, one extra copy per photo that
+nothing references. The cleanup of section 3 removes them, so expect them in the
+counts of section 2.
 
 ## 2. Dry run (task 5.2)
 

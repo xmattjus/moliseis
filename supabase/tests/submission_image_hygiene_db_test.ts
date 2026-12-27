@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Sql } from "npm:postgres@3.4.5";
 
 import type { Database } from "../functions/_shared/database.types.ts";
+import { createAdminSubmissionStore } from "../functions/admin-content-submissions/admin_submission_store.ts";
 import {
   createCleanupStore,
   createHandler,
@@ -12,6 +13,21 @@ import {
   parseUrlList,
   summarize,
 } from "../tools/audit_image_metadata.ts";
+import {
+  check,
+  dryRun,
+  execute,
+  loadManifest,
+  parseExport,
+  plan,
+} from "../tools/repair_submission_images.ts";
+import {
+  cloud,
+  type FakeImage,
+  lateText,
+  project,
+  Services,
+} from "../tools/repair_submission_images_fixtures.ts";
 import {
   addAssets,
   assetCount,
@@ -858,6 +874,161 @@ Deno.test("the runbook exports and counts every pending image, whatever its URL 
 
     await sql`update public.content_submissions set status = 'rejected' where user_id = ${userId}`;
     assertEquals(await read(), before);
+  });
+});
+
+/** The rows of a submission, in the order of the app. */
+async function photosOf(sql: Sql, id: DbBigint) {
+  return [
+    ...await sql<{ id: number; url: string }[]>`
+      select id::integer, url from public.submissions_assets
+      where content_submission_id = ${id} order by id
+    `,
+  ];
+}
+
+/** The export of the runbook, only for the submissions of this test. */
+async function associationExport(sql: Sql, userId: string): Promise<string> {
+  const query = await runbookSql("-- association export");
+  const all = await sql.unsafe(query);
+  assert(all.every((row) => Number(row.associations) === all.length));
+  const mine = await sql<{ id: DbBigint }[]>`
+    select id from public.content_submissions where user_id = ${userId}
+  `;
+  const rows = all.filter((row) =>
+    mine.some(({ id }) => id === row.submission_id)
+  );
+  const header = Object.keys(all[0] ?? {});
+  return [
+    header.join(","),
+    ...rows.map((row) =>
+      header.map((name) =>
+        name === "url"
+          ? `"${row.url}"`
+          : name === "associations"
+          ? rows.length
+          : row[name]
+      ).join(",")
+    ),
+  ].join("\n");
+}
+
+Deno.test("the repair batch replaces photos under the real rules of the database", async () => {
+  await withSubmission(async (sql, { id, userId }) => {
+    const [full, own, rejected] = (await sql<{ id: DbBigint }[]>`
+      insert into public.content_submissions (user_id, city, name)
+      select ${userId}, 'x', 'Other' from generate_series(1, 3) returning id
+    `).map((row) => row.id);
+    const services = new Services(createAdminSubmissionStore(
+      createClient<Database>(
+        Deno.env.get("API_URL")!,
+        Deno.env.get("SERVICE_ROLE_KEY")!,
+        { auth: { persistSession: false, autoRefreshToken: false } },
+      ),
+    ));
+    const insert = (submission: DbBigint, url: string) =>
+      insertAsset(sql, submission, {
+        ...receipt(),
+        url,
+        width: 640,
+        height: 480,
+      });
+    const image = (label: string): FakeImage => ({ label, tags: lateText });
+    const shared = services.addImage(image("shared"));
+    await insert(id, shared);
+    const kept = services.addImage({ label: "kept" });
+    for (const url of [shared, kept, kept, kept, kept]) await insert(full, url);
+    // Its association is the replay of any new upload of the same bytes.
+    const upload = image("own");
+    await insert(
+      own,
+      services.addImage(upload, await services.uploadName(upload)),
+    );
+    await insert(rejected, shared);
+    await sql`update public.content_submissions set status = 'rejected' where id = ${rejected}`;
+
+    const workspace = await Deno.makeTempDir();
+    try {
+      const { dependencies } = services;
+      const exportFile = `${workspace}/export.csv`;
+      const text = await associationExport(sql, userId);
+      assertEquals(parseExport(text, Date.now() / 1000).length, 7);
+      await Deno.writeTextFile(exportFile, text);
+      const planned = await plan(dependencies, workspace, {
+        project,
+        cloud,
+        exportFile,
+      });
+      assertEquals(planned.to_repair, {
+        associations: 3,
+        urls: 2,
+        submissions: 3,
+        submissions_at_limit: 1,
+        submissions_with_new_order: 1,
+      });
+
+      const state = async () =>
+        await Promise.all(
+          [id, full, own, rejected].map((submission) =>
+            photosOf(sql, submission)
+          ),
+        );
+      const before = await state();
+      const options = { project, limit: 10 };
+      assertEquals(
+        (await dryRun(dependencies, workspace, options)).actions,
+        { add_then_delete: 2, delete_then_add: 1 },
+      );
+      assertEquals(await state(), before);
+
+      // Every change loses its answer once: the batch must find it again.
+      const lost = new Set<string>();
+      let runs = 0;
+      services.fault = ({ name }) => {
+        const key = `${name} ${runs}`;
+        if (
+          runs > 5 || lost.has(key) ||
+          !/associate|delete|upload/.test(name)
+        ) return undefined;
+        lost.add(key);
+        return "lost_response";
+      };
+      let result;
+      do {
+        result = await execute(dependencies, workspace, options);
+        runs++;
+      } while (result.unresolved > 0 && runs < 20);
+      assertEquals([result.stopped, result.by_state], [null, { done: 3 }]);
+      assert(lost.size > 3);
+
+      const after = await state();
+      assertEquals(after.map((rows) => rows.length), [1, 5, 1, 1]);
+      assertEquals(after[3], before[3]);
+      assertEquals(after[1].slice(0, 4), before[1].slice(1));
+      const copies = [after[0][0], after[1][4], after[2][0]];
+      assertEquals(new Set(copies.map(({ url }) => url)).size, 3);
+      for (const [index, { url }] of copies.entries()) {
+        assert(url.includes("/submissions/"));
+        assertEquals(services.imageAt(url), {
+          label: index === 2 ? "own" : "shared",
+          mime: "image/webp",
+        });
+      }
+      assertEquals(
+        (await loadManifest(workspace)).entries.map((entry) =>
+          entry.replacement?.id
+        ).sort(),
+        copies.map((copy) => copy.id).sort(),
+      );
+      assertEquals(
+        (await check(dependencies, workspace, { project })).accepted,
+        true,
+      );
+      // What gets published is the copy.
+      assertEquals((await promote(sql, id)).outcome, "created");
+    } finally {
+      await Deno.remove(workspace, { recursive: true });
+    }
   });
 });
 

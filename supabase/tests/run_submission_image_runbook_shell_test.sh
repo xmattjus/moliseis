@@ -35,6 +35,8 @@ block() { # the file of the only block that holds this comment
 
 # Stubs. curl answers from files, deno prints the audit summary it is given.
 mkdir "$work/bin" "$work/evidence"
+REAL_DENO="$(command -v deno)"
+export REAL_DENO
 cat > "$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB/requests"
@@ -43,6 +45,8 @@ case "$url" in
   */prepare-cloudinary-upload) [[ ! -e "$STUB/fail_prepare" ]] || exit 22
     jq -n --arg t "$(cat "$STUB/transformation")" --arg o "$(cat "$STUB/outcome")" \
       '{outcome: $o, fields: {timestamp: "1766000000", context: "a=b+c|d=%2C", transformation: $t}}' ;;
+  */auth/v1/token*) [[ "$(jq -r .password)" == right ]] || exit 22
+    echo '{"access_token":"secret-token"}' ;;
   */submit-content) echo '{"ok":true}' ;;
   *) if [[ "$*" == *http_code* ]]; then
       grep -F "$url " "$STUB/status" | cut -d' ' -f2 || true
@@ -53,6 +57,7 @@ esac
 STUB
 cat > "$work/bin/deno" <<'STUB'
 #!/usr/bin/env bash
+[[ "$*" != *repair_submission_images.ts* ]] || exec "$REAL_DENO" "$@"
 for last; do list="${report:-}"; report="$last"; done
 cp "$list" "$STUB/list"
 cat "$STUB/summary"
@@ -108,6 +113,38 @@ check "only images out of scope are accepted" true \
 check "an empty list is rejected" "false refused" \
   "$(audit '{"total":0,"in_scope":0,"verified":false}' 0)"
 check "a tool that fails is rejected" refused "$(audit "" 3)"
+
+# Repair batch: the real tool, on a population without images to repair, so
+# that no request is made. Its tests cover the repairs.
+export release_project_ref=abcdefghijklmnopqrst
+login() { run "repair commands" "admin_login <<< \$'admin@example.test\n$1' && echo \"\${#ADMIN_ACCESS_TOKEN}\"" | xargs; }
+: > "$work/requests"
+check "an Admin logs in" "logged in 12" "$(login right)"
+check "with the authorized project" 1 "$(grep -c "https://$release_project_ref.supabase.co/auth/v1/token" "$work/requests")"
+check "without the password in a command line" "" "$(grep right "$work/requests" || true)"
+check "a wrong password is refused" refused "$(login wrong)"
+{
+  echo submission_id,asset_id,associations,exported_at,url
+  echo "7,1,1,$(date +%s),\"https://example.test/photo.jpg\""
+} > "$evidence/pending-associations.csv"
+repair() { # <block or command>: its answer in one line
+  run "repair commands" "$1" | tr -d ' \n'
+}
+planned="$(repair "$(grep -h '^repair plan ' "$work"/block*)")"
+check "the plan reads the export" '{"associations":1,"urls":1}' "$(jq -c .population <<< "$planned")"
+check "and leaves out an image of another site" 0 "$(jq .to_repair.associations <<< "$planned")"
+check "the workspace is private" 700 "$(stat -c %a "$evidence/repair" 2> /dev/null || stat -f %Lp "$evidence/repair")"
+check "a plan is not replaced" refused "$(repair "$(grep -h '^repair plan ' "$work"/block*)")"
+check "a run is dry" true "$(repair 'repair run --limit 25' | jq .dry_run)"
+check "unless it is told otherwise" false "$(repair "$(grep -h '^repair run --limit 10 --execute' "$work"/block*)" | jq .dry_run)"
+check "the pilot command is accepted" 0 \
+  "$(repair "pilot_submission=7; $(grep -h '^repair run --submission' "$work"/block*)" | jq .selected)"
+check "the open entries are written" 0 "$(repair 'open_entries && wc -l < "$evidence/open-entries.tsv"')"
+check "nothing is settled without an open entry" refused \
+  "$(repair "submission=7 old_photo=1 new_photo=2; $(grep -h '^repair settle' "$work"/block*)")"
+check "for that reason" "stopped: entry_not_open" "$(cat "$work/stderr")"
+check "the final check answers" true "$(repair 'repair check' | jq .accepted)"
+check "another project is refused" refused "$(repair 'release_project_ref=zzzzzzzzzzzzzzzzzzzz; repair check')"
 
 # Sample of the first destructive run.
 hash="$(printf 'a%.0s' {1..64})"

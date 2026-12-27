@@ -14,4 +14,4 @@ while IFS= read -r line; do
       ;;
   esac
 done <<< "$status_environment"
-exec deno test --allow-env --allow-net --allow-read "$repository_root/supabase/tests/submission_image_hygiene_db_test.ts"
+exec deno test --allow-env --allow-net --allow-read --allow-write="${TMPDIR:-/tmp}" "$repository_root/supabase/tests/submission_image_hygiene_db_test.ts"
