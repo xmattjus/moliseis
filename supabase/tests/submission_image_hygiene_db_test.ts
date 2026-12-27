@@ -160,6 +160,38 @@ Deno.test("a copy is accepted only within its one-hour window", async () => {
   });
 });
 
+Deno.test("a new row never references an upload, whatever its URL form", async () => {
+  await withSubmission(async (sql, { id, userId }) => {
+    const upload = receipt();
+    const imported = {
+      ...receipt(),
+      url: "https://res.cloudinary.com/test/image/upload/v1/random.webp",
+    };
+    for (
+      const url of [
+        upload.url,
+        upload.url.replace("/test/", "/other/"),
+        upload.url.replace("/v1/", "/w_400/"),
+      ]
+    ) {
+      const asset = { ...copy(), url };
+      const key = crypto.randomUUID();
+      for (
+        const write of [
+          () => addAssets(sql, id, [copy(), asset]),
+          () => associate(sql, id, { ...asset, source_receipt: upload }),
+          () => associate(sql, id, asset),
+          () => submit(sql, userId, key, [asset]),
+        ]
+      ) await assertRejects(write, Error, "asset_upload_not_copied");
+      assertEquals(await lookup(sql, userId, key), []);
+    }
+    assertEquals(await assetCount(sql, id), 0);
+    const [row] = await addAssets(sql, id, [imported]);
+    assertEquals([row.outcome, row.url], ["created", imported.url]);
+  });
+});
+
 Deno.test("the window is checked after waiting for the parent lock", async () => {
   await withSubmission(async (sql, { id }) => {
     const holder = databaseClient();
