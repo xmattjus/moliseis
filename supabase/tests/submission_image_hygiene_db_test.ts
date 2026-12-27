@@ -180,25 +180,32 @@ Deno.test("a managed image named in an unrecognized form is ambiguous, and nothi
         assertEquals(await identity(sql, url), null, url);
         assertEquals(await ambiguous(sql, url), true, url);
       }
-      // A page of another site that shows one of our images also needs it.
-      assertEquals(
-        await ambiguous(
-          sql,
-          `https://example.test/?u=${
-            encodeURIComponent(
-              `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.jpg`,
-            )
-          }`,
-        ),
-        true,
-      );
-      assertEquals(
-        await ambiguous(
-          sql,
+      // Another site can show one of our images, and a host that mentions
+      // Cloudinary can be a delivery host.
+      const delivery =
+        `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.jpg`;
+      const encoded = encodeURIComponent(delivery);
+      for (
+        const url of [
+          `https://example.test/?u=${delivery}`,
+          `https://example.test/?u=${encoded}`,
+          `https://example.test/?u=${encodeURIComponent(encoded)}`,
+          `https://example.test/?u=${encoded.replaceAll(".", "%252E")}`,
+          `https://example.test/res.cloudinary.com/demo/${publicId}.jpg`,
+          `https://demo-res.cloudinary.com/image/upload/v1/${publicId}.jpg`,
+          `https://res.cloudinary.com./demo/image/upload/v1/${publicId}.jpg`,
+          `https://cloudinary.example.test/image/upload/v1/${publicId}.jpg`,
+        ]
+      ) assertEquals(await ambiguous(sql, url), true, url);
+      // The word alone, away from the host, names no Cloudinary image.
+      for (
+        const url of [
           `https://example.test/demo/image/upload/v1/${publicId}.jpg`,
-        ),
-        false,
-      );
+          `https://example.test/cloudinary-backup/${publicId}.jpg`,
+          `https://example.test/${publicId}.jpg?from=cloudinary`,
+          `https://example.test/cloudinary%2F${encodeURIComponent(publicId)}`,
+        ]
+      ) assertEquals(await ambiguous(sql, url), false, url);
     }
     for (
       const url of [
@@ -280,6 +287,13 @@ Deno.test("an ambiguous reference stops every destruction, and its promotion", a
       await sql`delete from public.submissions_assets where id = ${assetId}`;
       assertEquals(await unreferenced(sql, listed), [orphan]);
     }
+    // An unrelated image that only mentions the word stops nothing.
+    const unrelated = await insertAsset(sql, id, {
+      ...receipt(),
+      url: `https://example.test/cloudinary-backup/${newUploadId()}.jpg`,
+    });
+    assertEquals(await unreferenced(sql, listed), [orphan]);
+    await sql`delete from public.submissions_assets where id = ${unrelated}`;
     // Soft-deleted media count too.
     const [url] = ambiguousForms(newUploadId());
     await sql`

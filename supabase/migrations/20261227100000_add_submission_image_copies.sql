@@ -50,12 +50,15 @@ as $function$
           '%([0-9a-f]{2})|(.)', 'gi'
         ) with ordinality as piece(part, position)
       ) as unescaped
-      -- A host with other than ASCII characters can stand for Cloudinary's.
+      -- The URL names cloudinary.com, anywhere and however escaped, or its own
+      -- host can be Cloudinary's: it mentions the name, or it has characters
+      -- other than ASCII, which can stand for it. The word elsewhere, such as
+      -- in the folder of another site, names no Cloudinary image.
       where (
-          unescaped.url ~* 'cloudinary'
-          or unescaped.url ~ '^[^:]*:[/\\]*[^/\\?#]*[^!-~]'
+          unescaped.url ~* 'cloudinary(?:\.|%(?:25)*2e)com'
+          or unescaped.url ~* '^[^:]*:[/\\]*[^/\\?#]*(?:cloudinary|[^!-~])'
         )
-        and unescaped.url ~* 'submissions[/\\].*([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+        and unescaped.url ~* 'submissions(?:[/\\]|%(?:25)*(?:2f|5c)).*([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
     );
 $function$;
 revoke all on function public.is_ambiguous_managed_image_url(text) from public, anon, authenticated;
