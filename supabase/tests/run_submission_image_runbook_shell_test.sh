@@ -29,8 +29,8 @@ for block in "$work"/block*; do
 done
 block() { # the file of the only block that holds this comment
   local found
-  found="$(grep -lxF "# $1" "$work"/block*)"
-  [[ "$(wc -l <<< "$found")" == 1 ]] && echo "$found"
+  found="$(grep -lxF "# $1" "$work"/block*)" || return 1
+  [[ -n "$found" && "$(wc -l <<< "$found")" -eq 1 ]] && echo "$found"
 }
 
 # Stubs. curl answers from files, deno prints the audit summary it is given.
@@ -77,13 +77,13 @@ echo authorized > "$work/outcome"
 check "prepare prints the outcome and the last useful time" \
   "authorized 2025-12-17T20:28:20Z" "$(run "synthetic photos" "prepare late" | xargs)"
 check "a photo is uploaded, submitted and replayed" '{"ok":true} {"ok":true}' \
-  "$(run "synthetic photos" "upload late && submit late && submit late" | paste -sd ' ')"
+  "$(run "synthetic photos" "upload late && submit late && submit late" | paste -sd ' ' -)"
 check "a signature can be prepared again" 1 \
   "$(run "synthetic photos" "prepare late" > /dev/null; find "$evidence" -name 'late.p*' | wc -l | xargs)"
 late() { # the last block runs with the functions of the first one
   bash -c "source '$(block "synthetic photos")'; source '$(block "late upload")'" 2> /dev/null || echo refused
 }
-check "an upload with the old signature is checked" 'true {"ok":true} {"ok":true}' "$(late | paste -sd ' ')"
+check "an upload with the old signature is checked" 'true {"ok":true} {"ok":true}' "$(late | paste -sd ' ' -)"
 echo w_1,h_1,c_limit,fl_force_strip,f_webp > "$work/transformation"
 run "synthetic photos" "prepare late" > /dev/null
 : > "$work/requests"
