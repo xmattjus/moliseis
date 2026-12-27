@@ -61,8 +61,12 @@ A URL that seems to name an upload or a copy but does not resolve to its `public
 - **THEN** the check fails, nothing is destroyed, the run is incomplete, and the operator's preflight lists the row
 
 #### Scenario: Unrelated image
-- **WHEN** a row holds a third-party URL, or a Cloudinary URL that names neither an upload nor a copy
+- **WHEN** a row holds a third-party URL that names no Cloudinary host, even with the word in its path, or a Cloudinary URL that names neither an upload nor a copy
 - **THEN** it is not ambiguous and the cleanup goes on
+
+#### Scenario: Cloudinary image inside another URL
+- **WHEN** a row holds the URL of another site that carries the delivery URL of an upload, escaped or not
+- **THEN** it is ambiguous
 
 ### Requirement: Unreferenced images are destroyed within a month
 An upload without references that was created more than 48 hours ago, and a copy without references that was created more than 24 hours ago, SHALL be destroyed, together with their CDN copy, by a daily cleanup. In normal operation this destroys an image within a month of its creation or of the removal of its last reference, whichever is later. Images outside these two prefixes SHALL be neither destroyed nor refused by this capability.
@@ -125,7 +129,11 @@ Before the first destructive run, the operator SHALL establish that no reference
 #### Scenario: Sample removed
 - **GIVEN** an eligible upload that Cloudinary returned just before the run
 - **WHEN** the first destructive run ends, complete and with nothing undestroyed
-- **THEN** the activation is verified only if Cloudinary no longer has that upload and its delivery URLs answer 404
+- **THEN** the activation is verified only if Cloudinary no longer has that upload and its versioned, unversioned and transformed delivery URLs all answer 404
+
+#### Scenario: Incomplete check of the sample
+- **WHEN** a delivery form of the sample is missing from the check, or answers anything else than 404
+- **THEN** the activation is not verified and nothing is scheduled
 
 ### Requirement: No image is skipped silently
 Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs. The record SHALL show when the number of listed images exceeds half of what a run can list.

@@ -10,6 +10,18 @@ Never commit or paste in a PR image URLs, submission identities, image files,
 the audit report, the repair checklist or a secret. Evidence recorded in a PR is
 counts, times and outcomes only.
 
+The shell commands run in one `bash` session from the repository root. Set
+`evidence` to a private folder outside the repository that lasts until section 3
+is finished, at least 48 hours: `/tmp` can lose it. In a new session, set the
+variables and define the functions again.
+
+```sh
+mkdir -p "${evidence:?set a private folder outside the repository}" && chmod 700 "$evidence"
+for tool in curl deno exiftool jq sha256sum supabase uuidgen; do
+  command -v "$tool" > /dev/null || echo "missing: $tool"
+done
+```
+
 **If the rollout is interrupted**, the hold of step 1.1 stays in force. Read
 where it stands, reconcile the open entries of the repair checklist, and go on
 from the first step without evidence:
@@ -38,6 +50,8 @@ select
   one, and start again from step 1.1: what it imports meanwhile is from before
   the rollout.
 - With both migrations, the old functions fail on photos: finish the deploy.
+- If `late` was not uploaded before its time, do not sign it again after step
+  1.7: follow the end of step 1.8.
 - Waits and the check of step 1.11 can be repeated at any time; a later time
   only makes them stricter.
 
@@ -64,15 +78,19 @@ select
    store uploads and every submission with photos would fail.
 
    ```sh
-   : "${release_project_ref:?set the authorized project reference}"
-   stage="$(mktemp -d)"
-   mkdir -p "$stage/supabase/migrations"
-   cp supabase/config.toml "$stage/supabase/"
-   cp supabase/migrations/*.sql "$stage/supabase/migrations/"
-   rm "$stage/supabase/migrations/20261227110000_refuse_upload_image_references.sql"
-   supabase db push --dry-run --skip-vault --remote="$release_project_ref" --workdir "$stage"
-   # Only when it lists the first migration and nothing else:
-   supabase db push --skip-vault --remote="$release_project_ref" --workdir "$stage"
+   stage="$(mktemp -d)" &&
+     mkdir -p "$stage/supabase/migrations" &&
+     cp supabase/config.toml "$stage/supabase/" &&
+     cp supabase/migrations/*.sql "$stage/supabase/migrations/" &&
+     rm "$stage/supabase/migrations/20261227110000_refuse_upload_image_references.sql" &&
+     supabase db push --dry-run --skip-vault \
+       --remote="${release_project_ref:?set the authorized project reference}" --workdir "$stage"
+   ```
+
+   Only when it lists the first migration and nothing else:
+
+   ```sh
+   supabase db push --skip-vault --remote="${release_project_ref:?}" --workdir "${stage:?}"
    ```
 
 4. **Reference preflight**, read-only. It lists the rows whose URL seems to name
@@ -95,52 +113,52 @@ select
    its own reviewed change. Never delete or edit a row only to pass.
 5. Prepare the synthetic evidence **with the functions still deployed**, whose
    signing contract cannot be obtained later. `USER_ACCESS_TOKEN` belongs to a
-   test user, `TEST_CITY` is an existing city, and the folder is private.
+   test user and `TEST_CITY` is an existing city.
 
    ```sh
-   evidence="$(mktemp -d)"
-   functions="$SUPABASE_URL/functions/v1"
-   headers=(-H "apikey: $SUPABASE_PUBLISHABLE_KEY"
-     -H "Authorization: Bearer $USER_ACCESS_TOKEN" -H 'Content-Type: application/json')
-   prepare() { # a new synthetic photo with personal metadata, and its signature
-     exiftool -q -Comment="$(uuidgen)" -o "$evidence/$1.jpg" \
-       supabase/tools/fixtures/image_metadata/jpeg_small.jpg
-     curl -fsS "${headers[@]}" "$functions/prepare-cloudinary-upload" \
-       -d "{\"content_sha256\":\"$(sha256sum "$evidence/$1.jpg" | cut -d' ' -f1)\"}" \
-       > "$evidence/$1.prepared.json"
-     jq -r '.outcome, (.fields.timestamp | tonumber + 3300 | todate)' "$evidence/$1.prepared.json"
+   # synthetic photos
+   functions="${SUPABASE_URL:?}/functions/v1"
+   headers=(-H "apikey: ${SUPABASE_PUBLISHABLE_KEY:?}"
+     -H "Authorization: Bearer ${USER_ACCESS_TOKEN:?}" -H 'Content-Type: application/json')
+   prepare() { # a new photo with personal metadata, and its signature
+     local hash
+     rm -f "${evidence:?}/$1".* &&
+       exiftool -q -Comment="$(uuidgen)" -o "$evidence/$1.jpg" \
+         supabase/tools/fixtures/image_metadata/jpeg_small.jpg &&
+       hash="$(sha256sum "$evidence/$1.jpg")" &&
+       curl -fsS "${headers[@]}" "$functions/prepare-cloudinary-upload" \
+         -d "{\"content_sha256\":\"${hash%% *}\"}" > "$evidence/$1.prepared.json" &&
+       jq -er 'select(.outcome == "authorized") |
+         .outcome, (.fields.timestamp | tonumber + 3300 | todate)' "$evidence/$1.prepared.json"
    }
    upload() {
      local fields=() key value
      while IFS=$'\t' read -r key value; do fields+=(--form-string "$key=$value"); done \
-       < <(jq -r '.fields | to_entries[] | [.key, .value] | @tsv' "$evidence/$1.prepared.json")
+       < <(jq -r '.fields | to_entries[] | [.key, .value] | @tsv' "${evidence:?}/$1.prepared.json")
      curl -fsS "${fields[@]}" -F "file=@$evidence/$1.jpg" \
-       "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/image/upload" \
+       "https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME:?}/image/upload" \
        > "$evidence/$1.uploaded.json"
    }
    submit() { # the same name again is a replay
-     [ -s "$evidence/$1.id" ] || uuidgen --random | tr A-F a-f > "$evidence/$1.id"
-     jq --arg id "$(cat "$evidence/$1.id")" --arg city "$TEST_CITY" '{
+     [ -s "${evidence:?}/$1.id" ] || uuidgen | tr A-F a-f > "$evidence/$1.id"
+     jq -e --arg id "$(cat "$evidence/$1.id")" --arg city "${TEST_CITY:?}" '{
        client_submission_id: $id, city: $city, name: "Prova igiene immagini",
        latitude: 41.56, longitude: 14.66,
        assets: [{url: .secure_url, width, height}]
-     }' "$evidence/$1.uploaded.json" |
-       curl -fsS "${headers[@]}" "$functions/submit-content" -d @-
+     }' "$evidence/$1.uploaded.json" > "$evidence/$1.request.json" &&
+       curl -fsS "${headers[@]}" "$functions/submit-content" -d "@$evidence/$1.request.json"
    }
-   prepare staged && upload staged && submit staged
-   prepare late
+   ```
+
+   ```sh
+   prepare staged && upload staged && submit staged && prepare late
    ```
 
    - `staged` becomes a pending submission that references an upload.
    - `late` is only signed: do not upload it yet. Cloudinary accepts a signature
      for one hour. `prepare` prints `authorized` and the time, 55 minutes later,
-     by which `late` must be uploaded in step 8.
-
-   If that time passes before step 7, run `prepare late` again. If it passes
-   after step 7, the old contract no longer exists, and Cloudinary accepts its
-   last signatures for one hour at most: record that, and in step 8 use `staged`
-   in its place, with `rm "$evidence/staged.id"` first. It was uploaded with the
-   old contract too.
+     by which `late` must be uploaded in step 8. If that time passes before step
+     7, run `prepare late` again.
 6. In the Cloudinary content preset, set the incoming transformation to
    `fl_force_strip,f_webp` and the allowed formats to `jpg,png,webp,heic,gif`.
 7. Together, deploy `prepare-cloudinary-upload`, `submit-content`,
@@ -150,12 +168,34 @@ select
    `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`, already set for the other
    two. An older Admin app refuses the copies that the new functions return.
    Record the time at which the last function was deployed.
-8. Within the time of step 5, run `upload late && submit late`, then
-   `submit late` again. Check that the new submission stores a copy under
-   `submissions/`, clean for the audit tool, and that the second answer is a
-   replay with the same identifier. Keep the `public_id` and `created_at` of
-   `late.uploaded.json`: that upload has no reference, so it is the sample of
-   section 3.
+8. **Check an upload signed before the rollout and made after it.** Within the
+   time of step 5:
+
+   ```sh
+   # late upload
+   jq -e '(.fields.transformation // "") | contains("fl_force_strip") | not' \
+     "${evidence:?}/late.prepared.json" && upload late && submit late && submit late
+   ```
+
+   The first command answers `true` for a signature of the old contract. The
+   `created_at` of `late.uploaded.json` must be later than the time of step 7.
+   Check that the new submission stores a copy under `submissions/`, clean for
+   the `audit` command of step 12 on a list with that URL alone, and that the
+   second answer is a replay with the same identifier. The upload itself now has
+   no reference, so it is the sample of section 3.
+
+   **If `late` was not uploaded in time, or was uploaded before step 7 ended,
+   this check is not verified**, and nothing replaces it. A signature made now
+   follows the new contract, and the old functions are not deployed again to
+   obtain another. `staged` is not equivalent: it was uploaded before the
+   rollout, so it can only show that a historical upload is copied clean.
+   - Record `old signature: not verified`.
+   - Check the copy and the replay with a new photo, whose upload becomes the
+     sample of section 3: `prepare fresh && upload fresh && submit fresh && submit fresh`.
+   - Go on with the next steps, which do not depend on it. Task 5.1 stays open
+     and section 2 does not start, until a reviewed change to that task either
+     accepts the missing evidence with its reason or defines another test. The
+     operator does not decide it alone during the rollout.
 9. Check that promotion refuses an upload, **while `staged` still references
    one**. The transaction is rolled back, and without a category a missing
    refusal would answer `category_required` instead of publishing.
@@ -174,7 +214,7 @@ select
 11. **End the old write contract.** At least 400 seconds after the time of step
     7, so that no invocation of the old functions is left, apply
     `20261227110000_refuse_upload_image_references.sql`:
-    `supabase db push --skip-vault --remote="$release_project_ref"` from the
+    `supabase db push --skip-vault --remote="${release_project_ref:?}"` from the
     checkout, after the same with `--dry-run` lists only this migration. A
     transaction that was already running can still store an upload, so read
     `select clock_timestamp()` after the migration and check that none is left:
@@ -196,8 +236,8 @@ select
     if something stays, find out what it is and do not go on. Record the result:
     section 3 needs it.
 12. Audit the images of every pending submission, whatever their host or URL
-    form: a filter here could leave one out. Count them, then export them to a
-    private file outside the repository.
+    form: a filter here could leave one out. Set `expected` to the count, and save
+    the export as `pending-urls.csv` in the `evidence` folder.
 
     ```sql
     -- audit population
@@ -218,22 +258,40 @@ select
     ```
 
     ```sh
-    deno run --allow-read --allow-write --allow-net=res.cloudinary.com --allow-run=exiftool \
-      supabase/tools/audit_image_metadata.ts <private-urls.csv> <private-report.json>
+    # audit gate
+    audit() { # <private list of URLs> <private report> <expected>
+      deno run --allow-read --allow-write --allow-net=res.cloudinary.com --allow-run=exiftool \
+        supabase/tools/audit_image_metadata.ts "${1:?}" "${2:?}" | tee /dev/stderr |
+        jq -e --argjson expected "${3:?}" \
+          '$expected > 0 and .total == $expected and (.verified or .in_scope == 0)'
+    }
     ```
 
-    The audit is accepted only when `total` equals `expected` **and** `verified`
-    is true. The tool verifies the list that it receives and cannot know that
-    the list is short: the dashboard's SQL editor, for one, limits the rows of a
-    result. With another `total`, repeat count, export and audit. An image that
-    is `unavailable`, `unverified` or `error` is not verified either.
+    ```sh
+    audit "$evidence/pending-urls.csv" "$evidence/pending-report.json" "${expected:?}"
+    ```
 
-    With `expected` at zero there is nothing to audit: check that the export is
-    empty too, record `expected 0`, and do not run the tool, which never
-    verifies an empty list. An empty export with any other `expected` is a
-    failed export.
-13. Repair each photo that is not clean, and each one whose promotion is refused
-    with `asset_not_sanitized`:
+    The audit is accepted only when the last line is `true`. The tool counts
+    every URL in one status, and `total` is their sum:
+    - `clean` is a Cloudinary image whose stored original was inspected.
+      `personal`, `unavailable`, `unverified` and `error` block the audit. So
+      does a Cloudinary URL whose original cannot be told for certain, which is
+      `unverified`, and an invalid URL.
+    - `out_of_scope` is an image hotlinked from another site, which this change
+      does not cover. It is never downloaded and never counted as clean. The
+      private report lists each one: check that its host is really another site.
+
+    The tool cannot know that the list is short: the dashboard's SQL editor, for
+    one, limits the rows of a result. With another `total`, repeat count, export
+    and audit.
+
+    When every image is out of scope, `in_scope` is zero, `verified` is false
+    and the gate still answers `true`: record that no image was in scope, not
+    that the audit was clean. With `expected` at zero there is nothing to audit:
+    check that the export is empty too, record `expected 0`, and do not run the
+    tool. An empty export with any other `expected` is a failed export.
+13. Repair each photo that blocks the audit, and each one whose promotion is
+    refused with `asset_not_sanitized`:
     - normally, add the photo again in the Admin app, check that the new one is
       on the submission, and only then delete the old one;
     - at the five-photo limit, first save the original file and open an entry in
@@ -249,7 +307,8 @@ select
     the same one. Then reject the synthetic submissions still pending.
 15. **Finish the section.** Only when the last audit is accepted, the preflight
     of step 4 returns no row and no repair entry is open, lift the hold of
-    step 1. Record in the PR the outcomes of steps 4, 8, 9, 11, 12 and 14.
+    step 1. The section is complete only if step 8 is verified too, or its
+    missing evidence was settled by a reviewed change. Record in the PR the outcomes of steps 4, 8, 9, 11, 12 and 14.
 
 ## 2. Dry run (task 5.2)
 
@@ -324,8 +383,9 @@ destructive run makes the release forward-only**, see Rollback. It is also the
 only proof that destruction works, so do not send it without an image to prove
 it on.
 
-1. Take the sample: the upload `late` of step 1.8, once it is older than 48
-   hours. Check that it is eligible, with its own `created_at`:
+1. Take the sample: the upload `late` of step 1.8 (or `fresh`), once it is older
+   than 48 hours. Its `public_id` and `created_at` are in its `.uploaded.json`.
+   Check that it is eligible:
 
    ```sql
    -- sample eligibility
@@ -334,47 +394,71 @@ it on.
    );
    ```
 
-   **Without an eligible sample, wait.** If `late` is missing, send a new Public
-   submission with a synthetic photo, keep the `public_id` and `created_at` of
-   its upload, and start again from the dry run after 48 hours. Never lower a
+   **Without an eligible sample, wait.** If it is missing, run
+   `prepare fresh && upload fresh && submit fresh` and start again from the dry
+   run after 48 hours. Never lower a
    grace period, change a `created_at` or delete a reference to obtain one. Task
    5.3 stays open and nothing is scheduled meanwhile.
 2. Repeat, on the same day as the destructive run, the preflight of step 1.4 (no
    row) and a dry run (complete, with the sample among its candidates). Check
    that step 1.11 is recorded; if it is not, do it now with the current time.
-3. Check that the sample exists, and put its CDN copies in place. The first
-   request must answer 200, and so must each delivery URL. Keep the URLs in a
-   private file, one per line: `secure_url`, then the same without
-   `v<version>/`, and the same with `w_400/` in place of `v<version>/`.
+3. Check that the sample exists, and put its CDN copies in place.
 
    ```sh
-   resource="https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/resources/image/upload/$SAMPLE_PUBLIC_ID"
-   curl -sS -o /dev/null -w '%{http_code}\n' -u "$CLOUDINARY_API_KEY:$CLOUDINARY_API_SECRET" "$resource"
-   while read -r url; do curl -sS -o /dev/null -w '%{http_code}\n' "$url"; done < <private-sample-urls.txt>
+   # sample checks
+   sample=late # or fresh
+   SAMPLE_SECURE_URL="$(jq -er .secure_url "${evidence:?}/$sample.uploaded.json")"
+   sample_urls() { # its three delivery forms: versioned, unversioned, transformed
+     local form='^(https://res\.cloudinary\.com/[^/]+/image/upload/)v[0-9]+/(content_submissions/[0-9a-f]{64}\.[a-z]+)$'
+     [[ "${SAMPLE_SECURE_URL:?}" =~ $form ]] &&
+       printf '%s\n' "$SAMPLE_SECURE_URL" "${BASH_REMATCH[1]}${BASH_REMATCH[2]}" \
+         "${BASH_REMATCH[1]}w_400/${BASH_REMATCH[2]}"
+   }
+   http_status() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
+   sample_in_cloudinary() { # the HTTP status of the Admin API
+     local id="${SAMPLE_SECURE_URL##*/}"
+     http_status -u "${CLOUDINARY_API_KEY:?}:${CLOUDINARY_API_SECRET:?}" \
+       "https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME:?}/resources/image/upload/content_submissions/${id%.*}"
+   }
+   sample_present() {
+     local url
+     sample_urls > "${evidence:?}/sample-urls.txt" || return
+     [ "$(sample_in_cloudinary)" = 200 ] || return
+     while read -r url; do
+       [ "$(http_status "$url")" = 200 ] || return
+     done < "$evidence/sample-urls.txt"
+     echo present
+   }
+   sample_gone() {
+     sample_urls > "${evidence:?}/sample-urls.txt" || return
+     [ "$(sample_in_cloudinary)" = 404 ] || return
+     deno run --allow-read --allow-write --allow-net=res.cloudinary.com \
+       supabase/tools/audit_image_metadata.ts --retired \
+       "$evidence/sample-urls.txt" "$evidence/sample-report.json" | tee /dev/stderr |
+       jq -e '.total == 3 and .verified' > /dev/null && echo gone
+   }
    ```
 
+   Run `sample_present`. Go on only when it prints `present`: the Admin API and
+   all three delivery forms answered 200. Record the time.
 4. Send the request of section 2 once with `'dry_run', false`, and read its
    result with the query of step 2.4.
 5. Confirm the destruction. All of this is needed:
    - the run is complete, with at least one destroyed image and none
-     undestroyed;
-   - the first request of step 3 now answers 404. The sample existed just before
-     and nothing else destroys images, so this run removed it. The count alone
-     does not prove it: it includes images that Cloudinary did not find;
-   - the CDN no longer serves any of its URLs. It took about 15 seconds in task
-     1.7; repeat for a few minutes at most, until `verified` is true.
-
-     ```sh
-     deno run --allow-read --allow-write --allow-net=res.cloudinary.com \
-       supabase/tools/audit_image_metadata.ts --retired <private-sample-urls.txt> <private-report.json>
-     ```
+     undestroyed. The count alone proves nothing about the sample: it includes
+     images that Cloudinary did not find;
+   - `sample_gone` prints `gone`: the Admin API answers 404, and so do the three
+     delivery forms (`total` 3 and `verified` true). A redirect, an error or a
+     form still served is not a removal. The sample existed just before and
+     nothing else destroys images, so this run removed it. The CDN took about 15
+     seconds in task 1.7: repeat for a few minutes at most.
 
    Otherwise the activation is **not verified**: schedule nothing, find the
    cause and send the request again. If the sample is gone without this
    evidence, take a new one as in step 1. The release is forward-only already.
 6. Record in the PR the counts, and that the sample was confirmed as removed and
    no longer delivered. Do not record its name.
-7. Schedule the daily run. Running this again updates the same job.
+7. Only after step 5 is confirmed, schedule the daily run. Running this again updates the same job.
 
    ```sql
    select cron.schedule(
