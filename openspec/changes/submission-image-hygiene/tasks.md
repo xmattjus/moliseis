@@ -40,8 +40,8 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 
 ## 2. Database
 
-- [ ] 2.1 Confirm in migrations, Edge Functions and the app that the five writers of the design are the only ones that write `submissions_assets.url` or `media.url`, and record in the PR the `statement_timeout` that applies to `service_role` requests in production. Any other writer is changed to one of the five paths in 2.2.
-- [ ] 2.2 Add a first migration with:
+- [x] 2.1 Confirm in migrations, Edge Functions and the app that the five writers of the design are the only ones that write `submissions_assets.url` or `media.url`, and record in the PR the `statement_timeout` that applies to `service_role` requests in production. Any other writer is changed to one of the five paths in 2.2.
+- [x] 2.2 Add a first migration with:
   - the canonical identity function for `content_submissions/<64 hex>` and `submissions/<uuid>`, with expression indexes on both tables;
   - `submissions_assets.source_receipt` (jsonb);
   - in `add_submission_assets`, the window check: a `submissions/` URL is accepted only with a `copy_created_at` less than one hour before `clock_timestamp()` and not more than five minutes after it, checked as the last step before the insert under the parent lock;
@@ -58,32 +58,32 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - Admin replay returns the same row for a receipt with another version of the same upload, matches a legacy row by its URL, and returns `metadata_conflict` for other metadata;
   - concurrent same-identity requests at capacity create one row;
   - promotion of a submission with an upload-name asset returns `asset_not_sanitized` and writes nothing, while one with copies or import URLs is promoted as before.
-- [ ] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
-- [ ] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
+- [x] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
+- [x] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
 
 ## 3. Edge Functions
 
-- [ ] 3.1 In `_shared/cloudinary.ts`:
+- [x] 3.1 In `_shared/cloudinary.ts`:
   - add the shared copy helper: a signed upload by URL from `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, built from validated values, with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`; and its failure classification with `lookupCloudinaryImage` (authoritative 404 → unavailable, anything else → copy unavailable);
   - add resource listing by prefix, 500 per page, following `next_cursor` up to a page cap;
   - make the destroy send `invalidate=true` through the Upload API, by `public_id`, distinguishing `ok`, `not found`, definite errors and unknown outcomes;
   - add `allowed_formats` and `fl_force_strip,f_webp` (from 1.1) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
 
   Verify with `deno test` on `_shared/cloudinary_test.ts`, covering the source URL built from a receipt, the copy request and response shape, each failure class, null limits, pagination, and each destroy outcome.
-- [ ] 3.2 In `submit-content`: resolve replay and an exhausted quota with the read-only lookup before copying; copy every image in parallel with the shared helper; on any failure answer 409 `ASSET_UNAVAILABLE` or 503 `ASSET_COPY_UNAVAILABLE` without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:
+- [x] 3.2 In `submit-content`: resolve replay and an exhausted quota with the read-only lookup before copying; copy every image in parallel with the shared helper; on any failure answer 409 `ASSET_UNAVAILABLE` or 503 `ASSET_COPY_UNAVAILABLE` without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:
   - a replay that copies nothing, also when the upload is gone;
   - an exhausted quota that answers 429 and copies nothing;
   - a new submission whose rows hold the copies, with server dimensions;
   - a destroyed upload (409, no quota consumed);
   - a copy timeout with a failing lookup (503);
   - a concurrent duplicate whose RPC replays.
-- [ ] 3.3 In `admin-content-submissions`, for both `associateStagedAsset` and `addAsset`: validate that the URL is an upload URL of the configured cloud with a version; copy with the shared helper; return the stored copy. For `associateStagedAsset`, resolve replay before copying. Map `asset_not_sanitized` from promotion. Verify with function tests for:
+- [x] 3.3 In `admin-content-submissions`, for both `associateStagedAsset` and `addAsset`: validate that the URL is an upload URL of the configured cloud with a version; copy with the shared helper; return the stored copy. For `associateStagedAsset`, resolve replay before copying. Map `asset_not_sanitized` from promotion. Verify with function tests for:
   - a staged replay without a copy, including a receipt with another version of the same upload, and a legacy replay;
   - the R04 sequence: two requests with the same receipt, one copy succeeds and commits, the other fails because the upload was destroyed and answers 409, then a re-upload of the same file replays the first association; exactly one row results;
   - a new staged association and an `addAsset` with copies, and both with a destroyed upload (409) and a copy timeout (503);
   - a refused non-upload URL;
   - a promotion refused with `asset_not_sanitized`.
-- [ ] 3.4 Add `cleanup-submission-images` with:
+- [x] 3.4 Add `cleanup-submission-images` with:
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
   - full listing of both prefixes at each run, 500 per page, up to 100 pages or half of the time budget, with no state kept between runs;
   - the reference RPC per batch of 500;
@@ -101,7 +101,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 
 ## 4. Flutter
 
-- [ ] 4.1 In the Admin repository, accept a staged association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL, without requiring the receipt's URL or dimensions. In `AdminSubmissionEditorViewModel`:
+- [x] 4.1 In the Admin repository, accept a staged association whose `id`, width and height are positive and whose URL is a Cloudinary delivery URL, without requiring the receipt's URL or dimensions. In `AdminSubmissionEditorViewModel`:
   - keep the confirmed copy with the receipt in the in-memory editor session, and recognize the association by its `id` and confirmed values;
   - add a session operation, guarded by the activation, that clears one unassociated staged asset's progress, and on `ASSET_UNAVAILABLE` from staged association clear it, then upload and associate again once per asset per Save. On a second refusal, end the Save in `partialFailure`, keeping the file;
   - on `ASSET_COPY_UNAVAILABLE`, keep the receipt and stop recoverably;
@@ -117,7 +117,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - `addAsset` and promotion report the new errors.
 
   Run `flutter analyze` and the affected tests.
-- [ ] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_COPY_UNAVAILABLE` from submission:
+- [x] 4.2 Verify, with a Public ViewModel and repository test, that 409 `ASSET_UNAVAILABLE` and 503 `ASSET_COPY_UNAVAILABLE` from submission:
   - keep the form and `client_submission_id`;
   - are logged as unconfirmed;
   - lead the retry to prepare and upload the image again.
