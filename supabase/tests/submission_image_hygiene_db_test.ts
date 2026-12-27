@@ -1,0 +1,554 @@
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
+import type { Sql } from "npm:postgres@3.4.5";
+
+import {
+  addAssets,
+  assetCount,
+  type AssetOutcome,
+  associate,
+  copy,
+  databaseClient,
+  type DbBigint,
+  insertAsset,
+  minutesFromNow,
+  newUploadId,
+  promote,
+  receipt,
+  submit,
+  withSubmission,
+} from "./submission_image_fixtures.ts";
+
+const hash = "a".repeat(64);
+const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+async function identity(sql: Sql, url: string): Promise<string | null> {
+  const [row] = await sql<{ id: string | null }[]>`
+    select public.managed_image_public_id(${url}) as id
+  `;
+  return row.id;
+}
+
+async function unreferenced(
+  sql: Sql,
+  images: { public_id: string; created_at: string | null }[],
+): Promise<string[]> {
+  const rows = await sql<{ public_id: string }[]>`
+    select public_id from public.unreferenced_submission_images(${
+    sql.json(images)
+  })
+  `;
+  return rows.map((row) => row.public_id).sort(); // The contract is a set.
+}
+
+async function lookup(sql: Sql, userId: string, key: string) {
+  return [
+    ...await sql<{ outcome: string; submission_id: DbBigint | null }[]>`
+    select * from public.find_content_submission_replay(${userId}::uuid, ${key}::uuid)
+  `,
+  ];
+}
+
+async function waitForLock(sql: Sql, name: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const [row] = await sql<{ wait_event_type: string | null }[]>`
+      select wait_event_type from pg_stat_activity where application_name = ${name}
+    `;
+    if (row?.wait_event_type === "Lock") return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Session ${name} did not wait on its lock`);
+}
+
+const publicIdOf = (url: string) =>
+  url.replace(/^.*\/(submissions\/[^.]+)\..*$/, "$1");
+
+Deno.test("canonical identity ignores cloud, version, extension, transformations and query", async () => {
+  const sql = databaseClient();
+  try {
+    for (
+      const publicId of [`content_submissions/${hash}`, `submissions/${uuid}`]
+    ) {
+      for (
+        const path of [
+          `demo/image/upload/v1/${publicId}.jpg`,
+          `other/image/upload/v1766000000/${publicId}.webp`,
+          `demo/image/upload/${publicId}`,
+          `demo/image/upload/w_400/${publicId}`,
+          `demo/image/upload/c_fill,w_400,h_300/f_auto/q_auto/v12/${publicId}.png`,
+          `demo/image/upload/s--AbC-_12--/t_media_lib_thumb/v1/${publicId}`,
+          `demo/image/upload/v1/${publicId}.jpg?_a=x`,
+          `demo/image/upload/v1/${publicId}#fragment`,
+        ]
+      ) {
+        assertEquals(
+          await identity(sql, `https://res.cloudinary.com/${path}`),
+          publicId,
+          path,
+        );
+      }
+      for (
+        const url of [
+          `https://example.test/demo/image/upload/v1/${publicId}.jpg`,
+          `https://res.cloudinary.com.example.test/demo/image/upload/v1/${publicId}.jpg`,
+          `https://example.test/?u=https://res.cloudinary.com/demo/image/upload/v1/${publicId}.jpg`,
+          `https://res.cloudinary.com/demo/image/upload/v1/folder/${publicId}.jpg`,
+          `https://res.cloudinary.com/demo/image/upload/folder/${publicId}.jpg`,
+          `https://res.cloudinary.com/demo/image/upload/v1/${publicId}0.jpg`,
+          `https://res.cloudinary.com/demo/image/upload/v1/${publicId}/other.jpg`,
+          "https://res.cloudinary.com/demo/image/upload/v1/random.jpg",
+        ]
+      ) assertEquals(await identity(sql, url), null, url);
+    }
+    // The two namespaces share a suffix and must never be confused.
+    assertEquals(
+      await identity(
+        sql,
+        `https://res.cloudinary.com/demo/image/upload/v1/submissions/${hash}.jpg`,
+      ),
+      null,
+    );
+  } finally {
+    await sql.end();
+  }
+});
+
+Deno.test("a copy is accepted only within its one-hour window", async () => {
+  await withSubmission(async (sql, { id, userId }) => {
+    for (
+      const createdAt of [
+        null,
+        minutesFromNow(-61),
+        minutesFromNow(-24 * 60),
+        minutesFromNow(6),
+        "infinity",
+        "-infinity",
+      ]
+    ) {
+      await assertRejects(
+        () => addAssets(sql, id, [copy(), copy({ createdAt })]),
+        Error,
+        "asset_copy_outside_window",
+      );
+      await assertRejects(
+        () => associate(sql, id, copy({ createdAt, sourceReceipt: receipt() })),
+        Error,
+        "asset_copy_outside_window",
+      );
+      const key = crypto.randomUUID();
+      await assertRejects(
+        () => submit(sql, userId, key, [copy({ createdAt })]),
+        Error,
+        "asset_copy_outside_window",
+      );
+      assertEquals(await lookup(sql, userId, key), []);
+    }
+    assertEquals(await assetCount(sql, id), 0);
+    assertEquals(
+      (await sql`select 1 from public.submission_rate_limits where user_id = ${userId}`)
+        .length,
+      0,
+    );
+
+    for (const minutes of [-59, 0, 4]) {
+      const [row] = await addAssets(sql, id, [
+        copy({ createdAt: minutesFromNow(minutes) }),
+      ]);
+      assertEquals(row.outcome, "created");
+    }
+    assertEquals(await assetCount(sql, id), 3);
+  });
+});
+
+Deno.test("the window is checked after waiting for the parent lock", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const holder = databaseClient();
+    const waiter = databaseClient();
+    let pending: Promise<unknown> | undefined;
+    try {
+      await waiter`select set_config('application_name', ${`image-window-${id}`}, false)`;
+      await holder.begin(async (tx) => {
+        await tx`select id from public.content_submissions where id = ${id} for update`;
+        // Valid when the request starts, expired when it gets the lock.
+        pending = addAssets(waiter, id, [
+          copy({
+            createdAt: new Date(Date.now() - 3_600_000 + 1_500).toISOString(),
+          }),
+        ]).then(() => "inserted", (error) => error.message);
+        await waitForLock(sql, `image-window-${id}`);
+        await new Promise((resolve) => setTimeout(resolve, 1_800));
+      });
+      assertEquals(await pending, "asset_copy_outside_window");
+      assertEquals(await assetCount(sql, id), 0);
+    } finally {
+      await pending;
+      await Promise.all([holder.end(), waiter.end()]);
+    }
+  });
+});
+
+Deno.test("Admin replay is keyed by the upload and returns its copy", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const uploadId = newUploadId();
+    const first = await associate(
+      sql,
+      id,
+      copy({ sourceReceipt: receipt(uploadId, 1) }),
+    );
+    assertEquals(first.outcome, "created");
+    const [stored] = await sql`
+      select source_receipt, width, mime_type from public.submissions_assets
+      where id = ${first.id}
+    `;
+    assertEquals(stored.source_receipt, receipt(uploadId, 1));
+    assertEquals([stored.width, stored.mime_type], [90, "image/webp"]);
+
+    // Same upload, sent again after a re-upload: another version, another copy.
+    const again = { ...receipt(uploadId, 2) };
+    again.url = again.url.replace(".jpg", ".webp");
+    assertEquals(await associate(sql, id, copy({ sourceReceipt: again })), {
+      ...first,
+      outcome: "replayed",
+    });
+    // The replay is resolved before the window, the pending check and capacity.
+    await sql`update public.content_submissions set status = 'rejected' where id = ${id}`;
+    assertEquals(
+      await associate(
+        sql,
+        id,
+        copy({ createdAt: minutesFromNow(-120), sourceReceipt: again }),
+      ),
+      { ...first, outcome: "replayed" },
+    );
+    const find = async (value: unknown) => [
+      ...await sql<AssetOutcome[]>`
+      select * from public.find_admin_submission_asset(${id}, ${
+        sql.json(value as never)
+      })
+    `,
+    ];
+    assertEquals(await find(again), [{ ...first, outcome: "replayed" }]);
+    const conflict = {
+      outcome: "metadata_conflict",
+      id: null,
+      url: null,
+      width: null,
+      height: null,
+    };
+    for (
+      const other of [
+        { width: 101 },
+        { height: 81 },
+        { mime_type: "image/webp" },
+        { mime_type: null },
+        { duration_seconds: 1 },
+      ]
+    ) {
+      assertEquals(await find({ ...again, ...other }), [conflict]);
+      assertEquals(
+        await associate(
+          sql,
+          id,
+          copy({ sourceReceipt: { ...again, ...other } }),
+        ),
+        conflict,
+      );
+    }
+    assertEquals(await find(receipt()), []);
+    assertEquals(await assetCount(sql, id), 1);
+  });
+});
+
+Deno.test("Admin replay matches a row from before copies by its URL, lowest ID first", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const uploadId = newUploadId();
+    const legacy = await insertAsset(sql, id, receipt(uploadId, 3));
+    await insertAsset(sql, id, receipt(uploadId, 3));
+    for (const version of [3, 4]) {
+      const row = await associate(
+        sql,
+        id,
+        copy({ sourceReceipt: receipt(uploadId, version) }),
+      );
+      assertEquals([row.outcome, row.id], ["replayed", legacy]);
+      assertEquals(row.url, receipt(uploadId, 3).url);
+    }
+    assertEquals(await assetCount(sql, id), 2);
+  });
+});
+
+Deno.test("an association names an upload as its receipt", async () => {
+  await withSubmission(async (sql, { id }) => {
+    for (
+      const url of [
+        copy().url,
+        "https://res.cloudinary.com/test/image/upload/v1/random.jpg",
+      ]
+    ) {
+      await assertRejects(
+        () =>
+          associate(sql, id, copy({ sourceReceipt: { ...receipt(), url } })),
+        Error,
+        "Invalid Admin asset receipt",
+      );
+    }
+    assertEquals(await assetCount(sql, id), 0);
+  });
+});
+
+Deno.test("concurrent requests for the same upload at capacity create one row", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const first = databaseClient();
+    const second = databaseClient();
+    let pending: Promise<AssetOutcome> | undefined;
+    try {
+      await addAssets(sql, id, [copy(), copy(), copy(), copy()]);
+      const source = receipt();
+      await second`select set_config('application_name', ${`image-capacity-${id}`}, false)`;
+      const winner = await first.begin(async (tx) => {
+        const row = await associate(tx, id, copy({ sourceReceipt: source }));
+        pending = associate(second, id, copy({ sourceReceipt: source }));
+        await waitForLock(sql, `image-capacity-${id}`);
+        return row;
+      });
+      assertEquals(winner.outcome, "created");
+      assertEquals(await pending, { ...winner, outcome: "replayed" });
+      assertEquals(await assetCount(sql, id), 5);
+      assertEquals(
+        (await associate(sql, id, copy({ sourceReceipt: receipt() }))).outcome,
+        "limit_reached",
+      );
+    } finally {
+      await pending?.catch(() => {});
+      await Promise.all([first.end(), second.end()]);
+    }
+  });
+});
+
+Deno.test("the Public lookup reports replay first, then an exhausted quota, and writes nothing", async () => {
+  await withSubmission(async (sql, { userId }) => {
+    const key = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    assertEquals(await lookup(sql, userId, key), []);
+    const committed = await submit(sql, userId, key, [copy()]);
+    assertEquals(committed.outcome, "created");
+    assertEquals(await lookup(sql, userId, key), [
+      { outcome: "replayed", submission_id: committed.submission_id },
+    ]);
+    assertEquals(await lookup(sql, crypto.randomUUID(), key), []);
+    assertEquals(await lookup(sql, userId, other), []);
+
+    await sql`update public.submission_rate_limits set submission_count = 5 where user_id = ${userId}`;
+    const state = () =>
+      sql`select submission_count, window_started_at::text from public.submission_rate_limits where user_id = ${userId}`;
+    const [before] = await state();
+    assertEquals(await lookup(sql, userId, other), [
+      { outcome: "rate_limited", submission_id: null },
+    ]);
+    assertEquals(await lookup(sql, userId, key), [
+      { outcome: "replayed", submission_id: committed.submission_id },
+    ]);
+    assertEquals((await state())[0], before);
+
+    // Same rule as submit_content: an expired window no longer limits.
+    await sql`update public.submission_rate_limits set window_started_at = now() - interval '24 hours' where user_id = ${userId}`;
+    assertEquals(await lookup(sql, userId, other), []);
+    assertEquals(
+      (await submit(sql, userId, other, [copy()])).outcome,
+      "created",
+    );
+  });
+});
+
+Deno.test("cleanup candidates are past their grace period and referenced by no row", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const old = minutesFromNow(-72 * 60);
+    const orphanUpload = newUploadId();
+    const orphanCopy = `submissions/${crypto.randomUUID()}`;
+    const images = (createdAt: string | null, ...ids: string[]) =>
+      ids.map((public_id) => ({ public_id, created_at: createdAt }));
+
+    assertEquals(
+      await unreferenced(sql, images(old, orphanUpload, orphanCopy)),
+      [orphanUpload, orphanCopy],
+    );
+    // 48 hours for uploads, 24 for copies.
+    assertEquals(
+      await unreferenced(
+        sql,
+        images(minutesFromNow(-25 * 60), orphanUpload, orphanCopy),
+      ),
+      [orphanCopy],
+    );
+    assertEquals(
+      await unreferenced(
+        sql,
+        images(minutesFromNow(-47 * 60), orphanUpload),
+      ),
+      [],
+    );
+    assertEquals(
+      await unreferenced(sql, images(minutesFromNow(-23 * 60), orphanCopy)),
+      [],
+    );
+    // Unknown age or a name outside the two namespaces is never a candidate.
+    assertEquals(
+      await unreferenced(sql, images(null, orphanUpload, orphanCopy)),
+      [],
+    );
+    assertEquals(
+      await unreferenced(
+        sql,
+        images(old, "random", "submissions/x", `folder/${orphanUpload}`),
+      ),
+      [],
+    );
+    assertEquals(await unreferenced(sql, []), []);
+
+    // A rejected submission keeps its images, historical uploads included.
+    const upload = newUploadId();
+    const legacy = receipt(upload);
+    legacy.url =
+      `https://res.cloudinary.com/other/image/upload/w_400/${upload}`;
+    await insertAsset(sql, id, legacy);
+    const [copied] = await addAssets(sql, id, [copy()]);
+    await sql`update public.content_submissions set status = 'rejected' where id = ${id}`;
+    const copyId = publicIdOf(copied.url!);
+    assertEquals(await unreferenced(sql, images(old, upload, copyId)), []);
+
+    // So does a soft-deleted media row on its own.
+    const [{ id: placeId }] = await sql`
+      insert into public.places (name, latitude, longitude, city_id)
+      select 'Image hygiene', 41, 14, id from public.cities
+      where name = (select city from public.content_submissions where id = ${id})
+      returning id
+    `;
+    await sql`
+      insert into public.media (url, width, height, place_id, deleted_at)
+      select url, width, height, ${placeId}, now() from public.submissions_assets
+      where content_submission_id = ${id}
+    `;
+    await sql`delete from public.submissions_assets where content_submission_id = ${id}`;
+    assertEquals(await unreferenced(sql, images(old, upload, copyId)), []);
+    await sql`delete from public.media where place_id = ${placeId}`;
+    assertEquals(
+      await unreferenced(sql, images(old, upload, copyId)),
+      [upload, copyId],
+    );
+  });
+});
+
+Deno.test("a receipt alone does not protect an upload", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const upload = newUploadId();
+    await associate(sql, id, copy({ sourceReceipt: receipt(upload) }));
+    assertEquals(
+      await unreferenced(sql, [
+        { public_id: upload, created_at: minutesFromNow(-49 * 60) },
+      ]),
+      [upload],
+    );
+  });
+});
+
+Deno.test("promotion refuses upload names and publishes copies and imports", async () => {
+  await withSubmission(async (sql, { id, city }) => {
+    const imported = {
+      ...receipt(),
+      url: "https://res.cloudinary.com/test/image/upload/v1/random.webp",
+    };
+    await addAssets(sql, id, [copy(), imported]);
+    const legacy = await insertAsset(sql, id, receipt());
+    const snapshot = () =>
+      sql`select status::text, handled_by, modified_at::text from public.content_submissions where id = ${id}`;
+    const [before] = await snapshot();
+    assertEquals(await promote(sql, id), {
+      outcome: "asset_not_sanitized",
+      entity_id: null,
+    });
+    assertEquals((await snapshot())[0], before);
+    assertEquals(
+      (await sql`select 1 from public.places p join public.cities c on c.id = p.city_id where c.name = ${city}`)
+        .length,
+      0,
+    );
+
+    await sql`select public.delete_submission_asset(${id}, ${legacy})`;
+    const promoted = await promote(sql, id);
+    assertEquals(promoted.outcome, "created");
+    assertEquals(
+      (await sql`select url from public.media where place_id = ${promoted.entity_id}`)
+        .length,
+      2,
+    );
+    assertEquals(
+      (await promote(sql, id)).outcome,
+      "already_promoted",
+    );
+  });
+});
+
+Deno.test("the privileged image contracts are service_role only", async () => {
+  const sql = databaseClient();
+  try {
+    for (
+      const signature of [
+        "public.managed_image_public_id(text)",
+        "public.find_admin_submission_asset(bigint,jsonb)",
+        "public.find_content_submission_replay(uuid,uuid)",
+        "public.unreferenced_submission_images(jsonb)",
+        "public.add_submission_assets(bigint,jsonb)",
+        "public.add_admin_submission_asset_once(bigint,jsonb)",
+        "public.promote_content_submission(bigint,text,uuid,boolean,text)",
+      ]
+    ) {
+      const [row] = await sql`
+        select has_function_privilege('service_role', ${signature}, 'execute') as service,
+          has_function_privilege('anon', ${signature}, 'execute') as anon,
+          has_function_privilege('authenticated', ${signature}, 'execute') as authenticated
+      `;
+      assertEquals(
+        { ...row },
+        { service: true, anon: false, authenticated: false },
+        signature,
+      );
+    }
+    const [table] = await sql`
+      select relrowsecurity as rls,
+        has_table_privilege('service_role', oid, 'insert') as service,
+        has_table_privilege('anon', oid, 'select, insert, update, delete') as anon,
+        has_table_privilege('authenticated', oid, 'select, insert, update, delete') as authenticated
+      from pg_class where oid = 'public.submission_image_cleanup_runs'::regclass
+    `;
+    assertEquals(
+      { ...table },
+      { rls: true, service: true, anon: false, authenticated: false },
+    );
+  } finally {
+    await sql.end();
+  }
+});
+
+Deno.test("service_role writes through the indexed tables and anon still reads media", async () => {
+  await withSubmission(async (sql, { id }) => {
+    await sql.begin(async (tx) => {
+      await tx`set local role service_role`;
+      const [row] = await addAssets(tx, id, [copy()]);
+      assertEquals(row.outcome, "created");
+      await associate(tx, id, copy({ sourceReceipt: receipt() }));
+      await tx`select * from public.unreferenced_submission_images('[]')`;
+      const [run] = await tx`
+        insert into public.submission_image_cleanup_runs (dry_run, listing_capacity)
+        values (true, 1) returning id, ended_at, complete
+      `;
+      assertEquals([run.ended_at, run.complete], [null, false]);
+      await tx`update public.submission_image_cleanup_runs set ended_at = now() where id = ${run.id}`;
+      await tx`set local role postgres`;
+      await tx`delete from public.submission_image_cleanup_runs where id = ${run.id}`;
+    });
+    await sql.begin(async (tx) => {
+      await tx`set local role anon`;
+      assert(Array.isArray(await tx`select url from public.media limit 1`));
+    });
+  });
+});
