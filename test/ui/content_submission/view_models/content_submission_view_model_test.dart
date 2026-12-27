@@ -34,6 +34,7 @@ import '../../../support/mock_logger.dart';
 import '../../../support/mock_supabase.dart';
 import '../../../support/ordinary_view_model_lifecycle_support.dart';
 import '../../../support/recording_supabase_functions_http_client.dart';
+import '../../../support/submission_image_fixtures.dart';
 
 void main() {
   late MockLogger commandLogger;
@@ -823,16 +824,13 @@ void main() {
             code: code,
             message: 'Controlled endpoint response',
           );
-          SubmissionAsset upload(int index) => SubmissionAsset(
-            secureUrl: 'https://example.test/$index.jpg',
-            width: 1,
-            height: 1,
-          );
           final repository = FakeContentSubmissionRepository(
             submitResult: Result.error(failure),
             uploadImageTaskResults: [
               for (final index in [1, 2])
-                FakeImageUploadTask.completed(Result.success(upload(index))),
+                FakeImageUploadTask.completed(
+                  Result.success(submissionUpload(index)),
+                ),
             ],
           );
           final vm = buildViewModel(
@@ -860,8 +858,8 @@ void main() {
           expect(repository.submittedClientSubmissionIds, [identity, identity]);
           expect(repository.uploadedImages, hasLength(2));
           expect(repository.submittedSubmissionAssets, [
-            [upload(1)],
-            [upload(2)],
+            [submissionUpload(1)],
+            [submissionUpload(2)],
           ]);
         });
       }
