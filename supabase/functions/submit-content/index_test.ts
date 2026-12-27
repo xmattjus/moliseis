@@ -4,6 +4,7 @@ import type { User } from "npm:@supabase/supabase-js@2.112.3";
 import {
   CloudinaryAssetUnavailableError,
   CloudinaryCopyUnavailableError,
+  CloudinaryUploadError,
 } from "../_shared/cloudinary.ts";
 import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
 import { createHandler, type HandlerDependencies } from "./index.ts";
@@ -130,8 +131,7 @@ function createHarness(overrides: Partial<HandlerDependencies> = {}) {
       calls.stores += 1;
       return store;
     },
-    logFailure: (operation, outcome) =>
-      calls.logs.push(`${operation}:${outcome}`),
+    logFailure: (...details) => calls.logs.push(details.join(":")),
     ...overrides,
   };
   return { calls, handler: createHandler(dependencies), store };
@@ -528,14 +528,27 @@ Deno.test("a failed replay lookup copies nothing and keeps the retryable error",
 
 Deno.test("one failed copy refuses the whole submission without calling the RPC", async () => {
   const gone = () => new CloudinaryAssetUnavailableError();
-  const uncertain = () => new CloudinaryCopyUnavailableError(new Error("x"));
+  const uncertain = () =>
+    new CloudinaryCopyUnavailableError(
+      new CloudinaryUploadError("http_500", "private details"),
+    );
   for (
-    const [failures, status, code] of [
-      [{ b: gone }, 409, "ASSET_UNAVAILABLE"],
-      [{ b: uncertain }, 503, "ASSET_COPY_UNAVAILABLE"],
-      [{ a: uncertain, b: gone }, 409, "ASSET_UNAVAILABLE"],
-      [{ a: () => new Error("bug") }, 503, "ASSET_COPY_UNAVAILABLE"],
-    ] as Array<[Record<string, () => Error>, number, string]>
+    const [failures, status, code, reasons] of [
+      [{ b: gone }, 409, "ASSET_UNAVAILABLE", "source_missing"],
+      [{ b: uncertain }, 503, "ASSET_COPY_UNAVAILABLE", "http_500"],
+      [
+        { a: uncertain, b: gone },
+        409,
+        "ASSET_UNAVAILABLE",
+        "http_500,source_missing",
+      ],
+      [
+        { a: () => new Error("bug") },
+        503,
+        "ASSET_COPY_UNAVAILABLE",
+        "unexpected",
+      ],
+    ] as Array<[Record<string, () => Error>, number, string, string]>
   ) {
     const harness = createHarness({
       copyAsset: async (url) => {
@@ -553,7 +566,9 @@ Deno.test("one failed copy refuses the whole submission without calling the RPC"
       code,
     );
     assertEquals(harness.store.calls, []);
-    assertEquals(harness.calls.logs, ["submit_content:asset_copy_failed"]);
+    assertEquals(harness.calls.logs, [
+      `submit_content:asset_copy_failed:${reasons}`,
+    ]);
   }
 });
 

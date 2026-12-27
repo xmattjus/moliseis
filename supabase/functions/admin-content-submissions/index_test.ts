@@ -4,6 +4,7 @@ import type { User } from "npm:@supabase/supabase-js@2.112.3";
 import {
   CloudinaryAssetUnavailableError,
   CloudinaryCopyUnavailableError,
+  CloudinaryUploadError,
 } from "../_shared/cloudinary.ts";
 import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
 import {
@@ -1879,12 +1880,23 @@ Deno.test("a failed association lookup copies nothing", async () => {
 Deno.test("both asset writes refuse a failed copy without writing", async () => {
   for (const operation of ["addAsset", "associateStagedAsset"]) {
     for (
-      const [failure, status, code] of [
-        [new CloudinaryAssetUnavailableError(), 409, "ASSET_UNAVAILABLE"],
+      const [failure, status, code, reason] of [
         [
-          new CloudinaryCopyUnavailableError(new Error("timeout")),
+          new CloudinaryAssetUnavailableError(),
+          409,
+          "ASSET_UNAVAILABLE",
+          "source_missing",
+        ],
+        [
+          new CloudinaryCopyUnavailableError(
+            new CloudinaryUploadError(
+              "stored_format:image/jpeg",
+              "private details",
+            ),
+          ),
           503,
           "ASSET_COPY_UNAVAILABLE",
+          "stored_format:image/jpeg",
         ],
       ] as const
     ) {
@@ -1893,9 +1905,20 @@ Deno.test("both asset writes refuse a failed copy without writing", async () => 
         new FakeStore(),
         () => Promise.reject(failure),
       );
-      const response = await test.handler(
-        request({ operation, submission_id: 7, asset: uploadReceipt() }),
-      );
+      const logs: unknown[][] = [];
+      const consoleError = console.error;
+      console.error = (...details) => logs.push(details);
+      let response: Response;
+      try {
+        response = await test.handler(
+          request({ operation, submission_id: 7, asset: uploadReceipt() }),
+        );
+      } finally {
+        console.error = consoleError;
+      }
+      assertEquals(logs, [
+        ["admin-content-submissions copy failed", code, reason],
+      ]);
       assertEquals(response.status, status);
       assertEquals((await responseJson(response)).code, code);
       assertEquals(

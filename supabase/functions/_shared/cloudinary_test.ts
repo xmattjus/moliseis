@@ -20,6 +20,7 @@ import {
   prepareCloudinaryUploadFields,
   uploadRemoteImage,
 } from "./cloudinary.ts";
+import { assetCopyFailure } from "./submission_asset_copy.ts";
 
 const config = {
   cloudName: "test-cloud",
@@ -114,14 +115,14 @@ Deno.test("trusted importer upload signs stripping and the verified formats", as
         "timestamp",
         "transformation",
       ]);
-      assertEquals(fields.transformation, "fl_force_strip,f_webp");
+      assertEquals(fields.transformation, "fl_force_strip.awebp,f_webp");
       assertEquals(fields.allowed_formats, "jpg,png,webp,heic,gif");
       assertEquals(
         fields.signature,
         await cloudinarySignature(
           {
             timestamp: fields.timestamp as string,
-            transformation: "fl_force_strip,f_webp",
+            transformation: "fl_force_strip.awebp,f_webp",
             allowed_formats: "jpg,png,webp,heic,gif",
           },
           config.apiSecret,
@@ -165,7 +166,7 @@ Deno.test("prepares bounded client upload fields with explicit overwrite protect
     timestamp: "1715060510",
     overwrite: "false",
     upload_preset: "content_submission_signed",
-    transformation: "w_1200,h_800,c_limit,fl_force_strip,f_webp",
+    transformation: "w_1200,h_800,c_limit,fl_force_strip.awebp,f_webp",
     tags: "content-submission,photo",
     context: "space+key=a+b|special=%26%3D%7C%25~|unicode=%C3%A8|empty=",
     signature: await cloudinarySignature({
@@ -173,7 +174,7 @@ Deno.test("prepares bounded client upload fields with explicit overwrite protect
       timestamp: "1715060510",
       overwrite: "false",
       upload_preset: "content_submission_signed",
-      transformation: "w_1200,h_800,c_limit,fl_force_strip,f_webp",
+      transformation: "w_1200,h_800,c_limit,fl_force_strip.awebp,f_webp",
       tags: "content-submission,photo",
       context: "space+key=a+b|special=%26%3D%7C%25~|unicode=%C3%A8|empty=",
     }, "test-secret"),
@@ -194,7 +195,7 @@ Deno.test("strips metadata also when both client dimensions are absent", async (
     nowUnixSeconds: 1,
   });
 
-  assertEquals(fields.transformation, "fl_force_strip,f_webp");
+  assertEquals(fields.transformation, "fl_force_strip.awebp,f_webp");
   assertEquals(
     fields.signature,
     await cloudinarySignature({
@@ -202,7 +203,7 @@ Deno.test("strips metadata also when both client dimensions are absent", async (
       timestamp: "1",
       overwrite: "false",
       upload_preset: "content_submission_signed",
-      transformation: "fl_force_strip,f_webp",
+      transformation: "fl_force_strip.awebp,f_webp",
     }, config.apiSecret),
   );
   assertEquals(fields.overwrite, "false");
@@ -556,7 +557,8 @@ Deno.test("copies from the server-built source into a new unique stripped image"
         assertEquals(signed, {
           public_id: id,
           overwrite: "false",
-          transformation: "fl_force_strip,f_webp",
+          // The quality is what makes Cloudinary store WebP in any case.
+          transformation: "fl_force_strip.awebp,f_webp,q_80",
           allowed_formats: "jpg,png,webp,heic,gif",
           timestamp: signed.timestamp,
         });
@@ -582,7 +584,7 @@ Deno.test("copies from the server-built source into a new unique stripped image"
 
 /** Runs a copy that fails, answering the following lookup of the upload. */
 async function failedCopy(
-  copy: (form: FormData) => Promise<Response>,
+  copy: (form: FormData, signal: AbortSignal) => Promise<Response>,
   lookup: () => Promise<Response>,
 ): Promise<{ error: Error; requests: string[] }> {
   const requests: string[] = [];
@@ -595,7 +597,7 @@ async function failedCopy(
         fetchImpl: (input, init) => {
           requests.push(`${init?.method ?? "GET"} ${input}`);
           return init?.method === "POST"
-            ? copy(init.body as FormData)
+            ? copy(init.body as FormData, init.signal as AbortSignal)
             : lookup();
         },
       }),
@@ -679,6 +681,80 @@ Deno.test("a copy answer that is not the requested image is never returned", asy
       assert(error instanceof CloudinaryCopyUnavailableError);
     });
   }
+});
+
+Deno.test("a failed copy is logged as one bounded category", async (t) => {
+  const secret = "test-secret https://example.test/private";
+  const other = "submissions/0f8fad5b-d9cb-469f-a165-70867728950e";
+  const answer = (overrides: Record<string, unknown>) => (form: FormData) =>
+    Promise.resolve(copyResponse(form, overrides));
+  const jpeg = (form: FormData) =>
+    Promise.resolve(copyResponse(form, {
+      format: "jpg",
+      secure_url:
+        `https://res.cloudinary.com/test-cloud/image/upload/v1766000100/${
+          form.get("public_id")
+        }.jpg`,
+    }));
+  const lookupFails = () => Promise.reject(new TypeError(secret));
+  for (
+    const [reasons, copy, lookup] of [
+      // The production incident of 2026-12-27.
+      ["stored_format:image/jpeg", jpeg, existingUpload],
+      ["stored_format:image/gif", answer({ format: "gif" }), existingUpload],
+      ["stored_format:unknown", answer({ format: secret }), existingUpload],
+      ["stored_identity", answer({ public_id: other }), existingUpload],
+      ["stored_identity", answer({ secure_url: deliveryUrl }), existingUpload],
+      ["response_shape", answer({ created_at: secret }), existingUpload],
+      ["response_shape", answer({ width: 0 }), existingUpload],
+      [
+        "response_shape",
+        () => Promise.resolve(new Response(secret)),
+        existingUpload,
+      ],
+      [
+        "http_400",
+        () =>
+          Promise.resolve(
+            Response.json({ error: { message: secret } }, { status: 400 }),
+          ),
+        existingUpload,
+      ],
+      ["network", () => Promise.reject(new TypeError(secret)), existingUpload],
+      [
+        "timeout",
+        (_form, signal) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            })
+          ),
+        existingUpload,
+      ],
+      ["stored_format:image/jpeg+source_lookup_failed", jpeg, lookupFails],
+      [
+        "source_missing",
+        refusedCopy,
+        () => Promise.resolve(new Response(null, { status: 404 })),
+      ],
+    ] as Array<[
+      string,
+      (form: FormData, signal: AbortSignal) => Promise<Response>,
+      () => Promise<Response>,
+    ]>
+  ) {
+    await t.step(reasons, async () => {
+      const { error } = await failedCopy(copy, lookup);
+      assertEquals(assetCopyFailure([error]).reasons, reasons);
+    });
+  }
+  assertEquals(
+    assetCopyFailure([
+      new Error(secret),
+      new CloudinaryCopyUnavailableError(new Error(secret)),
+    ]).reasons,
+    "unexpected,unexpected",
+  );
 });
 
 Deno.test("a copy timeout is not proof of absence", async () => {

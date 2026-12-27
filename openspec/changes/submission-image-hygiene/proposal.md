@@ -19,8 +19,8 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 
   The job needs no coordination with associations. New references never point at staging names, and a copy that is unreferenced after the one-hour window can never be referenced again. A dry-run mode reports the same results without destroying anything.
 - **References by canonical identity.** References are counted by the canonical identity taken from the URL, not by literal URL equality, in every row of `submissions_assets` and `media`, including soft-deleted media and assets of rejected submissions.
-- **Stripping.** Personal metadata is removed with `fl_force_strip,f_webp`, chosen by the empirical check (`fl_force_strip` alone keeps PNG text chunks), in three places:
-  - the server copy, which is the guarantee for every new reference;
+- **Stripping.** Personal metadata is removed with `fl_force_strip.awebp,f_webp`, chosen by the empirical check (`fl_force_strip` alone keeps PNG text chunks, and without `awebp` an animated GIF keeps everything), in three places:
+  - the server copy, which is the guarantee for every new reference, and adds an explicit quality so that it is always stored as WebP;
   - the content preset and the signed upload contract, so staging objects are clean too;
   - the import upload.
 - **Repair batch.** A local, resumable tool replaces the photos of pending submissions that do not pass that audit, through the deployed Admin and upload functions. It is a dry run unless its execution is requested for a named project, and a person compares every copy with its saved original.

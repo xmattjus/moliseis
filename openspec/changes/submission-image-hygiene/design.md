@@ -93,7 +93,7 @@ One shared helper in `_shared/cloudinary.ts` copies each new image for the three
 1. **Source.** The server builds the source URL from the validated staging `public_id`, the receipt's validated version and its own cloud name: `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, without transformation or extension. It never fetches a URL chosen by the client. The version keeps the CDN from serving an earlier incarnation cached under an unversioned URL. If the object was destroyed and uploaded again since the receipt, Cloudinary still delivers the current object, whose source may differ from the receipt; the copy is stripped either way, and the row stores the copy's own dimensions. A client that declared a false digest can make other users' duplicates resolve to its bytes. That is the existing, accepted risk of client-declared deduplication, not something this change introduces or fixes.
 2. **Copy.** A signed upload by URL, as in `uploadRemoteImage`, with:
    - `public_id` `submissions/<uuid>` and `overwrite=false`;
-   - the transformation `fl_force_strip,f_webp`;
+   - the transformation `fl_force_strip.awebp,f_webp,q_80` (see Metadata stripping);
    - `allowed_formats` set to the verified list;
    - the shared 20-second timeout.
 
@@ -102,6 +102,8 @@ One shared helper in `_shared/cloudinary.ts` copies each new image for the three
 4. **Failure.** If any copy fails, the server looks up the staging `public_id` with `lookupCloudinaryImage`.
    - An authoritative 404 means that the staging object is gone: the response is 409 `ASSET_UNAVAILABLE`.
    - Anything else (the object exists, or the lookup times out, is rate limited or fails) gives 503 `ASSET_COPY_UNAVAILABLE`, retryable.
+
+   The log names why each copy failed, as one bounded category: the HTTP status, `timeout`, `network`, `response_shape`, `stored_format` with the MIME type, or `stored_identity`, and whether the lookup failed too. It never holds provider text, URLs or exception messages.
 
    Either way the RPC is not called and nothing is written. Copies already made become orphans for the cleanup.
 
@@ -199,10 +201,19 @@ The response to the first two is to find the cause and run the cleanup by hand u
 
 ### Metadata stripping
 
-The stripping transformation is `fl_force_strip,f_webp`, chosen by task 1.1. `fl_force_strip` alone left PNG text chunks (author, copyright, camera, date); converting to WebP removes them and keeps transparency. Every case of the run, including the import path, came out clean, with the orientation correct by pixels. Stored originals therefore become WebP, a format the app already maps to `image/webp`. The transformation is applied in four places:
+The stripping transformation is `fl_force_strip.awebp,f_webp`, chosen by task 1.1 and corrected by task 1.8. `fl_force_strip` alone left PNG text chunks (author, copyright, camera, date); converting to WebP removes them and keeps transparency. The orientation stays correct by pixels.
+
+`f_webp` does not always store a WebP. Cloudinary does not document this; it is what the real account does:
+
+- **A JPEG whose WebP would be larger is stored as a JPEG**, stripped. An explicit quality prevents it. The `format=webp` parameter does not: `f_webp` overrides it, and formats listed in `allowed_formats` are stored as they are.
+- **An animated GIF is stored as a GIF with its metadata**, whatever the quality. The `awebp` flag prevents it.
+
+So `awebp` is part of the stripping everywhere, and only the copy, whose contract is WebP, adds `q_80`. A copy that is not WebP is still refused: the validation of the answer is the guarantee, not the behavior of the provider. An import or a staging upload can remain a JPEG without metadata. The quality makes the copy of a losslessly compressed PNG lossy.
+
+The transformation is applied in four places:
 
 - **The copy step.** This is the guarantee: every new reference points at a copy stripped by the server, whatever the client or its signature did.
-- **The content preset's incoming transformation and the signed contract.** Staging objects are public by URL until the cleanup destroys them, so they are stripped too. A staging upload made with a signature issued before the rollout may keep metadata for at most the 48-hour grace plus one cleanup period. It is never referenced, because new references go to copies.
+- **The content preset's incoming transformation and the signed contract.** Staging objects are public by URL until the cleanup destroys them, so they are stripped too. The preset holds `fl_force_strip,f_webp`, to which Cloudinary adds the signed transformation; together they were verified to strip an animated GIF. A staging upload made with a signature issued before the rollout may keep metadata for at most the 48-hour grace plus one cleanup period. It is never referenced, because new references go to copies.
 - **`uploadRemoteImage`**, used by import, whose uploads are referenced directly.
 
 The guarantee covers only formats that were verified. `allowed_formats` is set on the preset, on the copy and on the import upload to exactly the verified list: JPEG, PNG, WebP, HEIC and GIF (`jpg,png,webp,heic,gif`), all verified on 2026-12-20. A refused format is a 400 at upload, which installed apps already report without persisting the image. Task 1.1 checked which formats the app's picker produces.

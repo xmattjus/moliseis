@@ -37,6 +37,9 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 - [x] 1.7 Extend the destroy check to the delivered URL forms: after an invalidating destroy of an upload and of a copy, request the versioned original, an unversioned URL and a transformed URL like those the app requests. Verify by recording in the PR how long each form takes to answer 404. A form still served after `--cdn-wait` blocks 5.3 until the design is revised.
 
   Recorded on 2026-12-23: for the upload and for the copy, the versioned, unversioned (with and without extension) and `w_400` forms all answered 404 at the first repeated request, 15-16 s after the destroy (the check polls every 15 s, from one location).
+- [x] 1.8 Find why the pilot of 5.1 answered `ASSET_COPY_UNAVAILABLE`, correct the request, and run the corrected helpers on the real account without deploying them. Verify that every copy is WebP for the Upload API, the Admin API and the stored bytes, without personal metadata for the audit classification, with the right picture, size and orientation, and that an unsupported format is refused.
+
+  Recorded on 2026-12-27: Cloudinary had stored the copy as a JPEG, which the server refused. It does so when the WebP would be larger, as for detailed photos already compressed as JPEG. The fixtures of 1.1 and 1.6 were smooth gradients and one static GIF, always smaller as WebP, so those checks could not show it. Before the correction 3 JPEGs of this kind and an animated GIF were refused, and the import helper stored the animated GIF with author and location. After it, 14 synthetic sources (JPEG, PNG, WebP, HEIC and GIF, the 7 earlier fixtures included) and the upload of the pilot gave clean WebP copies, the import helper stored the GIF clean, and TIFF was refused. No imported or published GIF existed in production.
 
 ## 2. Database
 
@@ -66,10 +69,10 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 ## 3. Edge Functions
 
 - [x] 3.1 In `_shared/cloudinary.ts`:
-  - add the shared copy helper: a signed upload by URL from `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, built from validated values, with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip,f_webp` and `allowed_formats`, returning `secure_url`, width, height and `created_at`; and its failure classification with `lookupCloudinaryImage` (authoritative 404 → unavailable, anything else → copy unavailable);
+  - add the shared copy helper: a signed upload by URL from `https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>`, built from validated values, with `public_id` `submissions/<uuid>`, `overwrite=false`, `fl_force_strip.awebp,f_webp,q_80` (from 1.8) and `allowed_formats`, returning `secure_url`, width, height and `created_at`; and its failure classification with `lookupCloudinaryImage` (authoritative 404 → unavailable, anything else → copy unavailable);
   - add resource listing by prefix, 500 per page, following `next_cursor` up to a page cap;
   - make the destroy send `invalidate=true` through the Upload API, by `public_id`, distinguishing `ok`, `not found`, definite errors and unknown outcomes;
-  - add `allowed_formats` and `fl_force_strip,f_webp` (from 1.1) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
+  - add `allowed_formats` and `fl_force_strip.awebp,f_webp` (from 1.1 and 1.8) to `uploadRemoteImage`, and the transformation to `prepareCloudinaryUploadFields`, whatever the size limits.
 
   Verify with `deno test` on `_shared/cloudinary_test.ts`, covering the source URL built from a receipt, the copy request and response shape, each failure class, null limits, pagination, and each destroy outcome.
 - [x] 3.2 In `submit-content`: resolve replay and an exhausted quota with the read-only lookup before copying; copy every image in parallel with the shared helper; on any failure answer 409 `ASSET_UNAVAILABLE` or 503 `ASSET_COPY_UNAVAILABLE` without calling the RPC; pass the copies' values to `submit_content`. Verify with function tests for:

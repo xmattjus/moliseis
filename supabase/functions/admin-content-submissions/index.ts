@@ -865,8 +865,14 @@ export function createHandler(
             try {
               copy = await dependencies.copyAsset(asset.url);
             } catch (error) {
-              const { code, message, status } = assetCopyFailure([error]);
-              console.error("admin-content-submissions copy failed", code);
+              const { code, message, status, reasons } = assetCopyFailure([
+                error,
+              ]);
+              console.error(
+                "admin-content-submissions copy failed",
+                code,
+                reasons,
+              );
               return errorResponse(code, message, status);
             }
             result = staged

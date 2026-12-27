@@ -51,9 +51,20 @@ export class CloudinaryAssetUnavailableError extends Error {
   }
 }
 
+/** `reason` is a bounded category, safe to log: never provider text or a URL. */
+export class CloudinaryUploadError extends Error {
+  constructor(readonly reason: string, message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = "CloudinaryUploadError";
+  }
+}
+
 /** The copy failed, and nothing proves that the uploaded image is gone. */
 export class CloudinaryCopyUnavailableError extends Error {
-  constructor(override readonly cause: unknown) {
+  constructor(
+    override readonly cause: unknown,
+    readonly sourceLookupFailed = false,
+  ) {
     super("The uploaded image could not be copied");
     this.name = "CloudinaryCopyUnavailableError";
   }
@@ -68,8 +79,12 @@ const CLOUDINARY_TIMEOUT_MS = 20_000;
 const LISTING_PAGE_SIZE = 500;
 
 // Verified on the real account: fl_force_strip alone keeps PNG text chunks,
-// and only these source formats were proven clean (submission-image-hygiene).
-const STRIP_METADATA = "fl_force_strip,f_webp";
+// f_webp without awebp stores an animated GIF as it is, metadata included, and
+// only these source formats were proven clean (submission-image-hygiene).
+const STRIP_METADATA = "fl_force_strip.awebp,f_webp";
+// Without an explicit quality Cloudinary stores a JPEG, stripped but not WebP,
+// when the WebP would be larger. The `format` parameter does not prevent it.
+const STRIP_AND_STORE_WEBP = `${STRIP_METADATA},q_80`;
 const VERIFIED_FORMATS = "jpg,png,webp,heic,gif";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -300,6 +315,13 @@ export async function lookupCloudinaryImage(params: {
   }
 }
 
+function unexpectedShape(): CloudinaryUploadError {
+  return new CloudinaryUploadError(
+    "response_shape",
+    "Cloudinary upload response has an unexpected shape",
+  );
+}
+
 /** Uploads by URL, storing only verified formats without personal metadata. */
 async function uploadImageByUrl(params: {
   sourceUrl: string;
@@ -327,23 +349,36 @@ async function uploadImageByUrl(params: {
   }
 
   return await withCloudinaryTimeout(async (signal) => {
-    const response = await fetchImpl(
-      `https://api.cloudinary.com/v1_1/${
-        encodeURIComponent(params.config.cloudName)
-      }/image/upload`,
-      { method: "POST", body: form, signal },
-    );
-
-    let body: unknown = null;
+    let response: Response;
+    let body: unknown;
     try {
-      body = await response.json();
-    } catch {
-      // Handled by the shape validation below.
+      response = await fetchImpl(
+        `https://api.cloudinary.com/v1_1/${
+          encodeURIComponent(params.config.cloudName)
+        }/image/upload`,
+        { method: "POST", body: form, signal },
+      );
+      body = response.ok
+        ? await response.json()
+        : await response.body?.cancel();
+    } catch (cause) {
+      throw new CloudinaryUploadError(
+        signal.aborted
+          ? "timeout"
+          : cause instanceof SyntaxError
+          ? "response_shape"
+          : "network",
+        "Cloudinary upload gave no usable answer",
+        cause,
+      );
     }
-
-    if (!response.ok || !isRecord(body)) {
-      throw new Error(`Cloudinary upload failed with HTTP ${response.status}`);
+    if (!response.ok) {
+      throw new CloudinaryUploadError(
+        `http_${response.status}`,
+        `Cloudinary upload failed with HTTP ${response.status}`,
+      );
     }
+    if (!isRecord(body)) throw unexpectedShape();
 
     const url = body.secure_url;
     const width = body.width;
@@ -362,7 +397,7 @@ async function uploadImageByUrl(params: {
       typeof publicId !== "string" ||
       !publicId
     ) {
-      throw new Error("Cloudinary upload response has an unexpected shape");
+      throw unexpectedShape();
     }
 
     return {
@@ -431,20 +466,37 @@ export async function copyCloudinaryUpload(params: {
   try {
     const { result, createdAt } = await uploadImageByUrl({
       sourceUrl: `${deliveryPrefix}${source.version}/${source.publicId}`,
-      extraFields: { public_id: publicId, overwrite: "false" },
+      extraFields: {
+        public_id: publicId,
+        overwrite: "false",
+        transformation: STRIP_AND_STORE_WEBP,
+      },
       config,
       fetchImpl,
       timeoutMs,
     });
+    if (result.mimeType !== "image/webp") {
+      throw new CloudinaryUploadError(
+        `stored_format:${result.mimeType ?? "unknown"}`,
+        "Cloudinary did not store the copy as WebP",
+      );
+    }
     // The database recognizes a copy by this exact URL form.
     if (
-      result.publicId !== publicId || result.mimeType !== "image/webp" ||
+      result.publicId !== publicId ||
       !result.url.startsWith(deliveryPrefix) ||
       !/^[1-9][0-9]*\/$/.test(
         result.url.slice(deliveryPrefix.length).replace(`${publicId}.webp`, ""),
-      ) ||
-      typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))
-    ) throw new Error("Cloudinary copy response has an unexpected shape");
+      )
+    ) {
+      throw new CloudinaryUploadError(
+        "stored_identity",
+        "Cloudinary stored the copy under another name",
+      );
+    }
+    if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) {
+      throw unexpectedShape();
+    }
     return {
       url: result.url,
       width: result.width,
@@ -462,7 +514,7 @@ export async function copyCloudinaryUpload(params: {
         timeoutMs,
       });
     } catch {
-      throw new CloudinaryCopyUnavailableError(cause);
+      throw new CloudinaryCopyUnavailableError(cause, true);
     }
     throw upload === null
       ? new CloudinaryAssetUnavailableError()

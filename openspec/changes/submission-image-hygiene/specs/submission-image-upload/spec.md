@@ -24,6 +24,24 @@ When a new Public submission, Admin staged association or Admin addition to a sa
 - **WHEN** a request names an image URL that is not an upload of this account under `content_submissions/`
 - **THEN** it is refused as invalid and nothing is copied or written
 
+### Requirement: Copies are stored as WebP
+A copy SHALL be stored as WebP whatever its accepted source format, also when the WebP is larger than the source. An answer that shows another format or name SHALL be refused.
+
+#### Scenario: Photo that is larger as WebP
+- **WHEN** the uploaded image is a JPEG whose WebP is larger, or an animated GIF
+- **THEN** the stored copy is a WebP, animated if its source is
+
+#### Scenario: Copy stored in another format
+- **WHEN** Cloudinary answers that it stored the copy in a format other than WebP
+- **THEN** the server responds with `ASSET_COPY_UNAVAILABLE` and writes nothing
+
+### Requirement: Failed copies are diagnosable
+The server SHALL log why each copy failed as a bounded category, without provider text, URLs or exception messages.
+
+#### Scenario: Copy refused for its format
+- **WHEN** a copy is refused because it was not stored as WebP
+- **THEN** the log names the stored format, and the response stays the same as for other copy failures
+
 ### Requirement: Unavailable images are refused recoverably
 When the uploaded image of a new association no longer exists, the server SHALL refuse the association with the recoverable code `ASSET_UNAVAILABLE` (409). When the copy fails for any other reason, including a lookup that cannot tell whether the upload exists, it SHALL use the retryable `ASSET_COPY_UNAVAILABLE` (503). Either way it SHALL write nothing for that request, and a new upload or attempt SHALL be able to succeed.
 

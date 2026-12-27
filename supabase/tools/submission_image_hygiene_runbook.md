@@ -54,6 +54,13 @@ select
   1.7: follow the end of step 1.8.
 - Waits and the check of step 1.11 can be repeated at any time; a later time
   only makes them stricter.
+- If the functions of step 1.7 were deployed before the correction of task 1.8,
+  the repair stops with `asset_copy_unavailable` on some photos, and an animated
+  GIF is imported with its metadata. Deploy the four functions of step 1.7 again
+  from the corrected checkout, then go on. The preset, the migrations, the Admin
+  app and the repair workspace do not change: the entry that failed is resumed
+  with `--retry`. The audit repeated in step 1.13 covers what was imported in the
+  meantime.
 - If steps 1.1 to 1.11 are recorded and the audit of step 1.12 was rejected, go
   on from step 1.13. Nothing before it is repeated, as long as the query above
   shows both migrations and an active importer.
@@ -498,6 +505,10 @@ the final check is not accepted before.
    | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
    | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`, `saved_original_damaged` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
    | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. |
+
+   For `asset_copy_unavailable`, the log of `admin-content-submissions` says why
+   after the code. `stored_format` does not pass by itself: do not go on with
+   `--retry`, find out why Cloudinary did not store a WebP.
 
    The other answers (`manifest_corrupt`, `project_mismatch`, `workspace_in_use`,
    `export_stale` and the like) come before any change.

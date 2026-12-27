@@ -1,6 +1,8 @@
 import {
   CloudinaryAssetUnavailableError,
   type CloudinaryConfig,
+  CloudinaryCopyUnavailableError,
+  CloudinaryUploadError,
   copyCloudinaryUpload,
   parseCloudinaryUploadSource,
 } from "./cloudinary.ts";
@@ -32,10 +34,23 @@ export async function copySubmissionAsset(
   };
 }
 
-/** Only a proven absence is `ASSET_UNAVAILABLE`; any doubt stays retryable. */
+function failureReason(error: unknown): string {
+  if (error instanceof CloudinaryAssetUnavailableError) return "source_missing";
+  if (!(error instanceof CloudinaryCopyUnavailableError)) return "unexpected";
+  const reason = error.cause instanceof CloudinaryUploadError
+    ? error.cause.reason
+    : "unexpected";
+  return error.sourceLookupFailed ? `${reason}+source_lookup_failed` : reason;
+}
+
+/**
+ * Only a proven absence is `ASSET_UNAVAILABLE`; any doubt stays retryable.
+ * `reasons` is for the log only: one bounded category for each error.
+ */
 export function assetCopyFailure(
   errors: readonly unknown[],
-): { code: string; message: string; status: number } {
+): { code: string; message: string; status: number; reasons: string } {
+  const reasons = errors.map(failureReason).join(",");
   return errors.some((error) =>
       error instanceof CloudinaryAssetUnavailableError
     )
@@ -43,10 +58,12 @@ export function assetCopyFailure(
       code: "ASSET_UNAVAILABLE",
       message: "An uploaded image is no longer available",
       status: 409,
+      reasons,
     }
     : {
       code: "ASSET_COPY_UNAVAILABLE",
       message: "Unable to store an uploaded image, try again",
       status: 503,
+      reasons,
     };
 }

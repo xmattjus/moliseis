@@ -34,6 +34,8 @@ export type FakeImage = {
   mime?: string;
   size?: [number, number];
   tags?: Record<string, unknown>;
+  /** Its WebP is larger, so without a quality Cloudinary stores a JPEG. */
+  growsInWebp?: true;
 };
 const encodeImage = (image: FakeImage) =>
   new TextEncoder().encode(JSON.stringify(image));
@@ -215,13 +217,19 @@ export class Services {
         }
         bytes = source.bytes;
       } else bytes = new Uint8Array(await file.arrayBuffer());
-      if (!String(form.get("transformation")).includes("fl_force_strip")) {
+      const transformation = String(form.get("transformation"));
+      if (!transformation.includes("fl_force_strip")) {
         throw new Error("The upload does not strip metadata");
       }
+      const image = decodeImage(bytes);
+      const { growsInWebp } = image;
       this.stored.set(name, {
         bytes: encodeImage({
-          ...this.strip(decodeImage(bytes)),
-          mime: "image/webp",
+          ...this.strip(image),
+          growsInWebp,
+          mime: growsInWebp && !/,q_\d/.test(transformation)
+            ? "image/jpeg"
+            : "image/webp",
         }),
         version: ++this.#version,
       });

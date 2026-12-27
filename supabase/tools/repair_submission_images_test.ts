@@ -720,6 +720,42 @@ Deno.test("a refused upload or copy leaves the original where it is", async () =
   }
 });
 
+Deno.test("an open repair whose upload is a JPEG ends with a WebP copy", () =>
+  bench(async ({ services, workspace, plan, run, entries }) => {
+    services.addSubmission(1, [services.addImage({
+      ...dirty("target"),
+      mime: "image/jpeg",
+      growsInWebp: true,
+    })]);
+    await plan();
+    services.copyFails = "unavailable";
+    assertEquals((await run()).stopped, "asset_copy_unavailable");
+    const [open] = await entries();
+    assertEquals([open.state, open.problem], [
+      "uploaded",
+      "asset_copy_unavailable",
+    ]);
+    assertEquals(open.receipt!.mime_type, "image/jpeg");
+    const manifest = await Deno.readTextFile(`${workspace}/manifest.json`);
+
+    services.copyFails = undefined;
+    assertEquals((await run()).selected, 0);
+    assertEquals(
+      await Deno.readTextFile(`${workspace}/manifest.json`),
+      manifest,
+    );
+    services.calls = [];
+    assertEquals((await run({ retry: true })).completed, 1);
+    // The same upload was copied: nothing is uploaded again.
+    assert(!services.calls.includes("upload"));
+    assertEquals((await entries())[0].receipt, open.receipt);
+    assertEquals(services.labels(1), ["target"]);
+    assertEquals(
+      services.imageAt(services.photos(1)[0].url).mime,
+      "image/webp",
+    );
+  }));
+
 Deno.test("a rotated photo is compared with the size it is shown at", () =>
   bench(async ({ services, plan, run, entries }) => {
     const image = {

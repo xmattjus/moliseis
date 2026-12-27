@@ -41,6 +41,7 @@ type FailureOutcome =
 type FailureLog = (
   operation: "submit_content",
   outcome: FailureOutcome,
+  ...reasons: string[]
 ) => void;
 
 export type HandlerDependencies = {
@@ -72,9 +73,10 @@ export function validationErrorResponse(message: string): Response {
 function logFailure(
   dependencies: HandlerDependencies,
   outcome: FailureOutcome,
+  ...reasons: string[]
 ): void {
   try {
-    dependencies.logFailure("submit_content", outcome);
+    dependencies.logFailure("submit_content", outcome, ...reasons);
   } catch {
     // Logging must not change the stable failure response.
   }
@@ -183,10 +185,10 @@ export function createHandler(
       );
       const failures = copies.filter((copy) => copy.status === "rejected");
       if (failures.length > 0) {
-        logFailure(dependencies, "asset_copy_failed");
-        const { code, message, status } = assetCopyFailure(
+        const { code, message, status, reasons } = assetCopyFailure(
           failures.map((failure) => failure.reason),
         );
+        logFailure(dependencies, "asset_copy_failed", reasons);
         return errorResponse(code, message, status);
       }
 
@@ -245,7 +247,7 @@ export function createProductionDependencies(): HandlerDependencies {
       );
       return createSubmissionStore(privilegedClient);
     },
-    logFailure: (operation, outcome) => console.error(operation, outcome),
+    logFailure: (...details) => console.error(...details),
   };
 }
 

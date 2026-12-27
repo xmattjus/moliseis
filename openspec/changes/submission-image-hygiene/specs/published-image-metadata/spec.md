@@ -25,6 +25,10 @@ Every image that a new Public or Admin association references, and every image s
 - **WHEN** a PNG or another verified format carrying personal metadata is uploaded and submitted
 - **THEN** the referenced copy has no personal metadata
 
+#### Scenario: Animated image
+- **WHEN** an animated GIF carrying personal metadata is submitted or imported
+- **THEN** the referenced image has no personal metadata
+
 #### Scenario: Format that was not verified
 - **WHEN** an app upload, a copy or an import names a format outside the verified list
 - **THEN** Cloudinary refuses it and nothing is referenced
