@@ -58,8 +58,8 @@ The second property rests on stated premises, each covered by a task:
 - every writer is one of the five above (task 2.1);
 - `created_at` comes from the Cloudinary copy response, and the check also refuses a value more than five minutes in the future, so clock skew cannot stretch the window;
 - an association transaction ends long before 24 hours: the Edge Function wall-clock limit bounds the request, and task 2.1 records the `statement_timeout` that applies to `service_role` in production;
-- the reference RPC reads each batch of candidates in one statement, so it sees one snapshot;
-- the cleanup is enabled only after the second migration, so no transaction of the old contract is still running.
+- the reference RPC reads each batch of candidates in one call with one snapshot;
+- the cleanup is enabled only after the second migration, and after the release has checked that no transaction started before it is still running.
 
 **The boundary is permanent.** Once a destructive cleanup run has started, the second migration is never reverted and staging references are never accepted again, even with the cleanup unscheduled: a destroy that timed out can still take effect later, and it would reach a staging object that a reopened path had just referenced. A problem in the copy step is fixed forward, or associations are suspended, but they never fall back to staging names.
 
@@ -67,14 +67,24 @@ Alternative: keep referencing staging names and fence destruction with a coordin
 
 ### Canonical identity in SQL
 
-A single immutable SQL function extracts the canonical identity from any `https://res.cloudinary.com/...` delivery URL, ignoring cloud name, version, transformations and extension:
+A single immutable SQL function extracts the canonical identity from any `https://res.cloudinary.com/...` delivery URL, ignoring an explicit port, cloud name, version, transformations and extension:
 
 - `content_submissions/<64 hex>` for staging names;
 - `submissions/<uuid>` for copies.
 
-It returns null for every other path. Expression indexes on both tables keep the reference checks cheap. The cloud name is deliberately not checked: a URL from another account with the same path can only protect an image, never cause its destruction.
+It returns null for every other path.
 
-Alternative: literal URL comparison. Rejected, because URLs of the same object can differ.
+Before this change the Admin validator checked only the parsed hostname and stored the raw text, so a historical row can name an image in a form that the function does not recognize: escapes, dot segments, backslashes, credentials, another delivery type. A second function, `is_ambiguous_managed_image_url`, detects such a URL without resolving it: no identity, a mention of Cloudinary (or a host that is not plain ASCII), and the name of an upload or a copy in the unescaped text. Ambiguity always refuses:
+
+- the reference RPC fails while any row is ambiguous, so the run destroys nothing and is incomplete;
+- promotion answers `asset_not_sanitized`;
+- after the second migration, `add_submission_assets` refuses the URL.
+
+A read-only preflight in the runbook lists the ambiguous rows, and destruction is not enabled while there is one.
+
+Expression indexes on both tables keep the reference checks cheap. The cloud name is deliberately not checked: a URL from another account with the same path can only protect an image, never cause its destruction.
+
+Alternatives: literal URL comparison, rejected because URLs of the same object can differ; a complete URL parser in SQL, rejected because refusing the rare odd form is simpler and safe.
 
 ### The copy step
 
@@ -185,7 +195,7 @@ The guarantee covers only formats that were verified. `allowed_formats` is set o
 
 The read-only audit (`supabase/tools/audit_image_metadata.ts`) downloads every referenced image from its host and classifies its metadata.
 
-- **Statuses:** clean, personal, unavailable, unverified or error. Unverified covers a transformed URL without a version, a file ExifTool does not read as an image, and an ExifTool error or warning. `verified` is true only when the list is not empty and every URL is clean; the operator compares `total` with a SQL count of the same export.
+- **Statuses:** clean, personal, unavailable, unverified or error. Unverified covers a transformed URL without a version, a file ExifTool does not read as an image, and an ExifTool error or warning. `verified` is true only when the list is not empty and every URL is clean. It says nothing about URLs missing from the list, so the release is accepted only if `total` also equals a SQL count of the same population: every distinct URL of the pending submissions, without a filter on its form. A population of zero is recorded from the count, and the tool is not run.
 - **`--retired` mode:** requests each URL exactly as stored, transformations included. A retired URL must be `unavailable`.
 
 On 2026-12-19 it found personal metadata in 26 of 116 `media` URLs and in 8 of 315 `submissions_assets` URLs.
@@ -222,10 +232,10 @@ This change only destroys images without references. Change 3 removes or withdra
 ## Migration Plan
 
 1. **Cloudinary gate.** Task 1, passed: stripping, destroy with invalidation, backup, copy latency, the end-to-end copy and the delivered URL forms after destroy.
-2. **First migration and functions.** Suspend the importer's cron and wait for a run in progress to end. Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies. Resume the importer's cron. Audit the images of pending submissions, replace those that are not clean and close every open repair.
-3. **Second migration.** It makes `add_submission_assets` refuse staging URLs, so no stale function version can create one.
+2. **First migration and functions.** Hold the promotion of imports from before the rollout until the end of the audit and its repairs. Suspend the importer's cron and wait for a run in progress to end. Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies. An upload signed with the old contract is prepared before this deploy, and the promotion refusal is checked before any repair. Resume the importer's cron.
+3. **Second migration.** Once no invocation of the old functions can be running (400 seconds), it makes `add_submission_assets` refuse staging URLs, so no stale function version can create one. Check that no transaction started before it is still running. Then audit the images of pending submissions, replace those that are not clean and close every open repair.
 4. **Dry run.** Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts and the listing time.
-5. **Enable.** Enable destruction and configure the daily cron. Observe one complete production run. Add the manual status check to the operator runbook.
+5. **Enable.** Send one destructive run, only when there is an eligible image to prove it on. A complete run proves the listing and the checks, not the destruction: confirm that a known unreferenced image, present just before, is gone from Cloudinary and from the CDN. The run's own count does not tell a removed image from one that was not found. Only then configure the daily cron. Without an eligible image, wait for one past its grace period, which is never lowered. Add the manual status check to the operator runbook.
 
 Rollback is forward-only:
 

@@ -30,12 +30,17 @@ Once a destructive cleanup run has started, the system SHALL never again accept 
 - **THEN** associations still refuse upload names, so the late destroy cannot reach a referenced object
 
 ### Requirement: References are counted by asset identity
-An upload SHALL be identified by its `public_id` under `content_submissions/`, and a copy by its `public_id` under `submissions/`. Any `submissions_assets` or `media` row whose Cloudinary delivery URL path resolves to that `public_id`, whatever its cloud name, version, extension, transformation or status, SHALL count as a reference. This includes soft-deleted media and assets of rejected submissions. A URL whose path does not resolve SHALL NOT make another image unreferenced.
+An upload SHALL be identified by its `public_id` under `content_submissions/`, and a copy by its `public_id` under `submissions/`. Any `submissions_assets` or `media` row whose Cloudinary delivery URL path resolves to that `public_id`, whatever its explicit port, cloud name, version, extension, transformation or status, SHALL count as a reference. This includes soft-deleted media and assets of rejected submissions. A URL whose path does not resolve SHALL NOT make another image unreferenced.
 
 #### Scenario: Different URLs of the same image
 - **GIVEN** two rows reference the same `public_id` with different versions or extensions
 - **WHEN** the cleanup evaluates that image
 - **THEN** it treats the image as referenced
+
+#### Scenario: Historical URL with an explicit port
+- **GIVEN** the only reference to an upload is a URL on `res.cloudinary.com:443`
+- **WHEN** the cleanup evaluates that upload
+- **THEN** it treats the upload as referenced
 
 #### Scenario: Only a soft-deleted media row remains
 - **GIVEN** the only reference is a `media` row with `deleted_at` set
@@ -46,6 +51,18 @@ An upload SHALL be identified by its `public_id` under `content_submissions/`, a
 - **GIVEN** a row created before this change references an upload name under `content_submissions/`
 - **WHEN** the cleanup evaluates that upload
 - **THEN** the upload is kept
+
+### Requirement: Ambiguous references stop destruction
+A URL that seems to name an upload or a copy but does not resolve to its `public_id` SHALL be ambiguous. While any `submissions_assets` or `media` row holds an ambiguous URL, the cleanup SHALL destroy nothing. No new row SHALL store such a URL.
+
+#### Scenario: Reference that cannot be resolved
+- **GIVEN** a row names an upload in a form that does not resolve, such as an escaped path
+- **WHEN** the cleanup checks references
+- **THEN** the check fails, nothing is destroyed, the run is incomplete, and the operator's preflight lists the row
+
+#### Scenario: Unrelated image
+- **WHEN** a row holds a third-party URL, or a Cloudinary URL that names neither an upload nor a copy
+- **THEN** it is not ambiguous and the cleanup goes on
 
 ### Requirement: Unreferenced images are destroyed within a month
 An upload without references that was created more than 48 hours ago, and a copy without references that was created more than 24 hours ago, SHALL be destroyed, together with their CDN copy, by a daily cleanup. In normal operation this destroys an image within a month of its creation or of the removal of its last reference, whichever is later. Images outside these two prefixes SHALL be neither destroyed nor refused by this capability.
@@ -97,6 +114,18 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 #### Scenario: Job stops running
 - **WHEN** the cron is no longer invoked
 - **THEN** the operator's periodic check finds no complete run in the last three days
+
+### Requirement: Destruction is proved before it is scheduled
+Before the first destructive run, the operator SHALL establish that no reference is ambiguous and that no invocation or transaction of the earlier write contract is still running. The operator SHALL schedule the daily cleanup only after confirming that a destructive run removed a known unreferenced image, which existed just before the run, and that the CDN no longer delivers it. A complete run, or a count that includes images Cloudinary did not find, SHALL NOT be taken as that proof.
+
+#### Scenario: No eligible image
+- **WHEN** a complete dry run finds no unreferenced image past its grace period
+- **THEN** no destructive run is sent and nothing is scheduled until one exists, and no grace period is lowered
+
+#### Scenario: Sample removed
+- **GIVEN** an eligible upload that Cloudinary returned just before the run
+- **WHEN** the first destructive run ends, complete and with nothing undestroyed
+- **THEN** the activation is verified only if Cloudinary no longer has that upload and its delivery URLs answer 404
 
 ### Requirement: No image is skipped silently
 Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs. The record SHALL show when the number of listed images exceeds half of what a run can list.

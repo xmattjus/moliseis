@@ -30,7 +30,7 @@ Every image that a new Public or Admin association references, and every image s
 - **THEN** Cloudinary refuses it and nothing is referenced
 
 ### Requirement: Promotion does not publish unsanitized uploads
-Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy.
+Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy. A URL that seems to name such an upload, in a form that does not resolve, SHALL be refused in the same way.
 
 #### Scenario: Pending submission from before the rollout
 - **GIVEN** a submission created before this change holds a photo with GPS metadata under an upload name
@@ -42,7 +42,7 @@ Promotion SHALL refuse a submission with any asset whose URL is an upload name u
 - **THEN** the promotion publishes the copy, without personal metadata
 
 ### Requirement: Imports from before the rollout are audited before promotion
-After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy. The audit SHALL start only after every import run started before the rollout has ended.
+After the rollout, the operator SHALL audit the Cloudinary images of every pending submission, and no image imported before the rollout SHALL be promoted until it is audited clean or replaced by a copy. The hold on those promotions SHALL start with the rollout and end only when the audit and its repairs are finished. The audit SHALL start only after every import run started before the rollout has ended.
 
 #### Scenario: Pending import with personal metadata
 - **GIVEN** an event imported before the rollout holds an image with personal metadata
@@ -52,6 +52,18 @@ After the rollout, the operator SHALL audit the Cloudinary images of every pendi
 #### Scenario: Import run in progress at the rollout
 - **WHEN** an import run started before the rollout is still running
 - **THEN** the audit waits for it to end, so no image it attaches escapes the audit
+
+### Requirement: The release audit covers every pending image
+The release audit SHALL be accepted only when every image is verified and their number equals the distinct URLs that the database counts for the pending submissions, whatever the form of the URL. When the database counts none, that count SHALL be the recorded evidence, and an empty list SHALL still not verify.
+
+#### Scenario: Incomplete export
+- **GIVEN** the export holds fewer distinct URLs than the database counts
+- **WHEN** every exported image is clean
+- **THEN** the audit is not accepted, and the export and the audit are repeated
+
+#### Scenario: No pending image
+- **WHEN** the database counts no image in pending submissions and the export is empty
+- **THEN** the zero count is recorded and the audit tool is not run
 
 ### Requirement: An unfinished photo replacement cannot be lost
 A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit MAY it be deleted first, after the operator saves its original file and records the repair, naming the submission and the original asset, in a durable private record outside the repository. The repair SHALL stay open until the replacement is confirmed on that submission. While it is open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.

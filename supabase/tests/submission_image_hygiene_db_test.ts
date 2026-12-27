@@ -7,6 +7,7 @@ import {
   createCleanupStore,
   createHandler,
 } from "../functions/cleanup-submission-images/index.ts";
+import { parseUrlList } from "../tools/audit_image_metadata.ts";
 import {
   addAssets,
   assetCount,
@@ -776,6 +777,200 @@ Deno.test("promotion refuses upload names and publishes copies and imports", asy
       "already_promoted",
     );
   });
+});
+
+/** The statement of the operator runbook that holds this text. */
+async function runbookSql(text: string): Promise<string> {
+  const runbook = await Deno.readTextFile(
+    new URL("../tools/submission_image_hygiene_runbook.md", import.meta.url),
+  );
+  const found = [...runbook.matchAll(/```sql\n([\s\S]*?)```/g)]
+    .map((match) => match[1]).filter((sql) => sql.includes(text));
+  assertEquals(found.length, 1, text);
+  return found[0];
+}
+
+Deno.test("the runbook exports and counts every pending image, whatever its URL form", async () => {
+  await withSubmission(async (sql, { id, userId }) => {
+    const count = await runbookSql("-- audit population");
+    const list = await runbookSql("-- audit export");
+    const read = async () => {
+      const [{ expected }] = await sql.unsafe(count);
+      const urls = (await sql.unsafe(list)).map((row) => row.url as string);
+      return { expected: Number(expected), urls };
+    };
+    const before = await read();
+    assertEquals(before.expected, before.urls.length);
+
+    const shared = receipt();
+    const withPort = receipt();
+    withPort.url = withPort.url.replace(".com/", ".com:443/");
+    const [first] = await sql`
+      insert into public.content_submissions (user_id, city, name)
+      values (${userId}, 'x', 'Other') returning id
+    `;
+    await insertAsset(sql, first.id, shared);
+    const added = [
+      shared.url,
+      withPort.url,
+      "HTTPS://res.cloudinary.com/test/image/upload/v1/random.webp",
+      ambiguousForms(newUploadId())[0],
+      "https://example.test/not-cloudinary.jpg",
+    ];
+    for (const url of added) await insertAsset(sql, id, { ...shared, url });
+    const after = await read();
+    assertEquals(after.expected, before.expected + added.length);
+    assertEquals(
+      after.urls.filter((url) => !before.urls.includes(url)).sort(),
+      added.sort(),
+    );
+    // The tool's total matches, so a short export is noticed.
+    const csv = ["url", ...after.urls].join("\n");
+    assertEquals(parseUrlList(csv).length, after.expected);
+
+    await sql`update public.content_submissions set status = 'rejected' where user_id = ${userId}`;
+    assertEquals(await read(), before);
+  });
+});
+
+Deno.test("the runbook preflight lists every ambiguous reference and changes nothing", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const preflight = await runbookSql("-- reference preflight");
+    assertEquals([...await sql.unsafe(preflight)], []);
+    await insertAsset(sql, id, receipt());
+    await addAssets(sql, id, [copy()]);
+    assertEquals([...await sql.unsafe(preflight)], []);
+    const [url] = ambiguousForms(newUploadId());
+    const assetId = await insertAsset(sql, id, { ...receipt(), url });
+    await sql.begin("read only", async (tx) => {
+      assertEquals([...await tx.unsafe(preflight)], [
+        { source: "submissions_assets", id: assetId },
+      ]);
+    });
+  });
+});
+
+Deno.test("the runbook finds a transaction that started before the second migration", async () => {
+  const sql = databaseClient();
+  const old = databaseClient();
+  try {
+    const query = await runbookSql("-- old transactions");
+    const check = async (time: string) => {
+      const [row] = await sql.unsafe(
+        query.replace("<time after the migration>", time),
+      );
+      return row;
+    };
+    await old.begin(async (tx) => {
+      await tx`select 1`;
+      const [{ time }] = await sql`select clock_timestamp()::text as time`;
+      const during = await check(time);
+      assertEquals([during.sees_every_session, Number(during.prepared)], [
+        true,
+        0,
+      ]);
+      assert(Number(during.still_running) >= 1);
+      assertEquals(
+        Number((await check("2000-01-01 00:00:00+00")).still_running),
+        0,
+      );
+    });
+  } finally {
+    await Promise.all([sql.end(), old.end()]);
+  }
+});
+
+Deno.test("the runbook tells a complete scan from a destruction", async () => {
+  const sql = databaseClient();
+  try {
+    const query = await runbookSql("-- run result");
+    await sql.begin(async (tx) => {
+      const run = async (values: Record<string, unknown>) => {
+        await tx`insert into public.submission_image_cleanup_runs ${
+          tx({
+            dry_run: false,
+            complete: true,
+            ended_at: new Date(),
+            listing_capacity: 1,
+            uploads_kept: 9,
+            ...values,
+          })
+        }`;
+        return (await tx.unsafe(query))[0].result;
+      };
+      for (
+        const [values, result] of [
+          [{ ended_at: null, complete: false }, "incomplete scan"],
+          [{ complete: false, uploads_destroyed: 1 }, "incomplete scan"],
+          [{}, "complete scan, no eligible image"],
+          [{ dry_run: true }, "complete scan, no eligible image"],
+          [
+            { dry_run: true, uploads_undestroyed: 1 },
+            "complete scan, eligible images found",
+          ],
+          [
+            { uploads_destroyed: 1, copies_undestroyed: 1 },
+            "complete scan, images left undestroyed",
+          ],
+          [
+            { uploads_destroyed: 1 },
+            "complete scan, no eligible image left: confirm the sample",
+          ],
+        ] as const
+      ) assertEquals(await run(values), result);
+      throw new Error("rollback");
+    }).catch((error) => assertEquals(error.message, "rollback"));
+  } finally {
+    await sql.end();
+  }
+});
+
+Deno.test("the runbook schedules one executable daily destructive request", async () => {
+  const sql = databaseClient();
+  try {
+    const schedule = await runbookSql("select cron.schedule(");
+    const dryRun = await runbookSql("-- dry run");
+    // Rolled back: no job is left and pg_net never sends the requests.
+    await sql.begin(async (tx) => {
+      await tx`select vault.create_secret('http://127.0.0.1:9/cleanup', 'cleanup_submission_images_function_url')`;
+      await tx`select vault.create_secret('test-secret', 'cleanup_submission_images_cron_secret')`;
+      await tx.unsafe(schedule);
+      await tx.unsafe(schedule);
+      const jobs = await tx`
+        select schedule, active, command from cron.job
+        where jobname = 'cleanup-submission-images'
+      `;
+      assertEquals(jobs.length, 1);
+      assertEquals([jobs[0].schedule, jobs[0].active], ["20 3 * * *", true]);
+      assert(!jobs[0].command.includes("test-secret"));
+      for (
+        const [command, expected] of [
+          [jobs[0].command, false],
+          [dryRun, true],
+        ] as const
+      ) {
+        const [{ request_id }] = await tx.unsafe(command);
+        const [request] = await tx`
+          select method::text, url, headers, timeout_milliseconds,
+            convert_from(body, 'UTF8')::jsonb as body
+          from net.http_request_queue where id = ${request_id}
+        `;
+        assertEquals({ ...request }, {
+          method: "POST",
+          url: "http://127.0.0.1:9/cleanup",
+          headers: {
+            "Content-Type": "application/json",
+            "x-cleanup-secret": "test-secret",
+          },
+          timeout_milliseconds: 150000,
+          body: { dry_run: expected },
+        });
+      }
+      throw new Error("rollback");
+    }).catch((error) => assertEquals(error.message, "rollback"));
+  } finally {
+    await sql.end();
+  }
 });
 
 Deno.test("the privileged image contracts are service_role only", async () => {
