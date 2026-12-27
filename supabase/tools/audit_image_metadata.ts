@@ -71,6 +71,7 @@ export type AuditEntry = {
   status:
     | "clean"
     | "personal"
+    | "out_of_scope"
     | "unavailable"
     | "unverified"
     | "served"
@@ -79,22 +80,70 @@ export type AuditEntry = {
 };
 
 /**
- * The stored original of a Cloudinary delivery URL: transformations between
- * `/upload/` and the version are dropped, since a derived copy can be clean
- * while the original is not. Null when a transformation or a signature has no
- * version after it, so the original cannot be told apart. Other URLs are
- * returned unchanged.
+ * An image hotlinked from another site, which this change does not cover. A URL
+ * that names Cloudinary in its host, or cloudinary.com anywhere and however
+ * escaped, is not: its image can be ours even if the form is odd.
+ */
+function isThirdParty(url: string): boolean {
+  const { href, hostname, protocol } = new URL(url);
+  let text = href;
+  for (let previous = ""; previous !== text;) {
+    previous = text;
+    text = text.replace(
+      /%([0-9a-f]{2})/gi,
+      (_, code) => String.fromCharCode(parseInt(code, 16)),
+    );
+  }
+  return /^https?:$/.test(protocol) && !hostname.includes("cloudinary") &&
+    !/cloudinary\.com/i.test(text);
+}
+
+// The image parameters of Cloudinary's transformation reference.
+const TRANSFORMATION =
+  /^(?:\$\w+|a|ar|b|bl|bo|c|co|cs|d|dl|dn|dpr|dr|e|f|fl|fn|g|h|if|ki|l|o|pg|q|r|t|u|w|x|y|z)_./;
+const isTransformation = (segment: string) =>
+  segment.split(",").every((part) => TRANSFORMATION.test(part));
+
+/**
+ * The URL of the stored original. Cloudinary is certain to return the uploaded
+ * bytes only without a transformation and without an extension, which can be a
+ * conversion too: a derived image can be clean while its original is not. Only one form is
+ * resolved, `/<cloud>/image/upload/<transformations>/<version>/<public ID>`,
+ * where transformations need the version. Null for any other: this is not a
+ * parser of every Cloudinary URL, and a wrong guess would pass for clean.
  */
 export function originalUrl(url: string): string | null {
-  // Parsed, so a port or upper case cannot hide a transformation.
-  const { hostname, origin, pathname, search } = new URL(url);
-  const match = hostname === "res.cloudinary.com" &&
-    pathname.match(/^(\/[^/]+\/image\/upload\/)(.+)$/);
-  if (!match) return url;
-  const [, delivery, rest] = match;
-  const versioned = rest.match(/^(?:[^/]+\/)*?(v\d+\/.+)$/);
-  if (!versioned && /^(?:[a-z]{1,3}_|s--|\$)/.test(rest)) return null;
-  return `${origin}${delivery}${versioned?.[1] ?? rest}${search}`;
+  const { hostname, pathname } = new URL(url);
+  let path: string[];
+  try {
+    path = pathname.slice(1).split("/").map((part) => decodeURIComponent(part));
+  } catch {
+    return null;
+  }
+  const [cloud, type, delivery, ...rest] = path;
+  if (
+    hostname !== "res.cloudinary.com" || type !== "image" ||
+    delivery !== "upload" || path.some((part) => /^$|[/\\%]/.test(part))
+  ) return null;
+  const version = rest.findIndex((part) => /^v\d+$/.test(part));
+  const before = rest.slice(0, Math.max(version, 0));
+  if (/^s--[\w-]+--$/.test(before[0] ?? "")) before.shift();
+  if (!before.every(isTransformation)) return null;
+  const folders = rest.slice(version + 1);
+  // One dot at most, before a known format: another could be in the public ID.
+  const name = folders.pop()?.match(
+    /^([^.]+)(?:\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp|tiff?))?$/i,
+  )?.[1];
+  // Cloudinary reads such a first folder as a transformation, or refuses it.
+  if (!name || /^(?:[a-z]{1,3}_|\$|s--)|,/i.test(folders[0] ?? "")) return null;
+  return "https://res.cloudinary.com/" + [
+    cloud,
+    type,
+    delivery,
+    ...(version < 0 ? [] : [rest[version]]),
+    ...folders,
+    name,
+  ].map(encodeURIComponent).join("/");
 }
 
 /** ExifTool read the file as an image without an error or warning. */
@@ -113,12 +162,20 @@ export async function auditUrls(
   const entries: AuditEntry[] = [];
   for (const url of urls) {
     try {
+      if (isThirdParty(url)) {
+        entries.push({ url, status: "out_of_scope", categories: [] });
+        continue;
+      }
       const original = originalUrl(url);
       if (original === null) {
         entries.push({ url, status: "unverified", categories: [] });
         continue;
       }
-      const response = await fetchImpl(original, { cache: "no-store" });
+      // A redirect could lead to something else than the original.
+      const response = await fetchImpl(original, {
+        cache: "no-store",
+        redirect: "manual",
+      });
       if (!response.ok) {
         await response.body?.cancel();
         entries.push({
@@ -189,13 +246,16 @@ export function summarize(
       byCategory[category] = (byCategory[category] ?? 0) + 1;
     }
   }
+  const inScope = entries.filter((entry) => entry.status !== "out_of_scope");
   return {
+    // Every URL of the list is counted in one status.
     total: entries.length,
-    // Final verification needs every URL checked and none personal, or,
-    // for retired URLs, every one unavailable.
-    // An empty list proves nothing: compare `total` with the source count.
-    verified: entries.length > 0 &&
-      entries.every((entry) => entry.status === expected),
+    in_scope: inScope.length,
+    // Final verification needs every image in scope checked and none personal,
+    // or, for retired URLs, every one unavailable. No image in scope proves
+    // nothing: compare `total` with the source count.
+    verified: inScope.length > 0 &&
+      inScope.every((entry) => entry.status === expected),
     by_status: byStatus,
     by_category: byCategory,
   };

@@ -7,7 +7,11 @@ import {
   createCleanupStore,
   createHandler,
 } from "../functions/cleanup-submission-images/index.ts";
-import { parseUrlList } from "../tools/audit_image_metadata.ts";
+import {
+  auditUrls,
+  parseUrlList,
+  summarize,
+} from "../tools/audit_image_metadata.ts";
 import {
   addAssets,
   assetCount,
@@ -828,7 +832,7 @@ Deno.test("the runbook exports and counts every pending image, whatever its URL 
       shared.url,
       withPort.url,
       "HTTPS://res.cloudinary.com/test/image/upload/v1/random.webp",
-      ambiguousForms(newUploadId())[0],
+      `https://res.cloudinary.com/demo/iu/v1/${newUploadId()}.jpg`,
       "https://example.test/not-cloudinary.jpg",
     ];
     for (const url of added) await insertAsset(sql, id, { ...shared, url });
@@ -836,11 +840,21 @@ Deno.test("the runbook exports and counts every pending image, whatever its URL 
     assertEquals(after.expected, before.expected + added.length);
     assertEquals(
       after.urls.filter((url) => !before.urls.includes(url)).sort(),
-      added.sort(),
+      [...added].sort(),
     );
-    // The tool's total matches, so a short export is noticed.
+    // The tool counts each of them in one status, so a short export is noticed
+    // and only the image of another site is left out of the audit.
     const csv = ["url", ...after.urls].join("\n");
-    assertEquals(parseUrlList(csv).length, after.expected);
+    const entries = await auditUrls(
+      parseUrlList(csv),
+      (() => Promise.resolve(new Response("x"))) as unknown as typeof fetch,
+      () => Promise.resolve({ "File:MIMEType": "image/webp" }),
+    );
+    assertEquals(summarize(entries).total, after.expected);
+    assertEquals(
+      added.map((url) => entries.find((entry) => entry.url === url)?.status),
+      ["clean", "clean", "clean", "unverified", "out_of_scope"],
+    );
 
     await sql`update public.content_submissions set status = 'rejected' where user_id = ${userId}`;
     assertEquals(await read(), before);
