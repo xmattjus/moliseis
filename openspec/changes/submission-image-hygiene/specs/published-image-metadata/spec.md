@@ -70,7 +70,7 @@ The release audit SHALL be accepted only when every URL has one recorded status,
 - **THEN** the release audit is accepted with no image in scope recorded, not as a clean audit
 
 ### Requirement: An unfinished photo replacement cannot be lost
-A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit, or when the server would answer the addition with that same photo, MAY it be deleted first, after its original file and an open repair naming the submission and the asset are saved privately outside the repository. Until the replacement is confirmed there, the repair SHALL stay open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.
+A photo SHALL stay on its submission until its replacement is confirmed there. Only at the photo limit MAY it be deleted first, after its original file and an open repair naming the submission and the asset are saved privately outside the repository. Until the replacement is confirmed there, the repair SHALL stay open, the submission SHALL NOT be promoted and the audit SHALL NOT be complete.
 
 #### Scenario: Replacement interrupted
 - **GIVEN** a submission below its photo limit
@@ -106,6 +106,38 @@ The tool that replaces the photos of pending submissions in batches SHALL change
 - **GIVEN** every repair is recorded as closed
 - **WHEN** a replacement is no longer on its submission
 - **THEN** the final check is not accepted, although every current reference is clean
+
+#### Scenario: Order announced by the dry run
+- **WHEN** the dry run says in which order a photo will be added and deleted, and the submission does not change
+- **THEN** the execution follows that order, and an order that depends on a lost answer is reported as undetermined
+
+### Requirement: A repair is not proof of the same picture
+A repair SHALL be accepted only after a person compared the replacement with the saved original. An answer of the server with a photo that is not new SHALL NOT close a repair or justify a deletion. A person SHALL be able to contest a closed repair, which reopens it until another copy is confirmed or the photo is left out by a recorded decision. A photo left out SHALL be reported apart from the replaced ones.
+
+#### Scenario: Another photo returned
+- **GIVEN** a submission holds two different photos
+- **WHEN** the server answers the addition of one with the other
+- **THEN** the repair stays open and neither photo is deleted
+
+#### Scenario: Clean copy of the wrong picture
+- **GIVEN** a replacement is clean and of the right size but shows something else
+- **WHEN** a person contests it
+- **THEN** the final check is not accepted until that copy is gone and another one is confirmed and compared, and the other repairs stay accepted
+
+#### Scenario: Photo left out on purpose
+- **WHEN** a photo is deleted without a replacement and the reason is recorded
+- **THEN** the final check counts it as removed, not as replaced
+
+### Requirement: The original of every repair is kept for review
+Every repair, automatic or by hand, SHALL be closed only with its original file saved privately, for the review of its usage conditions before promotion. If the original cannot be saved, the owner SHALL decide whether the content may be published, and the decision SHALL be recorded and counted apart. A missing original, or one without metadata, SHALL NOT be taken for a permission to publish.
+
+#### Scenario: Manual repair below the limit
+- **WHEN** an operator replaced a photo by hand and its original is not saved
+- **THEN** the repair cannot be closed until it is saved or the owner decides to go without
+
+#### Scenario: Original lost later
+- **WHEN** the saved original of a closed repair is missing or damaged
+- **THEN** the final check is not accepted
 
 ### Requirement: Referenced images can be audited
 A read-only audit tool SHALL classify the personal metadata of every Cloudinary image referenced by `media` or `submissions_assets` on its stored original, never on a derived or converted one. It SHALL report as not verified any image it cannot check, and as out of scope the images of other sites. It SHALL also check a list of retired URLs exactly as stored. Invariant 19 SHALL NOT be declared satisfied for historical images, whose fix is a separate change, until that change passes its audit.

@@ -139,12 +139,45 @@ check "a run is dry" true "$(repair 'repair run --limit 25' | jq .dry_run)"
 check "unless it is told otherwise" false "$(repair "$(grep -h '^repair run --limit 10 --execute' "$work"/block*)" | jq .dry_run)"
 check "the pilot command is accepted" 0 \
   "$(repair "pilot_submission=7; $(grep -h '^repair run --submission' "$work"/block*)" | jq .selected)"
+mkdir -p "$evidence/repair/originals"
+check "a comparison that nobody made is refused" refused "$(repair "compared=1; $(grep -h '^ *repair accept' "$work"/block*)")"
+check "for that reason" "stopped: count_mismatch" "$(cat "$work/stderr")"
+for command in contest 'save .*_photo:[?]}"$' 'save .*--file' 'settle .*--replacement' 'settle .*--removed'; do
+  check "accepted by the tool: repair ${command%% *}" "refused stopped: entry_not_found" \
+    "$(repair "submission=7 old_photo=1 new_photo=2 original_file='$evidence/a b.png' decision='owner: twice'
+      $(grep -hE "^ *repair $command" "$work"/block*)") $(cat "$work/stderr")"
+done
 check "the open entries are written" 0 "$(repair 'open_entries && wc -l < "$evidence/open-entries.tsv"')"
-check "nothing is settled without an open entry" refused \
-  "$(repair "submission=7 old_photo=1 new_photo=2; $(grep -h '^repair settle' "$work"/block*)")"
-check "for that reason" "stopped: entry_not_open" "$(cat "$work/stderr")"
 check "the final check answers" true "$(repair 'repair check' | jq .accepted)"
 check "another project is refused" refused "$(repair 'release_project_ref=zzzzzzzzzzzzzzzzzzzz; repair check')"
+
+# Usage conditions: files without a known extension, and originals that nobody saved.
+mv "$work/bin/exiftool" "$work/exiftool" # the stub
+hash -r
+if command -v exiftool > /dev/null; then
+  fixtures=supabase/tools/fixtures/image_metadata
+  cp "$fixtures/png_meta.png" "$evidence/repair/originals/7-1.bin"
+  cp "$fixtures/jpeg_small.jpg" "$evidence/repair/originals/7-2.jpg"
+  exiftool -q -overwrite_original -all= "$evidence/repair/originals/7-2.jpg"
+  cp "$evidence/repair/manifest.json" "$work/manifest"
+  entry() { echo "{submission_id: 7, asset_id: $1, state: \"$2\", problem: null, original: $3}"; }
+  jq ".body.entries = [$(entry 1 removed '{file: "originals/7-1.bin"}'), $(entry 2 accepted '{file: "originals/7-2.jpg"}'),
+    $(entry 3 accepted null), $(entry 4 rejected null), $(entry 5 done '{file: "originals/7-5.png", look_at: ["orientation"]}')]" \
+    "$work/manifest" > "$evidence/repair/manifest.json"
+  check "each original without a row is counted" "not listed: 2" \
+    "$(export repair_workspace="$evidence/repair"; run "usage conditions" true)"
+  check "by its name" "without original: 7 3 originals/7-5.png" "$(xargs < "$evidence/usage-not-listed.txt")"
+  check "an unknown extension is read, and so is a file without metadata" 2 \
+    "$(grep -c '/originals/7-[12]' "$evidence/usage-conditions.csv")"
+  check "with what it says" 1 "$(grep -c '7-1.bin.*SENTINEL copyright' "$evidence/usage-conditions.csv")"
+  repair open_entries > /dev/null
+  check "a pair to compare is listed" "7 5 done orientation" "$(xargs < "$evidence/open-entries.tsv")"
+  cp "$work/manifest" "$evidence/repair/manifest.json"
+else
+  echo "skipped - usage conditions: exiftool is not installed"
+fi
+mv "$work/exiftool" "$work/bin/exiftool"
+hash -r
 
 # Sample of the first destructive run.
 hash="$(printf 'a%.0s' {1..64})"

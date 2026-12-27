@@ -186,8 +186,12 @@ which defines the `repair` command, the login and every step.
 
 - `plan` audits the photos of an export of associations and writes the manifest;
 - `run` reports what a batch would do, and does it only with `--execute`;
-- `settle` closes an entry repaired by hand, if the server agrees;
-- `check` compares every closed entry with the server.
+- `accept` records that a person compared the new copies with their originals;
+- `contest` reopens a closed entry whose copy is wrong;
+- `save` keeps the original of a repair by hand;
+- `settle` closes an entry repaired by hand, if the server agrees and the
+  original is saved;
+- `check` compares every closed entry with the server and the saved files.
 
 All of them need `--project`. The workspace must be a private folder outside the
 repository: it holds the manifest, the original photos and their copies.

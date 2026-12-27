@@ -23,7 +23,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - the server copy, which is the guarantee for every new reference;
   - the content preset and the signed upload contract, so staging objects are clean too;
   - the import upload.
-- **Repair batch.** A local, resumable tool replaces the photos of pending submissions that do not pass that audit, through the deployed Admin and upload functions. It is a dry run unless its execution is requested for a named project.
+- **Repair batch.** A local, resumable tool replaces the photos of pending submissions that do not pass that audit, through the deployed Admin and upload functions. It is a dry run unless its execution is requested for a named project, and a person compares every copy with its saved original.
 - **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is change 2B, recorded in #69 as a prerequisite of change 4; this change is 2A. Images hotlinked from third-party hosts are out of scope, as recorded in #69: the tool counts them apart and never as clean.
 - **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy all passed between 2026-12-19 and 2026-12-23. The measurement scripts are not part of the change; they stay in the history of its PR.
 
