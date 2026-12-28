@@ -14,6 +14,7 @@ import {
 } from "../_shared/cloudinary.ts";
 import type { Database } from "../_shared/database.types.ts";
 import {
+  handleRequest,
   ImportedAssetError,
   importObservedAssets,
   importSourceAssetIfEligible,
@@ -1456,4 +1457,95 @@ Deno.test("recovery that cannot read the records destroys nothing", async () => 
     }),
     null,
   );
+});
+
+Deno.test("the report of a finished run says how it was sent, and a skipped one is no report", async (t) => {
+  const environment: Record<string, string> = {
+    IMPORT_EXTERNAL_EVENTS_CRON_SECRET: "secret",
+    EXTERNAL_EVENTS_IMPORTER_USER_ID: "00000000-0000-4000-8000-000000000001",
+    SUPABASE_URL: "http://database.test",
+    SUPABASE_SERVICE_ROLE_KEY: "key",
+    CLOUDINARY_CLOUD_NAME: "test",
+    CLOUDINARY_API_KEY: "key",
+    CLOUDINARY_API_SECRET: "secret",
+  };
+  const original = {
+    get: Deno.env.get,
+    fetch: globalThis.fetch,
+    Date: globalThis.Date,
+  };
+  Deno.env.get = (name) => environment[name];
+  globalThis.fetch = (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith("http://database.test/")) {
+      assert(url.endsWith("/rpc/recoverable_external_event_images"));
+      return Promise.resolve(Response.json([]));
+    }
+    assert(url.startsWith("https://eventimolise.it/"));
+    return Promise.resolve(
+      url.includes("date=")
+        ? Response.json({ success: true, events: [] })
+        : new Response("<p>31 Dicembre 2099</p>"),
+    );
+  };
+  const send = async (now: string, body: Record<string, unknown>) => {
+    globalThis.Date = class extends original.Date {
+      constructor(...values: [] | [number]) {
+        super(values.length ? values[0] : now);
+      }
+    } as DateConstructor;
+    try {
+      const response = await handleRequest(
+        new Request("http://importer.test/", {
+          method: "POST",
+          headers: { "x-import-secret": "secret" },
+          body: JSON.stringify(body),
+        }),
+      );
+      assertEquals(response.status, 200);
+      return await response.json();
+    } finally {
+      globalThis.Date = original.Date;
+    }
+  };
+  const winter = "2027-01-14T23:00:01Z";
+  const summer = "2027-07-14T22:00:01Z";
+  try {
+    for (
+      const [now, body, mode] of [
+        [winter, { mode: "scheduled" }, "scheduled"],
+        [summer, { mode: "scheduled" }, "scheduled"],
+        [winter, { mode: "manual" }, "manual"],
+        // Sent by hand without a mode, also at midnight.
+        [summer, {}, "manual"],
+      ] as const
+    ) {
+      await t.step(`${now} ${JSON.stringify(body)}`, async () => {
+        const report = await send(now, body);
+        assertEquals([report.mode, report.dry_run], [mode, false]);
+        assertEquals([
+          report.observations_processed,
+          report.images_destroyed_in_batch,
+          report.images_failed_in_batch,
+          report.images_unrecorded_in_batch,
+        ], [0, 0, 0, 0]);
+      });
+    }
+    await t.step("a dry run says its mode too", async () => {
+      const report = await send(winter, { dry_run: true });
+      assertEquals([report.mode, report.dry_run], ["manual", true]);
+    });
+    await t.step("the other hour of the cron is skipped", async () => {
+      for (const now of ["2027-01-14T22:00:01Z", "2027-07-14T23:00:01Z"]) {
+        const report = await send(now, { mode: "scheduled" });
+        assertEquals(
+          [report.skipped, Object.hasOwn(report, "observations_processed")],
+          [true, false],
+        );
+      }
+    });
+  } finally {
+    Deno.env.get = original.get;
+    globalThis.fetch = original.fetch;
+  }
 });

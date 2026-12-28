@@ -90,7 +90,7 @@ Every importer run that is not dry SHALL first destroy again the refused images,
 - **THEN** the image is destroyed only if no row references it, and otherwise it is kept
 
 ### Requirement: The recovery of a batch is not a complete recovery
-The importer SHALL report, for its batch only, the images that Cloudinary confirmed as absent, those not confirmed, and the confirmed ones whose state was not recorded. The operator SHALL consider the recovery complete only when a run that ended after the release reported a batch without failures and the database then holds no refused image, and no unreferenced image with an unknown outcome. Refused, due and still waiting images SHALL be distinct.
+The importer SHALL report, for its batch only, the images that Cloudinary confirmed as absent, those not confirmed, and the confirmed ones whose state was not recorded. The operator SHALL consider the recovery complete only when the verified run of the cron reported a batch without failures and the database then holds no refused image, and no unreferenced image with an unknown outcome. Refused, due and still waiting images SHALL be distinct.
 
 #### Scenario: More images than a batch
 - **GIVEN** eleven images can be recovered
@@ -112,6 +112,30 @@ The importer SHALL report, for its batch only, the images that Cloudinary confir
 #### Scenario: No usable report
 - **WHEN** the report is missing or expired, or the run could not read what to recover
 - **THEN** the check is not verified, also when no image is open
+
+#### Scenario: Counts that are not valid
+- **WHEN** one of the three counts is missing, null, negative, not a whole number or not a number, or they exceed the batch or contradict each other
+- **THEN** the check is not verified, and it does not fail with an error
+
+### Requirement: The importer is verified by its own scheduled run
+The report of a finished run SHALL say whether it was scheduled or manual. The operator SHALL accept only the report of the run that the importer's job started at the last midnight in Rome, after the release. That start SHALL be chosen before its outcome is known. A queued request is not a finished run. When more than one answer can belong to that start, the check SHALL be not verified.
+
+#### Scenario: Run by hand after a cron that failed
+- **GIVEN** the cron did not start, failed, or queued a request that had no usable answer
+- **WHEN** a request by hand succeeds and no image is open
+- **THEN** the check is not verified
+
+#### Scenario: Run by hand after a valid run
+- **WHEN** a manual request follows the valid run of the cron
+- **THEN** the outcome is still the one of the run of the cron
+
+#### Scenario: The other hour of the cron
+- **WHEN** the job also starts an hour before or after midnight in Rome, in winter or in summer time
+- **THEN** that start is neither the run to verify nor its failure
+
+#### Scenario: Two possible answers
+- **WHEN** another scheduled report, or a failed or unreadable answer, has a time that could be the one of that start
+- **THEN** the check is not verified
 
 ### Requirement: Promotion does not publish unsanitized uploads
 Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy. A URL that seems to name such an upload, in a form that does not resolve, SHALL be refused in the same way.

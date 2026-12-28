@@ -1582,85 +1582,375 @@ Deno.test("the runbook lists the import images that nobody uses or that stay ope
   });
 });
 
-Deno.test("the recovery of imports is verified only by a report and a database without open images", async () => {
+const importerJob = "import-external-events-eventimolise-provenance";
+const validCounts = {
+  images_destroyed_in_batch: 1,
+  images_failed_in_batch: 0,
+  images_unrecorded_in_batch: 0,
+};
+
+/**
+ * One night of the importer, read with the query of the runbook at `at`. Times
+ * are seconds from the last midnight in Rome.
+ */
+async function importerNight(
+  test: (night: {
+    tx: Sql;
+    at: Date;
+    read: () => Promise<unknown[][]>;
+    clear: () => Promise<void>;
+    start: (
+      seconds?: number,
+      values?: Record<string, unknown>,
+    ) => Promise<unknown>;
+    respond: (
+      body: unknown,
+      seconds?: number,
+      values?: Record<string, unknown>,
+    ) => Promise<unknown>;
+    report: (
+      counts?: Record<string, unknown>,
+      seconds?: number,
+      values?: Record<string, unknown>,
+    ) => Promise<unknown>;
+  }) => Promise<void>,
+  { at, resumed = -3_600 }: { at?: Date; resumed?: number } = {},
+) {
+  const query = await runbookSql("-- open import images");
+  await rolledBack(async (tx) => {
+    const instant = at ?? new Date();
+    const [{ midnight }] = await tx`
+      select date_trunc('day', ${instant}::timestamptz at time zone 'Europe/Rome')
+        at time zone 'Europe/Rome' as midnight`;
+    const time = (seconds: number) =>
+      new Date(midnight.getTime() + seconds * 1_000);
+    // Never by chance while the run of this midnight could be going.
+    const now = at ??
+      new Date(Math.max(instant.getTime(), time(300).getTime()));
+    const [{ jobid }] = await tx`
+      select cron.schedule(${importerJob}, '0 22,23 * * *', 'select 1') as jobid`;
+    let next = 900_000_000;
+    const respond = (
+      body: unknown,
+      seconds = 1,
+      values: Record<string, unknown> = {},
+    ) =>
+      tx`insert into net._http_response ${
+        tx({
+          id: ++next,
+          status_code: 200,
+          timed_out: false,
+          created: time(seconds),
+          content: typeof body === "string" ? body : JSON.stringify(body),
+          ...values,
+        })
+      }`;
+    const clear = async () => {
+      await tx`delete from net._http_response`;
+      await tx`delete from cron.job_run_details`;
+      await tx`delete from public.external_event_image_uploads`;
+    };
+    await clear();
+    await test({
+      tx,
+      at: now,
+      clear,
+      respond,
+      read: async () =>
+        (await tx.unsafe(
+          query.replace("<time of the resume>", time(resumed).toISOString())
+            .replaceAll("now()", `'${now.toISOString()}'::timestamptz`),
+        )).map((row) => [row.result, row.situation]),
+      start: (seconds = 0, values = {}) =>
+        tx`insert into cron.job_run_details ${
+          tx({
+            runid: ++next,
+            jobid,
+            username: "postgres",
+            command: "select 1",
+            status: "succeeded",
+            return_message: "1 row",
+            start_time: time(seconds),
+            ...values,
+          })
+        }`,
+      report: (counts = validCounts, seconds = 1, values = {}) =>
+        respond(
+          {
+            source: "eventimolise",
+            dry_run: false,
+            mode: "scheduled",
+            observations_processed: 3,
+            errors: [],
+            ...counts,
+          },
+          seconds,
+          values,
+        ),
+    });
+  });
+}
+
+const verified = [["recovery verified", null]];
+
+Deno.test("only the run of the cron at this midnight verifies the importer", async () => {
+  await importerNight(async ({ tx, read, clear, start, respond, report }) => {
+    const manual = (seconds = 3_600) =>
+      report({ ...validCounts, mode: "manual" }, seconds);
+    const notStarted = [[
+      "not verified: the cron has not started at this midnight, after the resume",
+      null,
+    ]];
+    const noReport = [[
+      "not verified: no report of the run, or it expired",
+      null,
+    ]];
+    const failed = [["not verified: a request of that time failed", null]];
+    const ambiguous = [[
+      "not verified: more than one answer can be of that run",
+      null,
+    ]];
+
+    // The cron never starts, whatever answers.
+    await manual();
+    await report();
+    assertEquals(await read(), notStarted);
+    // The other window of the day, in summer before or in winter after midnight.
+    await start(-3_600 + 1);
+    await start(3_600);
+    await respond({ source: "eventimolise", skipped: true }, 3_601);
+    await report(validCounts, 3_602);
+    assertEquals(await read(), notStarted);
+    // The run of the day before, also if its answer has not expired.
+    await clear();
+    await start(-86_400);
+    await report(validCounts, -86_399);
+    assertEquals(await read(), notStarted);
+
+    // The statement fails, and a request by hand succeeds.
+    await clear();
+    await start(0, { status: "failed", return_message: "ERROR" });
+    await manual();
+    await report();
+    assertEquals(await read(), [[
+      "not verified: the cron statement failed",
+      null,
+    ]]);
+
+    // It queues a request that times out, fails, is skipped or cannot be read.
+    for (
+      const [body, values] of [
+        ["", { status_code: null, timed_out: true, content: null }],
+        ["", { status_code: null, error_msg: "refused", content: null }],
+        [{ code: "SOURCE_DISCOVERY_FAILED" }, { status_code: 502 }],
+        [{ source: "eventimolise", skipped: true }, {}],
+        ["<html>", {}],
+        ["[1]", {}],
+        ['{"observations_processed":1,"mode":"sched', {}],
+        // Correct JSON that jsonb refuses.
+        ['{"mode":"scheduled","errors":["\\u0000"]}', {}],
+        ['{"mode":"scheduled","images_failed_in_batch":1e999999}', {}],
+      ] as const
+    ) {
+      await clear();
+      await start();
+      await respond(body, 1, values);
+      await manual();
+      assertEquals(await read(), failed);
+      // Neither does a report of that time, that nobody can tell apart.
+      await report(validCounts, 60);
+      assertEquals(await read(), ambiguous);
+    }
+
+    // Its answer is missing, or expired, or is of an earlier version.
+    await clear();
+    await start();
+    await manual(1);
+    assertEquals(await read(), noReport);
+    await report({ ...validCounts, mode: undefined });
+    await report({ ...validCounts, dry_run: true });
+    await respond({ mode: "scheduled", run_id: 1 });
+    await report(validCounts, -1);
+    await report(validCounts, 161);
+    assertEquals(await read(), noReport);
+
+    // Requests by hand, in the same minute or later, change nothing.
+    await report();
+    assertEquals(await read(), verified);
+    await report({ ...validCounts, images_failed_in_batch: 5, mode: "manual" });
+    await respond("", 3_600, { status_code: 500 });
+    await start(3_600);
+    await respond({ source: "eventimolise", skipped: true }, 3_601);
+    assertEquals(await read(), verified);
+    await report();
+    assertEquals(await read(), ambiguous);
+
+    // A later start of the same midnight that failed is not hidden by this one.
+    await clear();
+    await start();
+    await report();
+    await start(600, { status: "failed" });
+    assertEquals(await read(), [[
+      "not verified: the cron statement failed",
+      null,
+    ]]);
+
+    // The report could be the one of another job.
+    await clear();
+    await start();
+    await report();
+    await start(0, {
+      jobid: 1,
+      command: "select 'import_external_events_function_url'",
+    });
+    assertEquals(await read(), [[
+      "not verified: another job called the importer",
+      null,
+    ]]);
+    await tx`update cron.job_run_details set command = 'select 2' where jobid = 1`;
+    assertEquals(await read(), verified);
+
+    await tx`select cron.alter_job(jobid, active := false) from cron.job where jobname = ${importerJob}`;
+    assertEquals(await read(), [["not verified: the job is not active", null]]);
+    await tx`select cron.unschedule(${importerJob})`;
+    assertEquals(await read(), [[
+      "not verified: not exactly one importer job",
+      null,
+    ]]);
+  });
+
+  // The importer was resumed after the start of this midnight.
+  await importerNight(async ({ read, start, report }) => {
+    await start();
+    await report();
+    assertEquals(await read(), [[
+      "not verified: the cron has not started at this midnight, after the resume",
+      null,
+    ]]);
+  }, { resumed: 1 });
+});
+
+Deno.test("midnight in Rome is found in winter, in summer and when the clocks change", async () => {
+  for (
+    const [at, utc] of [
+      ["2027-01-15T04:00:00Z", "2027-01-14T23:00:00Z"],
+      ["2027-07-15T04:00:00Z", "2027-07-14T22:00:00Z"],
+      ["2027-03-28T04:00:00Z", "2027-03-27T23:00:00Z"],
+      ["2027-03-29T04:00:00Z", "2027-03-28T22:00:00Z"],
+      ["2027-10-31T04:00:00Z", "2027-10-30T22:00:00Z"],
+      ["2027-11-01T04:00:00Z", "2027-10-31T23:00:00Z"],
+    ]
+  ) {
+    await importerNight(async ({ read, start, respond, report }) => {
+      // Both starts of the cron, of which the importer skips one.
+      for (const hour of [22, 23]) {
+        const time = new Date(utc);
+        time.setUTCHours(hour);
+        const answered = { created: new Date(time.getTime() + 1_000) };
+        await start(0, { start_time: time });
+        if (time.getTime() === new Date(utc).getTime()) {
+          await report(validCounts, 0, answered);
+        } else await respond({ skipped: true }, 0, answered);
+      }
+      assertEquals(await read(), verified, at);
+    }, { at: new Date(at), resumed: -7_200 });
+  }
+  // The request of the cron can still be answered, or time out.
+  await importerNight(async ({ read, start, report }) => {
+    await start();
+    await report();
+    assertEquals(await read(), [[
+      "not verified: the run may still be going",
+      null,
+    ]]);
+  }, { at: new Date("2027-01-14T23:02:00Z") });
+});
+
+Deno.test("only a report with three valid counts verifies the recovery", async () => {
+  await importerNight(async ({ read, clear, start, report }) => {
+    const names = Object.keys(validCounts);
+    const invalid: Record<string, unknown>[] = [
+      { images_failed_in_batch: 0 },
+      {},
+      ...names.flatMap((name) =>
+        [undefined, null, 0.5, -1, "0", "none", "", true, [0], {}, 11, 1e300]
+          .map((value) => ({ ...validCounts, [name]: value }))
+      ),
+      // Whole numbers that do not agree.
+      { ...validCounts, images_unrecorded_in_batch: 2 },
+      {
+        ...validCounts,
+        images_destroyed_in_batch: 6,
+        images_failed_in_batch: 5,
+      },
+    ];
+    for (const counts of invalid) {
+      await clear();
+      await start();
+      await report(counts);
+      assertEquals(
+        await read(),
+        [["not verified: the counts of the report are not valid", null]],
+        JSON.stringify(counts),
+      );
+    }
+    for (const destroyed of [0, 1, 10]) {
+      await clear();
+      await start();
+      await report({ ...validCounts, images_destroyed_in_batch: destroyed });
+      assertEquals(await read(), verified);
+    }
+  });
+});
+
+Deno.test("the recovery of imports is verified only with no open image in the database", async () => {
   await withSubmission(async (fixture, { id }) => {
-    const query = await runbookSql("-- open import images");
     const used = crypto.randomUUID();
     await fixture`insert into public.submissions_assets (content_submission_id, url, width, height)
       values (${id}, ${`https://res.cloudinary.com/c/image/upload/v1/${used.toUpperCase()}.webp`}, 1, 1)`;
-    await rolledBack(async (tx) => {
-      await tx`delete from public.external_event_image_uploads`;
-      const resumed = new Date(Date.now() - 3_600_000).toISOString();
-      const read = async () =>
-        (await tx.unsafe(query.replace("<time of the resume>", resumed)))
-          .map((row) => [row.result, row.situation]);
-      let request = 900_000_000;
-      const respond = (response: Record<string, unknown>) =>
-        tx`insert into net._http_response ${
-          tx({ id: ++request, status_code: 200, timed_out: false, ...response })
-        }`;
-      const report = (destroyed: number, failed = 0, unrecorded = 0) =>
-        respond({
-          content: JSON.stringify({
-            observations_processed: 3,
-            images_destroyed_in_batch: destroyed,
-            images_failed_in_batch: failed,
-            images_unrecorded_in_batch: unrecorded,
-            errors: [],
-          }),
-        });
+    await importerNight(async ({ tx, at, read, start, report }) => {
       const record = async (
         state: string,
         hours = 0,
         name: string = crypto.randomUUID(),
       ) => {
         await tx`insert into public.external_event_image_uploads (public_id, state, claimed_at)
-          values (${name}, ${state}, now() - make_interval(hours => ${hours}))`;
+          values (${name}, ${state}, ${at}::timestamptz - make_interval(hours => ${hours}))`;
         return name;
       };
       const settle = (name: string) =>
         tx`update public.external_event_image_uploads set state = 'destroyed' where public_id = ${name}`;
-
-      // No open image, but no report of a finished run after the resume either.
-      const missing = [["not verified: no report of a run since then", null]];
-      assertEquals(await read(), missing);
-      await respond({
-        created: new Date(Date.now() - 2 * 3_600_000),
-        content: '{"observations_processed":1,"images_failed_in_batch":0}',
-      });
-      await respond({ status_code: null, timed_out: true });
-      await respond({ status_code: 502, content: '{"code":"SOURCE"}' });
-      await respond({ content: '{"skipped":true}' });
-      await respond({ content: '{"dry_run":true,"errors":[]}' });
-      assertEquals(await read(), missing);
-
-      // The run could not read what to recover, or is of the earlier version.
-      await respond({
-        content:
-          '{"observations_processed":3,"errors":[{"stage":"recover_images"}]}',
-      });
-      assertEquals(await read(), [
-        ["not verified: the run did not recover images", null],
-      ]);
+      const batch = async (destroyed: number, failed = 0, unrecorded = 0) => {
+        await tx`delete from net._http_response`;
+        await report({
+          images_destroyed_in_batch: destroyed,
+          images_failed_in_batch: failed,
+          images_unrecorded_in_batch: unrecorded,
+        });
+      };
+      await start();
 
       // Eleven images could be recovered, and the batch destroyed ten.
       const eleventh = await record("refused");
-      await report(10);
+      assertEquals(await read(), [
+        ["not verified: no report of the run, or it expired", "refused"],
+      ]);
+      await batch(10);
       assertEquals(await read(), [["open", "refused"]]);
       await settle(eleventh);
-      assertEquals(await read(), [["recovery verified", null]]);
+      assertEquals(await read(), verified);
 
       // Confirmed by Cloudinary and not recorded, or not confirmed.
       for (const [failed, unrecorded] of [[0, 1], [1, 0]]) {
-        await report(1, failed, unrecorded);
+        await batch(1, failed, unrecorded);
         assertEquals(await read(), [["open: the batch was partial", null]]);
       }
-      await report(1);
+      await batch(1);
 
       // An image that a row uses is safe, and is no work left.
       await record("started", 30, used);
       await record("associated", 30);
-      assertEquals(await read(), [["recovery verified", null]]);
+      assertEquals(await read(), verified);
       const names = [
         await record("started", 25),
         await record("started", 23),

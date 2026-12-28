@@ -1045,16 +1045,25 @@ The app does not change.
    **The limit is not what is available.** `prepare-cloudinary-upload` makes one
    call for each photo, before any limit of this change, and every new attempt
    of a submission makes them again. So also:
-   - record the remaining calls in the busiest hour of a normal day, and shortly
-     before 03:20 UTC, the time of the cleanup. Fewer than 100 at that time are
-     not enough for a full scan;
+   - record the remaining calls and the time of the renewal, in the busiest hour
+     and shortly before 03:20 UTC, the time of the cleanup, on several days.
+     Fewer than 100 before the cleanup are not enough for the largest scan. 100
+     or more are not a guarantee: nothing reserves them, and uploads, new
+     attempts and any other user of the account can take them meanwhile;
    - record what Supabase Auth allows in production: anonymous sign-ins per hour
      and address, and whether a CAPTCHA is on. The repository does not say it:
-     `config.toml` describes the local stack only. Do not turn the CAPTCHA on
-     here: the installed apps send no token and could not sign in;
-   - with these numbers the owner decides on the open question of the design
-     about the lookups of `prepare-cloudinary-upload`. Record the decision in the
-     PR before step 2.
+     `config.toml` describes the local stack only. These limits slow down new
+     accounts, not a user who is already signed in. Do not turn the CAPTCHA on:
+     the installed apps send no token and could not sign in. If it is already on,
+     stop and find out how guests sign in;
+   - with these numbers the owner takes the decisions of the Open Questions of the
+     design. Record them in the PR before step 2.
+
+   If the allowance is used up later: read the calls left and the time of the
+   renewal with `admin_api_allowance`, and wait for the renewal. Uploads go on
+   meanwhile, without the search for duplicates. Then send the cleanup again
+   until it is complete. `prepare-cloudinary-upload` does not log who calls it,
+   so who used the calls can be found only if the logs of the platform show it.
 2. Suspend the importer with the statement of step 1.2 and wait 400 seconds. An
    old importer would leave records without an image, and images without a
    record.
@@ -1069,25 +1078,51 @@ The app does not change.
    one cannot be deployed, stop with the importer suspended: every mix of
    versions after the migration is safe, except an old importer.
 5. Wait 400 seconds after the last deploy, then resume the importer as in step
-   1.10, and record the time of `select clock_timestamp()` right after it. Its
-   next run is at midnight in Rome. Once that run has ended, and within six hours
-   because `pg_net` then deletes its answer, read the database:
+   1.10, and record the time of `select clock_timestamp()` right after it. The
+   check needs the run that the cron itself starts at the next midnight in Rome.
+   A run sent by hand never replaces it. Read the database from three minutes
+   after that midnight, and within six hours, because `pg_net` then deletes the
+   answer:
 
    ```sql
    -- open import images
-   with report as (
-     -- Only a run that is not dry and reached its end answers this count.
-     select body
-     from (
-       select id, created, status_code,
-         case when content is json object then content::jsonb end as body
-       from net._http_response
-     ) as response
-     where created > '<time of the resume>'::timestamptz
-       and status_code = 200
-       and body ? 'observations_processed'
-     order by id desc
+   with job as (
+     select count(*) as jobs, min(jobid) as jobid, bool_and(active) as active
+     from cron.job
+     where jobname = 'import-external-events-eventimolise-provenance'
+   ), start as (
+     -- The start at the last midnight in Rome, whatever its hour in UTC. The job
+     -- also starts an hour before or after it, and that run is only skipped.
+     select details.runid, details.jobid, details.status, details.start_time,
+       details.start_time + interval '160 seconds' as answered_by
+     from cron.job_run_details as details
+     join job on job.jobid = details.jobid
+     where details.start_time > '<time of the resume>'::timestamptz
+       and date_trunc('hour', details.start_time at time zone 'Europe/Rome')
+         = date_trunc('day', now() at time zone 'Europe/Rome')
+     order by details.runid desc
      limit 1
+   ), answer as (
+     select response.status_code,
+       case
+         when pg_input_is_valid(response.content, 'jsonb')
+           and response.content is json object then response.content::jsonb
+       end as body
+     from net._http_response as response
+     -- pg_net records the time of the request, or in other versions of the answer.
+     join start on response.created between start.start_time and start.answered_by
+   ), report as (
+     -- Everything that can be the answer to that start, before any choice.
+     select count(*) filter (where scheduled) as reports,
+       count(*) filter (where failed) as failures,
+       (array_agg(body) filter (where scheduled))[1] as body
+     from (
+       select body,
+         status_code = 200 and body ? 'observations_processed'
+           and body @> '{"mode": "scheduled", "dry_run": false}' as scheduled,
+         status_code is distinct from 200 or body is null or body ? 'skipped' as failed
+       from answer
+     ) as answers
    ), upload as (
      select uploads.*, exists (
          select 1 from public.submissions_assets
@@ -1110,21 +1145,47 @@ The app does not change.
    )
    select
      case
-       when report.body is null then 'not verified: no report of a run since then'
-       when not report.body ? 'images_failed_in_batch'
-         then 'not verified: the run did not recover images'
+       when job.jobs <> 1 then 'not verified: not exactly one importer job'
+       when not job.active then 'not verified: the job is not active'
+       when start.runid is null
+         then 'not verified: the cron has not started at this midnight, after the resume'
+       when start.status is distinct from 'succeeded'
+         then 'not verified: the cron statement failed'
+       when now() <= start.answered_by then 'not verified: the run may still be going'
+       when exists (
+         select 1 from cron.job_run_details as other
+         where other.jobid <> start.jobid
+           and other.command like '%import_external_events_function_url%'
+           and other.start_time between start.start_time - interval '160 seconds'
+             and start.answered_by
+       ) then 'not verified: another job called the importer'
+       when report.reports = 0 and report.failures = 0
+         then 'not verified: no report of the run, or it expired'
+       when report.reports = 0 then 'not verified: a request of that time failed'
+       when report.reports > 1 or report.failures > 0
+         then 'not verified: more than one answer can be of that run'
+       -- Whole numbers that agree, in a batch of at most 10. Anything missing or of
+       -- another type makes the answer null, and never an error.
+       when (report.body @@ 'strict
+         $.images_destroyed_in_batch.floor() == $.images_destroyed_in_batch &&
+         $.images_failed_in_batch.floor() == $.images_failed_in_batch &&
+         $.images_unrecorded_in_batch.floor() == $.images_unrecorded_in_batch &&
+         $.images_failed_in_batch >= 0 && $.images_unrecorded_in_batch >= 0 &&
+         $.images_unrecorded_in_batch <= $.images_destroyed_in_batch &&
+         $.images_destroyed_in_batch + $.images_failed_in_batch <= 10
+       ') is not true then 'not verified: the counts of the report are not valid'
        when unsettled.public_id is not null then 'open'
-       when (report.body ->> 'images_failed_in_batch')::integer
-         + (report.body ->> 'images_unrecorded_in_batch')::integer > 0
+       when report.body @@ '$.images_failed_in_batch > 0 || $.images_unrecorded_in_batch > 0'
          then 'open: the batch was partial'
        else 'recovery verified'
      end as result,
-     unsettled.*,
+     start.start_time as cron_started_at, unsettled.*,
      report.body -> 'images_destroyed_in_batch' as destroyed_in_batch,
      report.body -> 'images_failed_in_batch' as failed_in_batch,
      report.body -> 'images_unrecorded_in_batch' as unrecorded_in_batch
-   from (values (1)) as always
-   left join report on true
+   from job
+   cross join report
+   left join start on true
    left join unsettled on true
    order by unsettled.claimed_at;
    ```
@@ -1143,9 +1204,24 @@ The app does not change.
 
    `unrecorded_in_batch` counts images that Cloudinary confirmed as gone and the
    database did not record: the next run finds them absent and closes them.
-   With `not verified` the run may be still going, or it timed out, failed, or
-   its answer expired. In every one of these cases task 5.4 stays open: wait for
-   the next nightly run and read again. Do not settle a row by hand.
+
+   With `not verified` nothing is known about that night, also when an earlier
+   run or one sent by hand succeeded, and when no image is open. Task 5.4 stays
+   open: find the cause, wait for the next midnight and read again. Do not settle
+   a row by hand.
+   - `succeeded` in `cron.job_run_details` is only the statement that queues the
+     request. The proof is the report, with `"mode": "scheduled"`. An earlier
+     version of the importer reports no mode, so it is never verified.
+   - `pg_cron` does not keep the `request_id`: its `return_message` is only
+     `1 row`. So the report is matched by its mode and by its time, from the
+     start of the job to 160 seconds later: the request has 120 to answer. Any
+     other failed, unreadable or skipped answer of that time makes it
+     **ambiguous**, also when it belongs to another function.
+   - The match rests on one rule: only the cron sends `"mode": "scheduled"`. By
+     hand, send `manual` or no mode, and nothing at all in those three minutes.
+     The database cannot tell a request that breaks the rule from the one of the
+     cron if the answer of the cron was lost.
+   - A role sees only its own jobs: run it as the one that schedules them.
 6. **Look for images of earlier imports**, which have no record. A refused image
    whose destroy failed, or an image of the run that ended with
    `WORKER_RESOURCE_LIMIT`, can still be public. This only reads, and uses one
@@ -1200,10 +1276,10 @@ The app does not change.
 Each run of the importer first destroys what earlier runs left: at once a
 refused image, after 24 hours one whose outcome was never known, and never one
 that a row references. The query of step 5 lists what is still open, privately,
-also later: its situations are always valid, and only its `result` needs a run
-after the given time. An image that is still `refused` or `uncertain, due` after
-two runs is an incident: read the function's log and Cloudinary's status. Never
-delete an uncertain one by hand.
+also later: its situations are always valid, and only its `result` needs the
+answer of the last midnight. An image that is still `refused` or
+`uncertain, due` after two runs is an incident: read the function's log and
+Cloudinary's status. Never delete an uncertain one by hand.
 
 ## 2. Dry run (task 5.2)
 

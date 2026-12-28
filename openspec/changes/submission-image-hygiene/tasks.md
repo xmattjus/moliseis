@@ -175,6 +175,11 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - a report that is missing, expired, timed out, or without a recovery: not verified;
   - refused, due and waiting images are told apart, and one that a row uses is not work left.
 - [x] 3.18 Review the two accepted risks on the code (What a late destroy can reach and Limit on failed copies in the design). Verify with tests that six accounts use up the shared limit and a refused attempt does not prolong it, and that without the Admin API a photo is still signed with `overwrite=false`, never replaced, and found as a duplicate again afterwards.
+- [x] 3.19 Verify the importer by the run of its cron (Import record in the design). The report says its `mode`. Verify with a function test and the SQL of the runbook:
+  - a cron that did not start, failed, or queued a request without a usable answer, followed by a run by hand that succeeds: not verified;
+  - a run by hand after a valid one, and the start that is skipped, in winter, in summer and on the days when the clocks change: the right run is read;
+  - two answers that can be of the same start, or another job that calls the importer: not verified;
+  - each of the three counts missing, null, fractional, negative, textual or out of range: not verified, without an SQL error.
 
 ## 4. Flutter
 
@@ -211,11 +216,11 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - promoting a pending submission with an upload-name asset is refused with `asset_not_sanitized`.
 
   Reported by the operator on 2026-12-28, in the PR: zero ambiguous references, audit of 307 of 307 images clean, 277 repairs accepted and none open, the usage conditions reviewed, the hold released and the importer active with a limit of 5. The upload `late` was signed at 18:03:09 UTC and uploaded at 18:09:36 UTC of 2026-12-27, and the operator attests that all four deploys had answered success before it. The exact time of the last deploy was not recovered. This task asks for the order, not for that time, so the attestation is accepted; the window of about 18:07 UTC written in 1.9 agrees with it. The first run of the cron with the limit of 5 was not observed: it is checked in 5.4.
-- [ ] 5.4 Release the corrections of 2.5, 3.12 to 3.14, 3.16 and 3.17 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
+- [ ] 5.4 Release the corrections of 2.5, 3.12 to 3.14, 3.16, 3.17 and 3.19 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
   - the hourly allowance of the Admin API, at least 500, and the calls left in the busiest hour and before 03:20 UTC;
-  - the limits of anonymous sign-ins and the CAPTCHA of the production project, and the decision of the owner on the open question of the design;
+  - the limits of anonymous sign-ins and the CAPTCHA of the production project, and the decisions of the owner on the open questions of the design;
   - that the migration was applied with the importer suspended, and that the deployed functions are the ones of the checkout;
-  - `recovery verified` from the runbook's query, after a run of the importer's cron has ended: a report without failures and no open image in the database;
+  - `recovery verified` from the runbook's query, for the run that the cron itself started at midnight in Rome after the release, never for one sent by hand: a valid report without failures and no open image in the database;
   - how many import images from before the record no row uses, and that the owner decided on each.
 - [ ] 5.2 Run `cleanup-submission-images` in dry-run mode, with its secret and the version of 5.4. Verify by recording in the PR the result of that request, the counts per prefix, the images that a run can list per prefix, `room_to_double` true (an empty answer is not verified), and that nothing was destroyed.
 

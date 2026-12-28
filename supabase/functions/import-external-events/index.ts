@@ -743,6 +743,7 @@ export async function handleRequest(request: Request): Promise<Response> {
   const baseReport = {
     source: parsed.source,
     dry_run: parsed.dryRun,
+    mode: parsed.mode,
     listing_pages: discovery.pagesFetched,
     discovered_dates: discovery.dates.length,
     discovered_events: sourceEvents.length,
