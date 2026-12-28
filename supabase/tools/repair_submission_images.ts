@@ -693,6 +693,8 @@ async function repairEntry(
     let submission = await pending();
     if (!hasReplacement(submission, entry)) throw refuse("replacement_missing");
     if (hasOriginal(submission, entry)) {
+      // It can be days since it was saved, and this is its last other copy.
+      await readOriginal(workspace, entry);
       await deleteOriginal(dependencies, manifest, entry);
       submission = await pending();
     }

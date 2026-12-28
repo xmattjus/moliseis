@@ -1504,8 +1504,10 @@ async function refusedCopy(
     };
     services.statuses.set(submission, "pending");
     if (submission <= refused) {
-      const bytes = new TextEncoder().encode(`original ${submission}`);
-      const file = `originals/${submission}-${asset_id}.jpg`;
+      const bytes = services.stored.get(
+        url.replace(/^.*\/v\d+\//, "").replace(".png", ""),
+      )!.bytes;
+      const file = `originals/${submission}-${asset_id}.png`;
       await Deno.mkdir(`${workspace}/originals`, { recursive: true });
       await Deno.writeFile(`${workspace}/${file}`, bytes);
       Object.assign(entry, {
@@ -1704,6 +1706,74 @@ for (const incident of incidents) {
         without_original: 0,
         missing: 0,
       });
+    }));
+}
+
+for (const state of ["associated", "verified"] as const) {
+  Deno.test(`the original stays on the server while its saved file is lost or damaged, from ${state}`, () =>
+    bench(async ({ services, workspace, entries, save }) => {
+      const submission = 126;
+      const { asset_id, original } = await refusedCopy(services, workspace, {
+        accepted: 121,
+        done: 4,
+      });
+      if (state === "verified") {
+        const manifest = await loadManifest(workspace);
+        Object.assign(manifest.entries[submission - 1], {
+          state,
+          problem: null,
+        });
+        await saveManifest(workspace, manifest);
+      }
+      const before = await entries();
+      const rows = structuredClone(services.rows);
+      const file = `${workspace}/${original!.file}`;
+      const retry = () =>
+        main(
+          retryOfRefused(workspace, submission, "--execute"),
+          services.dependencies,
+        ) as Promise<Record<string, unknown>>;
+
+      for (
+        const damage of [
+          () => Deno.remove(file),
+          () => Deno.writeTextFile(file, "damaged"),
+        ]
+      ) {
+        await damage();
+        const result = await retry();
+        assertEquals([result.completed, result.stopped], [
+          0,
+          "saved_original_damaged",
+        ]);
+        assertEquals(mutations(services), []);
+        assertEquals(services.rows, rows);
+        // The copy was checked, and no other entry moved.
+        assertEquals(
+          await entries(),
+          before.with(submission - 1, {
+            ...before[submission - 1],
+            state: "verified",
+            problem: "saved_original_damaged",
+          }),
+        );
+      }
+
+      // The server still has it, so it can be saved again.
+      await save(submission, asset_id);
+      assertEquals((await entries())[submission - 1].original, original);
+
+      // A lost answer to the deletion needs no file: nothing is left to lose.
+      once(services, "admin deleteAsset", "lost_response");
+      assertEquals((await retry()).stopped, "outcome_unknown");
+      await Deno.remove(file);
+      services.calls = [];
+      assertEquals((await retry()).completed, 1);
+      assertEquals(mutations(services), []);
+      assertEquals((await entries())[submission - 1].state, "done");
+      assertEquals(services.photos(submission).map(({ id }) => id), [
+        5000 + submission,
+      ]);
     }));
 }
 

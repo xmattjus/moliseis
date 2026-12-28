@@ -135,6 +135,9 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - another toolkit, source, namespace, text, comment, CDATA, instruction, padding or NUL byte, and a second packet in either order, are not clean;
   - EXIF, IPTC, other XMP and an unknown colour profile beside the packet keep their categories;
   - the retry of 3.7 gives the same result from the checkpoint of the third incident.
+- [x] 3.10 In `repair_submission_images.ts`, read the saved original again and check its digest right before every deletion, also when a repair resumes from its copy. Verify with tests, from both checkpoints of that state:
+  - a missing or damaged file stops the batch with the original still on the submission and no other entry changed, and the repair goes on after the file is saved again;
+  - a deletion whose answer was lost is still recovered without the file.
 
 ## 4. Flutter
 

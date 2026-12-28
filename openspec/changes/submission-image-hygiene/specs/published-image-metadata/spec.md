@@ -137,6 +137,11 @@ The tool that replaces the photos of pending submissions in batches SHALL change
 - **WHEN** the operator requests its execution again and the same replacement passes
 - **THEN** the original photo is deleted only after that audit, nothing is uploaded or added, and the submission stays pending with the replacement to be compared by a person
 
+#### Scenario: Saved original lost before the deletion
+- **GIVEN** a replacement is confirmed and clean, and the original photo is still on the submission
+- **WHEN** the original file saved privately is missing or is not the one that was saved
+- **THEN** the original photo is not deleted, the batch stops and the repair stays open
+
 #### Scenario: Photo lost after its repair
 - **GIVEN** every repair is recorded as closed
 - **WHEN** a replacement is no longer on its submission

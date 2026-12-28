@@ -272,6 +272,18 @@ refused_retry() { # <block>
 check "its retry is a dry run" "run--submission8--retry--limit1" "$(refused_retry "refused copy retry")"
 check "and executed only when asked" "run--submission8--retry--limit1--execute" \
   "$(refused_retry "refused copy retry, for real")"
+# The saved original, before the retry.
+original="$evidence/repair/originals/8-2.png"
+echo original > "$original"
+saved_original() {
+  repair "refused='{\"original\": {\"file\": \"originals/8-2.png\", \"sha256\": \"$(echo original | sha256sum | cut -d' ' -f1)\"}}'
+    $(cat "$(block "saved original of the refused copy")")"
+}
+check "the saved original is checked before the retry" savedoriginalintact "$(saved_original)"
+echo damaged > "$original"
+check "a damaged one stops it" STOP:savedoriginalmissingordamaged "$(saved_original)"
+rm "$original"
+check "and so does a missing one" STOP:savedoriginalmissingordamaged "$(saved_original)"
 fail_entries "$refused, $refused"
 check "two refused copies are not this case" refused "$(refused_copy "refused copy")"
 fail_entries "$(sed 's/replacement_not_clean/size_changed/' <<< "$refused")"

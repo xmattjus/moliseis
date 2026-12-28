@@ -193,16 +193,32 @@ the hold, the importer suspended and the cleanup unscheduled.
    # changes since the batch
    git status --short supabase
    git diff --name-only "${operational_commit:?}" HEAD -- supabase
-   git diff --name-only "${deployed_commit:?}" HEAD -- supabase/functions supabase/migrations \
-     supabase/tools/repair_submission_images.ts
+   git diff --name-only "${deployed_commit:?}" HEAD -- supabase/functions supabase/migrations
    ```
 
    The first command lists nothing, and the second only what was reviewed. The
    third may list only files of `import-external-events`, which the repair never
    calls: do not deploy it here, it has its own gate in
    [Resume after the image correction](#resume-after-the-image-correction).
-   Without `repair_submission_images.ts` in these lists the manifest is read as
-   before. Any other file needs a decision first. Then set the variables again,
+   Any other file needs a decision first.
+
+   If the second list has `repair_submission_images.ts`, read what changed in it,
+   commit by commit:
+
+   ```sh
+   # changes of the repair tool
+   git log --oneline "${operational_commit:?}..HEAD" -- supabase/tools/repair_submission_images.ts
+   git diff "$operational_commit" HEAD -- supabase/tools/repair_submission_images.ts
+   git diff "$operational_commit" HEAD -- supabase/tools/repair_submission_images.ts |
+     grep -E '^[-+].*(VERSION|saveManifest|loadManifest)' || echo "same format of the manifest"
+   ```
+
+   For this retry only one change matters: in `repairEntry`, from `verified`, the
+   call to `readOriginal` right before the one to `deleteOriginal` (task 3.10).
+   The last line must be `same format of the manifest`: only then the manifest is
+   read as before. Anything else needs a decision first.
+
+   Then set the variables again,
    `evidence` and `repair_workspace` as they were, and define the functions of
    steps 1.12 and 1.13. Each incident has its own folder, named by you, so that
    it never replaces the evidence of another:
@@ -282,6 +298,19 @@ the hold, the importer suspended and the cleanup unscheduled.
    It must be `pending`, with the `asset_id` and `url` of the entry and the `id`
    and `url` of its `replacement`. In the Admin app the original is the cover. Any
    difference is a reason to stop.
+
+   Then check the original saved on this machine, in the shell of point 2:
+
+   ```sh
+   # saved original of the refused copy
+   jq -r '"\(.original.sha256)  \(.original.file)"' <<< "${refused:?}" |
+     (cd "${repair_workspace:?}" && sha256sum --status -c -) &&
+     echo "saved original intact" || echo "STOP: saved original missing or damaged"
+   ```
+
+   If it is not intact, do not retry. The server still has the original, so
+   `repair save`, as in step 8 of the repair, downloads it again and refuses any
+   other file. Then repeat this check.
 5. **Dry run** of that entry only:
 
    ```sh
@@ -301,8 +330,8 @@ the hold, the importer suspended and the cleanup unscheduled.
    repair run --submission "${refused_submission:?}" --retry --limit 1 --execute
    ```
 
-   It audits the stored copy again, saves it in `copies`, and only then deletes
-   the original. It uploads and adds nothing. `selected` and `completed` must be
+   It audits the stored copy again, saves it in `copies`, checks the digest of
+   the saved original, and only then deletes the one on the server. It uploads and adds nothing. `selected` and `completed` must be
    1, `stopped` `null` and `problems` `{}`, with one more `done` and no
    `associated`. If it stops, the entry stays where it is: do not insist.
 7. **Compare before accepting.** `repair check` must answer `"inconsistent": 0`
@@ -845,7 +874,8 @@ the final check is not accepted before.
    | `place_taken` | Someone added a photo. Agree with them which one goes, then the same command. |
    | `photo_not_new` | The server answered with a photo that was already there, or of another repair. It does **not** mean that the two show the same picture: delete nothing for this reason. Find out what happened, then `--retry`, or repair by hand. |
    | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
-   | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`, `saved_original_damaged` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
+   | `saved_original_damaged` | Nothing was deleted. Find out what changed the file, then `repair save` (step 8) downloads it again, and the same command goes on. If it cannot be downloaded, stop. |
+   | `replacement_missing`, `replacement_not_a_copy`, `submission_missing` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
    | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a [colour profile](#resume-after-a-copy-refused-for-its-colour-profile) or a [verified XMP packet](#resume-after-a-copy-refused-for-its-xmp-packet) there is a procedure. |
 
    For `asset_copy_unavailable`, the log of `admin-content-submissions` says why
