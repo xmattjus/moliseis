@@ -312,7 +312,10 @@ Deno.test("a listing that fails or reaches a limit leaves the run incomplete", a
 
   const whole = listing(() => {});
   const { body } = await whole.run();
-  assertEquals([body.complete, body.listing_pages], [true, 6]);
+  assertEquals(
+    [body.complete, body.uploads_pages, body.copies_pages],
+    [true, 3, 3],
+  );
   assertEquals(counts(body), [[6, 0, 6, 0], [6, 0, 6, 0]]);
 
   // What was listed is still checked and destroyed.
@@ -329,20 +332,26 @@ Deno.test("a listing that fails or reaches a limit leaves the run incomplete", a
     );
   });
   const cappedRun = (await capped.run()).body;
-  assertEquals([cappedRun.complete, cappedRun.listing_pages], [false, 53]);
+  assertEquals(
+    [cappedRun.complete, cappedRun.uploads_pages, cappedRun.copies_pages],
+    [false, 50, 3],
+  );
   assertEquals(counts(cappedRun), [[100, 100, 0, 0], [6, 0, 6, 0]]);
   const again = (await capped.run()).body;
   assertEquals(again.complete, false);
   assertEquals(counts(again), [[100, 100, 0, 0], [0, 0, 0, 0]]);
 
   // A slow first prefix leaves time for the second, and half of the budget is
-  // kept for the checks and the destroys. The start is not listing time.
+  // kept for the checks and the destroys. The start uses the time of the first.
   const slow = listing((world) => {
     world.pageMs = 20_000;
     world.startMs = 5_000;
   });
   const slowRun = (await slow.run()).body;
-  assertEquals([slowRun.complete, slowRun.listing_ms], [false, 60_000]);
+  assertEquals(
+    [slowRun.complete, slowRun.uploads_ms, slowRun.copies_ms],
+    [false, 40_000, 20_000],
+  );
   assertEquals(counts(slowRun), [[4, 0, 4, 0], [2, 0, 2, 0]]);
 });
 
@@ -394,6 +403,111 @@ Deno.test("a sample is found among the candidates by hash, and never named", asy
     "not_listed",
   );
   assertEquals(Object.hasOwn((await new World().run()).body, "sample"), false);
+});
+
+Deno.test("a destructive run destroys nothing unless its sample is a candidate of a complete scan", async (t) => {
+  const name = `${uploads}sample`;
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
+  );
+  const sample = {
+    created_at: old,
+    public_id_sha256: digest.toHex(),
+  };
+  const others = Array.from(
+    { length: 600 },
+    (_, index) => image(`${uploads}${index}`),
+  );
+  const cases: [
+    string,
+    (world: World) => void,
+    { sample: string; complete: boolean; candidates: number },
+  ][] = [
+    ["absent", (world) => {
+      world.images[uploads] = others;
+    }, { sample: "not_listed", complete: true, candidates: 601 }],
+    ["uploaded again with another date", (world) => {
+      world.images[uploads][0] = image(name, "2026-12-02T00:00:00Z");
+    }, { sample: "not_listed", complete: true, candidates: 601 }],
+    ["referenced", (world) => {
+      world.referenced.add(name);
+    }, { sample: "not_candidate", complete: true, candidates: 601 }],
+    // In both, the sample is a candidate of a batch that was checked.
+    ["check of another batch failed", (world) => {
+      world.failedChecks.add(1);
+    }, { sample: "candidate", complete: false, candidates: 500 }],
+    ["partial listing", (world) => {
+      world.listingFailsAfterPages = 1;
+    }, { sample: "candidate", complete: false, candidates: 501 }],
+  ];
+  for (const [title, configure, expected] of cases) {
+    await t.step(title, async () => {
+      const world = new World();
+      world.images[uploads] = [image(name), ...others];
+      world.images[copies] = [image(`${copies}orphan`)];
+      configure(world);
+      const { status, body } = await world.run({ dry_run: false, sample });
+      assertEquals(world.attempted, []);
+      const [run] = world.runs;
+      assertEquals(
+        [status, body.sample, body.complete, body.blocked],
+        [200, expected.sample, expected.complete, true],
+      );
+      assertEquals([run.complete, run.blocked], [expected.complete, true]);
+      assertEquals(counts(run), counts(body));
+      const [[, , gone, left], [, , copiesGone, copiesLeft]] = counts(
+        run,
+      ) as number[][];
+      assertEquals([gone, copiesGone], [0, 0]);
+      assertEquals(left + copiesLeft, expected.candidates);
+      const logged = JSON.stringify([world.logs, world.failures, body]);
+      assert(!logged.includes(name) && !logged.includes(digest.toHex()));
+    });
+  }
+
+  await t.step("a valid sample lets every candidate go", async () => {
+    const world = new World();
+    world.images[uploads] = [image(name), ...others];
+    world.images[copies] = [image(`${copies}orphan`)];
+    const { body } = await world.run({ dry_run: false, sample });
+    assertEquals([body.sample, body.blocked], ["candidate", false]);
+    assertEquals(world.attempted.length, 602);
+    assertEquals(counts(world.runs[0]), [[601, 0, 601, 0], [1, 0, 1, 0]]);
+  });
+
+  await t.step("without a sample a run is never blocked", async () => {
+    const world = new World();
+    world.images[uploads] = others;
+    world.failedChecks.add(1);
+    const { body } = await world.run({ dry_run: false, mode: "scheduled" });
+    assertEquals([body.complete, body.blocked], [false, false]);
+    assertEquals(world.attempted.length, 500);
+    // Nothing was going to be destroyed, so nothing is blocked either.
+    const dry = await new World().run({ dry_run: true, sample });
+    assertEquals([dry.body.sample, dry.body.blocked], ["not_listed", false]);
+  });
+});
+
+Deno.test("a run measures its start and each prefix on their own", async () => {
+  const world = new World();
+  world.startMs = 700.4;
+  world.pageMs = 300;
+  world.images[uploads] = Array.from(
+    { length: 1_000 },
+    (_, index) => image(`${uploads}${index}`),
+  );
+  const { body } = await world.run({ dry_run: true });
+  assertEquals(
+    [
+      body.start_ms,
+      body.uploads_pages,
+      body.uploads_ms,
+      body.copies_pages,
+      body.copies_ms,
+      body.duration_ms,
+    ],
+    [701, 2, 600, 1, 300, 1_601],
+  );
 });
 
 Deno.test("a late destroy can remove a photo uploaded again, never its copy, and both apps recover", async () => {

@@ -154,6 +154,7 @@ async function runCleanup(
   const startedAt = now();
   const withinBudget = (share = 1) =>
     now() - startedAt < TIME_BUDGET_MS * share;
+  const elapsed = () => Math.ceil(now() - startedAt);
 
   const store = dependencies.createStore();
   const runId = await store.startRun({
@@ -161,11 +162,13 @@ async function runCleanup(
     mode,
     listingCapacity: MAX_LISTING_PAGES * BATCH_SIZE,
   });
-  // After the database answered, or the time of a page would look longer.
-  const listingStartedAt = now();
+  const startMs = elapsed();
 
   let complete = true;
-  let pages = 0;
+  const pages: number[] = [];
+  // Both deadlines count from the start of the run, so the capacity of a prefix
+  // depends on what came before it: the runbook needs each time on its own.
+  const listedAt = [startMs];
   const listed: CloudinaryListedImage[][] = [];
   for (const [index, prefix] of PREFIXES.entries()) {
     const listing = await dependencies.listImages({
@@ -174,11 +177,11 @@ async function runCleanup(
       // Half of the budget, and a part of it for each prefix.
       mayContinue: () => withinBudget(0.5 * (index + 1) / PREFIXES.length),
     });
-    pages += listing.pages;
+    pages.push(listing.pages);
+    listedAt.push(elapsed());
     complete &&= listing.complete;
     listed.push(listing.images);
   }
-  const listingMs = Math.round(now() - listingStartedAt);
 
   const candidates = PREFIXES.map(() => 0);
   const destroyed = PREFIXES.map(() => 0);
@@ -220,7 +223,17 @@ async function runCleanup(
     }
   }
 
-  if (!dryRun) {
+  const sampleOutcome = sample && await findSample(
+    sample,
+    images,
+    new Set(queue.map(({ publicId }) => publicId)),
+  );
+  // The sample is what will prove this destruction. Without it, or with images
+  // that nobody looked at, the operator did not authorize any destroy.
+  const blocked = !dryRun && sampleOutcome !== undefined &&
+    !(complete && sampleOutcome === "candidate");
+
+  if (!dryRun && !blocked) {
     // Random, so destroys that keep failing cannot always use up the budget
     // before the same other images, nor one prefix before the other.
     queue.sort((left, right) => left.order - right.order);
@@ -249,6 +262,7 @@ async function runCleanup(
   await store.finishRun(runId, {
     ...counts,
     complete,
+    blocked,
     ended_at: new Date().toISOString(),
   });
   return {
@@ -256,17 +270,15 @@ async function runCleanup(
     dry_run: dryRun,
     mode,
     complete,
-    listing_pages: pages,
-    listing_ms: listingMs,
-    duration_ms: Math.round(now() - startedAt),
+    blocked,
+    start_ms: startMs,
+    uploads_pages: pages[0],
+    uploads_ms: listedAt[1] - listedAt[0],
+    copies_pages: pages[1],
+    copies_ms: listedAt[2] - listedAt[1],
+    duration_ms: elapsed(),
     ...counts,
-    ...(sample && {
-      sample: await findSample(
-        sample,
-        images,
-        new Set(queue.map(({ publicId }) => publicId)),
-      ),
-    }),
+    ...(sampleOutcome && { sample: sampleOutcome }),
   };
 }
 

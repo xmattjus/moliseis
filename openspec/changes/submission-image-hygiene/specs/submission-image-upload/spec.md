@@ -62,7 +62,7 @@ When the uploaded image of a new association no longer exists, the server SHALL 
 - **THEN** the server responds with `ASSET_COPY_UNAVAILABLE`, writes nothing, and does not treat the timeout as proof of absence
 
 ### Requirement: Copies of submissions that are not created are limited
-Before copying the images of a new Public submission, the server SHALL reserve them against two hourly limits, per user and shared by all users, enforced by the database also for concurrent requests. Creating the submission SHALL release its reservation. The shared limit and a cleanup run SHALL fit together in the hourly allowance of the Cloudinary Admin API. A replay SHALL reserve nothing, and a refusal SHALL copy nothing and consume no quota.
+Before copying the images of a new Public submission, the server SHALL reserve them against two hourly limits, per user and shared by all users, enforced by the database also for concurrent requests. Creating the submission SHALL release its reservation. The shared limit and a cleanup run SHALL fit together in the hourly limit of the Cloudinary Admin API, which other callers also use. A replay SHALL reserve nothing, and a refusal SHALL copy nothing and consume no quota.
 
 #### Scenario: Batch with a missing photo sent again and again
 - **WHEN** a user keeps sending a submission with valid photos and one that no longer exists
@@ -71,6 +71,10 @@ Before copying the images of a new Public submission, the server SHALL reserve t
 #### Scenario: Many users fail together
 - **WHEN** the reserved images of all users reach 150 within an hour
 - **THEN** further new submissions with photos are refused with the retryable `ASSET_COPY_UNAVAILABLE`, without a copy
+
+#### Scenario: Attempts after the shared limit
+- **WHEN** users keep trying while the shared limit is reached
+- **THEN** the refused attempts reserve nothing, and places are free again only as the reservations of others expire or their submissions are created
 
 #### Scenario: Legitimate retry
 - **WHEN** a submission succeeds after a refused attempt

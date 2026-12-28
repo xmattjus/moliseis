@@ -512,6 +512,64 @@ Deno.test("enforces digest, option, body, and response-header bounds", async () 
   assertEquals(calls.prepare, 0);
 });
 
+Deno.test("without the Admin API every photo still gets its signature, and is never replaced", async () => {
+  // Cloudinary, with the rule of the signed `overwrite=false`.
+  const stored = new Map<string, string>();
+  let limited = 0;
+  const { handler } = createHarness({
+    lookup: (params) =>
+      lookupCloudinaryImage({
+        ...params,
+        fetchImpl: () =>
+          Promise.resolve(
+            limited
+              ? Response.json({ error: { message: "Rate Limit Exceeded" } }, {
+                status: limited,
+              })
+              : stored.has(publicId)
+              ? Response.json({
+                public_id: publicId,
+                secure_url:
+                  `https://res.cloudinary.com/test-cloud/image/upload/v1/${publicId}.webp`,
+                width: 100,
+                height: 200,
+                format: "webp",
+              })
+              : new Response(null, { status: 404 }),
+          ),
+      }),
+    prepareFields: prepareCloudinaryUploadFields,
+  });
+  const send = async (bytes: string) => {
+    const response = await handler(request({ content_sha256: digest }, {
+      authorization: "Bearer token",
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json();
+    if (body.outcome === "duplicate") return "duplicate";
+    assertEquals([body.outcome, body.fields.public_id, body.fields.overwrite], [
+      "authorized",
+      publicId,
+      "false",
+    ]);
+    if (stored.has(publicId)) return "existing";
+    stored.set(publicId, bytes);
+    return "uploaded";
+  };
+  for (const status of [420, 429]) {
+    stored.clear();
+    limited = status;
+    assertEquals([await send("first"), await send("second")], [
+      "uploaded",
+      "existing",
+    ]);
+    // The allowance is back: the lookup saves the upload again.
+    limited = 0;
+    assertEquals(await send("third"), "duplicate");
+    assertEquals(stored.get(publicId), "first");
+  }
+});
+
 Deno.test("actual Cloudinary lookup authentication failures fail closed", async () => {
   for (const status of [401, 403]) {
     const { calls, handler } = createHarness({

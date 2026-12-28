@@ -483,6 +483,7 @@ export type Database = {
       };
       submission_image_cleanup_runs: {
         Row: {
+          blocked: boolean;
           complete: boolean;
           copies_destroyed: number;
           copies_kept: number;
@@ -501,6 +502,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          blocked?: boolean;
           complete?: boolean;
           copies_destroyed?: number;
           copies_kept?: number;
@@ -518,6 +520,7 @@ export type Database = {
           uploads_undestroyed?: number;
         };
         Update: {
+          blocked?: boolean;
           complete?: boolean;
           copies_destroyed?: number;
           copies_kept?: number;

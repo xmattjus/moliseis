@@ -1167,8 +1167,12 @@ async function recordRun(tx: Sql, values: Record<string, unknown> = {}) {
       dry_run: row.dry_run,
       mode: row.mode,
       complete: row.complete,
-      listing_pages: 2,
-      listing_ms: 1_000,
+      blocked: row.blocked,
+      start_ms: 100,
+      uploads_pages: 1,
+      uploads_ms: 500,
+      copies_pages: 1,
+      copies_ms: 500,
       duration_ms: 1_200,
       ...counts,
     } as Record<string, unknown>,
@@ -1229,6 +1233,23 @@ Deno.test("the runbook reads only the run of its own request", async () => {
       (await answer({ uploads_destroyed: 1 }, { sample: "candidate" })).sample,
       "candidate",
     );
+    // A blocked run says so, whether its scan was complete or not.
+    for (
+      const [complete, sample, reason] of [
+        [true, "not_listed", "the sample is not_listed"],
+        [true, "not_candidate", "the sample is not_candidate"],
+        [false, "candidate", "incomplete scan"],
+      ] as const
+    ) {
+      const row = await answer(
+        { complete, blocked: true, uploads_undestroyed: 3 },
+        { sample },
+      );
+      assertEquals(
+        [row.result, row.complete, row.blocked],
+        [`blocked, nothing destroyed: ${reason}`, complete, true],
+      );
+    }
 
     // From here the latest row is a success, of another request.
     const success = await recordRun(tx, { uploads_destroyed: 1 });
@@ -1272,6 +1293,9 @@ Deno.test("the runbook reads only the run of its own request", async () => {
         [{ dry_run: true }, { dry_run: false }],
         [{}, { mode: "scheduled" }],
         [{ complete: false }, { complete: true }],
+        [{ blocked: true }, { blocked: false }],
+        // An earlier version of the function, which would not have blocked.
+        [{}, { blocked: undefined }],
         [{ ended_at: null }, {}],
         [{ started_at: new Date(Date.now() - 3_600_000) }, {}],
       ] as const
@@ -1294,19 +1318,19 @@ Deno.test("the runbook allows destruction only with room for twice the images", 
   const query = await runbookSql("-- run of a request");
   await rolledBack(async (tx) => {
     let request = 900_000_000;
-    for (
-      const [values, pages, ms, images, room] of [
-        // 500 ms a page: the 50 pages are the limit.
-        [{ uploads_listed: 12_500 }, 26, 13_000, 25_000, true],
-        [{ copies_listed: 12_501 }, 27, 13_500, 25_000, false],
-        // 2 seconds a page: 15 pages in 30 seconds.
-        [{ uploads_listed: 3_000 }, 7, 14_000, 7_500, true],
-        [{ copies_listed: 4_000 }, 9, 18_000, 7_500, false],
-        [{ uploads_listed: 100, complete: false }, 1, 10, 25_000, false],
-        [{}, 2, 0, 25_000, true],
-      ] as const
-    ) {
-      const run = await recordRun(tx, { dry_run: true, ...values });
+    const read = async (
+      [uploads, uploadPages, uploadMs]: readonly number[],
+      [copies, copyPages, copyMs]: readonly number[],
+      startMs = 0,
+      values: Record<string, unknown> = {},
+      body: Record<string, unknown> = {},
+    ) => {
+      const run = await recordRun(tx, {
+        dry_run: true,
+        uploads_listed: uploads,
+        copies_listed: copies,
+        ...values,
+      });
       await tx`insert into net._http_response ${
         tx({
           id: ++request,
@@ -1314,15 +1338,85 @@ Deno.test("the runbook allows destruction only with room for twice the images", 
           timed_out: false,
           content: JSON.stringify({
             ...run.body,
-            listing_pages: pages,
-            listing_ms: ms,
+            start_ms: startMs,
+            uploads_pages: uploadPages,
+            uploads_ms: uploadMs,
+            copies_pages: copyPages,
+            copies_ms: copyMs,
+            duration_ms: startMs + uploadMs + copyMs,
+            ...body,
           }),
         })
       }`;
       const [row] = await tx.unsafe(
         query.replace("<request_id>", String(request)),
       );
-      assertEquals([row.images_per_prefix, row.room_to_double], [images, room]);
+      return [row.uploads_per_run, row.copies_per_run, row.room_to_double];
+    };
+    const small = [100, 1, 100] as const;
+
+    // The average page takes 5.5 seconds, but the fourth page of the uploads
+    // would start at 30 seconds, when the worker starts none.
+    assertEquals(
+      await read([1_000, 2, 20_000], [1_000, 2, 2_000]),
+      [1_500, 10_000, false],
+    );
+    // A page starts just before 30 seconds, not at 30 seconds.
+    assertEquals((await read([1_000, 2, 19_998], small))[2], true);
+    assertEquals((await read([1_000, 2, 20_000], small))[2], false);
+    // The start of the run takes time from both.
+    assertEquals((await read([1_000, 2, 16_000], small, 5_999))[2], true);
+    assertEquals((await read([1_000, 2, 16_000], small, 6_000))[2], false);
+    assertEquals((await read([1_000, 2, 100], small, 30_000))[2], false);
+    // The copies start after twice the uploads: 28 seconds, then 4 pages of 10.
+    assertEquals(
+      await read([1_000, 2, 14_000], [1_000, 2, 20_000]),
+      [2_500, 2_000, true],
+    );
+    assertEquals(
+      await read([1_000, 2, 14_000], [1_000, 2, 20_000], 2_000),
+      [2_000, 1_500, false],
+    );
+    // An empty prefix costs its page, however slow.
+    assertEquals(
+      await read([0, 1, 29_000], [1_000, 2, 14_000]),
+      [1_000, 2_500, true],
+    );
+    assertEquals(
+      await read([0, 1, 29_000], [1_000, 2, 22_000]),
+      [1_000, 1_500, false],
+    );
+    // 50 whole pages are the limit of each prefix, however fast.
+    assertEquals(
+      await read([12_500, 25, 2_500], [12_500, 25, 2_500]),
+      [25_000, 25_000, true],
+    );
+    for (const [listed, pages] of [[12_501, 26], [12_500, 26]]) {
+      assertEquals((await read([listed, pages, 2_600], small))[2], false);
+      assertEquals((await read(small, [listed, pages, 2_600]))[2], false);
+    }
+
+    // Without credible times there is no estimate, and never a true.
+    for (
+      const [values, body] of [
+        [{ complete: false }, {}],
+        [{}, { start_ms: undefined }],
+        [{}, { uploads_pages: undefined, listing_pages: 2, listing_ms: 200 }],
+        [{}, { copies_ms: null }],
+        [{}, { uploads_ms: 0 }],
+        [{}, { copies_pages: 0 }],
+        [{}, { copies_pages: 51 }],
+        [{}, { start_ms: -1 }],
+        [{}, { duration_ms: 199 }],
+        [{ uploads_listed: 501 }, {}],
+        // The times of an answer that is not of this run.
+        [{ mode: "scheduled" }, { mode: "manual" }],
+      ] as const
+    ) {
+      assertEquals(
+        await read(small, small, 0, values, body),
+        [null, null, null],
+      );
     }
   });
 });
@@ -1331,6 +1425,8 @@ Deno.test("the runbook proves a run of the cron itself, after its activation", a
   const query = await runbookSql("-- scheduled run");
   const schedule = await runbookSql("select cron.schedule(");
   await rolledBack(async (tx) => {
+    const activate = (run: { id: unknown }) =>
+      tx.unsafe(schedule.replace("<id of the run>", String(run.id)));
     const activation = new Date(Date.now() - 24 * 3_600_000);
     const read = async () => {
       const rows = await tx.unsafe(
@@ -1346,8 +1442,21 @@ Deno.test("the runbook proves a run of the cron itself, after its activation", a
       tx`insert into cron.job_run_details (runid, jobid, username, status, start_time)
         select ${++runid}::bigint, jobid, current_user, ${status}, ${at}::timestamptz from cron.job
         where jobname = 'cleanup-submission-images'`;
+    // Only a run that destroyed something, and everything, can be the reason.
+    const proof = { uploads_destroyed: 1 };
+    for (
+      const values of [
+        { blocked: true, uploads_undestroyed: 1 },
+        { ...proof, blocked: true },
+        { ...proof, dry_run: true },
+        { ...proof, complete: false },
+        { ...proof, ended_at: null },
+        { ...proof, copies_undestroyed: 1 },
+        {},
+      ]
+    ) assertEquals((await activate(await recordRun(tx, values))).length, 0);
     assertEquals(await read(), "not verified: no job");
-    await tx.unsafe(schedule);
+    assertEquals((await activate(await recordRun(tx, proof))).length, 1);
 
     // The cron never starts, whatever ran by hand or before the activation.
     await recordRun(tx, { started_at: minutes(60) });
@@ -1409,6 +1518,9 @@ Deno.test("the status check is not satisfied by runs sent by hand", async () => 
     assertEquals(await read(), [true, false, false]);
     await recordRun(tx, { mode: "scheduled", copies_undestroyed: 1 });
     assertEquals(await read(), [false, false, false]);
+    // A blocked run was not going to destroy them.
+    await recordRun(tx, { blocked: true, uploads_undestroyed: 1 });
+    assertEquals(await read(), [false, false, false]);
     // Each prefix has its own limit.
     await recordRun(tx, {
       uploads_undestroyed: 1,
@@ -1442,7 +1554,6 @@ Deno.test("the runbook checks the sample as Cloudinary describes it now", async 
 
 Deno.test("the runbook lists the import images that nobody uses or that stay open", async () => {
   const unrecorded = await runbookSql("-- imports without a reference");
-  const open = await runbookSql("-- open import images");
   await withSubmission(async (sql, { id }) => {
     const names = {
       used: `Import${crypto.randomUUID().slice(0, 8)}`,
@@ -1464,17 +1575,113 @@ Deno.test("the runbook lists the import images that nobody uses or that stay ope
         ))).map((row) => row.name),
         [names.unused],
       );
-      const listed = (await sql.unsafe(open)).map((row) => row.public_id);
-      assertEquals(
-        [names.refused, names.recent, names.lost].map((name) =>
-          listed.includes(name)
-        ),
-        [true, false, true],
-      );
     } finally {
       await sql`delete from public.external_event_image_uploads
         where public_id in ${sql([names.refused, names.recent, names.lost])}`;
     }
+  });
+});
+
+Deno.test("the recovery of imports is verified only by a report and a database without open images", async () => {
+  await withSubmission(async (fixture, { id }) => {
+    const query = await runbookSql("-- open import images");
+    const used = crypto.randomUUID();
+    await fixture`insert into public.submissions_assets (content_submission_id, url, width, height)
+      values (${id}, ${`https://res.cloudinary.com/c/image/upload/v1/${used.toUpperCase()}.webp`}, 1, 1)`;
+    await rolledBack(async (tx) => {
+      await tx`delete from public.external_event_image_uploads`;
+      const resumed = new Date(Date.now() - 3_600_000).toISOString();
+      const read = async () =>
+        (await tx.unsafe(query.replace("<time of the resume>", resumed)))
+          .map((row) => [row.result, row.situation]);
+      let request = 900_000_000;
+      const respond = (response: Record<string, unknown>) =>
+        tx`insert into net._http_response ${
+          tx({ id: ++request, status_code: 200, timed_out: false, ...response })
+        }`;
+      const report = (destroyed: number, failed = 0, unrecorded = 0) =>
+        respond({
+          content: JSON.stringify({
+            observations_processed: 3,
+            images_destroyed_in_batch: destroyed,
+            images_failed_in_batch: failed,
+            images_unrecorded_in_batch: unrecorded,
+            errors: [],
+          }),
+        });
+      const record = async (
+        state: string,
+        hours = 0,
+        name: string = crypto.randomUUID(),
+      ) => {
+        await tx`insert into public.external_event_image_uploads (public_id, state, claimed_at)
+          values (${name}, ${state}, now() - make_interval(hours => ${hours}))`;
+        return name;
+      };
+      const settle = (name: string) =>
+        tx`update public.external_event_image_uploads set state = 'destroyed' where public_id = ${name}`;
+
+      // No open image, but no report of a finished run after the resume either.
+      const missing = [["not verified: no report of a run since then", null]];
+      assertEquals(await read(), missing);
+      await respond({
+        created: new Date(Date.now() - 2 * 3_600_000),
+        content: '{"observations_processed":1,"images_failed_in_batch":0}',
+      });
+      await respond({ status_code: null, timed_out: true });
+      await respond({ status_code: 502, content: '{"code":"SOURCE"}' });
+      await respond({ content: '{"skipped":true}' });
+      await respond({ content: '{"dry_run":true,"errors":[]}' });
+      assertEquals(await read(), missing);
+
+      // The run could not read what to recover, or is of the earlier version.
+      await respond({
+        content:
+          '{"observations_processed":3,"errors":[{"stage":"recover_images"}]}',
+      });
+      assertEquals(await read(), [
+        ["not verified: the run did not recover images", null],
+      ]);
+
+      // Eleven images could be recovered, and the batch destroyed ten.
+      const eleventh = await record("refused");
+      await report(10);
+      assertEquals(await read(), [["open", "refused"]]);
+      await settle(eleventh);
+      assertEquals(await read(), [["recovery verified", null]]);
+
+      // Confirmed by Cloudinary and not recorded, or not confirmed.
+      for (const [failed, unrecorded] of [[0, 1], [1, 0]]) {
+        await report(1, failed, unrecorded);
+        assertEquals(await read(), [["open: the batch was partial", null]]);
+      }
+      await report(1);
+
+      // An image that a row uses is safe, and is no work left.
+      await record("started", 30, used);
+      await record("associated", 30);
+      assertEquals(await read(), [["recovery verified", null]]);
+      const names = [
+        await record("started", 25),
+        await record("started", 23),
+        await record("refused", 1),
+      ];
+      assertEquals(await read(), [
+        ["open", "uncertain, due"],
+        ["open", "uncertain, within 24 hours"],
+        ["open", "refused"],
+      ]);
+      // It agrees with the function that chooses what to destroy.
+      const recoverable =
+        await tx`select public_id from public.recoverable_external_event_images(100)`;
+      assertEquals(
+        recoverable.map((row) => row.public_id).sort(),
+        [names[0], names[2]].sort(),
+      );
+      for (const name of names) await settle(name);
+      await tx`update public.external_event_image_uploads set state = 'refused' where public_id = ${used}`;
+      assertEquals(await read(), [["open", "refused, but a row uses it"]]);
+    });
   });
 });
 
@@ -1532,6 +1739,27 @@ Deno.test("failed copies are limited for a user and for everybody, also when con
       select count(*)::integer as count from public.submission_copy_reservations
     `;
     assertEquals(count, 1);
+    // Six accounts, each with five failed submissions of five photos, use up
+    // the hour of everybody. A refused attempt does not make it longer.
+    await sql`delete from public.submission_copy_reservations`;
+    for (let account = 0; account < 6; account++) {
+      const guest = crypto.randomUUID();
+      users.push(guest);
+      await sql`insert into auth.users (id, aud, role, is_anonymous)
+        values (${guest}, 'authenticated', 'authenticated', true)`;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        assertEquals((await reserve(guest)).outcome, "reserved");
+      }
+    }
+    const latest = () =>
+      sql`select count(*)::integer as count, max(reserved_at)::text as at
+        from public.submission_copy_reservations`;
+    const [before] = await latest();
+    assertEquals((await reserve(userId, 1)).outcome, "global_limit");
+    assertEquals((await latest())[0], before);
+    await sql`delete from public.submission_copy_reservations`;
+    assertEquals((await reserve()).outcome, "reserved");
+
     // Deleting an account does not give its failed work back.
     await sql`delete from auth.users where id = ${userId}`;
     assertEquals(
@@ -1557,8 +1785,12 @@ Deno.test("the runbook schedules one executable daily destructive request", asyn
     await sql.begin(async (tx) => {
       await tx`select vault.create_secret('http://127.0.0.1:9/cleanup', 'cleanup_submission_images_function_url')`;
       await tx`select vault.create_secret('test-secret', 'cleanup_submission_images_cron_secret')`;
-      await tx.unsafe(schedule);
-      await tx.unsafe(schedule);
+      const { id } = await recordRun(tx as unknown as Sql, {
+        uploads_destroyed: 1,
+      });
+      for (let time = 0; time < 2; time++) {
+        await tx.unsafe(schedule.replace("<id of the run>", String(id)));
+      }
       const jobs = await tx`
         select schedule, active, command from cron.job
         where jobname = 'cleanup-submission-images'

@@ -113,7 +113,7 @@ The cleanup SHALL require a dedicated operator secret, distinct from other cron 
 - **THEN** it responds unauthorized without reading or changing any state
 
 ### Requirement: The cleanup supports a dry run and reports its state
-The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record when it started and ended, whether the cron or a person sent it, whether it was complete, and per prefix how many images it listed, kept, destroyed and left undestroyed. The operator SHALL check these records manually, independently of whether the job runs.
+The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record when it started and ended, whether the cron or a person sent it, whether it was complete, whether it was blocked, and per prefix how many images it listed, kept, destroyed and left undestroyed. The operator SHALL check these records manually, independently of whether the job runs.
 
 #### Scenario: Dry run
 - **WHEN** the operator runs the cleanup in dry-run mode
@@ -124,7 +124,11 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 - **THEN** the operator's periodic check finds no complete run of the cron in the last three days, also when runs were sent by hand
 
 ### Requirement: A run is verified through its own request
-The operator SHALL read the outcome of a run through the identifier of the request that started it, and SHALL accept it only when the response and the recorded run agree on run, mode, completeness, counts and times. A missing or expired response, a timeout, another status or a missing record SHALL be reported as not verified, whatever other runs did. A complete scan, a scan without candidates, candidates left undestroyed and the proof of a destroyed sample SHALL be distinct outcomes.
+The operator SHALL read the outcome of a run through the identifier of the request that started it, and SHALL accept it only when the response and the recorded run agree on run, mode, completeness, counts and times. Anything else SHALL be reported as not verified, whatever other runs did. A complete scan, one without candidates, a blocked run, candidates left undestroyed and the proof of a destroyed sample SHALL be distinct outcomes.
+
+#### Scenario: No usable response
+- **WHEN** the response is missing or expired, timed out or has another status, or its run is not recorded
+- **THEN** the request is reported as not verified
 
 #### Scenario: Wrong secret after a success
 - **GIVEN** an earlier run succeeded
@@ -166,6 +170,23 @@ The first destructive run destroys every candidate, so the operator SHALL send i
 - **WHEN** the sample is eligible on its own but the dry run did not find it as a candidate
 - **THEN** no destructive run is sent
 
+### Requirement: A destructive run with a sample needs that sample
+A destructive run sent with a sample SHALL decide about it after every reference check and before its first destroy. Unless its scan is complete and the sample is one of its candidates, it SHALL destroy nothing, and SHALL be recorded and reported as blocked, separately from whether its scan was complete. A blocked run SHALL NOT allow the daily cleanup to be scheduled. A run without a sample SHALL NOT be blocked.
+
+#### Scenario: Sample gone, uploaded again or referenced
+- **GIVEN** other images are candidates
+- **WHEN** the scan is complete but the sample is missing, has another creation date, or is referenced
+- **THEN** no image is destroyed, and the run is recorded as complete and blocked
+
+#### Scenario: Incomplete scan with a valid sample
+- **GIVEN** the sample is a candidate of a batch that was checked
+- **WHEN** another batch could not be checked, or a prefix was not listed to the end
+- **THEN** no image is destroyed, and the run is recorded as incomplete and blocked
+
+#### Scenario: Scheduled run
+- **WHEN** the cron sends a run, without a sample
+- **THEN** the candidates of the batches that were checked are destroyed, also when the scan is incomplete
+
 ### Requirement: No image is skipped silently
 Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs.
 #### Scenario: A recent image is listed before an old one
@@ -187,8 +208,20 @@ Every run SHALL evaluate both prefixes from their beginning, whatever the listin
 - **THEN** it is recorded as incomplete, and the operator's periodic check finds it
 
 ### Requirement: Both prefixes have capacity
-Each prefix SHALL have its own share of the pages and of the time of a run, so that one cannot leave the other without a scan. The record SHALL show when the images listed under either prefix exceed half of what a run can list there. Destruction SHALL NOT be enabled until a complete dry run shows that each prefix could double and still be listed in full.
+Each prefix SHALL have its own share of the pages and of the time of a run, so that one cannot leave the other without a scan. The record SHALL show when the images listed under either prefix exceed half of what a run can list there. Destruction SHALL NOT be enabled until a complete dry run estimates that each prefix could double and still be listed in full.
 
 #### Scenario: First prefix at its limit
 - **WHEN** the first prefix holds more images than its share
 - **THEN** the second one is still scanned, and the run is incomplete
+
+### Requirement: The capacity is estimated for each prefix
+The estimate SHALL use the pages and times of each prefix, whole pages, the page limit, and the deadlines counted from the start of the run, including the time of the start and of the prefix before. Missing or impossible measures SHALL be inconclusive. The operator instructions SHALL present it as an estimate, not as a guarantee.
+
+#### Scenario: Slow prefix behind a fast one
+- **GIVEN** 1,000 uploads listed in two pages of 10 seconds, and 1,000 copies in two pages of 1 second
+- **WHEN** the operator reads the capacity
+- **THEN** there is no room to double, because the fourth page of the uploads would start after its deadline
+
+#### Scenario: Measures that are missing
+- **WHEN** the answer lacks the time of a prefix, or holds one that is impossible
+- **THEN** the capacity is not verified, and destruction is not enabled

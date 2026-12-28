@@ -71,7 +71,7 @@ The importer SHALL destroy an upload that it refuses for its stored format, beca
 - **THEN** the image is not destroyed
 
 ### Requirement: Later runs recover import images
-Every importer run that is not dry SHALL first destroy again the refused images, and those with an unknown outcome claimed more than 24 hours earlier that no `submissions_assets` or `media` row references. It SHALL report how many it recovered and how many are left. This SHALL NOT depend on the errors that an earlier run reported.
+Every importer run that is not dry SHALL first destroy again the refused images, and those with an unknown outcome claimed more than 24 hours earlier that no `submissions_assets` or `media` row references. Each run recovers a limited batch. This SHALL NOT depend on the errors that an earlier run reported.
 
 #### Scenario: Destroy not confirmed
 - **WHEN** the destroy of a refused import failed or its answer was lost
@@ -88,6 +88,30 @@ Every importer run that is not dry SHALL first destroy again the refused images,
 #### Scenario: Unknown outcome after a day
 - **WHEN** an association had an unknown outcome more than 24 hours earlier
 - **THEN** the image is destroyed only if no row references it, and otherwise it is kept
+
+### Requirement: The recovery of a batch is not a complete recovery
+The importer SHALL report, for its batch only, the images that Cloudinary confirmed as absent, those not confirmed, and the confirmed ones whose state was not recorded. The operator SHALL consider the recovery complete only when a run that ended after the release reported a batch without failures and the database then holds no refused image, and no unreferenced image with an unknown outcome. Refused, due and still waiting images SHALL be distinct.
+
+#### Scenario: More images than a batch
+- **GIVEN** eleven images can be recovered
+- **WHEN** a run destroys ten of them without failures
+- **THEN** the check stays open, with one refused image
+
+#### Scenario: Confirmed but not recorded
+- **WHEN** Cloudinary confirms a destroy and the database does not record it
+- **THEN** the run reports it as unrecorded, the check stays open, and a later run finds the image absent and closes it
+
+#### Scenario: Refusal after the recovery
+- **WHEN** the same run refuses a new image after its recovery, and its destroy is not confirmed
+- **THEN** the check stays open
+
+#### Scenario: Outcome unknown for less than a day
+- **WHEN** an unreferenced image has had an unknown outcome for less than 24 hours
+- **THEN** the check stays open, and no run destroys it yet
+
+#### Scenario: No usable report
+- **WHEN** the report is missing or expired, or the run could not read what to recover
+- **THEN** the check is not verified, also when no image is open
 
 ### Requirement: Promotion does not publish unsanitized uploads
 Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy. A URL that seems to name such an upload, in a form that does not resolve, SHALL be refused in the same way.

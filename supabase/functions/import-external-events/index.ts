@@ -291,24 +291,33 @@ export class ImportedAssetError extends Error {
 /**
  * Private record of an image that the claim created. A failure here changes no
  * outcome: the row stays in its earlier state, which a later run settles.
+ * Returns whether the state was recorded.
  */
 async function recordImageState(
   admin: SupabaseClient<Database>,
   publicId: string,
   state: "associated" | "refused" | "destroyed",
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { error } = await admin.from("external_event_image_uploads")
       .update({ state }).eq("public_id", publicId);
     if (error) throw error;
+    return true;
   } catch {
     console.error("Image state not recorded", state);
+    return false;
   }
 }
 
 /**
  * Destroys what earlier runs left without a reference: refused images, and
  * those of an interrupted run or lost answer once nothing can associate them.
+ *
+ * The counts are of this batch only: more images can be waiting, and the same
+ * run can leave new ones. Only the database says what is still open.
+ *   destroyed:  Cloudinary confirmed that it does not have the image;
+ *   failed:     no confirmation;
+ *   unrecorded: part of `destroyed`, but the row is still open.
  */
 export async function recoverImportedImages(
   admin: SupabaseClient<Database>,
@@ -316,7 +325,11 @@ export async function recoverImportedImages(
     publicId: string,
   ) => ReturnType<typeof attemptCloudinaryDestroy>,
 ): Promise<
-  { images_recovered: number; images_unrecovered: number } | null
+  {
+    images_destroyed_in_batch: number;
+    images_failed_in_batch: number;
+    images_unrecorded_in_batch: number;
+  } | null
 > {
   let images: { public_id: string }[];
   try {
@@ -330,16 +343,18 @@ export async function recoverImportedImages(
     console.error("Image recovery not available");
     return null;
   }
-  const recovered = await Promise.all(images.map(async ({ public_id: id }) => {
+  let destroyed = 0;
+  let unrecorded = 0;
+  await Promise.all(images.map(async ({ public_id: id }) => {
     const outcome = await destroyImage(id);
-    if (outcome !== "ok" && outcome !== "not_found") return false;
-    await recordImageState(admin, id, "destroyed");
-    return true;
+    if (outcome !== "ok" && outcome !== "not_found") return;
+    destroyed++;
+    if (!await recordImageState(admin, id, "destroyed")) unrecorded++;
   }));
-  const count = recovered.filter(Boolean).length;
   return {
-    images_recovered: count,
-    images_unrecovered: recovered.length - count,
+    images_destroyed_in_batch: destroyed,
+    images_failed_in_batch: images.length - destroyed,
+    images_unrecorded_in_batch: unrecorded,
   };
 }
 
@@ -540,7 +555,10 @@ export async function uploadAndPersistImportedAsset(
     row.outcome === "created" && Number.isSafeInteger(row.id) && row.id > 0 &&
     row.url === uploaded.url && row.width === uploaded.width &&
     row.height === uploaded.height
-  ) return await recordImageState(admin, publicId, "associated");
+  ) {
+    await recordImageState(admin, publicId, "associated");
+    return;
+  }
   if (
     !["not_found", "not_pending", "limit_reached"].includes(row.outcome) ||
     row.id !== null || row.url !== null || row.width !== null ||

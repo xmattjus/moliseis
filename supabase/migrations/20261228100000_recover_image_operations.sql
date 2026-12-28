@@ -137,9 +137,12 @@ $function$;
 revoke all on function public.reserve_submission_copies(uuid, integer) from public, anon, authenticated;
 grant execute on function public.reserve_submission_copies(uuid, integer) to service_role;
 
--- A run of the cron and one sent by hand look the same without it.
+-- A run of the cron and one sent by hand look the same without the mode.
 alter table public.submission_image_cleanup_runs
-  add column mode text not null default 'manual' check (mode in ('manual', 'scheduled'));
+  add column mode text not null default 'manual' check (mode in ('manual', 'scheduled')),
+  add column blocked boolean not null default false;
+comment on column public.submission_image_cleanup_runs.blocked is
+  'A destructive run that destroyed nothing, because its sample was not a candidate of a complete scan. Not the same as complete.';
 comment on column public.submission_image_cleanup_runs.listing_capacity is
   'Images that the run could list under each of the two prefixes.';
 

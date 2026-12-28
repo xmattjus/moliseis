@@ -1041,6 +1041,20 @@ The app does not change.
    100 calls for a cleanup run, 150 for failed copies, and the rest for signing
    uploads and for the Admin app. With less, stop: the numbers need a reviewed
    change first.
+
+   **The limit is not what is available.** `prepare-cloudinary-upload` makes one
+   call for each photo, before any limit of this change, and every new attempt
+   of a submission makes them again. So also:
+   - record the remaining calls in the busiest hour of a normal day, and shortly
+     before 03:20 UTC, the time of the cleanup. Fewer than 100 at that time are
+     not enough for a full scan;
+   - record what Supabase Auth allows in production: anonymous sign-ins per hour
+     and address, and whether a CAPTCHA is on. The repository does not say it:
+     `config.toml` describes the local stack only. Do not turn the CAPTCHA on
+     here: the installed apps send no token and could not sign in;
+   - with these numbers the owner decides on the open question of the design
+     about the lookups of `prepare-cloudinary-upload`. Record the decision in the
+     PR before step 2.
 2. Suspend the importer with the statement of step 1.2 and wait 400 seconds. An
    old importer would leave records without an image, and images without a
    record.
@@ -1055,8 +1069,83 @@ The app does not change.
    one cannot be deployed, stop with the importer suspended: every mix of
    versions after the migration is safe, except an old importer.
 5. Wait 400 seconds after the last deploy, then resume the importer as in step
-   1.10. Check in the answer of its next run that `images_unrecovered` is 0 and
-   that no error has the stage `recover_images`.
+   1.10, and record the time of `select clock_timestamp()` right after it. Its
+   next run is at midnight in Rome. Once that run has ended, and within six hours
+   because `pg_net` then deletes its answer, read the database:
+
+   ```sql
+   -- open import images
+   with report as (
+     -- Only a run that is not dry and reached its end answers this count.
+     select body
+     from (
+       select id, created, status_code,
+         case when content is json object then content::jsonb end as body
+       from net._http_response
+     ) as response
+     where created > '<time of the resume>'::timestamptz
+       and status_code = 200
+       and body ? 'observations_processed'
+     order by id desc
+     limit 1
+   ), upload as (
+     select uploads.*, exists (
+         select 1 from public.submissions_assets
+         where strpos(lower(url), uploads.public_id::text) > 0
+       ) or exists (
+         select 1 from public.media where strpos(lower(url), uploads.public_id::text) > 0
+       ) as in_use
+     from public.external_event_image_uploads as uploads
+     where uploads.state in ('refused', 'started')
+   ), unsettled as (
+     select public_id, content_submission_id, claimed_at,
+       case
+         when state = 'refused' and in_use then 'refused, but a row uses it'
+         when state = 'refused' then 'refused'
+         when claimed_at < now() - interval '24 hours' then 'uncertain, due'
+         else 'uncertain, within 24 hours'
+       end as situation
+     from upload
+     where state = 'refused' or not in_use
+   )
+   select
+     case
+       when report.body is null then 'not verified: no report of a run since then'
+       when not report.body ? 'images_failed_in_batch'
+         then 'not verified: the run did not recover images'
+       when unsettled.public_id is not null then 'open'
+       when (report.body ->> 'images_failed_in_batch')::integer
+         + (report.body ->> 'images_unrecorded_in_batch')::integer > 0
+         then 'open: the batch was partial'
+       else 'recovery verified'
+     end as result,
+     unsettled.*,
+     report.body -> 'images_destroyed_in_batch' as destroyed_in_batch,
+     report.body -> 'images_failed_in_batch' as failed_in_batch,
+     report.body -> 'images_unrecorded_in_batch' as unrecorded_in_batch
+   from (values (1)) as always
+   left join report on true
+   left join unsettled on true
+   order by unsettled.claimed_at;
+   ```
+
+   **Only `recovery verified` closes this step**, and it is always a single row.
+   The counts of the report never do: they are of one batch of at most 10
+   images, so 0 failures can leave an eleventh one, and the same run can refuse
+   a new image after its recovery. Otherwise the query has one row for each
+   image that is still open, with its situation:
+   - `refused`: certainly not used, and the next run tries again;
+   - `uncertain, due`: nobody knows whether it was stored, and no row uses it.
+     The next run tries it too;
+   - `uncertain, within 24 hours`: no run touches it before 24 hours from its
+     `claimed_at`. The first run after that settles it;
+   - `refused, but a row uses it`: nothing destroys it. Find out who added it.
+
+   `unrecorded_in_batch` counts images that Cloudinary confirmed as gone and the
+   database did not record: the next run finds them absent and closes them.
+   With `not verified` the run may be still going, or it timed out, failed, or
+   its answer expired. In every one of these cases task 5.4 stays open: wait for
+   the next nightly run and read again. Do not settle a row by hand.
 6. **Look for images of earlier imports**, which have no record. A refused image
    whose destroy failed, or an image of the run that ended with
    `WORKER_RESOURCE_LIMIT`, can still be public. This only reads, and uses one
@@ -1110,20 +1199,11 @@ The app does not change.
 **From here every import is found in the database**, also after a lost answer.
 Each run of the importer first destroys what earlier runs left: at once a
 refused image, after 24 hours one whose outcome was never known, and never one
-that a row references. This lists what is still open, privately:
-
-```sql
--- open import images
-select public_id, content_submission_id, state, claimed_at
-from public.external_event_image_uploads
-where state = 'refused'
-  or (state = 'started' and claimed_at < now() - interval '24 hours')
-order by claimed_at;
-```
-
-It is empty after a run of the importer. An image that stays for two runs is an
-incident: read the function's log and Cloudinary's status. `started` means that
-the association may have succeeded, so do not delete it by hand.
+that a row references. The query of step 5 lists what is still open, privately,
+also later: its situations are always valid, and only its `result` needs a run
+after the given time. An image that is still `refused` or `uncertain, due` after
+two runs is an incident: read the function's log and Cloudinary's status. Never
+delete an uncertain one by hand.
 
 ## 2. Dry run (task 5.2)
 
@@ -1181,23 +1261,21 @@ Only after section 1 and the release of the corrections are complete.
        when answer.status_code is distinct from 200
          then 'not verified: HTTP ' || coalesce(answer.status_code::text, 'error')
        when run.id is null then 'not verified: no run for this answer'
-       when run.ended_at is null
-         -- pg_net records the time of the request, or in other versions of the answer.
-         or not run.started_at between answer.created - interval '160 seconds'
-           and answer.created + interval '160 seconds'
-         or not answer.body @> (
-           to_jsonb(run) - array['id', 'started_at', 'ended_at', 'listing_capacity',
-             'candidates', 'undestroyed']
-         ) then 'not verified: the run differs from its answer'
+       when same.run is not true then 'not verified: the run differs from its answer'
+       when run.blocked then 'blocked, nothing destroyed: ' || case
+         when run.complete then 'the sample is ' || (answer.body ->> 'sample')
+         else 'incomplete scan'
+       end
        when not run.complete then 'incomplete scan'
        when run.candidates = 0 then 'complete scan, no eligible image'
        when run.dry_run then 'complete scan, eligible images found'
        when run.undestroyed > 0 then 'complete scan, images left undestroyed'
        else 'complete scan, no eligible image left: confirm the sample'
      end as result,
-     run.complete and greatest(run.uploads_listed, run.copies_listed) * 2
-       <= capacity.images_per_prefix as room_to_double,
-     capacity.images_per_prefix
+     twice.upload_pages <= capacity.upload_pages
+       and twice.copy_pages <= capacity.copy_pages as room_to_double,
+     capacity.upload_pages * 500 as uploads_per_run,
+     capacity.copy_pages * 500 as copies_per_run
    from request
    left join answer on answer.id = request.request_id
    left join lateral (
@@ -1210,12 +1288,44 @@ Only after section 1 and the release of the corrections are complete.
      ) as counts
      where runs.id = (answer.body ->> 'run_id')::bigint
    ) as run on true
-   -- 30 seconds are certain for each prefix, and at most 50 pages of 500.
    left join lateral (
-     select 500 * least(50, floor(
-       30000 * (answer.body ->> 'listing_pages')::numeric
-         / greatest((answer.body ->> 'listing_ms')::numeric, 1)
-     ))::integer as images_per_prefix
+     select run.ended_at is not null
+       -- pg_net records the time of the request, or in other versions of the answer.
+       and run.started_at between answer.created - interval '160 seconds'
+         and answer.created + interval '160 seconds'
+       and answer.body @> (
+         to_jsonb(run) - array['id', 'started_at', 'ended_at', 'listing_capacity',
+           'candidates', 'undestroyed']
+       ) as run
+   ) as same on true
+   -- The times of this scan, and the pages of one with twice the images. No row
+   -- when a time is missing or impossible: then there is no estimate.
+   left join lateral (
+     select start_ms,
+       uploads_ms / uploads_pages as upload_page_ms,
+       copies_ms / copies_pages as copy_page_ms,
+       greatest(ceil(run.uploads_listed * 2 / 500.0), uploads_pages * 2 - 1) as upload_pages,
+       greatest(ceil(run.copies_listed * 2 / 500.0), copies_pages * 2 - 1) as copy_pages
+     from jsonb_to_record(answer.body) as scan(
+       start_ms numeric, uploads_pages numeric, uploads_ms numeric,
+       copies_pages numeric, copies_ms numeric, duration_ms numeric
+     )
+     where same.run and run.complete
+       and start_ms >= 0 and uploads_ms > 0 and copies_ms > 0
+       and start_ms + uploads_ms + copies_ms <= duration_ms
+       and uploads_pages between greatest(1, ceil(run.uploads_listed / 500.0)) and 50
+       and copies_pages between greatest(1, ceil(run.copies_listed / 500.0)) and 50
+   ) as twice on true
+   -- The function starts a page of uploads only in the first 30 seconds of the
+   -- run, and one of copies, which come after, only in the first 60.
+   left join lateral (
+     select least(50, greatest(0,
+         ceil((30000 - twice.start_ms) / twice.upload_page_ms)
+       ))::integer as upload_pages,
+       least(50, greatest(0, ceil((60000 - twice.start_ms
+         - twice.upload_pages * twice.upload_page_ms) / twice.copy_page_ms
+       )))::integer as copy_pages
+     where twice.start_ms is not null
    ) as capacity on true;
    ```
 
@@ -1223,6 +1333,10 @@ Only after section 1 and the release of the corrections are complete.
      concurrent run succeeded: the request may have been refused, or its run may
      still be going. `HTTP 401` is a secret that differs between the function
      and Vault. Wait 150 seconds, find the cause and send another request.
+   - `blocked, nothing destroyed` is a destructive request that sent no destroy,
+     because its scan was not complete or its sample was not a candidate. The
+     scan itself can be complete: `complete` is about the coverage, `blocked`
+     about the authorization. It never allows step 3.7.
    - `incomplete scan` is not coverage: images that it did not list are not in
      the counts. Read the function's log. `reference_check` can be an ambiguous
      reference: repeat the preflight of step 1.4.
@@ -1230,16 +1344,30 @@ Only after section 1 and the release of the corrections are complete.
      was checked. It never proves that an image was destroyed. Images that no
      longer existed count as destroyed, and in a dry run the candidates count as
      undestroyed.
-5. Record in the PR the result, the counts per prefix, `images_per_prefix`, and
-   that the destroyed counts are zero and the images are still in the Cloudinary
+5. Record in the PR the result, the counts per prefix, `uploads_per_run`,
+   `copies_per_run`, `room_to_double`, and that the destroyed counts are zero and the images are still in the Cloudinary
    console.
-6. **`room_to_double` must be true**, with a complete scan. Each prefix has its
-   own 50 pages and at least 30 seconds, so `images_per_prefix` is what a run
-   can list of each at the speed just measured, and both together use at most
-   100 Admin API calls. If it is false or empty, task 5.3 cannot start: repeat
-   the dry run at another time if a page was slow, otherwise the split of the
-   prefixes described in the design comes first. Do not raise the limits: the
-   time and the hourly allowance are shared with the rest.
+6. **`room_to_double` must be true**, with a complete scan. It says whether twice
+   the images of today, in whole pages, would still be listed in full: each
+   prefix has 50 pages at most, the last page of the uploads must start within 30
+   seconds from the start of the run, and the last one of the copies within 60,
+   after the start of the function and all the uploads. An empty prefix still
+   costs one page. Example: 1,000 uploads in two pages of 10 seconds become four
+   pages, and the fourth cannot start: it is false, however fast the copies are.
+   - **False:** task 5.3 cannot start. Repeat the dry run at another time if a
+     page was slow; otherwise the split of the prefixes described in the design
+     comes first. Do not raise the limits: the time and the hourly allowance are
+     shared with the rest.
+   - **Empty:** not verified. The scan was not complete, or its times are missing
+     or impossible, for example from an earlier version of the function. Task 5.3
+     cannot start either.
+
+   **It is an estimate, not a guarantee.** It uses the average page of one scan,
+   and twice the images is its whole margin: for more images, or for pages that
+   get slower. It does not cover the time of the checks and of the destroys, nor
+   whether 100 Admin API calls are left at that hour. What protects a later run
+   is that a scan that does not fit is recorded as incomplete, and that the status
+   check finds it.
 7. Compare the candidates with what is expected before going on. An unexpectedly
    high count is a reason to stop.
 
@@ -1327,7 +1455,7 @@ the destruction is proved. So do not send it without one.
    - the preflight of step 1.4, which returns no row;
    - the dry run of step 2.3, with the output of `sample_request true` in place
      of `{"dry_run": true}`, and its result with step 2.4. It must be a complete
-     scan with `room_to_double` true and **`sample` = `candidate`**.
+     scan with `room_to_double` true, not empty, and **`sample` = `candidate`**.
 
    The eligibility of step 1 is about one image alone; only `candidate` proves
    that the scan found it. With `not_listed` or `not_candidate`, stop. The run
@@ -1338,11 +1466,16 @@ the destruction is proved. So do not send it without one.
    the same image, and all three delivery forms answered 200, which also puts
    them in the CDN.
 4. Send the request of step 2.3 once, with the output of `sample_request false`
-   as its body, and read its result with step 2.4 and its own `request_id`.
+   as its body, and read its result with step 2.4 and its own `request_id`. The
+   function looks for the sample again, before the first destroy. If the result
+   is `blocked, nothing destroyed`, no destroy was sent, the release is not
+   forward-only yet and nothing is scheduled: find the cause and start again
+   from step 1.
 5. Confirm the destruction. All of this is needed:
-   - the run of that request has `dry_run` false, `sample` = `candidate` and the
-     result `complete scan, no eligible image left`. The counts alone prove
-     nothing about the sample: they include images that Cloudinary did not find;
+   - the run of that request has `dry_run` false, `blocked` false, `sample` =
+     `candidate` and the result `complete scan, no eligible image left`. The
+     counts alone prove nothing about the sample: they include images that
+     Cloudinary did not find;
    - `sample_gone` prints `gone`: the Admin API answers 404, and so do the three
      delivery forms (`total` 3 and `verified` true). A redirect, an error or a
      form still served is not a removal. The sample existed just before and
@@ -1351,12 +1484,16 @@ the destruction is proved. So do not send it without one.
 
    Otherwise the activation is **not verified**: schedule nothing, find the
    cause and send the request again. If the sample is gone without this
-   evidence, take a new one as in step 1. The release is forward-only already.
+   evidence, take a new one as in step 1. Unless the run was blocked, the release
+   is forward-only already.
 6. Record in the PR the counts, and that the sample was confirmed as removed and
    no longer delivered. Do not record its name.
-7. Only after step 5 is confirmed, schedule the daily run, and record the time
-   of `select clock_timestamp()` right after it. Running this again updates the
-   same job. Only the cron sends `"mode": "scheduled"`: never do it by hand.
+7. Only after step 5 is confirmed, schedule the daily run, with the `id` of the
+   run of step 4, and record the time of `select clock_timestamp()` right after
+   it. **No row in the answer means that nothing was scheduled**: that run was
+   dry, blocked, incomplete, or destroyed nothing or not everything. A row does
+   not replace step 5, which the database cannot see. Running this again updates
+   the same job. Only the cron sends `"mode": "scheduled"`: never do it by hand.
 
    ```sql
    select cron.schedule(
@@ -1379,7 +1516,13 @@ the destruction is proved. So do not send it without one.
          timeout_milliseconds := 150000
        ) as request_id;
      $cleanup_command$
-   );
+   )
+   from public.submission_image_cleanup_runs as run
+   where run.id = <id of the run>
+     and not run.dry_run and not run.blocked
+     and run.complete and run.ended_at is not null
+     and run.uploads_destroyed > 0
+     and run.uploads_undestroyed + run.copies_undestroyed = 0;
    ```
 
 8. The next day, prove that the cron itself ran after that time. The run of step
@@ -1423,16 +1566,16 @@ the destruction is proved. So do not send it without one.
 
 ## Status check, at least weekly
 
-It reads the run table, so it also finds a job that no longer runs. Dry runs do
-not count, and neither do runs sent by hand for the first condition: they would
-hide a cron that stopped.
+It reads the run table, so it also finds a job that no longer runs. Dry and
+blocked runs do not count, and neither do runs sent by hand for the first
+condition: they would hide a cron that stopped.
 
 ```sql
 -- status check
 with runs as (
   select *, uploads_undestroyed + copies_undestroyed as undestroyed
   from public.submission_image_cleanup_runs
-  where not dry_run
+  where not dry_run and not blocked
 )
 select
   not exists (
@@ -1477,11 +1620,17 @@ that the run listed, not to the new one.
 
 - **Never at risk:** the photos of submissions and of the site. They are copies,
   whose names are never used twice.
-- **At risk:** a new upload, for the seconds until its submission copies it. The
-  submission or the Admin app then answers `ASSET_UNAVAILABLE`: nothing was
-  saved, the form stays, and sending it again uploads the photo again. The Admin
-  app does it by itself once. It can happen again on the next attempt, with the
-  same way out.
+- **At risk:** a new upload, for the seconds until its submission copies it.
+  Nothing is saved then, and the answer depends on what is certain:
+  - `ASSET_UNAVAILABLE` (409) only when Cloudinary confirmed that the upload does
+    not exist. The Public form stays as it is, and the user sends it again,
+    which uploads the photo again. The Admin app does it by itself once for each
+    photo and Save; after a second refusal it keeps the file and stops, and a
+    new Save is needed;
+  - `ASSET_COPY_UNAVAILABLE` (503) when that is not certain, for example without
+    Admin API calls left. Nothing is lost, and it is sent again later.
+
+  It can happen again on the next attempt, with the same way out.
 
 No check before the destroy can prevent it. Only a destroy bound to one instance
 could, and the one that Cloudinary documents, by `asset_id`, failed on this
@@ -1516,7 +1665,8 @@ account in task 1.2.
 - **The corrections of task 5.4** can be reverted one function at a time, with
   the migration left in place: it only adds. Suspend the importer first, or its
   images have no record. The earlier cleanup records its runs as `manual`, so
-  the scheduled run is not verified with it.
+  the scheduled run is not verified with it, and it destroys without checking
+  its sample: never send it a destructive request.
 - **After it, never.** Do not accept uploads again, not even for a moment and
   not even with the cleanup stopped: a destroy already sent can still take
   effect and reach an image that a new row references. For the same reason, do

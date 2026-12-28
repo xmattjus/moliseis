@@ -70,7 +70,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - promotion of a submission with an upload-name asset returns `asset_not_sanitized` and writes nothing, while one with copies or import URLs is promoted as before.
 - [x] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name, or that is ambiguous. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
 - [x] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
-- [x] 2.5 Add a third migration, compatible with the functions already deployed, with the record of import images written by their claim, the RPC that finds those to recover, the hourly reservations of copies, and the mode of a cleanup run. Verify with database tests that:
+- [x] 2.5 Add a third migration, compatible with the functions already deployed, with the record of import images written by their claim, the RPC that finds those to recover, the hourly reservations of copies, and the mode of a cleanup run and whether it was blocked. Verify with database tests that:
   - the claim and its record are one transaction, and a second claim returns no name;
   - a refused image is found at once, a started one only after 24 hours, and one that a row references never, in any form of its URL;
   - concurrent reservations cannot pass either limit, expired ones free it, and a created submission releases its own;
@@ -163,6 +163,18 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - the SQL of the runbook on an answer that is missing, expired, timed out, refused after a success, of another run, or without a row, and on a cron that did not start;
   - a late destroy that removes an upload made again, once and twice, with the recovery of Public and Admin and every associated copy untouched.
 - [x] 3.15 Bind `repair accept` to the list of pairs that the person compared: a pair that changed after the list is refused, also when the number is the same. Verify with tests of the tool and of the runbook commands.
+- [x] 3.16 In `cleanup-submission-images`, decide about the sample before the first destroy, and answer the start, the pages and the time of each prefix (Authorization of a destructive run and Capacity in the design). Verify with function tests and the SQL of the runbook:
+  - with other candidates, a sample that is absent, uploaded again or referenced, a failed check of another batch and a partial listing: no destroy, and a run recorded as blocked, with its real `complete`;
+  - a valid sample and a complete scan: every candidate is processed; a run of the cron without a sample is unchanged;
+  - no name or digest in the logs or in the answer;
+  - the cron cannot be scheduled from a blocked, dry, incomplete or partial run;
+  - 1,000 uploads in two pages of 10 seconds and 1,000 copies in two of 1 second: no room to double; also a slow start, an empty prefix, the exact deadlines, missing or impossible times, and room for both.
+- [x] 3.17 Count the recovery of imports for its batch only, apart from the state in the database (Import record in the design). Verify with function tests and the SQL of the runbook:
+  - eleven images to recover and ten destroyed: no failure, and one still open;
+  - a confirmed destroy whose state is not written, and a refusal after the recovery of the same run: still open, and closed by a later run;
+  - a report that is missing, expired, timed out, or without a recovery: not verified;
+  - refused, due and waiting images are told apart, and one that a row uses is not work left.
+- [x] 3.18 Review the two accepted risks on the code (What a late destroy can reach and Limit on failed copies in the design). Verify with tests that six accounts use up the shared limit and a refused attempt does not prolong it, and that without the Admin API a photo is still signed with `overwrite=false`, never replaced, and found as a duplicate again afterwards.
 
 ## 4. Flutter
 
@@ -199,15 +211,16 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - promoting a pending submission with an upload-name asset is refused with `asset_not_sanitized`.
 
   Reported by the operator on 2026-12-28, in the PR: zero ambiguous references, audit of 307 of 307 images clean, 277 repairs accepted and none open, the usage conditions reviewed, the hold released and the importer active with a limit of 5. The upload `late` was signed at 18:03:09 UTC and uploaded at 18:09:36 UTC of 2026-12-27, and the operator attests that all four deploys had answered success before it. The exact time of the last deploy was not recovered. This task asks for the order, not for that time, so the attestation is accepted; the window of about 18:07 UTC written in 1.9 agrees with it. The first run of the cron with the limit of 5 was not observed: it is checked in 5.4.
-- [ ] 5.4 Release the corrections of 2.5 and 3.12 to 3.14 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
-  - the hourly allowance of the Admin API, at least 500;
+- [ ] 5.4 Release the corrections of 2.5, 3.12 to 3.14, 3.16 and 3.17 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
+  - the hourly allowance of the Admin API, at least 500, and the calls left in the busiest hour and before 03:20 UTC;
+  - the limits of anonymous sign-ins and the CAPTCHA of the production project, and the decision of the owner on the open question of the design;
   - that the migration was applied with the importer suspended, and that the deployed functions are the ones of the checkout;
-  - a run of the importer's cron afterwards with no image left to recover;
+  - `recovery verified` from the runbook's query, after a run of the importer's cron has ended: a report without failures and no open image in the database;
   - how many import images from before the record no row uses, and that the owner decided on each.
-- [ ] 5.2 Run `cleanup-submission-images` in dry-run mode, with its secret and the version of 5.4. Verify by recording in the PR the result of that request, the counts per prefix, the images that a run can list per prefix, that each could double, and that nothing was destroyed.
+- [ ] 5.2 Run `cleanup-submission-images` in dry-run mode, with its secret and the version of 5.4. Verify by recording in the PR the result of that request, the counts per prefix, the images that a run can list per prefix, `room_to_double` true (an empty answer is not verified), and that nothing was destroyed.
 
   Not done. The operator reported on 2026-12-28 that an earlier version of the function is deployed and that the cleanup is not enabled. A deploy is not a dry run.
-- [ ] 5.3 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check with its three incident conditions, and the forward-only rollback from the design. Send the first destructive run only with an eligible unreferenced image as its sample, still the instance that the test uploaded and a candidate of a complete dry run of the same day. That run destroys every candidate. Schedule the cron only after that image is confirmed as removed from Cloudinary and, in its versioned, unversioned and transformed forms, from the CDN. Verify by recording in the PR one complete production run, read through its own request, with its counts and that confirmation, and then a complete run of the cron itself after the activation.
+- [ ] 5.3 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check with its three incident conditions, and the forward-only rollback from the design. Send the first destructive run only with an eligible unreferenced image as its sample, still the instance that the test uploaded and a candidate of a complete dry run of the same day. That run destroys every candidate, or nothing when it is blocked. A blocked run, or one without `room_to_double` in the dry run of the same day, does not allow the cron. Schedule the cron only after that image is confirmed as removed from Cloudinary and, in its versioned, unversioned and transformed forms, from the CDN. Verify by recording in the PR one complete production run, read through its own request, with its counts and that confirmation, and then a complete run of the cron itself after the activation.
 
 ## Workflow follow-up
 

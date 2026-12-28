@@ -1324,20 +1324,23 @@ Deno.test("a refused import that was not destroyed is destroyed by a later run",
       // Nothing is proved by an uncertain answer, and trying again is safe.
       for (const outcome of ["unknown", "failed"] as const) {
         assertEquals(await records.recover(outcome), {
-          images_recovered: 0,
-          images_unrecovered: 1,
+          images_destroyed_in_batch: 0,
+          images_failed_in_batch: 1,
+          images_unrecorded_in_batch: 0,
         });
       }
       assertEquals(records.states.get("image-1"), "refused");
       assertEquals(await records.recover(), {
-        images_recovered: 1,
-        images_unrecovered: 0,
+        images_destroyed_in_batch: 1,
+        images_failed_in_batch: 0,
+        images_unrecorded_in_batch: 0,
       });
       assertEquals(records.stored.size, 0);
       assertEquals(records.states.get("image-1"), "destroyed");
       assertEquals(await records.recover(), {
-        images_recovered: 0,
-        images_unrecovered: 0,
+        images_destroyed_in_batch: 0,
+        images_failed_in_batch: 0,
+        images_unrecorded_in_batch: 0,
       });
     });
   }
@@ -1354,6 +1357,44 @@ Deno.test("images beyond the limited error list stay recorded, and later runs re
   for (let run = 0; run < 6; run++) await records.recover();
   assertEquals(records.stored.size, 0);
   assertEquals(new Set(records.states.values()), new Set(["destroyed"]));
+});
+
+Deno.test("a batch without failures is not a recovery without images left", async () => {
+  const records = new ImageRecords();
+  await records.import(Array.from({ length: 11 }, (_, index) => index + 1), {
+    mimeType: "image/gif",
+    destroy: "fails",
+  });
+  const open = () =>
+    [...records.states.values()].filter((state) => state !== "destroyed")
+      .length;
+  assertEquals(await records.recover(), {
+    images_destroyed_in_batch: 10,
+    images_failed_in_batch: 0,
+    images_unrecorded_in_batch: 0,
+  });
+  assertEquals(open(), 1);
+
+  // Cloudinary confirms the last one, and the database does not record it.
+  records.failing.add("destroyed");
+  assertEquals(await records.recover(), {
+    images_destroyed_in_batch: 1,
+    images_failed_in_batch: 0,
+    images_unrecorded_in_batch: 1,
+  });
+  assertEquals([records.stored.size, open()], [0, 1]);
+  // The next run finds it absent, and that closes it.
+  records.failing.clear();
+  assertEquals(await records.recover(), {
+    images_destroyed_in_batch: 1,
+    images_failed_in_batch: 0,
+    images_unrecorded_in_batch: 0,
+  });
+  assertEquals(open(), 0);
+
+  // A refusal after the recovery of its own run stays open.
+  await records.import([12], { mimeType: "image/gif", destroy: "lost" });
+  assertEquals(open(), 1);
 });
 
 Deno.test("a lost upload answer or a failed record keeps the image recoverable", async () => {
@@ -1378,8 +1419,9 @@ Deno.test("a lost upload answer or a failed record keeps the image recoverable",
   assertEquals(unrecorded.states.get("image-1"), "started");
   unrecorded.failing.clear();
   assertEquals(await unrecorded.recover(), {
-    images_recovered: 1,
-    images_unrecovered: 0,
+    images_destroyed_in_batch: 1,
+    images_failed_in_batch: 0,
+    images_unrecorded_in_batch: 0,
   });
 });
 
@@ -1398,7 +1440,7 @@ Deno.test("only a certain refusal is recorded as such, an uncertain association 
       [records.states.get("image-1"), records.stored.size],
       [state, stored],
     );
-    assertEquals((await records.recover())?.images_recovered, 0);
+    assertEquals((await records.recover())?.images_destroyed_in_batch, 0);
     assertEquals(records.stored.size, stored);
   }
 });
