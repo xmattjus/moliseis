@@ -291,6 +291,15 @@ check "nor is another problem" refused "$(refused_copy "refused copy")"
 cp "$work/manifest" "$evidence/repair/manifest.json"
 check "another project is refused" refused "$(repair 'release_project_ref=zzzzzzzzzzzzzzzzzzzz; repair check')"
 
+# The two ways to save an original by hand.
+save_original() { # <block> <variables>
+  repair "repair() { echo \"\$*\"; }; submission=8; old_photo=2; $2 $(cat "$(block "$1")")"
+}
+check "an original is saved without a local file" "save--submission8--asset2" "$(save_original "save the original" "")"
+check "or from one, which must be named" refused "$(save_original "save the original from a local file" "")"
+check "and only then is it used" "save--submission8--asset2--file/o.png" \
+  "$(save_original "save the original from a local file" "original_file=/o.png;")"
+
 # Usage conditions: files without a known extension, and originals that nobody saved.
 mv "$work/bin/exiftool" "$work/exiftool" # the stub
 hash -r
@@ -302,11 +311,25 @@ if command -v exiftool > /dev/null; then
   cp "$evidence/repair/manifest.json" "$work/manifest"
   entry() { echo "{submission_id: 7, asset_id: $1, state: \"$2\", problem: null, original: $3}"; }
   jq ".body.entries = [$(entry 1 removed '{file: "originals/7-1.bin"}'), $(entry 2 accepted '{file: "originals/7-2.jpg"}'),
-    $(entry 3 accepted null), $(entry 4 rejected null), $(entry 5 done '{file: "originals/7-5.png", look_at: ["orientation"]}')]" \
+    $(entry 3 accepted null), $(entry 4 rejected null), $(entry 5 done '{file: "originals/7-5.png", look_at: ["orientation"]}'),
+    $(entry 6 removed null) + {without_original: \"owner\"}, $(entry 8 removed '{file: "originals/7-8.png"}') + {without_original: \"owner\"}]" \
     "$work/manifest" > "$evidence/repair/manifest.json"
-  check "each original without a row is counted" "not listed: 2" \
-    "$(export repair_workspace="$evidence/repair"; run "usage conditions" true)"
-  check "by its name" "without original: 7 3 originals/7-5.png" "$(xargs < "$evidence/usage-not-listed.txt")"
+  # What the tool recorded when it saved each file, and then a damaged file that is still read.
+  cp "$fixtures/png_meta.png" "$evidence/repair/originals/7-8.png"
+  for file in 7-1.bin 7-2.jpg 7-8.png; do
+    jq --arg file "originals/$file" --arg digest "$(sha256sum < "$evidence/repair/originals/$file" | cut -d' ' -f1)" \
+      '(.body.entries[] | select(.original.file == $file) | .original.sha256) = $digest' \
+      "$evidence/repair/manifest.json" > "$work/digests" && cp "$work/digests" "$evidence/repair/manifest.json"
+  done
+  exiftool -q -overwrite_original -Artist=other "$evidence/repair/originals/7-8.png"
+  usage() { (export repair_workspace="$evidence/repair"; run "usage conditions" true) | xargs; }
+  check "the decisions of the owner are counted apart from the missing files" "without original: 2 missing: 2" "$(usage)"
+  check "by their names, also with a damaged file that is still read" "7 6 7 8 / 7-3 originals/7-5.png" \
+    "$(xargs < "$evidence/usage-without-original.txt") / $(xargs < "$evidence/usage-missing.txt")"
+  check "which has a row" 1 "$(grep -c '/originals/7-8' "$evidence/usage-conditions.csv")"
+  exiftool -q -overwrite_original -Artist=other "$evidence/repair/originals/7-1.bin"
+  check "a damaged file without a decision is missing, although it has a row" "without original: 2 missing: 3 1" \
+    "$(usage) $(grep -c '/originals/7-1' "$evidence/usage-conditions.csv")"
   check "an unknown extension is read, and so is a file without metadata" 2 \
     "$(grep -c '/originals/7-[12]' "$evidence/usage-conditions.csv")"
   check "with what it says" 1 "$(grep -c '7-1.bin.*SENTINEL copyright' "$evidence/usage-conditions.csv")"

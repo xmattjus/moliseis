@@ -169,11 +169,16 @@ A repair SHALL be accepted only after a person compared the replacement with the
 - **THEN** the final check counts it as removed, not as replaced
 
 ### Requirement: The original of every repair is kept for review
-Every repair, automatic or by hand, SHALL be closed only with its original file saved privately, for the review of its usage conditions before promotion. If the original cannot be saved, the owner SHALL decide whether the content may be published, and the decision SHALL be recorded and counted apart. A missing original, or one without metadata, SHALL NOT be taken for a permission to publish.
+Every repair, automatic or by hand, SHALL be closed only with its original file saved privately, for the review of its usage conditions before promotion. If it cannot be saved, the owner SHALL decide whether the content may be published, recorded and counted apart. That decision closes only a photo left out: a replacement without an original to compare SHALL NOT be closed or accepted. A missing original, or one without metadata, SHALL NOT be taken for a permission to publish.
 
 #### Scenario: Manual repair below the limit
 - **WHEN** an operator replaced a photo by hand and its original is not saved
-- **THEN** the repair cannot be closed until it is saved or the owner decides to go without
+- **THEN** the repair cannot be closed until it is saved, or the photo is left out and the owner decides to go without its original
+
+#### Scenario: Replacement without an original to compare
+- **GIVEN** the original of a replacement cannot be saved and the owner decided that the content may be published
+- **WHEN** the operator tries to close or accept the replacement
+- **THEN** it is refused, the final check is not accepted, and the photo can still be left out with that decision
 
 #### Scenario: Original lost later
 - **WHEN** the saved original of a closed repair is missing or damaged

@@ -138,6 +138,9 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 - [x] 3.10 In `repair_submission_images.ts`, read the saved original again and check its digest right before every deletion, also when a repair resumes from its copy. Verify with tests, from both checkpoints of that state:
   - a missing or damaged file stops the batch with the original still on the submission and no other entry changed, and the repair goes on after the file is saved again;
   - a deletion whose answer was lost is still recovered without the file.
+- [x] 3.11 In the repairs by hand, never close or accept a replacement whose original cannot be verified, whatever the owner decided about the publication. In the runbook, count the decisions to go without an original apart from the files that are missing, and give the two ways to save an original as alternatives. Verify with tests:
+  - a replacement without its original is refused by `settle`, `accept` and `check`, also in a manifest where an earlier version closed it, and a photo left out with a decision is still accepted and counted apart;
+  - the counts of the runbook are those of `repair check`, also with a damaged file that ExifTool still reads.
 
 ## 4. Flutter
 

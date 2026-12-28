@@ -215,6 +215,8 @@ the hold, the importer suspended and the cleanup unscheduled.
 
    For this retry only one change matters: in `repairEntry`, from `verified`, the
    call to `readOriginal` right before the one to `deleteOriginal` (task 3.10).
+   The changes of `settle`, `accept`, `check` and the usage text belong to the
+   repairs by hand (task 3.11), and this retry does not use them.
    The last line must be `same format of the manifest`: only then the manifest is
    read as before. Anything else needs a decision first.
 
@@ -888,11 +890,19 @@ the final check is not accepted before.
    contested. `old_photo` is always the photo of the entry, even if it is gone.
 
    1. Save the original first, however many photos the submission has. This
-      downloads it, also after its photo was deleted, or takes a file that you
-      put in `evidence`. It does nothing if the file is already saved:
+      downloads it, also after its photo was deleted, and does nothing if the
+      file is already saved:
 
       ```sh
+      # save the original
       repair save --submission "${submission:?}" --asset "${old_photo:?}"
+      ```
+
+      **Only if that fails** and you have the original yourself, put it in
+      `evidence`, set `original_file` to its path, and use this command instead:
+
+      ```sh
+      # save the original from a local file
       repair save --submission "${submission:?}" --asset "${old_photo:?}" --file "${original_file:?}"
       ```
 
@@ -915,7 +925,7 @@ the final check is not accepted before.
    If the new photo is wrong again, contest it. The Admin app names an upload
    after its bytes, so the server can have an older one, or a photo, for the same
    file. This makes a file with other bytes and the same picture, whose label the
-   server removes:
+   server removes. Here `original_file` is the one in `originals`:
 
    ```sh
    exiftool -XMP:Label=again -o "${new_file:?}" "${original_file:?}"
@@ -934,8 +944,12 @@ the final check is not accepted before.
      The final check counts it as `removed`, never as replaced;
    - **an original that cannot be saved**, neither downloaded nor from another
      source. Its usage conditions are unknown, which is not the same as none: the
-     owner decides whether the content may be published. Add
-     `--without-original "$decision"` to the `settle` command.
+     owner decides whether the content may be published. That decision says
+     nothing about what a copy shows, and without the original nobody can compare
+     it. So the photo is left out: delete also any copy of it, and add
+     `--without-original "$decision"` to the `settle` command with `--removed`.
+     With `--replacement` the tool refuses it (`original_needed_to_compare`), and
+     the entry stays open.
 9. **Review the usage conditions.** A copy has no author, licence or
    instructions left, and neither a clean audit nor an original without metadata
    is a permission to publish. When no entry is open, this lists those of every
@@ -948,17 +962,24 @@ the final check is not accepted before.
      '-*Author*' '-*Artist*' '-*By-line*' '-*Contact*' '-*Description*' '-*Caption*' \
      '-*Comment*' --ICC_Profile:all --System:all \
      "${repair_workspace:?}/originals" > "$evidence/usage-conditions.csv"
-   jq -r '.body.entries[] | select(.state != "rejected") |
-     .original.file // "without original: \(.submission_id) \(.asset_id)"' \
+   jq -r '.body.entries[] | select(.state == "removed" and .without_original != null) |
+     "\(.submission_id) \(.asset_id)"' "$repair_workspace/manifest.json" > "$evidence/usage-without-original.txt"
+   jq -r '.body.entries[] | select(.state != "rejected" and (.state != "removed" or .without_original == null)) |
+     "\(.original.sha256 // "none") \(.original.file // "\(.submission_id)-\(.asset_id)")"' \
      "$repair_workspace/manifest.json" |
-     while IFS= read -r file; do
-       grep -qF "/$file" "$evidence/usage-conditions.csv" || echo "$file"
-     done > "$evidence/usage-not-listed.txt"
-   echo "not listed: $(wc -l < "$evidence/usage-not-listed.txt" | tr -d ' ')"
+     while read -r digest file; do
+       sha256sum --status -c - 2> /dev/null <<< "$digest  $repair_workspace/$file" &&
+         grep -qF "/$file" "$evidence/usage-conditions.csv" || echo "$file"
+     done > "$evidence/usage-missing.txt"
+   echo "without original: $(wc -l < "$evidence/usage-without-original.txt" | tr -d ' ')"
+   echo "missing: $(wc -l < "$evidence/usage-missing.txt" | tr -d ' ')"
    ```
 
-   `not listed` must be the number of the originals that the owner accepted to
-   go without. A person reads each row, manual repairs and photos left out
+   `without original` must be the number of the decisions of the owner to go
+   without one, and `missing` 0: these are files that should be there and are
+   lost, damaged or not read, listed in `usage-missing.txt`. Both must agree with
+   `originals` of `repair check`. A damaged file can still have a row, which
+   says nothing about the original. A person reads each row, manual repairs and photos left out
    included, and records the decision in that private file: nothing to keep,
    attribution to add to the content, or not to be published. An empty row says
    that the file records nothing: judge it from the source of the submission.
@@ -972,7 +993,7 @@ the final check is not accepted before.
 
     It must answer `"accepted": true`: no entry is open, contested or still to
     compare, every photo is where the manifest says, and every original is saved
-    or was given up by the owner. `by_state.removed` and
+    or, for a photo left out, was given up by the owner. `by_state.removed` and
     `originals.without_original` must be the numbers of the decisions of step 8.
     Then repeat all of step 1.12, with a new count and a new export. **Go on to
     step 1.14 only when both are accepted.** If one is not, the hold stays, task

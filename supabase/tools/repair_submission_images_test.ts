@@ -1343,11 +1343,49 @@ Deno.test("no manual repair is closed without its original", () =>
     await bench.contest(1, a);
     services.rows = services.rows.filter(({ id }) => id !== copyA);
     const [again] = services.addSubmission(1, [services.addCopy("A")]);
-    await settle(1, a, {
-      replacement: again,
-      withoutOriginal: "owner 2026-12-28: may be published",
-    });
-    await bench.accept(1);
+    // His decision is about the publication: nobody can compare this copy.
+    const decision = "owner 2026-12-28: may be published";
+    assertEquals(
+      await stopCode(() =>
+        settle(1, a, { replacement: again, withoutOriginal: decision })
+      ),
+      "original_needed_to_compare",
+    );
+    assertEquals((await bench.entries())[0].state, "contested");
+    // An earlier version of the tool closed it, and could accept it.
+    for (const state of ["done", "accepted"] as const) {
+      const manifest = await loadManifest(workspace);
+      Object.assign(manifest.entries[0], {
+        state,
+        without_original: decision,
+        replacement: {
+          id: again,
+          url: services.rows.find(({ id }) => id === again)!.url,
+        },
+      });
+      await saveManifest(workspace, manifest);
+      if (state === "done") {
+        assertEquals(
+          await stopCode(() => bench.accept(1)),
+          "saved_original_damaged",
+        );
+      }
+      const refused = await check();
+      assertEquals([refused.accepted, refused.originals], [
+        false,
+        { saved: 1, without_original: 0, missing: 1 },
+      ]);
+    }
+    // The earlier decision does not replace the file for another copy either.
+    await bench.contest(1, a);
+    services.rows = services.rows.filter(({ id }) => id !== again);
+    const [last] = services.addSubmission(1, [services.addCopy("A")]);
+    assertEquals(
+      await stopCode(() => settle(1, a, { replacement: last })),
+      "saved_original_damaged",
+    );
+    services.rows = services.rows.filter(({ id }) => id !== last);
+    await settle(1, a, { removed: "owner", withoutOriginal: decision });
     const excepted = await check();
     assertEquals([excepted.accepted, excepted.originals], [
       true,

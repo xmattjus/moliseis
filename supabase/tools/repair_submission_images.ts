@@ -67,7 +67,7 @@ export type Entry = {
   replacement?: { id: number; url: string };
   /** Who decided to leave the photo out, and why. */
   removal?: string;
-  /** Who decided to go on although the original cannot be saved, and why. */
+  /** Who decided to leave it out although its original cannot be saved, and why. */
   without_original?: string;
 };
 
@@ -1048,8 +1048,14 @@ export async function settle(
     }
     if (options.withoutOriginal !== undefined) {
       if (await isSaved(workspace, entry)) throw new Stop("original_is_saved");
+      // The decision is about the publication, not about what the copy shows.
+      if (options.replacement !== undefined) {
+        throw new Stop("original_needed_to_compare");
+      }
       entry.without_original = options.withoutOriginal;
-    } else if (entry.without_original === undefined) {
+    } else if (
+      options.replacement !== undefined || entry.without_original === undefined
+    ) {
       if (!entry.original) throw new Stop("original_not_saved");
       await readOriginal(workspace, entry);
     }
@@ -1123,9 +1129,7 @@ export async function accept(
   const compared = manifest.entries.filter(({ state }) => state === "done");
   if (compared.length !== options.count) throw new Stop("count_mismatch");
   for (const entry of compared) {
-    if (entry.without_original === undefined) {
-      await readOriginal(workspace, entry);
-    }
+    await readOriginal(workspace, entry);
     entry.state = "accepted";
   }
   await saveManifest(workspace, manifest);
@@ -1153,9 +1157,11 @@ export async function check(
       if (submission && submission.status !== "rejected") inconsistent++;
       continue;
     }
-    // The review of the usage conditions needs each file.
-    if (entry.without_original !== undefined) originals.without_original++;
-    else if (await isSaved(workspace, entry)) originals.saved++;
+    // The review of the usage conditions needs each file. Only a photo left out
+    // can go without: a copy was compared with it.
+    if (entry.state === "removed" && entry.without_original !== undefined) {
+      originals.without_original++;
+    } else if (await isSaved(workspace, entry)) originals.saved++;
     else originals.missing++;
     // A rejected submission publishes nothing.
     if (submission?.status === "rejected") continue;
@@ -1183,8 +1189,8 @@ const USAGE =
   accept --count <pairs that a person compared>
   contest --submission <id> --asset <id>
   save   --submission <id> --asset <id> [--file <original>]
-  settle --submission <id> --asset <id> (--replacement <id> | --removed <decision>)
-         [--without-original <decision>]
+  settle --submission <id> --asset <id>
+         (--replacement <id> | --removed <decision> [--without-original <decision>])
   check`;
 
 /** Every argument must be known: a mistyped option never runs as another. */
