@@ -317,6 +317,14 @@ async function appendAssetFailureNote(
   }
 }
 
+// What the import transformation was verified to store without personal metadata
+// (submission-image-hygiene). An accepted source format is not one of these: a
+// GIF kept as a GIF keeps its author and location.
+const VERIFIED_STORED_TYPES: readonly (string | null)[] = [
+  "image/jpeg",
+  "image/webp",
+];
+
 const defaultImportedAssetDependencies: ImportedAssetDependencies = {
   uploadRemoteImage,
   destroyCloudinaryImage,
@@ -402,6 +410,33 @@ export async function uploadAndPersistImportedAsset(
     );
   }
 
+  // Only for an upload that no row can reference: never sent to the database,
+  // or refused by it for certain.
+  const discard = async (phase: "upload" | "association", message: string) => {
+    let cleanup: "confirmed" | "unconfirmed" = "confirmed";
+    let cause: unknown;
+    try {
+      await dependencies.destroyCloudinaryImage({
+        publicId: uploaded.publicId,
+        config: params.cloudinary,
+      });
+    } catch (error) {
+      cleanup = "unconfirmed";
+      cause = error;
+    }
+    return new ImportedAssetError(phase, "rejected", message, {
+      publicId: uploaded.publicId,
+      cleanup,
+      cause,
+    });
+  };
+  if (!VERIFIED_STORED_TYPES.includes(uploaded.mimeType)) {
+    throw await discard(
+      "upload",
+      `Stored image format refused: ${uploaded.mimeType ?? "unknown"}`,
+    );
+  }
+
   const unknownAssociation = (cause?: unknown) =>
     new ImportedAssetError(
       "association",
@@ -443,22 +478,9 @@ export async function uploadAndPersistImportedAsset(
     row.height !== null
   ) throw unknownAssociation();
 
-  let cleanup: "confirmed" | "unconfirmed" = "confirmed";
-  let cleanupCause: unknown;
-  try {
-    await dependencies.destroyCloudinaryImage({
-      publicId: uploaded.publicId,
-      config: params.cloudinary,
-    });
-  } catch (cause) {
-    cleanup = "unconfirmed";
-    cleanupCause = cause;
-  }
-  throw new ImportedAssetError(
+  throw await discard(
     "association",
-    "rejected",
     `Asset association rejected: ${row.outcome}`,
-    { publicId: uploaded.publicId, cleanup, cause: cleanupCause },
   );
 }
 

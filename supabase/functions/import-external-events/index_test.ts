@@ -5,9 +5,11 @@ import {
   type SupabaseClient,
 } from "npm:@supabase/supabase-js@2.112.3";
 
-import type {
-  CloudinaryConfig,
-  CloudinaryUploadResult,
+import {
+  type CloudinaryConfig,
+  type CloudinaryUploadResult,
+  destroyCloudinaryImage,
+  uploadRemoteImage,
 } from "../_shared/cloudinary.ts";
 import type { Database } from "../_shared/database.types.ts";
 import {
@@ -34,10 +36,10 @@ const cloudinaryConfig: CloudinaryConfig = {
 };
 
 const uploadedAsset: CloudinaryUploadResult = {
-  url: "https://res.cloudinary.com/test-cloud/image/upload/v1/imported.png",
+  url: "https://res.cloudinary.com/test-cloud/image/upload/v1/imported.webp",
   width: 1200,
   height: 800,
-  mimeType: "image/png",
+  mimeType: "image/webp",
   publicId: "import-external-events/imported",
 };
 
@@ -146,6 +148,128 @@ for (const outcome of ["not_found", "not_pending", "limit_reached"]) {
     assertEquals(admin.rpcCalls.length, 1);
   });
 }
+
+/** The real Cloudinary client against a fake answer about the stored image. */
+async function importStoredAs(
+  format: unknown,
+  { source = "gif", destroy = "ok" }: { source?: string; destroy?: string } =
+    {},
+) {
+  const rpcs: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const requests: Array<[string, Record<string, FormDataEntryValue>]> = [];
+  let stored = "";
+  const client = {
+    rpc: (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      return Promise.resolve({
+        data: [
+          name === "add_submission_assets"
+            ? { outcome: "created", id: 1, url: stored, width: 32, height: 32 }
+            : { outcome: "claimed" },
+        ],
+        error: null,
+      });
+    },
+    from: () => {
+      throw new Error("no note");
+    },
+  } as unknown as SupabaseClient<Database>;
+  const fetchImpl = (input: string | URL | Request, init?: RequestInit) => {
+    const endpoint = String(input).split("/").pop()!;
+    requests.push([
+      endpoint,
+      Object.fromEntries((init?.body as FormData).entries()),
+    ]);
+    if (endpoint === "destroy") {
+      return Promise.resolve(Response.json({ result: destroy }));
+    }
+    stored =
+      `https://res.cloudinary.com/test-cloud/image/upload/v1/a.${format}`;
+    return Promise.resolve(Response.json({
+      public_id: "a",
+      secure_url: stored,
+      width: 32,
+      height: 32,
+      format,
+    }));
+  };
+  const sourceUrl = `https://eventimolise.it/wp-content/uploads/1.${source}`;
+  const observed = observedAsset(1);
+  const report = await importObservedAssets(
+    client,
+    [{ ...observed, event: { ...observed.event, imageUrl: sourceUrl } }],
+    cloudinaryConfig,
+    {
+      uploadRemoteImage: (params) =>
+        uploadRemoteImage({ ...params, fetchImpl }),
+      destroyCloudinaryImage: (params) =>
+        destroyCloudinaryImage({ ...params, fetchImpl }),
+    },
+  );
+  return { report, requests, rpcs };
+}
+
+Deno.test("an import stored as JPEG or WebP is associated, whatever its source format", async () => {
+  for (
+    const [source, format, mimeType] of [
+      ["gif", "webp", "image/webp"],
+      ["png", "webp", "image/webp"],
+      ["jpg", "jpg", "image/jpeg"],
+    ]
+  ) {
+    const { report, requests, rpcs } = await importStoredAs(format, { source });
+    assertEquals([report.assets_uploaded, report.errors], [1, []]);
+    assertEquals(requests.map(([endpoint]) => endpoint), ["upload"]);
+    assertEquals(requests[0][1].allowed_formats, "jpg,png,webp,heic,gif");
+    assertEquals(rpcs.map(({ name }) => name), [
+      "claim_external_event_source_asset",
+      "add_submission_assets",
+    ]);
+    const [asset] = rpcs[1].args.p_assets as Array<{ mime_type: string }>;
+    assertEquals(asset.mime_type, mimeType);
+  }
+});
+
+Deno.test("an import stored in an unverified format is destroyed and never associated", async () => {
+  for (
+    const [format, name] of [
+      ["gif", "image/gif"],
+      ["png", "image/png"],
+      ["avif", "image/avif"],
+      ["secret-format", "unknown"],
+      ["", "unknown"],
+      [null, "unknown"],
+      [undefined, "unknown"],
+    ]
+  ) {
+    for (
+      const [destroy, cleanup] of [
+        ["ok", "confirmed"],
+        ["error", "unconfirmed"],
+      ] as const
+    ) {
+      const { report, requests, rpcs } = await importStoredAs(format, {
+        destroy,
+      });
+      assertEquals(rpcs.map(({ name }) => name), [
+        "claim_external_event_source_asset",
+      ]);
+      assertEquals(requests.map(([endpoint]) => endpoint), [
+        "upload",
+        "destroy",
+      ]);
+      assertEquals(requests[1][1].public_id, "a");
+      assertEquals([report.assets_uploaded, report.assets_failed], [0, 1]);
+      const [error] = report.errors;
+      assertEquals(
+        [error.phase, error.outcome, error.cleanup, error.publicId],
+        ["upload", "rejected", cleanup, "a"],
+      );
+      assertEquals(error.message, `Stored image format refused: ${name}`);
+      assertEquals(JSON.stringify(report).includes("secret"), false);
+    }
+  }
+});
 
 Deno.test("uncertain RPC responses never authorize destruction or retry", async () => {
   const rejection = {

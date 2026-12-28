@@ -452,10 +452,10 @@ const cloudinary = {
   apiSecret: "dummy",
 };
 const uploaded = {
-  url: "https://res.cloudinary.com/fixture/image/upload/v1/legacy.png",
+  url: "https://res.cloudinary.com/fixture/image/upload/v1/legacy.webp",
   width: 100,
   height: 100,
-  mimeType: "image/png",
+  mimeType: "image/webp",
   publicId: "fixture/legacy",
 };
 function localClient() {
