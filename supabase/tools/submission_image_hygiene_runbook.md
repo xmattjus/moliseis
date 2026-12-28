@@ -859,8 +859,9 @@ the final check is not accepted before.
    ```
 
    Then record that all the others are right. If you contested one, run
-   `open_entries` first and check that it is gone from the list. The number is
-   the one of the pairs that you compared, and they must be those of the list:
+   `open_entries` first and check that it is no longer `done`: it stays in the
+   list as `contested`, and `repair accept` ignores it. The number is the one of
+   the pairs that are `done`, all compared, and they must be those of the list:
    another number, or a copy that changed meanwhile, is refused. After
    `pairs_mismatch`, run `open_entries` and compare again.
 
@@ -1409,7 +1410,8 @@ Only after section 1 and the release of the corrections are complete.
      concurrent run succeeded: the request may have been refused, or its run may
      still be going. `HTTP 401` is a secret that differs between the function
      and Vault. Wait 150 seconds, find the cause and send another request.
-   - `blocked, nothing destroyed` is a destructive request that sent no destroy,
+   - `blocked, nothing destroyed`, followed by the reason, is a destructive
+     request that sent no destroy,
      because its scan was not complete or its sample was not a candidate. The
      scan itself can be complete: `complete` is about the coverage, `blocked`
      about the authorization. It never allows step 3.7.
@@ -1544,14 +1546,15 @@ the destruction is proved. So do not send it without one.
 4. Send the request of step 2.3 once, with the output of `sample_request false`
    as its body, and read its result with step 2.4 and its own `request_id`. The
    function looks for the sample again, before the first destroy. If the result
-   is `blocked, nothing destroyed`, no destroy was sent, the release is not
+   starts with `blocked, nothing destroyed`, no destroy was sent, the release is not
    forward-only yet and nothing is scheduled: find the cause and start again
    from step 1.
 5. Confirm the destruction. All of this is needed:
    - the run of that request has `dry_run` false, `blocked` false, `sample` =
-     `candidate` and the result `complete scan, no eligible image left`. The
-     counts alone prove nothing about the sample: they include images that
-     Cloudinary did not find;
+     `candidate` and the result
+     `complete scan, no eligible image left: confirm the sample`. The counts
+     alone prove nothing about the sample: they include images that Cloudinary
+     did not find;
    - `sample_gone` prints `gone`: the Admin API answers 404, and so do the three
      delivery forms (`total` 3 and `verified` true). A redirect, an error or a
      form still served is not a removal. The sample existed just before and

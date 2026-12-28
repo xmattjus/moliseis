@@ -287,6 +287,10 @@ compared_pair 4
 check "a copy that changed after the list is refused" "refused stopped: pairs_mismatch" "$(accept_pair) $(cat "$work/stderr")"
 repair 'open_entries' > /dev/null
 check "and accepted after a new list" accepted:1 "$(accept_pair)"
+repair "submission=8 old_photo=2; $(grep -h '^ *repair contest' "$work"/block*)" > /dev/null
+repair 'open_entries' > /dev/null
+check "a contested pair stays in the list, and is no longer done" "8 2 contested" \
+  "$(cut -f1-3 "$evidence/open-entries.tsv" | xargs)"
 refused_retry() { # <block>
   repair "admin_login() { :; }; repair() { echo \"\$*\"; }; refused_submission=8; $(cat "$(block "$1")")"
 }
