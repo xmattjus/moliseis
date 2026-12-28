@@ -1,5 +1,6 @@
 // A synthetic WebP with the ICC profile that Chromium browsers write, a public
-// profile, and the variants that the tests need. In code, because CI cannot read the fixtures.
+// profile, an XMP packet of ExifTool, and the variants that the tests need. In
+// code, because CI cannot read the fixtures.
 
 /**
  * A teal canvas with a gold square, by Chromium 159.0.8154.112 of Playwright:
@@ -110,6 +111,32 @@ export function webpWith(
       ]),
   );
   return concat(encode("RIFF"), uint32(body.length + 4), encode("WEBP"), body);
+}
+
+/** The IPTC code of a picture in which AI took part. */
+export const digitalSource =
+  "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia";
+
+/**
+ * The packet that this version of ExifTool writes in an image without metadata:
+ *
+ *   exiftool -all= -XMP-iptcExt:DigitalSourceType=<digitalSource> -o new.jpg old.jpg
+ *   exiftool -b -XMP new.jpg
+ */
+export function xmpPacket(version = "13.55"): Uint8Array<ArrayBuffer> {
+  return encode(
+    `<?xpacket begin='\uFEFF' id='W5M0MpCehiHzreSzNTczkc9d'?>
+<x:xmpmeta xmlns:x='adobe:ns:meta/' x:xmptk='Image::ExifTool ${version}'>
+<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+
+ <rdf:Description rdf:about=''
+  xmlns:Iptc4xmpExt='http://iptc.org/std/Iptc4xmpExt/2008-02-29/'>
+  <Iptc4xmpExt:DigitalSourceType>${digitalSource}</Iptc4xmpExt:DigitalSourceType>
+ </rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>
+${`${" ".repeat(100)}\n`.repeat(24)}<?xpacket end='w'?>`,
+  );
 }
 
 /** EXIF with one tag, of a type whose values are bytes. */

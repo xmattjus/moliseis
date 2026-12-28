@@ -198,6 +198,15 @@ A read-only audit tool SHALL classify the personal metadata of every Cloudinary 
 - **WHEN** an image with the verified profile also holds personal or unknown metadata
 - **THEN** that metadata is reported as without the profile
 
+#### Scenario: Verified packet with a digital source code
+- **GIVEN** all the XMP of a stored image is one packet with a code of the IPTC digital source vocabulary, whose complete bytes are those of a synthetic reference except for the version number of the program that wrote it
+- **WHEN** the operator runs the audit
+- **THEN** the image is clean, and any other metadata in it is reported as without the packet
+
+#### Scenario: Any other packet with a digital source code
+- **WHEN** the same code is in a packet with any other byte, in more than one packet, or in one that cannot be extracted whole
+- **THEN** the image is not clean
+
 #### Scenario: Clean conversion of an image with metadata
 - **GIVEN** a stored JPEG holds GPS metadata, and its URL has a transformation or the extension of another format
 - **WHEN** the operator runs the audit

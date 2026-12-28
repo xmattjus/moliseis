@@ -6,6 +6,7 @@ import {
   canvasWebp,
   shortenedCompactProfile,
   webpWith,
+  xmpPacket,
 } from "./audit_image_metadata_fixtures.ts";
 import {
   accept,
@@ -1463,6 +1464,7 @@ const iccTexts = {
 const incidents = [
   { accepted: 1, done: 1 }, // the profile of Chromium
   { accepted: 53, done: 7 }, // the compact profile with the shortened size
+  { accepted: 121, done: 4 }, // the XMP packet with the code of an AI picture
 ];
 
 /**
@@ -1722,10 +1724,15 @@ Deno.test("a planned photo that is clean now stops the batch and changes nothing
   }));
 
 Deno.test({
-  name: "real ExifTool: a refused copy passes with its verified profile",
+  name:
+    "real ExifTool: a refused copy passes with its verified profile or packet",
   ignore,
   fn: async () => {
-    const copies = [canvasWebp, webpWith([shortenedCompactProfile])];
+    const copies = [
+      canvasWebp,
+      webpWith([shortenedCompactProfile]),
+      webpWith([], [["XMP ", xmpPacket()]]),
+    ];
     for (const [index, bytes] of copies.entries()) {
       await bench(async ({ services, workspace, entries }) => {
         const refused = await refusedCopy(

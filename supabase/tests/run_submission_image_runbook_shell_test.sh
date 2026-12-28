@@ -252,6 +252,20 @@ check "the profiles of the planned photos are counted without their URLs" 0 "$(g
 check "from the stored originals" \
   "$(printf %s https://res.cloudinary.com/c/image/upload/v1/c | sha256sum | cut -d' ' -f1) unread" \
   "$(cut -f1 "$evidence/incident-a/planned-profiles.tsv" | sort | xargs)"
+# The first photo has a verified profile, or none. Then an unknown one, or no answer.
+before_unknown() { # <profile of c> <profile of d>
+  printf '%s\t%s\n' "$1" https://res.cloudinary.com/c/image/upload/v1/c.png \
+    "$2" https://res.cloudinary.com/c/image/upload/v1/content_submissions/d.png > "$evidence/incident-a/planned-profiles.tsv"
+  refused_copy "planned photos before an unknown profile"
+}
+none="$(sha256sum < /dev/null | cut -d' ' -f1)"
+chromium=12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc
+unknown="$(printf 'b%.0s' {1..64})"
+fail_entries "$refused, $planned, $uploaded"
+check "the next batch ends before an unknown profile" 1 "$(before_unknown "$chromium" "$unknown")"
+check "or before one that could not be read" 1 "$(before_unknown "$none" unread)"
+check "which can be the first" 0 "$(before_unknown "$unknown" "$none")"
+check "and takes all the photos when each profile is verified" 2 "$(before_unknown "$none" "$chromium")"
 refused_retry() { # <block>
   repair "admin_login() { :; }; repair() { echo \"\$*\"; }; refused_submission=8; $(cat "$(block "$1")")"
 }

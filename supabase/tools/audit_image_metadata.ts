@@ -55,6 +55,25 @@ const VERIFIED_ICC_TEXTS = [
   "ICC_Profile:ProfileCopyright",
   "ICC_Profile:ProfileDescription",
 ];
+/**
+ * The XMP packet that ExifTool writes for an image whose only metadata is this
+ * IPTC code, which says that AI took part in the picture. SHA-256 of the whole
+ * packet when the version of ExifTool in it is 13.55. README.md says how to make
+ * it again. Only the four digits of that version can change.
+ */
+const VERIFIED_XMP_PACKET = {
+  sha256: "017405071491b034c431ed88ae60fa2740a9c35a87d7d3b0c101ee54c460879b",
+  size: 2924,
+  version: "13.55",
+  versionAt: 115,
+  source:
+    "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia",
+};
+/** The only tags that the verified packet exempts. */
+const VERIFIED_XMP_TAGS = [
+  "XMP-iptcExt:DigitalSourceType",
+  "XMP-x:XMPToolkit",
+];
 const TECHNICAL_PNG =
   /^(ImageWidth|ImageHeight|BitDepth|ColorType|Compression|Filter|Interlace|Gamma|SRGBRendering|PixelsPerUnitX|PixelsPerUnitY|PixelUnits|Palette|Transparency|BackgroundColor|WhitePointX|WhitePointY|RedX|RedY|GreenX|GreenY|BlueX|BlueY)$/;
 
@@ -296,6 +315,11 @@ export function parseUrlList(text: string): string[] {
   return [...new Set(urls)];
 }
 
+async function sha256Of(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Whether one reading, with the profile and every tag of these names in the
  * file, holds a verified profile and nothing else. A second profile adds its
@@ -314,30 +338,57 @@ export async function isVerifiedIccProfile(
     atob(profile.slice("base64:".length)),
     (character) => character.charCodeAt(0),
   );
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return VERIFIED_ICC_PROFILES.includes(
-    [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
-  );
+  return VERIFIED_ICC_PROFILES.includes(await sha256Of(bytes));
+}
+
+/**
+ * Whether the raw output of ExifTool for every XMP packet of a file, then every
+ * source type and toolkit of any group, is the verified packet and its two
+ * values. Another packet or tag of these names, wherever it is, adds bytes.
+ */
+export async function isVerifiedXmp(
+  output: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
+  const { sha256, size, version, versionAt, source } = VERIFIED_XMP_PACKET;
+  const text = (from: number, to?: number) =>
+    new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+      output.subarray(from, to),
+    );
+  const written = text(versionAt, versionAt + version.length);
+  if (
+    !/^\d\d\.\d\d$/.test(written) ||
+    text(size) !== `${source}Image::ExifTool ${written}`
+  ) return false;
+  const packet = output.slice(0, size);
+  packet.set(new TextEncoder().encode(version), versionAt);
+  return await sha256Of(packet) === sha256;
+}
+
+async function runExifTool(
+  args: string[],
+): Promise<Uint8Array<ArrayBuffer>> {
+  const output = await new Deno.Command("exiftool", {
+    args,
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  if (!output.success) throw new Error("exiftool failed");
+  return output.stdout;
 }
 
 async function readTags(
   path: string,
   options: string[],
 ): Promise<ExifToolRecord> {
-  const output = await new Deno.Command("exiftool", {
-    args: ["-j", "-a", "-n", ...options, path],
-    stdout: "piped",
-    stderr: "null",
-  }).output();
-  if (!output.success) throw new Error("exiftool failed");
-  const parsed: unknown = JSON.parse(new TextDecoder().decode(output.stdout));
+  const output = await runExifTool(["-j", "-a", "-n", ...options, path]);
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(output));
   if (!Array.isArray(parsed) || !parsed[0] || typeof parsed[0] !== "object") {
     throw new Error("exiftool returned an unexpected shape");
   }
   return parsed[0] as ExifToolRecord;
 }
 
-/** The tags of an image, without the texts of a verified ICC profile. */
+/** The tags of an image, without those of a verified ICC profile or XMP packet. */
 export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
   const path = await Deno.makeTempFile({ prefix: "moliseis-audit-" });
   try {
@@ -355,6 +406,20 @@ export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
         for (const tag of VERIFIED_ICC_TEXTS) {
           if (record[tag] === reading[tag]) delete record[tag];
         }
+      }
+    }
+    if (VERIFIED_XMP_TAGS.every((tag) => tag in record)) {
+      // Not as JSON, from which ExifTool removes the NUL bytes.
+      const output = await runExifTool([
+        "-b",
+        "-a",
+        "-n",
+        "-XMP",
+        ...VERIFIED_XMP_TAGS.map((tag) => `-${tag.split(":")[1]}`),
+        path,
+      ]);
+      if (await isVerifiedXmp(output)) {
+        for (const tag of VERIFIED_XMP_TAGS) delete record[tag];
       }
     }
     return record;

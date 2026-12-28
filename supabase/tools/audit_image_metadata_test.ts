@@ -5,6 +5,7 @@ import {
   checkRetiredUrls,
   exifTool,
   isVerifiedIccProfile,
+  isVerifiedXmp,
   originalUrl,
   parseUrlList,
   personalMetadataCategories,
@@ -14,10 +15,12 @@ import {
   canvasWebp,
   chromiumProfile,
   compactProfile,
+  digitalSource,
   exifChunk,
   shortenedCompactProfile,
   webpWith,
   withProfileText,
+  xmpPacket,
 } from "./audit_image_metadata_fixtures.ts";
 
 // CI runs every tool test without ExifTool; this one runs only when granted.
@@ -741,5 +744,263 @@ Deno.test(
         assert(["personal", "unverified"].includes(status), name);
       }),
     );
+  },
+);
+
+// XMP packet with the IPTC code of a picture made with AI --------------------
+
+const concat = (...parts: Uint8Array[]) =>
+  new Uint8Array(parts.flatMap((part) => [...part]));
+/** The packet with one text replaced by another. */
+const packetWith = (from: string, to: string) => {
+  const text = new TextDecoder("utf-8", { ignoreBOM: true })
+    .decode(xmpPacket());
+  assertEquals(text.split(from).length, 2, from);
+  return encode(text.replace(from, () => to));
+};
+
+Deno.test("the packet of the fixture is the one that ExifTool 13.55 writes", async () => {
+  const digest = async (bytes: Uint8Array<ArrayBuffer>) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  assertEquals(xmpPacket().length, 2924);
+  assertEquals(
+    await digest(xmpPacket()),
+    "017405071491b034c431ed88ae60fa2740a9c35a87d7d3b0c101ee54c460879b",
+  );
+  // Of the other versions, only the version in the packet is different.
+  assertEquals(
+    await digest(xmpPacket("13.68")),
+    "ad61235b0dd1cf19e0a08c1d826aca1b60546cd4d9e87ab69d3619d1c5de9236",
+  );
+});
+
+Deno.test("only the four digits of the version of a verified packet can vary", async () => {
+  const values = (version = "13.55") =>
+    encode(`${digitalSource}Image::ExifTool ${version}`);
+  const packet = xmpPacket();
+  assertEquals(await isVerifiedXmp(concat(packet, values())), true);
+
+  const at = new TextDecoder("latin1").decode(packet).indexOf("13.55");
+  const digits = [..."0123456789"].map((digit) => digit.charCodeAt(0));
+  for (const position of packet.keys()) {
+    const inVersion = position >= at && position < at + 5;
+    const accepted = [];
+    // Every value in the version, and one other elsewhere: there the digest
+    // decides, whatever the value.
+    const bytes = inVersion
+      ? [...new Uint8Array(256).keys()]
+      : [packet[position] ^ 1];
+    for (const byte of bytes) {
+      const changed = packet.with(position, byte);
+      const version = String.fromCharCode(...changed.slice(at, at + 5));
+      if (await isVerifiedXmp(concat(changed, values(version)))) {
+        accepted.push(byte);
+      }
+    }
+    assertEquals(
+      accepted,
+      !inVersion ? [] : position === at + 2 ? [packet[position]] : digits,
+      `byte ${position}`,
+    );
+  }
+
+  const refused: Record<string, Uint8Array<ArrayBuffer>> = {
+    "nothing": new Uint8Array(),
+    "no values": packet,
+    "values only": values(),
+    "one value": concat(packet, encode(digitalSource)),
+    "cut values": concat(packet, values().slice(0, -1)),
+    "cut packet": concat(packet.slice(0, -1), values()),
+    "longer packet": concat(packet, encode(" "), values()),
+    "NUL in the packet": concat(
+      packet.slice(0, 2000),
+      new Uint8Array(1),
+      packet.slice(2000),
+      values(),
+    ),
+    "NUL after the packet": concat(packet, new Uint8Array(1), values()),
+    "byte order mark": concat(packet, encode("\uFEFF"), values()),
+    "two packets": concat(packet, packet, values()),
+    "another toolkit first": concat(
+      packet,
+      encode(digitalSource + "Mario Rossi"),
+      values().slice(digitalSource.length),
+    ),
+    "another toolkit last": concat(packet, values(), encode("Mario Rossi")),
+    "another source": concat(packet, encode("Mario Rossi"), values()),
+    "versions that differ": concat(packet, values("13.68")),
+    "longer version": concat(xmpPacket("13.555"), values("13.555")),
+    "suffix": concat(xmpPacket("13.55 Mario"), values("13.55 Mario")),
+    "other digits": concat(xmpPacket("1\u0663.55"), values("1\u0663.55")),
+  };
+  for (const [name, output] of Object.entries(refused)) {
+    assertEquals(await isVerifiedXmp(output), false, name);
+  }
+});
+
+Deno.test("without a verified packet its tags are not trusted", () => {
+  for (
+    const key of [
+      "XMP-iptcExt:DigitalSourceType",
+      "XMP-x:XMPToolkit",
+      "XMP-foo:DigitalSourceType",
+      "IFD0:DigitalSourceType",
+      "PNG:XMPToolkit",
+    ]
+  ) {
+    for (const value of [digitalSource, "Image::ExifTool 13.55"]) {
+      assertEquals(
+        personalMetadataCategories({ [key]: value }),
+        ["unreviewed"],
+        key,
+      );
+    }
+  }
+});
+
+Deno.test(
+  { name: "real ExifTool: only a verified XMP packet is clean", ignore },
+  async () => {
+    const xmp = (data: Uint8Array): [string, Uint8Array] => ["XMP ", data];
+    const image = (...packets: Uint8Array[]) => webpWith([], packets.map(xmp));
+    const packet = xmpPacket();
+    const only = (body: string) =>
+      encode(
+        `<x:xmpmeta xmlns:x="adobe:ns:meta/"${body}</x:xmpmeta>`,
+      );
+    const toolkit = only(` x:xmptk="Mario Rossi">`);
+    const city = only(
+      `><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="SENTINEL"/></rdf:RDF>`,
+    );
+    const otherSource = packetWith(digitalSource, "Mario Rossi");
+    const artist = exifChunk(0x013b, 2, encode("SENTINEL\0"));
+    const iptc = exifChunk(
+      0x83bb,
+      7,
+      new Uint8Array([0x1c, 2, 80, 0, 8, ...encode("SENTINEL")]),
+    );
+    const packetInExif = (data: Uint8Array) => exifChunk(0x02bc, 7, data);
+    const inside = (text: string) => packetWith(" </rdf:Description>", text);
+    const end = " </rdf:Description>";
+
+    const clean: Record<string, Uint8Array> = {
+      "verified": image(packet),
+      "another version": image(xmpPacket("13.68")),
+      "with a verified profile": webpWith([chromiumProfile], [xmp(packet)]),
+      "with a compact profile": webpWith([shortenedCompactProfile], [
+        xmp(packet),
+      ]),
+    };
+    // The exact categories, where other data is in the image too.
+    const personal: Record<string, [Uint8Array, string[]]> = {
+      "EXIF": [webpWith([], [xmp(packet), artist]), ["author"]],
+      "IPTC": [webpWith([], [xmp(packet), iptc]), ["author"]],
+      "a city in a second packet": [image(packet, city), [
+        "location",
+        "unreviewed",
+      ]],
+      "a city in the packet": [
+        image(inside(
+          `  <photoshop:City xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/'>SENTINEL</photoshop:City>\n${end}`,
+        )),
+        ["location", "unreviewed"],
+      ],
+      "an unknown profile": [
+        webpWith([withProfileText("sRGB", "Mari")], [xmp(packet)]),
+        ["unreviewed"],
+      ],
+      ...Object.fromEntries(
+        Object.entries({
+          "any toolkit": image(packetWith("Image::ExifTool 13.55", "Mario")),
+          "a similar toolkit": image(xmpPacket("13.55 Mario")),
+          "a version that is not one": image(xmpPacket("ab.cd")),
+          "another source": image(otherSource),
+          "another code of IPTC": image(
+            packetWith("compositeWithTrained", "trained"),
+          ),
+          "a longer URI": image(
+            packetWith(digitalSource, `${digitalSource}/M`),
+          ),
+          "a query": image(packetWith(digitalSource, `${digitalSource}?M=1`)),
+          "a fragment": image(packetWith(digitalSource, `${digitalSource}#M`)),
+          "HTTPS": image(
+            packetWith(digitalSource, digitalSource.replace("http", "https")),
+          ),
+          "another namespace": image(
+            packetWith("Iptc4xmpExt/2008-02-29/", "Iptc4xmpExt/Mario/"),
+          ),
+          "about": image(packetWith("rdf:about=''", "rdf:about='Mario'")),
+          "a comment": image(inside(`<!-- Mario Rossi -->${end}`)),
+          "CDATA": image(
+            packetWith(digitalSource, `<![CDATA[${digitalSource}]]>`),
+          ),
+          "an instruction": image(inside(`<?note Mario Rossi?>${end}`)),
+          "text in the padding": image(
+            packetWith("     \n<?xpacket end", "Mario\n<?xpacket end"),
+          ),
+          "less padding": image(
+            packetWith(" \n<?xpacket end", "\n<?xpacket end"),
+          ),
+          "text after the end": image(concat(packet, encode("Mario Rossi"))),
+          "NUL bytes, which JSON hides": image(
+            concat(
+              packet.slice(0, 2000),
+              new Uint8Array(4),
+              packet.slice(2000),
+            ),
+          ),
+          "NUL bytes at the end": image(concat(packet, new Uint8Array(4))),
+          "twice": image(packet, packet),
+          "two versions": image(packet, xmpPacket("13.68")),
+          "another first": image(otherSource, packet),
+          "another last": image(packet, otherSource),
+          "a toolkit first": image(toolkit, packet),
+          "a toolkit last": image(packet, toolkit),
+          "another in EXIF": webpWith([], [
+            xmp(packet),
+            packetInExif(otherSource),
+          ]),
+          "the same in EXIF": webpWith([], [xmp(packet), packetInExif(packet)]),
+        }).map(([name, bytes]) => [name, [bytes, ["unreviewed"]]] as const),
+      ),
+    };
+    // ExifTool gives a warning, or reads less: never clean.
+    const never: Record<string, Uint8Array> = {
+      "a cut packet": image(packet.slice(0, 700)),
+      "a cut image": image(packet).slice(0, -900),
+      "a packet that is not one": image(packet, encode("Mario Rossi")),
+    };
+
+    const audit = async (bytes: Uint8Array) => {
+      const [{ status, categories }] = await auditUrls(
+        [`${cdn}/v1/a`],
+        (() =>
+          Promise.resolve(
+            new Response(bytes as Uint8Array<ArrayBuffer>),
+          )) as unknown as typeof fetch,
+      );
+      return { status, categories };
+    };
+    await Promise.all([
+      ...Object.entries(clean).map(async ([name, bytes]) =>
+        assertEquals(
+          await audit(bytes),
+          { status: "clean", categories: [] },
+          name,
+        )
+      ),
+      ...Object.entries(personal).map(async ([name, [bytes, categories]]) =>
+        assertEquals(
+          await audit(bytes),
+          { status: "personal", categories } as unknown,
+          name,
+        )
+      ),
+      ...Object.entries(never).map(async ([name, bytes]) => {
+        const { status } = await audit(bytes);
+        assert(["personal", "unverified"].includes(status), name);
+      }),
+    ]);
   },
 );

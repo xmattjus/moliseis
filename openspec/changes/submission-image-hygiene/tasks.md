@@ -130,6 +130,11 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - a change of any single byte of a verified profile, and any other size, offset, terminator, Unicode or Macintosh text of the description, is never clean;
   - two verified profiles together, in either order, are not clean;
   - the retry of 3.7 gives the same result from the checkpoint of the second incident.
+- [x] 3.9 In `audit_image_metadata.ts`, exempt the IPTC code `compositeWithTrainedAlgorithmicMedia` and the toolkit of the packet that ExifTool writes for it, recognized by its complete bytes, where only the four digits of the version can vary. As in 3.7, only the tool and its local verification. Verify with a synthetic reference and the real ExifTool:
+  - the digest of the reference is reproduced, and a change of any other byte is never clean;
+  - another toolkit, source, namespace, text, comment, CDATA, instruction, padding or NUL byte, and a second packet in either order, are not clean;
+  - EXIF, IPTC, other XMP and an unknown colour profile beside the packet keep their categories;
+  - the retry of 3.7 gives the same result from the checkpoint of the third incident.
 
 ## 4. Flutter
 

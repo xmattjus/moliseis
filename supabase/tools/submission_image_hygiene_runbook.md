@@ -27,8 +27,9 @@ where it stands, finish the open entries of the repair of step 1.13, and go on
 from the first step without evidence. If the repair stopped with
 `asset_copy_unavailable`, follow
 [Resume after the image correction](#resume-after-the-image-correction) instead.
-If it stopped with `replacement_not_clean` only for the text of a colour profile,
-see [the section on that case](#resume-after-a-copy-refused-for-its-colour-profile).
+If it stopped with `replacement_not_clean`, only two cases have a procedure: the
+[text of a colour profile](#resume-after-a-copy-refused-for-its-colour-profile)
+and an [XMP packet with a digital source code](#resume-after-a-copy-refused-for-its-xmp-packet).
 
 ```sql
 select
@@ -176,7 +177,7 @@ signature made now follows another contract and proves nothing about it.
 ### Resume after a copy refused for its colour profile
 
 For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
-whose only finding is the text of a profile that the reviewed commit has added to
+whose only finding is the text of a colour profile that the reviewed commit has added to
 the [verified ones](README.md#verified-icc-profiles) (tasks 3.7 and 3.8). It says
 nothing about other profiles: each needs that review first. The gate does not
 change: any other cause still stops everything, and the owner decides after an
@@ -227,7 +228,7 @@ the hold, the importer suspended and the cleanup unscheduled.
    `by_status` must be exactly `{"clean": 1}` and `verified` true. With anything else stop here: the
    correction does not cover this copy.
 3. **Count the photos that are clean now.** The plan can hold a photo that only
-   this profile blocked. If its name is not the one of an upload, the batch stops
+   this finding blocked. If its name is not the one of an upload, the batch stops
    on it with `original_already_clean`, before it changes the submission:
 
    ```sh
@@ -243,8 +244,8 @@ the hold, the importer suspended and the cleanup unscheduled.
    decides before the next batch, not before this retry, whether those photos are
    repaired by hand or the tool needs another reviewed change.
 
-   In the two incidents the copy had the same profile as its original, byte for
-   byte. So look now for the profiles that would stop the next batches, and
+   When a profile stopped a batch, the copy had the same one as its original,
+   byte for byte. So look now for the profiles that would stop the next batches, and
    review them together. This prints only digests and how many photos have each:
 
    ```sh
@@ -265,6 +266,7 @@ the hold, the importer suspended and the cleanup unscheduled.
    other will probably stop a batch: it does not block this retry, but review it
    before the next one, as the README says. `unread` says nothing about a photo.
    This is a forecast, not an audit: only the audit of each stored copy decides.
+   It says nothing about XMP, which is written again in the copy.
 4. **Read the submission** in the SQL editor, with the ID in `refused_submission`:
 
    ```sql
@@ -313,7 +315,44 @@ the hold, the importer suspended and the cleanup unscheduled.
 8. **Go on with the batches** only with another go-ahead. They upload, so with
    the preset checked as in
    [Check of the content preset](#check-of-the-content-preset-task-19), and after
-   the decisions of point 3.
+   the decisions of point 3. The limit of a batch is at most the number of
+   planned photos before the first one whose profile is unknown or `unread`:
+
+   ```sh
+   # planned photos before an unknown profile
+   { grep -oE '[0-9a-f]{64}' supabase/tools/audit_image_metadata.ts; sha256sum < /dev/null | cut -d' ' -f1; } |
+     jq -Rn --rawfile profiles "${incident_evidence:?}/planned-profiles.tsv" \
+       --slurpfile manifest "${repair_workspace:?}/manifest.json" '
+       [inputs] as $known |
+       ($profiles | split("\n") | map(select(. != "") | split("\t") | {(.[1]): .[0]}) | add) as $digests |
+       [$manifest[0].body.entries[] | select(.state == "planned" and .problem == null) |
+         $digests[.url] // "unread" | IN($known[])] | index(false) // length'
+   ```
+
+   Run it again before each batch, on the manifest as it is then. The planned
+   photos go in the order of the manifest, after the entries already started,
+   which take places of the limit too. `--retry` adds the refused ones, so leave
+   it out. To go past that photo the owner has to decide it explicitly.
+
+### Resume after a copy refused for its XMP packet
+
+For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
+whose only findings are `XMP-iptcExt:DigitalSourceType` and `XMP-x:XMPToolkit`,
+in the packet that the reviewed commit has added as the
+[verified one](README.md#verified-xmp-packet) (task 3.9). It is not the case of
+the colour profile: here the copy has no text of a profile, and its original held
+another packet, so nothing in the original tells which copies will be refused.
+
+Do not decide from the two values: a packet with other text can show the same
+ones. Only the new audit of the stored copy, in point 2, says that its bytes are
+the verified ones. Follow the
+[eight points above](#resume-after-a-copy-refused-for-its-colour-profile), with
+a new `incident` name. They do not depend on the cause, and neither do the gates:
+nothing changes before the go-ahead of point 6, and the original is deleted only
+after the copy passes.
+
+Another code of IPTC, another program or another field stops the batch again.
+That is right: stop, and have that packet reviewed first.
 
 ## 1. Release copies and stripping (task 5.1)
 
@@ -807,7 +846,7 @@ the final check is not accepted before.
    | `photo_not_new` | The server answered with a photo that was already there, or of another repair. It does **not** mean that the two show the same picture: delete nothing for this reason. Find out what happened, then `--retry`, or repair by hand. |
    | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
    | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`, `saved_original_damaged` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
-   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a colour profile, see [this case](#resume-after-a-copy-refused-for-its-colour-profile). |
+   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a [colour profile](#resume-after-a-copy-refused-for-its-colour-profile) or a [verified XMP packet](#resume-after-a-copy-refused-for-its-xmp-packet) there is a procedure. |
 
    For `asset_copy_unavailable`, the log of `admin-content-submissions` says why
    after the code. `stored_format` does not pass by itself: do not go on with

@@ -130,7 +130,8 @@ Supabase credentials and makes no Admin API calls. It prints counts by status
 `description` for free-text fields, which need a manual look). Any other tag
 that is not known technical metadata counts as `unreviewed`: unknown is never
 clean. The text of an ICC profile is `unreviewed` too, except five tags
-of [a few verified profiles](#verified-icc-profiles).
+of [a few verified profiles](#verified-icc-profiles), and so is all XMP, except
+the two tags of [one verified packet](#verified-xmp-packet).
 Cloudinary URLs are audited on the stored original, without their delivery transformations and without their extension, which is a conversion too.
 A Cloudinary URL whose original cannot be told for certain, a file that ExifTool
 does not read as an image, and an ExifTool error or warning are `unverified`.
@@ -249,6 +250,48 @@ changes the functions and the colours, and needs its own change.
 **Known limit**, for profiles that are not verified. ExifTool shows neither the
 Unicode and Macintosh parts of a description nor private tags, so a profile
 made on purpose with a text only there, and no other text, is reported as clean.
+
+### Verified XMP packet
+
+[`DigitalSourceType`](http://cv.iptc.org/newscodes/digitalsourcetype/) is the
+IPTC field that says how a picture was made, for example with AI. It is worth
+keeping, and it is not personal data, but its value and the packet around it can
+hold any text. So the audit ignores two tags, `XMP-iptcExt:DigitalSourceType` and
+`XMP-x:XMPToolkit`, only when all the XMP of the file is the 2924 bytes that
+ExifTool writes for one code, `compositeWithTrainedAlgorithmicMedia`, and nothing
+else. No tag, namespace, address or name of a program is trusted by itself.
+
+The reference is made from a fixture, never from a stored photo:
+
+```sh
+exiftool -q -all= '-XMP-iptcExt:DigitalSourceType=http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia' \
+  -o "${reference:?a new .jpg}" supabase/tools/fixtures/image_metadata/jpeg_small.jpg
+exiftool -b -XMP "$reference" | sed "s/Image::ExifTool [0-9.]*'/Image::ExifTool 13.55'/" | sha256sum
+```
+
+It gives `017405071491b034c431ed88ae60fa2740a9c35a87d7d3b0c101ee54c460879b`. On
+2026-12-28 the packets of ExifTool 12.76, 13.55 and 13.69 differed only in the
+version, and the operator reported the bytes of 13.55 in a stored copy. The
+original of that photo named another program, so the packet was written on the
+way to the copy.
+
+**What can vary**: only the four digits of the version, `NN.NN`, at bytes 115 to
+119 counted from zero. They change when Cloudinary updates its ExifTool, and a
+digest for each version would stop a batch each time for no new information. The
+rest, with the padding and the `xpacket` instructions, is compared by SHA-256
+after the version is put back to `13.55`. There is no XML parser.
+
+**What is read**: one call gives the raw bytes of every packet in the file, then
+the values of every tag with these two names, in any group. The whole output must
+be the packet and its two values. A second packet, also inside EXIF, a tag with
+the same name elsewhere, a comment, or one more byte makes it something else, and
+then both tags stay `unreviewed`. The output is not JSON, because there ExifTool
+drops the NUL bytes. A failed call is an `error`.
+
+**Another packet** stays `unreviewed` and stops the batch: another code of IPTC,
+such as `trainedAlgorithmicMedia`, a second field, or another way to write the
+same field. To accept one, make it with a synthetic image as above, and have its
+digest, fixture and text here reviewed.
 
 ## Repair of the pending photos that do not pass the audit
 
