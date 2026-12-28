@@ -124,6 +124,12 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - with the verified profile alone the image is clean, and with EXIF or XMP as well it keeps their categories;
   - the same texts in other bytes, a truncated profile, a second one, also inside EXIF, and the same tags in other groups are never clean;
   - from a manifest with a copy refused as not clean, a dry run selects only that entry and changes nothing, and its execution audits the stored copy before it deletes the original, uploads and adds nothing, and leaves the repair to be compared.
+- [x] 3.8 In `audit_image_metadata.ts`, exempt also the header signatures, and recognize the public profile `sRGB-v2-micro` of Compact ICC Profiles and its variant with 28 as the size of the description, by the SHA-256 of their complete bytes. Record in the README the source, the analysis of the description against the ICC specification and why the malformed variant is accepted. As in 3.7, only the tool and its local verification. Verify with the published file and the real ExifTool:
+  - both digests are reproduced, and the variant differs from the published file in one byte;
+  - each profile alone is clean, and with EXIF, IPTC or XMP as well it keeps their categories;
+  - a change of any single byte of a verified profile, and any other size, offset, terminator, Unicode or Macintosh text of the description, is never clean;
+  - two verified profiles together, in either order, are not clean;
+  - the retry of 3.7 gives the same result from the checkpoint of the second incident.
 
 ## 4. Flutter
 

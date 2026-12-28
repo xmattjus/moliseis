@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assert, assertEquals } from "jsr:@std/assert@1";
 
 import {
   auditUrls,
@@ -13,7 +13,9 @@ import {
 import {
   canvasWebp,
   chromiumProfile,
+  compactProfile,
   exifChunk,
+  shortenedCompactProfile,
   webpWith,
   withProfileText,
 } from "./audit_image_metadata_fixtures.ts";
@@ -405,72 +407,115 @@ Deno.test(
 // Text of ICC profiles --------------------------------------------------------
 
 const encode = (text: string) => new TextEncoder().encode(text);
+/** Each profile that the audit knows, with its texts as ExifTool reads them. */
+const verifiedProfiles = {
+  chromium: {
+    profile: chromiumProfile,
+    sha256: "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc",
+    texts: ["", "", "", "Google Inc. 2016", "sRGB"],
+  },
+  compact: {
+    profile: compactProfile,
+    sha256: "0a8a33aea66a6f154a5642ebe168ef287e73265d9f7b51c42a45e6eedbacda7a",
+    texts: ["saws", "ctrl", "hand", "CC0", "uRGB"],
+  },
+  "compact, shortened": {
+    profile: shortenedCompactProfile,
+    sha256: "2e2c5534933e71678a324eeb44756735baa15ce9ba71a3fda618f9d64c1ba995",
+    texts: ["saws", "ctrl", "hand", "CC0", "uRGB"],
+  },
+};
+const profileTags = [
+  "ICC-header:DeviceManufacturer",
+  "ICC-header:DeviceModel",
+  "ICC-header:ProfileCreator",
+  "ICC_Profile:ProfileCopyright",
+  "ICC_Profile:ProfileDescription",
+];
 
-Deno.test("the profile of the fixture is the one that was observed", async () => {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    chromiumProfile as Uint8Array<ArrayBuffer>,
-  );
+Deno.test("the profiles of the fixtures are the ones that were verified", async () => {
+  for (const [name, { profile, sha256 }] of Object.entries(verifiedProfiles)) {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      profile as Uint8Array<ArrayBuffer>,
+    );
+    assertEquals(
+      [...new Uint8Array(digest)]
+        .map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+      sha256,
+      name,
+    );
+  }
+  // The shortened one differs only in the last byte of one size.
   assertEquals(
-    [...new Uint8Array(digest)].map((byte) =>
-      byte.toString(16).padStart(2, "0")
-    )
-      .join(""),
-    "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc",
+    [...compactProfile.keys()].filter((at) =>
+      compactProfile[at] !== shortenedCompactProfile[at]
+    ),
+    [143],
   );
+  assertEquals([compactProfile[143], shortenedCompactProfile[143]], [95, 28]);
 });
 
-Deno.test("only the whole verified profile, alone, is recognized", async () => {
+Deno.test("only a whole verified profile, alone, is recognized", async () => {
   const base64 = (bytes: Uint8Array) =>
     `base64:${btoa(String.fromCharCode(...bytes))}`;
-  const verified = {
-    SourceFile: "x",
-    "ICC_Profile:ICC_Profile": base64(chromiumProfile),
-    "ICC_Profile:ProfileCopyright": "Google Inc. 2016",
-    "ICC_Profile:ProfileDescription": "sRGB",
-  };
-  assertEquals(await isVerifiedIccProfile(verified), true);
+  for (const [name, { profile, texts }] of Object.entries(verifiedProfiles)) {
+    const verified: Record<string, unknown> = {
+      SourceFile: "x",
+      "ICC_Profile:ICC_Profile": base64(profile),
+      ...Object.fromEntries(profileTags.map((tag, at) => [tag, texts[at]])),
+    };
+    const withBytes = (bytes: Uint8Array) => ({
+      ...verified,
+      "ICC_Profile:ICC_Profile": base64(bytes),
+    });
+    assertEquals(await isVerifiedIccProfile(verified), true, name);
 
-  const refused: Record<string, Record<string, unknown>> = {
-    "the same texts, one other byte": {
-      ...verified,
-      "ICC_Profile:ICC_Profile": base64(
-        chromiumProfile.with(67, chromiumProfile[67] ^ 1),
-      ),
-    },
-    "truncated": {
-      ...verified,
-      "ICC_Profile:ICC_Profile": base64(chromiumProfile.slice(0, -1)),
-    },
-    "not extracted": { ...verified, "ICC_Profile:ICC_Profile": undefined },
-    "a placeholder": {
-      ...verified,
-      "ICC_Profile:ICC_Profile": "(Binary data 456 bytes)",
-    },
-    "no tag": { SourceFile: "x" },
-    "one text only": {
-      "ICC_Profile:ICC_Profile": verified["ICC_Profile:ICC_Profile"],
-      "ICC_Profile:ProfileCopyright": "Google Inc. 2016",
-    },
-    "the profile twice": {
-      ...verified,
-      "ICC_Profile:Copy1:ICC_Profile": verified["ICC_Profile:ICC_Profile"],
-    },
-    "the texts of a second profile": {
-      ...verified,
-      "ICC_Profile2:ProfileDescription": "sRGB",
-    },
-    "a hidden copy of a text": {
-      ...verified,
-      "ICC_Profile:Copy1:ProfileCopyright": "Mario Rossi",
-    },
-    "a text of another group": {
-      ...verified,
-      "XMP-x:ProfileDescription": "sRGB",
-    },
-  };
-  for (const [name, reading] of Object.entries(refused)) {
-    assertEquals(await isVerifiedIccProfile(reading), false, name);
+    // Colours, texts, sizes, offsets, reserved bytes: none can change.
+    for (const at of profile.keys()) {
+      assertEquals(
+        await isVerifiedIccProfile(
+          withBytes(profile.with(at, profile[at] ^ 1)),
+        ),
+        false,
+        `${name}, byte ${at}`,
+      );
+    }
+
+    const refused: Record<string, Record<string, unknown>> = {
+      "truncated": withBytes(profile.slice(0, -1)),
+      "longer": withBytes(new Uint8Array([...profile, 0])),
+      "not extracted": { ...verified, "ICC_Profile:ICC_Profile": undefined },
+      "a placeholder": {
+        ...verified,
+        "ICC_Profile:ICC_Profile": "(Binary data 456 bytes)",
+      },
+      "no tag": { SourceFile: "x" },
+      "the profile twice": {
+        ...verified,
+        "ICC_Profile:Copy1:ICC_Profile": verified["ICC_Profile:ICC_Profile"],
+      },
+      "a second header without texts": {
+        ...verified,
+        "ICC-header2:DeviceModel": "",
+      },
+      "a hidden copy of a text": {
+        ...verified,
+        "ICC_Profile:Copy1:ProfileCopyright": "Mario Rossi",
+      },
+      "a tag of another group": { ...verified, "XMP-x:DeviceModel": "ctrl" },
+    };
+    for (const tag of profileTags) {
+      const { [tag]: _, ...rest } = verified;
+      refused[`without ${tag}`] = rest;
+    }
+    for (const [reason, reading] of Object.entries(refused)) {
+      assertEquals(
+        await isVerifiedIccProfile(reading),
+        false,
+        `${name}, ${reason}`,
+      );
+    }
   }
 });
 
@@ -480,11 +525,18 @@ Deno.test("without a verified profile its texts are not trusted", () => {
       "ICC_Profile:ProfileDescription",
       "ICC_Profile:ProfileCopyright",
       "ICC_Profile2:ProfileDescription",
+      "ICC-header:DeviceManufacturer",
+      "ICC-header:DeviceModel",
+      "ICC-header:ProfileCreator",
+      "ICC_Profile:DeviceMfgDesc",
+      "ICC_Profile:DeviceModelDesc",
+      "ICC_Profile:ViewingCondDesc",
       "XMP-x:ProfileDescription",
+      "XMP-x:DeviceModel",
       "IFD0:ProfileCopyright",
     ]
   ) {
-    for (const value of ["sRGB", "Google Inc. 2016"]) {
+    for (const value of ["sRGB", "Google Inc. 2016", "uRGB", "CC0", "saws"]) {
       assertEquals(
         personalMetadataCategories({ [key]: value }),
         ["unreviewed"],
@@ -495,7 +547,7 @@ Deno.test("without a verified profile its texts are not trusted", () => {
 });
 
 Deno.test(
-  { name: "real ExifTool: only the verified profile is clean", ignore },
+  { name: "real ExifTool: only a verified profile is clean", ignore },
   async () => {
     const profile = chromiumProfile;
     const other = withProfileText("sRGB", "Mari");
@@ -508,7 +560,48 @@ Deno.test(
         `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="SENTINEL" photoshop:Instructions="SENTINEL"/></rdf:RDF></x:xmpmeta>`,
       ),
     ];
+    // By-line, in the tag of EXIF for IPTC.
+    const iptc = exifChunk(
+      0x83bb,
+      7,
+      new Uint8Array([0x1c, 2, 80, 0, 8, ...encode("SENTINEL")]),
+    );
     const cases: [string, Uint8Array, string, string[]][] = [
+      ...[compactProfile, shortenedCompactProfile].flatMap((
+        compact,
+      ): [string, Uint8Array, string, string[]][] => [
+        ["compact", webpWith([compact]), "clean", []],
+        ["compact, EXIF", webpWith([compact], [artist]), "personal", [
+          "author",
+        ]],
+        ["compact, IPTC", webpWith([compact], [iptc]), "personal", ["author"]],
+        ["compact, XMP", webpWith([compact], [xmp]), "personal", [
+          "location",
+          "unreviewed",
+        ]],
+        ["compact twice", webpWith([compact, compact]), "personal", [
+          "unreviewed",
+        ]],
+        // Each is verified, but which one an image uses is ambiguous.
+        ["compact first", webpWith([compact, profile]), "personal", [
+          "unreviewed",
+        ]],
+        ["compact second", webpWith([profile, compact]), "personal", [
+          "unreviewed",
+        ]],
+        [
+          "compact, other in EXIF",
+          webpWith([compact], [profileInExif(other)]),
+          "personal",
+          ["unreviewed"],
+        ],
+      ]),
+      [
+        "both compact ones",
+        webpWith([compactProfile, shortenedCompactProfile]),
+        "personal",
+        ["unreviewed"],
+      ],
       ["verified", canvasWebp, "clean", []],
       ["rebuilt", webpWith([profile]), "clean", []],
       ["no profile", webpWith([]), "clean", []],
@@ -564,5 +657,89 @@ Deno.test(
     assertEquals("ICC_Profile:MediaWhitePoint" in record, true);
     assertEquals("ICC_Profile:ProfileCopyright" in record, false);
     assertEquals("ICC_Profile:ProfileDescription" in record, false);
+  },
+);
+
+/** The compact profile with these bytes at these offsets. */
+function changed(...changes: [at: number, bytes: number[]][]): Uint8Array {
+  const profile = shortenedCompactProfile.slice();
+  for (const [at, bytes] of changes) profile.set(bytes, at);
+  return profile;
+}
+
+/** The compact profile with this description after its end, and its size. */
+function described(description: Uint8Array): Uint8Array {
+  const profile = new Uint8Array([...compactProfile, ...description]);
+  const view = new DataView(profile.buffer);
+  view.setUint32(0, profile.length);
+  view.setUint32(136, compactProfile.length);
+  view.setUint32(140, description.length);
+  return profile;
+}
+
+Deno.test(
+  { name: "real ExifTool: no other form of the description is clean", ignore },
+  async () => {
+    const mario = [...encode("Mario")];
+    const name = [...encode("uRGB\0")];
+    const start = [...encode("desc"), 0, 0, 0, 0, 0, 0, 0, 5];
+    const cases: Record<string, Uint8Array> = {
+      // The size of the description, where 28 and 95 are verified.
+      ...Object.fromEntries(
+        [0, 8, 12, 16, 17, 27, 29, 94, 96, 255].map((size) => [
+          `size ${size}`,
+          changed([143, [size]]),
+        ]),
+      ),
+      "size beyond the end": changed([140, [0, 0, 2, 0]]),
+      "largest size": changed([140, [255, 255, 255, 255]]),
+      "offset beyond the end": changed([136, [0, 0, 16, 0]]),
+      "offset on the copyright": changed([139, [12]]),
+      "copyright on the description": changed([150, [0, 240]]),
+      "text length too short": changed([251, [3]]),
+      "text length too long": changed([251, [200]]),
+      "no terminator": changed([256, [88]]),
+      "copyright without terminator": changed([279, [88]]),
+      "Unicode count": changed([264, [1]]),
+      "ScriptCode count": changed([267, [5]]),
+      "other description": changed([252, [...encode("Mari")]]),
+      "other copyright": changed([276, [...encode("Ma\0")]]),
+      "other manufacturer": changed([48, [...encode("Mari")]]),
+      "other colour": changed([310, [1]]),
+      "other curve": changed([400, [1]]),
+      "text after the terminator": described(
+        new Uint8Array([...start.with(11, 11), ...name, ...mario, 0]),
+      ),
+      "Unicode text": described(
+        new Uint8Array([
+          ...start,
+          ...name,
+          ...[0, 0, 0, 0, 0, 0, 0, 5],
+          ...mario.flatMap((byte) => [0, byte]),
+          ...new Uint8Array(70),
+        ]),
+      ),
+      "ScriptCode text": described(
+        new Uint8Array([
+          ...start,
+          ...name,
+          ...new Uint8Array(10),
+          5,
+          ...mario,
+          ...new Uint8Array(62),
+        ]),
+      ),
+    };
+    await Promise.all(
+      Object.entries(cases).map(async ([name, profile]) => {
+        const image = webpWith([profile]) as Uint8Array<ArrayBuffer>;
+        const [{ status }] = await auditUrls(
+          [`${cdn}/v1/a`],
+          (() =>
+            Promise.resolve(new Response(image))) as unknown as typeof fetch,
+        );
+        assert(["personal", "unverified"].includes(status), name);
+      }),
+    );
   },
 );

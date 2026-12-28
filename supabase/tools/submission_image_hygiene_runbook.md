@@ -176,30 +176,41 @@ signature made now follows another contract and proves nothing about it.
 ### Resume after a copy refused for its colour profile
 
 For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
-whose only finding is the text of the sRGB profile that Chromium browsers write
-(task 3.7). The gate does not change: any other cause still stops everything,
-and the owner decides after an independent review of the corrected audit. Until
-point 6 nothing changes, here or remotely. Never create, copy or edit the
-manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
+whose only finding is the text of a profile that the reviewed commit has added to
+the [verified ones](README.md#verified-icc-profiles) (tasks 3.7 and 3.8). It says
+nothing about other profiles: each needs that review first. The gate does not
+change: any other cause still stops everything, and the owner decides after an
+independent review of the corrected audit. Until point 6 nothing changes
+remotely or in the manifest. Never create, copy or edit the manifest, and keep
+the hold, the importer suspended and the cleanup unscheduled.
 
 1. **Check out the reviewed commit** and see what it changes from the one that
-   ran the batch, `operational_commit`. This machine only:
+   ran the batch, `operational_commit`, and from the one of the functions in
+   production, `deployed_commit`. This machine only:
 
    ```sh
    # changes since the batch
    git status --short supabase
-   git diff --name-only "${operational_commit:?}" HEAD -- supabase/functions supabase/migrations \
+   git diff --name-only "${operational_commit:?}" HEAD -- supabase
+   git diff --name-only "${deployed_commit:?}" HEAD -- supabase/functions supabase/migrations \
      supabase/tools/repair_submission_images.ts
    ```
 
-   The first command lists nothing. The second may list only files of
-   `import-external-events`, which the repair never calls: do not deploy it here,
-   it has its own gate in
+   The first command lists nothing, and the second only what was reviewed. The
+   third may list only files of `import-external-events`, which the repair never
+   calls: do not deploy it here, it has its own gate in
    [Resume after the image correction](#resume-after-the-image-correction).
-   Without `repair_submission_images.ts` in the list the manifest is read as
+   Without `repair_submission_images.ts` in these lists the manifest is read as
    before. Any other file needs a decision first. Then set the variables again,
    `evidence` and `repair_workspace` as they were, and define the functions of
-   steps 1.12 and 1.13.
+   steps 1.12 and 1.13. Each incident has its own folder, named by you, so that
+   it never replaces the evidence of another:
+
+   ```sh
+   # incident folder
+   incident_evidence="${evidence:?}/incident-${incident:?a name never used before}" &&
+     mkdir -m 700 "$incident_evidence"
+   ```
 2. **Audit the stored copy again.** It reads its URL from the manifest without
    printing it:
 
@@ -208,28 +219,52 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    refused="$(jq -ec '[.body.entries[] | select(.state == "replacing" or .state == "associated" or .state == "verified")] |
      if length == 1 and .[0].problem == "replacement_not_clean" and .[0].state == "associated" then .[0]
      else error("not exactly one refused copy") end' "${repair_workspace:?}/manifest.json")" &&
-     jq -r .replacement.url <<< "$refused" > "$evidence/refused-copy-url.txt" &&
+     jq -r .replacement.url <<< "$refused" > "${incident_evidence:?}/refused-copy-url.txt" &&
      refused_submission="$(jq .submission_id <<< "$refused")" &&
-     audit "$evidence/refused-copy-url.txt" "$evidence/refused-copy-report.json" 1
+     audit "$incident_evidence/refused-copy-url.txt" "$incident_evidence/refused-copy-report.json" 1
    ```
 
-   `by_status` must be exactly `{"clean": 1}`. With anything else stop here: the
+   `by_status` must be exactly `{"clean": 1}` and `verified` true. With anything else stop here: the
    correction does not cover this copy.
 3. **Count the photos that are clean now.** The plan can hold a photo that only
    this profile blocked. If its name is not the one of an upload, the batch stops
-   on it with `original_already_clean`, before it changes anything:
+   on it with `original_already_clean`, before it changes the submission:
 
    ```sh
    # planned photos that are clean now
    jq -r '[.body.entries[] | select(.state == "planned") | .url | select(contains("/content_submissions/") | not)] |
-     unique[]' "${repair_workspace:?}/manifest.json" > "$evidence/planned-urls.txt" &&
-     audit "$evidence/planned-urls.txt" "$evidence/planned-report.json" "$(wc -l < "$evidence/planned-urls.txt")"
+     unique[]' "${repair_workspace:?}/manifest.json" > "${incident_evidence:?}/planned-urls.txt" &&
+     audit "$incident_evidence/planned-urls.txt" "$incident_evidence/planned-report.json" \
+       "$(wc -l < "$incident_evidence/planned-urls.txt")"
    ```
 
    The last line is `false` as long as photos wait for their repair: read only
    `by_status.clean`. If it is missing nothing changes. Otherwise the owner
    decides before the next batch, not before this retry, whether those photos are
    repaired by hand or the tool needs another reviewed change.
+
+   In the two incidents the copy had the same profile as its original, byte for
+   byte. So look now for the profiles that would stop the next batches, and
+   review them together. This prints only digests and how many photos have each:
+
+   ```sh
+   # profiles of the planned photos
+   jq -r '[.body.entries[] | select(.state == "planned") | .url] | unique[]' "${repair_workspace:?}/manifest.json" |
+     while IFS= read -r url; do
+       digest=unread
+       if [[ "$url" =~ ^https://res\.cloudinary\.com/[^/]+/image/upload/v[0-9]+/[^.]+ ]]; then
+         digest="$(set -o pipefail
+           curl -fsS "${BASH_REMATCH[0]}" | exiftool -a -b -ICC_Profile - | sha256sum | cut -d' ' -f1)" || digest=unread
+       fi
+       printf '%s\t%s\n' "$digest" "$url"
+     done > "${incident_evidence:?}/planned-profiles.tsv"
+   cut -f1 "$incident_evidence/planned-profiles.tsv" | sort | uniq -c
+   ```
+
+   `e3b0c442…b855` is no profile, and the digests of the README are verified. Any
+   other will probably stop a batch: it does not block this retry, but review it
+   before the next one, as the README says. `unread` says nothing about a photo.
+   This is a forecast, not an audit: only the audit of each stored copy decides.
 4. **Read the submission** in the SQL editor, with the ID in `refused_submission`:
 
    ```sql
@@ -269,15 +304,16 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    1, `stopped` `null` and `problems` `{}`, with one more `done` and no
    `associated`. If it stops, the entry stays where it is: do not insist.
 7. **Compare before accepting.** `repair check` must answer `"inconsistent": 0`
-   and `originals.missing` 0. `open_entries` lists every pair still `done`, the
-   ones of the interrupted batch included: compare each. In the Admin app the
+   and `originals.missing` 0. Copy `open-entries.tsv` to the incident folder, then
+   `open_entries` rewrites it with every pair still `done`, the ones of the
+   interrupted batch included: compare each. In the Admin app the
    submission is still pending, with the copy as its only photo and an acceptable
    cover. Only then record the pairs with `repair accept`, as in step 6 of the
    repair.
 8. **Go on with the batches** only with another go-ahead. They upload, so with
    the preset checked as in
    [Check of the content preset](#check-of-the-content-preset-task-19), and after
-   the decision of point 3.
+   the decisions of point 3.
 
 ## 1. Release copies and stripping (task 5.1)
 

@@ -129,8 +129,8 @@ Supabase credentials and makes no Admin API calls. It prints counts by status
 `error`, which includes invalid URLs) and by category (`location`, `author`, `device`, `capture_time`, and
 `description` for free-text fields, which need a manual look). Any other tag
 that is not known technical metadata counts as `unreviewed`: unknown is never
-clean. The text of an ICC profile is `unreviewed` too, except the description
-and the copyright of [one verified profile](#verified-icc-profile).
+clean. The text of an ICC profile is `unreviewed` too, except five tags
+of [a few verified profiles](#verified-icc-profiles).
 Cloudinary URLs are audited on the stored original, without their delivery transformations and without their extension, which is a conversion too.
 A Cloudinary URL whose original cannot be told for certain, a file that ExifTool
 does not read as an image, and an ExifTool error or warning are `unverified`.
@@ -179,31 +179,76 @@ deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/audit_image_metadata_test.ts
 ```
 
-### Verified ICC profile
+### Verified ICC profiles
 
-Chromium browsers write an sRGB profile in the images that a canvas encodes. Its
-description is `sRGB` and its copyright `Google Inc. 2016`, which name no person.
-The operator reported the copyright in the
+The text of an ICC profile can name a person or a device, so it is `unreviewed`.
+The audit ignores it only when the SHA-256 of the whole profile is one of those
+in `audit_image_metadata.ts`, and the file holds no other profile. It exempts
+only the description, the copyright and the three signatures of the header
+(manufacturer, model and creator). It reads bytes and tags in one ExifTool call,
+made only for an image with one of those tags. Nothing is decided from the
+texts, and every other tag is judged as before.
+
+| SHA-256 | Profile | Texts |
+| --- | --- | --- |
+| `12afb4d9…edb37bc` | The sRGB profile that Chromium browsers write in the images that a canvas encodes | `sRGB`, `Google Inc. 2016` |
+| `0a8a33ae…dbacda7a` | [`sRGB-v2-micro.icc`](https://github.com/saucecontrol/Compact-ICC-Profiles/blob/bdd84663061bc4ae95ca70decff54f581e27f702/profiles/sRGB-v2-micro.icc) of Compact ICC Profiles, CC0 | `uRGB`, `CC0`, `saws`, `ctrl`, `hand` |
+| `2e2c5534…1ba995` | The same, with 28 instead of 95 as the size of its description | the same |
+
+**Chromium.** Google does not publish this digest: it was measured on images. On
+2026-12-28 it was the same in the JPEG and in the WebP of a synthetic canvas made
+with Chromium 159.0.8154.112, and the operator reported it from Brave
+159.1.101.67, and the copyright in the
 [source of Skia](https://github.com/google/skia/blob/main/src/encode/SkICC.cpp),
-the graphics library that writes it. The audit ignores these two tags only when
-the SHA-256 of the whole profile is the one in `audit_image_metadata.ts`, and the file holds no
-other profile, description or copyright of a profile. It reads bytes and texts
-in one ExifTool call, made only for an image with one of the two tags. Nothing
-is decided from the texts, and every other tag is judged as before.
-
-Google does not publish this digest: it was measured on images. On 2026-12-28 it
-was the same in the JPEG and in the WebP of a synthetic canvas made with
-Chromium 159.0.8154.112, and the operator reported it from Brave 159.1.101.67. To
-check it again, run the script in `audit_image_metadata_fixtures.ts` in a
-browser, save the image and compare:
+the graphics library that writes it. To check it again, run the script in
+`audit_image_metadata_fixtures.ts` in a browser, save the image and compare:
 
 ```sh
 exiftool -b -ICC_Profile canvas.webp | sha256sum
 ```
 
-A browser with another version of Skia can write another profile, which stays
-`unreviewed`. Accept a digest only from a synthetic image made on purpose, with
-the same review: never one taken only from a stored photo.
+**Compact.** The first is the published file. The second is that file with byte
+143, counted from zero, changed from `5f` to `1c`; the fixture is made this way,
+and a stored copy had the same digest. Who changed it is not known: the profile
+ID in the header is the MD5 of the published file, not of this one.
+
+Both declare version 2.1.0. The closest specification that the ICC still serves
+is [ICC.1:2001-04](https://www.color.org/ICC_Minor_Revision_for_Web.pdf), for
+2.4.0, whose description type (6.5.17, table 68) is the one of
+[version 3.2 of 1995](https://www.color.org/icc32.pdf) (6.5.13, table 55), from
+before 2.1.0. That type ends with 67 bytes of Macintosh text, which "should be
+filled with 0's" when unused.
+
+- The published file declares them, so its size is right. It is a tolerated
+  deviation: other tags are packed inside those 67 bytes. The rule against
+  partial overlaps is explicit only in
+  [later versions](https://www.color.org/specification/ICC.1-2022-05.pdf) (7.3.1).
+- The other file is **malformed**: its size stops right before the 67 bytes.
+  Readers tolerate it: lcms
+  [says so in its code](https://github.com/mm2/Little-CMS/blob/lcms2.16/src/cmstypes.c)
+  about "buggy profiles" with less data than required, and gives the same texts
+  for both files, as Argyll and ExifTool do. That is no proof of conformity.
+
+It is accepted all the same, because the audit looks for personal data, not for
+conformity. Header, tag table and tags cover all of its 456 bytes, equal to the
+published ones except for a number that holds no text. A reader that trusts the
+size, or one that goes on for 67 bytes, finds only them: no Unicode or
+Macintosh text, since both counts are 0. This holds for this file only, and says
+nothing about a malformed description in another one.
+
+**Another profile.** It stays `unreviewed` and stops the batch, also when a
+browser, a library or a phone writes it in every image. To accept it, find the
+same bytes in a public source or in a synthetic image made on purpose, account
+for every byte, add its digest, fixture and row here, and have it reviewed. A
+digest taken only from a stored photo is never enough. There is no rule for a
+class of profiles: a well formed text can still name a person, so a list of
+texts would be needed anyway, with a parser on top. If new profiles keep coming,
+the way out is to stop storing them, with a conversion to sRGB in the copy. That
+changes the functions and the colours, and needs its own change.
+
+**Known limit**, for profiles that are not verified. ExifTool shows neither the
+Unicode and Macintosh parts of a description nor private tags, so a profile
+made on purpose with a text only there, and no other text, is reported as clean.
 
 ## Repair of the pending photos that do not pass the audit
 

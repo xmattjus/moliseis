@@ -186,7 +186,7 @@ A read-only audit tool SHALL classify the personal metadata of every Cloudinary 
 - **THEN** the audit is not verified
 
 #### Scenario: Text of a verified colour profile
-- **GIVEN** the only text of a stored image is the description and the copyright of its only ICC profile, whose complete bytes are those of a profile verified on a synthetic image
+- **GIVEN** the only text of a stored image is in the description, the copyright or the header signatures of its only ICC profile, whose complete bytes are those of a verified profile, reproduced from a public source or a synthetic image and never known only from a stored photo
 - **WHEN** the operator runs the audit
 - **THEN** the image is clean
 

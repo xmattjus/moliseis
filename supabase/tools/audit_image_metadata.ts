@@ -30,18 +30,28 @@ const TAGS: Record<Exclude<Category, "unreviewed">, RegExp> = {
 // known personal tag is "unreviewed": unknown is never treated as clean.
 const TECHNICAL_GROUPS = /^(File|Composite|JFIF|RIFF|GIF|ICC.*)$/;
 // Human text inside ICC profiles can name a person; it is reviewed by hand,
-// except that of the verified profile below.
+// except that of the verified profiles below.
 const ICC_TEXT =
   /^(ProfileCopyright|ProfileDescription|ProfileCreator|DeviceManufacturer|DeviceModel|DeviceMfgDesc|DeviceModelDesc|ViewingCondDesc)$/;
 /**
- * SHA-256 of the whole sRGB profile that Skia, the graphics library of Chromium
- * browsers, writes in the images it encodes. Its texts name no person. README.md
- * says how it was checked: never add a digest taken only from a stored photo.
+ * SHA-256 of whole ICC profiles made by others for any image, of which every
+ * byte is known. Their texts name no person. README.md says how each was
+ * checked: never add a digest taken only from a stored photo.
  */
-const VERIFIED_ICC_PROFILE =
-  "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc";
-/** The only tags that the verified profile exempts. */
+const VERIFIED_ICC_PROFILES = [
+  // The sRGB profile of Skia, the graphics library of Chromium browsers.
+  "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc",
+  // sRGB-v2-micro.icc of Compact ICC Profiles.
+  "0a8a33aea66a6f154a5642ebe168ef287e73265d9f7b51c42a45e6eedbacda7a",
+  // The same with 28 instead of 95 as the size of its description. Malformed for
+  // ICC, but no byte of it is unknown.
+  "2e2c5534933e71678a324eeb44756735baa15ce9ba71a3fda618f9d64c1ba995",
+];
+/** The only tags that a verified profile exempts. Each profile has them all. */
 const VERIFIED_ICC_TEXTS = [
+  "ICC-header:DeviceManufacturer",
+  "ICC-header:DeviceModel",
+  "ICC-header:ProfileCreator",
   "ICC_Profile:ProfileCopyright",
   "ICC_Profile:ProfileDescription",
 ];
@@ -287,9 +297,9 @@ export function parseUrlList(text: string): string[] {
 }
 
 /**
- * Whether one reading, with the profile and every description and copyright of
- * a profile in the file, holds the verified profile and nothing else. A second
- * profile adds a tag, whose group is numbered or marked as a copy.
+ * Whether one reading, with the profile and every tag of these names in the
+ * file, holds a verified profile and nothing else. A second profile adds its
+ * own, in a group that is numbered or marked as a copy.
  */
 export async function isVerifiedIccProfile(
   reading: ExifToolRecord,
@@ -305,8 +315,9 @@ export async function isVerifiedIccProfile(
     (character) => character.charCodeAt(0),
   );
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return VERIFIED_ICC_PROFILE ===
-    [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return VERIFIED_ICC_PROFILES.includes(
+    [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+  );
 }
 
 async function readTags(
@@ -326,7 +337,7 @@ async function readTags(
   return parsed[0] as ExifToolRecord;
 }
 
-/** The tags of an image, without the two texts of a verified ICC profile. */
+/** The tags of an image, without the texts of a verified ICC profile. */
 export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
   const path = await Deno.makeTempFile({ prefix: "moliseis-audit-" });
   try {
@@ -338,8 +349,7 @@ export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
         "-b",
         "-G1:4",
         "-ICC_Profile",
-        "-ProfileCopyright",
-        "-ProfileDescription",
+        ...VERIFIED_ICC_TEXTS.map((tag) => `-${tag.split(":")[1]}`),
       ]);
       if (await isVerifiedIccProfile(reading)) {
         for (const tag of VERIFIED_ICC_TEXTS) {

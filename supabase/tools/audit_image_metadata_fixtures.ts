@@ -1,5 +1,5 @@
-// A synthetic WebP with the ICC profile that Chromium browsers write, and the
-// variants that the tests need. In code, because CI cannot read the fixtures.
+// A synthetic WebP with the ICC profile that Chromium browsers write, a public
+// profile, and the variants that the tests need. In code, because CI cannot read the fixtures.
 
 /**
  * A teal canvas with a gold square, by Chromium 159.0.8154.112 of Playwright:
@@ -54,7 +54,33 @@ function chunksOf(webp: Uint8Array): Chunk[] {
 export const chromiumProfile = chunksOf(canvasWebp)
   .find(([name]) => name === "ICCP")![1];
 
-/** The same profile with one text replaced by another of the same length. */
+/**
+ * `profiles/sRGB-v2-micro.icc` of Compact ICC Profiles, released under CC0, at
+ * https://github.com/saucecontrol/Compact-ICC-Profiles commit bdd84663.
+ */
+export const compactProfile = Uint8Array.from(
+  atob(
+    "AAAByGxjbXMCEAAAbW50clJHQiBYWVogB+IAAwAUAAkADgAdYWNzcE1TRlQAAAAAc2F3c2N0cm" +
+      "wAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1oYW5knZEAPUCAsD1AdCyBnqUijgAAAAAAAAAAAAAA" +
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAJZGVzYwAAAPAAAABfY3BydAAAAQwAAAAMd3RwdAAAARgAAA" +
+      "AUclhZWgAAASwAAAAUZ1hZWgAAAUAAAAAUYlhZWgAAAVQAAAAUclRSQwAAAWgAAABgZ1RSQwAA" +
+      "AWgAAABgYlRSQwAAAWgAAABgZGVzYwAAAAAAAAAFdVJHQgAAAAAAAAAAAAAAAHRleHQAAAAAQ0" +
+      "MwAFhZWiAAAAAAAADzVAABAAAAARbJWFlaIAAAAAAAAG+gAAA48gAAA49YWVogAAAAAAAAYpYA" +
+      "ALeJAAAY2lhZWiAAAAAAAAAkoAAAD4UAALbEY3VydgAAAAAAAAAqAAAAfAD4AZwCdQODBMkGTg" +
+      "gSChgMYg70Ec8U9hhqHC4gQySsKWoufjPrObM/1kZXTTZUdlwXZB1shnVWfo2ILJI2nKunjLLb" +
+      "vpnKx9dl5Hfx+f//",
+  ),
+  (character) => character.charCodeAt(0),
+);
+
+/**
+ * The same file with the size of its description, the last byte of the first
+ * entry of the tag table, changed from 95 to 28. This is the only difference of
+ * the profile that a stored copy had, and no stored image was used to make it.
+ */
+export const shortenedCompactProfile = compactProfile.with(143, 28);
+
+/** The profile of Chromium with one text replaced by another of the same length. */
 export function withProfileText(from: string, to: string): Uint8Array {
   const profile = chromiumProfile.slice();
   // Its texts are UTF-16, big endian.

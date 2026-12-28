@@ -234,14 +234,24 @@ planned='{submission_id: 9, asset_id: 4, url: "https://res.cloudinary.com/c/imag
 uploaded='{submission_id: 9, asset_id: 5, url: "https://res.cloudinary.com/c/image/upload/v1/content_submissions/d.png",
   state: "planned", problem: null, known_ids: [5]}'
 refused_copy() { # <commands>: after the block, with the audit stubbed out
-  repair "audit() { cat \"\$1\"; echo \" \$3\"; }; $(cat "$(block "$1")") ${2:-}"
+  repair "audit() { cat \"\$1\"; echo \" \$3\"; }; exiftool() { cat; }
+    curl() { [[ \"\$2\" == */v1/c ]] && printf %s \"\$2\"; }; incident_evidence='$evidence/incident-a'; $(cat "$(block "$1")") ${2:-}"
 }
 fail_entries "$refused, $planned, $planned, $uploaded"
+check "an incident has its own private folder" 700 \
+  "$(repair "incident=a; $(cat "$(block "incident folder")") && stat -c %a \"\$incident_evidence\" 2> /dev/null || stat -f %Lp \"\$incident_evidence\"")"
+check "which never replaces another" refused "$(repair "incident=a; $(cat "$(block "incident folder")")")"
 check "the refused copy is audited alone, from the manifest" \
   "https://res.cloudinary.com/c/image/upload/v1/submissions/copy.webp18" \
   "$(refused_copy "refused copy" '&& echo "$refused_submission"')"
 check "the planned photos without an upload name are counted once" \
   "https://res.cloudinary.com/c/image/upload/v1/c.png1" "$(refused_copy "planned photos that are clean now")"
+# Each photo is its own profile here, and the last one cannot be downloaded.
+profiles="$(refused_copy "profiles of the planned photos" | tr -d ' ')"
+check "the profiles of the planned photos are counted without their URLs" 0 "$(grep -c https <<< "$profiles" || true)"
+check "from the stored originals" \
+  "$(printf %s https://res.cloudinary.com/c/image/upload/v1/c | sha256sum | cut -d' ' -f1) unread" \
+  "$(cut -f1 "$evidence/incident-a/planned-profiles.tsv" | sort | xargs)"
 refused_retry() { # <block>
   repair "admin_login() { :; }; repair() { echo \"\$*\"; }; refused_submission=8; $(cat "$(block "$1")")"
 }

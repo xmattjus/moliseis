@@ -2,7 +2,11 @@ import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { crc32 } from "node:zlib";
 
 import { exifTool } from "./audit_image_metadata.ts";
-import { canvasWebp } from "./audit_image_metadata_fixtures.ts";
+import {
+  canvasWebp,
+  shortenedCompactProfile,
+  webpWith,
+} from "./audit_image_metadata_fixtures.ts";
 import {
   accept,
   check,
@@ -1455,12 +1459,23 @@ const iccTexts = {
   "ICC_Profile:ProfileDescription": "sRGB",
 };
 
+/** The photos accepted and to compare when a batch stopped on such a copy. */
+const incidents = [
+  { accepted: 1, done: 1 }, // the profile of Chromium
+  { accepted: 53, done: 7 }, // the compact profile with the shortened size
+];
+
 /**
  * A manifest with the format of the first release of the tool, written by hand:
- * one photo accepted, one to compare, one whose stored copy was refused as not
- * clean, and 274 waiting. The refused one is submission 3, with both photos.
+ * 277 photos, of which these are accepted or to compare, the next one has its
+ * stored copy refused as not clean, with both photos, and the others wait.
  */
-async function refusedCopy(services: Services, workspace: string) {
+async function refusedCopy(
+  services: Services,
+  workspace: string,
+  { accepted, done }: { accepted: number; done: number },
+) {
+  const refused = accepted + done + 1;
   const copyOf = (submission: number) => ({
     id: 5000 + submission,
     url: services.addCopy(`copy ${submission}`),
@@ -1486,14 +1501,18 @@ async function refusedCopy(services: Services, workspace: string) {
       known_ids: [asset_id],
     };
     services.statuses.set(submission, "pending");
-    if (submission <= 3) {
+    if (submission <= refused) {
       const bytes = new TextEncoder().encode(`original ${submission}`);
       const file = `originals/${submission}-${asset_id}.jpg`;
       await Deno.mkdir(`${workspace}/originals`, { recursive: true });
       await Deno.writeFile(`${workspace}/${file}`, bytes);
       Object.assign(entry, {
-        state: ["accepted", "done", "associated"][submission - 1],
-        problem: submission === 3 ? "replacement_not_clean" : null,
+        state: submission <= accepted
+          ? "accepted"
+          : submission < refused
+          ? "done"
+          : "associated",
+        problem: submission === refused ? "replacement_not_clean" : null,
         original: {
           file,
           sha256: await hashOf(bytes),
@@ -1513,7 +1532,9 @@ async function refusedCopy(services: Services, workspace: string) {
       });
     }
     // The original is the first photo, so the cover.
-    if (submission >= 3) services.rows.push(row(submission, asset_id, url));
+    if (submission >= refused) {
+      services.rows.push(row(submission, asset_id, url));
+    }
     if (entry.replacement) {
       const { id, url } = entry.replacement;
       services.rows.push(row(submission, id, url));
@@ -1534,131 +1555,155 @@ async function refusedCopy(services: Services, workspace: string) {
       body,
     }),
   );
-  return entries[2];
+  return entries[refused - 1];
 }
 
-const retryOfRefused = (workspace: string, ...options: string[]) => [
+const retryOfRefused = (
+  workspace: string,
+  submission: number,
+  ...options: string[]
+) => [
   "run",
   workspace,
   "--project",
   project,
   "--submission",
-  "3",
+  `${submission}`,
   "--limit",
   "1",
   "--retry",
   ...options,
 ];
 
-Deno.test("a refused copy is verified again, not made again", () =>
-  bench(async ({ services, workspace, entries, check }) => {
-    const refused = await refusedCopy(services, workspace);
-    const copy = services.stored.get(
-      refused.replacement!.url.replace(/^.*\/v\d+\//, "").replace(".webp", ""),
-    )!;
-    const sanitized = copy.bytes;
-    const withTags = (tags: Record<string, unknown>) =>
-      new TextEncoder().encode(
-        JSON.stringify({ label: "copy 3", mime: "image/webp", tags }),
+for (const incident of incidents) {
+  const { accepted, done } = incident;
+  const planned = 277 - accepted - done - 1;
+  Deno.test(`a refused copy is verified again, not made again, after ${accepted + done}`, () =>
+    bench(async ({ services, workspace, entries, check }) => {
+      const submission = accepted + done + 1;
+      const refused = await refusedCopy(services, workspace, incident);
+      const copy = services.stored.get(
+        refused.replacement!.url.replace(/^.*\/v\d+\//, "").replace(
+          ".webp",
+          "",
+        ),
+      )!;
+      const sanitized = copy.bytes;
+      const withTags = (tags: Record<string, unknown>) =>
+        new TextEncoder().encode(
+          JSON.stringify({
+            label: `copy ${submission}`,
+            mime: "image/webp",
+            tags,
+          }),
+        );
+      const path = `${workspace}/manifest.json`;
+      const manifest = await Deno.readTextFile(path);
+      const before = await entries();
+      const rows = structuredClone(services.rows);
+
+      const dry = await main(
+        retryOfRefused(workspace, submission),
+        services.dependencies,
       );
-    const path = `${workspace}/manifest.json`;
-    const manifest = await Deno.readTextFile(path);
-    const before = await entries();
-    const rows = structuredClone(services.rows);
+      assertEquals(dry, {
+        dry_run: true,
+        project,
+        selected: 1,
+        actions: { verify_then_delete: 1 },
+        entries: 277,
+        unresolved: planned + 1,
+        to_compare: done,
+        by_state: { accepted, done, associated: 1, planned },
+        problems: { replacement_not_clean: 1 },
+      });
+      // It comes first also when another submission is named, without --retry.
+      const other = ["run", workspace, "--project", project, "--limit", "1"];
+      assertEquals(
+        await main([...other, "--submission", "277"], services.dependencies),
+        dry,
+      );
+      assertEquals(services.calls, ["admin getById", "admin getById"]);
+      assertEquals(await Deno.readTextFile(path), manifest);
+      assertEquals(services.rows, rows);
 
-    const dry = await main(
-      retryOfRefused(workspace),
-      services.dependencies,
-    );
-    assertEquals(dry, {
-      dry_run: true,
-      project,
-      selected: 1,
-      actions: { verify_then_delete: 1 },
-      entries: 277,
-      unresolved: 275,
-      to_compare: 1,
-      by_state: { accepted: 1, done: 1, associated: 1, planned: 274 },
-      problems: { replacement_not_clean: 1 },
-    });
-    // It comes first also when another submission is named, without --retry.
-    const other = ["run", workspace, "--project", project, "--limit", "1"];
-    assertEquals(
-      await main([...other, "--submission", "4"], services.dependencies),
-      dry,
-    );
-    assertEquals(services.calls, ["admin getById", "admin getById"]);
-    assertEquals(await Deno.readTextFile(path), manifest);
-    assertEquals(services.rows, rows);
+      // The texts of a profile that nobody verified, and a failed download.
+      for (
+        const [prepare, stopped] of [
+          [() => copy.bytes = withTags(iccTexts), "replacement_not_clean"],
+          [
+            () => once(services, "download", "lost_response"),
+            "replacement_not_inspected",
+          ],
+        ] as const
+      ) {
+        prepare();
+        services.calls = [];
+        const result = await main(
+          retryOfRefused(workspace, submission, "--execute"),
+          services.dependencies,
+        ) as Record<string, unknown>;
+        assertEquals([result.completed, result.stopped], [0, stopped]);
+        assertEquals(services.calls, ["admin getById", "download"]);
+        assertEquals(services.rows, rows);
+        assertEquals(await entries(), before);
+        services.fault = () => undefined;
+      }
 
-    // The texts of a profile that nobody verified, and a failed download.
-    for (
-      const [prepare, stopped] of [
-        [() => copy.bytes = withTags(iccTexts), "replacement_not_clean"],
-        [
-          () => once(services, "download", "lost_response"),
-          "replacement_not_inspected",
-        ],
-      ] as const
-    ) {
-      prepare();
+      copy.bytes = sanitized;
       services.calls = [];
       const result = await main(
-        retryOfRefused(workspace, "--execute"),
+        retryOfRefused(workspace, submission, "--execute"),
         services.dependencies,
-      ) as Record<string, unknown>;
-      assertEquals([result.completed, result.stopped], [0, stopped]);
-      assertEquals(services.calls, ["admin getById", "download"]);
-      assertEquals(services.rows, rows);
-      assertEquals(await entries(), before);
-      services.fault = () => undefined;
-    }
-
-    copy.bytes = sanitized;
-    services.calls = [];
-    const done = await main(
-      retryOfRefused(workspace, "--execute"),
-      services.dependencies,
-    );
-    assertEquals(done, {
-      dry_run: false,
-      project,
-      selected: 1,
-      completed: 1,
-      stopped: null,
-      entries: 277,
-      unresolved: 274,
-      to_compare: 2,
-      by_state: { accepted: 1, done: 2, planned: 274 },
-      problems: {},
-    });
-    // The copy is checked before the deletion, and nothing is uploaded or added.
-    assertEquals(services.calls, [
-      "admin getById",
-      "download",
-      "admin getById",
-      "admin deleteAsset",
-      "admin getById",
-    ]);
-    // Still pending, and the copy is now the only photo, so the cover.
-    assertEquals(services.statuses.get(3), "pending");
-    assertEquals(services.photos(3).map(({ id }) => id), [5003]);
-    assertEquals(
-      await Deno.readFile(`${workspace}/copies/3-103.webp`),
-      sanitized,
-    );
-    assertEquals(
-      await entries(),
-      before.with(2, { ...before[2], state: "done", problem: null }),
-    );
-    const checked = await check();
-    assertEquals([checked.accepted, checked.inconsistent], [false, 0]);
-    assertEquals(checked.originals, {
-      saved: 3,
-      without_original: 0,
-      missing: 0,
-    });
-  }));
+      );
+      assertEquals(result, {
+        dry_run: false,
+        project,
+        selected: 1,
+        completed: 1,
+        stopped: null,
+        entries: 277,
+        unresolved: planned,
+        to_compare: done + 1,
+        by_state: { accepted, done: done + 1, planned },
+        problems: {},
+      });
+      // The copy is checked before the deletion, and nothing is uploaded or added.
+      assertEquals(services.calls, [
+        "admin getById",
+        "download",
+        "admin getById",
+        "admin deleteAsset",
+        "admin getById",
+      ]);
+      // Still pending, and the copy is now the only photo, so the cover.
+      assertEquals(services.statuses.get(submission), "pending");
+      assertEquals(services.photos(submission).map(({ id }) => id), [
+        5000 + submission,
+      ]);
+      assertEquals(
+        await Deno.readFile(
+          `${workspace}/copies/${submission}-${100 + submission}.webp`,
+        ),
+        sanitized,
+      );
+      assertEquals(
+        await entries(),
+        before.with(submission - 1, {
+          ...before[submission - 1],
+          state: "done",
+          problem: null,
+        }),
+      );
+      const checked = await check();
+      assertEquals([checked.accepted, checked.inconsistent], [false, 0]);
+      assertEquals(checked.originals, {
+        saved: submission,
+        without_original: 0,
+        missing: 0,
+      });
+    }));
+}
 
 Deno.test("a planned photo that is clean now stops the batch and changes nothing", () =>
   bench(async ({ services, plan, run }) => {
@@ -1677,25 +1722,39 @@ Deno.test("a planned photo that is clean now stops the batch and changes nothing
   }));
 
 Deno.test({
-  name: "real ExifTool: the refused copy passes with its verified profile",
+  name: "real ExifTool: a refused copy passes with its verified profile",
   ignore,
-  fn: () =>
-    bench(async ({ services, workspace, entries }) => {
-      const refused = await refusedCopy(services, workspace);
-      const { url } = refused.replacement!;
-      // The synthetic canvas is 64x48, as this original.
-      const manifest = await loadManifest(workspace);
-      Object.assign(manifest.entries[2].original!, { width: 64, height: 48 });
-      await saveManifest(workspace, manifest);
-      services.stored.get(url.replace(/^.*\/v\d+\//, "").replace(".webp", ""))!
-        .bytes = canvasWebp;
-      const result = await main(retryOfRefused(workspace, "--execute"), {
-        ...services.dependencies,
-        inspect: exifTool,
-      }) as Record<string, unknown>;
-      assertEquals([result.completed, result.stopped], [1, null]);
-      assertEquals((await entries())[2].state, "done");
-      assertEquals(services.photos(3).map(({ id }) => id), [5003]);
-      assertEquals(mutations(services), ["admin deleteAsset"]);
-    }),
+  fn: async () => {
+    const copies = [canvasWebp, webpWith([shortenedCompactProfile])];
+    for (const [index, bytes] of copies.entries()) {
+      await bench(async ({ services, workspace, entries }) => {
+        const refused = await refusedCopy(
+          services,
+          workspace,
+          incidents[index],
+        );
+        const { submission_id: submission, replacement } = refused;
+        // The synthetic canvas is 64x48, as this original.
+        const manifest = await loadManifest(workspace);
+        Object.assign(manifest.entries[submission - 1].original!, {
+          width: 64,
+          height: 48,
+        });
+        await saveManifest(workspace, manifest);
+        services.stored.get(
+          replacement!.url.replace(/^.*\/v\d+\//, "").replace(".webp", ""),
+        )!.bytes = bytes as Uint8Array<ArrayBuffer>;
+        const result = await main(
+          retryOfRefused(workspace, submission, "--execute"),
+          { ...services.dependencies, inspect: exifTool },
+        ) as Record<string, unknown>;
+        assertEquals([result.completed, result.stopped], [1, null]);
+        assertEquals((await entries())[submission - 1].state, "done");
+        assertEquals(services.photos(submission).map(({ id }) => id), [
+          5000 + submission,
+        ]);
+        assertEquals(mutations(services), ["admin deleteAsset"]);
+      });
+    }
+  },
 });
