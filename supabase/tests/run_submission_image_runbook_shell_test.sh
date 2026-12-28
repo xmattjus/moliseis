@@ -48,6 +48,7 @@ case "$url" in
   */auth/v1/token*) [[ "$(jq -r .password)" == right ]] || exit 22
     echo '{"access_token":"secret-token"}' ;;
   */submit-content) echo '{"ok":true}' ;;
+  */image/upload/v1/x) ;; # a stored original, saved with -o
   *) if [[ "$*" == *http_code* ]]; then
       grep -F "$url " "$STUB/status" | cut -d' ' -f2 || true
     else
@@ -62,7 +63,16 @@ for last; do list="${report:-}"; report="$last"; done
 cp "$list" "$STUB/list"
 cat "$STUB/summary"
 STUB
-printf '#!/usr/bin/env bash\nfor last; do :; done\n[[ ! -e "$STUB/fail_exiftool" ]] || exit 1\nwhile [[ "$1" != -o ]]; do shift; done\ncp "$last" "$2"\n' > "$work/bin/exiftool"
+printf '#!/usr/bin/env bash\nfor last; do :; done\n[[ ! -e "$STUB/fail_exiftool" ]] || exit 1\n[[ " $* " == *" -o "* ]] || exec cat "$STUB/stored_type"\nwhile [[ "$1" != -o ]]; do shift; done\ncp "$last" "$2"\n' > "$work/bin/exiftool"
+cat > "$work/bin/supabase" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1 $2" == "functions download" && ! -e "$STUB/fail_download" ]] || exit 1
+target="${*: -1}/supabase/functions"
+mkdir -p "$target/_shared"
+[[ -e "$STUB/no_index" ]] || cp -r "supabase/functions/$3" "$target/"
+cp supabase/functions/_shared/cloudinary.ts "$target/_shared/"
+[[ "$3" != "$(cat "$STUB/stale" 2> /dev/null)" ]] || echo "// older" >> "$target/_shared/cloudinary.ts"
+STUB
 chmod +x "$work/bin/"*
 export STUB="$work" PATH="$work/bin:$PATH" evidence="$work/evidence"
 export SUPABASE_URL=https://project.test SUPABASE_PUBLISHABLE_KEY=key USER_ACCESS_TOKEN=token
@@ -91,11 +101,17 @@ check "a signature of the new contract is refused" "false refused" "$(late | xar
 check "and nothing is uploaded with it" "" "$(cat "$work/requests")"
 echo duplicate > "$work/outcome"
 check "a photo that is already uploaded is refused" refused "$(run "synthetic photos" "prepare late")"
+echo authorized > "$work/outcome"
+run "synthetic photos" "prepare moving gif_animated.gif" > /dev/null
+: > "$work/requests"
+check "a GIF is prepared and uploaded as a GIF" 1 \
+  "$(run "synthetic photos" "upload moving"; grep -c "file=@$evidence/moving.gif" "$work/requests")"
 touch "$work/fail_prepare"
 check "a failed preparation is refused" refused "$(run "synthetic photos" "prepare late")"
 rm "$work/fail_prepare"
 touch "$work/fail_exiftool"
 check "a missing photo is refused" refused "$(run "synthetic photos" "prepare late")"
+rm "$work/fail_exiftool"
 
 # Release audit: the total must match, whatever the statuses say.
 audit() { # <summary> <expected>
@@ -114,15 +130,54 @@ check "an empty list is rejected" "false refused" \
   "$(audit '{"total":0,"in_scope":0,"verified":false}' 0)"
 check "a tool that fails is rejected" refused "$(audit "" 3)"
 
+# Check of the preset: the stored original must be clean, and only then has a type.
+printf 'image/webp\n0.6\n' > "$work/stored_type"
+stored() { # <summary of the audit>
+  echo "$1" > "$work/summary"
+  bash -c "source '$(block "audit gate")'; source '$(block "stored images")'
+    stored https://res.cloudinary.com/c/image/upload/v1/x.webp gif" 2> /dev/null || echo refused
+}
+: > "$work/requests"
+check "a clean stored image has a type and a duration" "image/webp 0.6" \
+  "$(stored '{"total":1,"in_scope":1,"verified":true}' | xargs)"
+check "read from the original, without an extension" 1 "$(grep -c 'upload/v1/x$' "$work/requests")"
+check "a stored image with metadata is refused" refused "$(stored '{"total":1,"in_scope":1,"verified":false}')"
+signed() {
+  jq -n --arg t "$1" '{fields: {transformation: $t}}' > "$evidence/gif.prepared.json"
+  run "stored images" "signs_stripping gif" | xargs
+}
+check "the present signature is recognized" true "$(signed w_1,h_1,c_limit,fl_force_strip.awebp,f_webp)"
+check "a signature from before the correction is not" "false refused" "$(signed w_1,h_1,c_limit,fl_force_strip,f_webp)"
+
+# Deployed functions.
+export release_project_ref=abcdefghijklmnopqrst
+deployed() { run "deployed source" true | grep -E ': (same|differs)$' | xargs; }
+same="prepare-cloudinary-upload: same submit-content: same admin-content-submissions: same import-external-events: same"
+check "the source of this checkout is recognized" "$same" "$(deployed)"
+echo import-external-events > "$work/stale"
+check "a function with an older shared file is not" "${same%same}differs" "$(deployed)"
+rm "$work/stale"
+touch "$work/no_index"
+check "nor one without its entry point" "${same//: same/: differs}" "$(deployed)"
+rm "$work/no_index"
+touch "$work/fail_download"
+check "a failed download proves nothing" "" "$(deployed)"
+rm "$work/fail_download"
+
 # Repair batch: the real tool, on a population without images to repair, so
 # that no request is made. Its tests cover the repairs.
-export release_project_ref=abcdefghijklmnopqrst
 login() { run "repair commands" "admin_login <<< \$'admin@example.test\n$1' && echo \"\${#ADMIN_ACCESS_TOKEN}\"" | xargs; }
 : > "$work/requests"
 check "an Admin logs in" "logged in 12" "$(login right)"
 check "with the authorized project" 1 "$(grep -c "https://$release_project_ref.supabase.co/auth/v1/token" "$work/requests")"
 check "without the password in a command line" "" "$(grep right "$work/requests" || true)"
 check "a wrong password is refused" refused "$(login wrong)"
+check "the tool receives a key that the shell did not export" "logged in key 12" "$(
+  export -n SUPABASE_PUBLISHABLE_KEY
+  bash -c "SUPABASE_PUBLISHABLE_KEY=key; source '$(block "repair commands")'
+    admin_login <<< \$'admin@example.test\nright' &&
+      bash -c 'echo \"\$SUPABASE_PUBLISHABLE_KEY \${#ADMIN_ACCESS_TOKEN}\"'" 2> /dev/null | xargs
+)"
 {
   echo submission_id,asset_id,associations,exported_at,url
   echo "7,1,1,$(date +%s),\"https://example.test/photo.jpg\""
@@ -138,7 +193,7 @@ check "a plan is not replaced" refused "$(repair "$(grep -h '^repair plan ' "$wo
 check "a run is dry" true "$(repair 'repair run --limit 25' | jq .dry_run)"
 check "unless it is told otherwise" false "$(repair "$(grep -h '^repair run --limit 10 --execute' "$work"/block*)" | jq .dry_run)"
 check "the pilot command is accepted" 0 \
-  "$(repair "pilot_submission=7; $(grep -h '^repair run --submission' "$work"/block*)" | jq .selected)"
+  "$(repair "pilot_submission=7; $(grep -h '^repair run --submission.*--limit 5' "$work"/block*)" | jq .selected)"
 mkdir -p "$evidence/repair/originals"
 check "a comparison that nobody made is refused" refused "$(repair "compared=1; $(grep -h '^ *repair accept' "$work"/block*)")"
 check "for that reason" "stopped: count_mismatch" "$(cat "$work/stderr")"
@@ -149,6 +204,28 @@ for command in contest 'save .*_photo:[?]}"$' 'save .*--file' 'settle .*--replac
 done
 check "the open entries are written" 0 "$(repair 'open_entries && wc -l < "$evidence/open-entries.tsv"')"
 check "the final check answers" true "$(repair 'repair check' | jq .accepted)"
+# The pilot that failed: only --retry selects its entry.
+cp "$evidence/repair/manifest.json" "$work/manifest"
+failed='{submission_id: 7, asset_id: 1, url: "https://res.cloudinary.com/c/image/upload/v1/a.png",
+  state: "uploaded", problem: "asset_copy_unavailable", known_ids: [1]}'
+fail_entries() { # <entries>: a manifest with its digest
+  body="$(jq -c ".body.entries = [$1] | .body" "$work/manifest")"
+  jq -n --argjson body "$body" --arg sha "$(printf %s "$body" | sha256sum | cut -d' ' -f1)" \
+    --argjson version "$(jq .version "$work/manifest")" \
+    '{version: $version, sha256: $sha, body: $body}' > "$evidence/repair/manifest.json"
+}
+retry() { # <block>: its commands after the login, with the requests stubbed out
+  repair "admin_login() { :; }; repair() { echo \"\$*\"; }; pilot_submission=7; $(cat "$(block "$1")")"
+}
+fail_entries "$failed"
+check "the failed entry is found and retried alone" "run--submission7--retry--limit1" "$(retry "pilot retry")"
+check "and executed only when asked" "run--submission7--retry--limit1--execute" "$(retry "pilot retry, for real")"
+check "without --retry nothing is selected" 0 "$(repair 'repair run --submission 7 --limit 1' | jq .selected)"
+check "with it the entry is, and needs credentials" "refused stopped: credentials_missing" \
+  "$(repair 'repair run --submission 7 --retry --limit 1') $(cat "$work/stderr")"
+fail_entries "$failed, $failed"
+check "two failed entries are not a pilot" refused "$(retry "pilot retry")"
+cp "$work/manifest" "$evidence/repair/manifest.json"
 check "another project is refused" refused "$(repair 'release_project_ref=zzzzzzzzzzzzzzzzzzzz; repair check')"
 
 # Usage conditions: files without a known extension, and originals that nobody saved.

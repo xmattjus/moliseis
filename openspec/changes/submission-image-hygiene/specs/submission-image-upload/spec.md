@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Upload preparation strips personal metadata server-side
-Every signed upload contract SHALL include the server-chosen transformation that removes personal metadata from the stored upload, and the content preset SHALL apply it too. A client request SHALL NOT be able to remove or replace it.
+Every signed upload contract SHALL include the server-chosen transformation that removes personal metadata from the stored upload, and the content preset SHALL apply the same one. A client request SHALL NOT be able to remove or replace it. An upload SHALL NOT be taken for sanitized because of its date or of the signature it used: it is an intermediate image, and only its copy can be referenced.
 
 #### Scenario: Client asks for no transformation
 - **WHEN** a preparation request omits or nulls its size limits
 - **THEN** the signed contract still includes the metadata-stripping transformation
+
+#### Scenario: Signature from before a change of the transformation
+- **WHEN** an animated GIF is uploaded with a signature issued before the transformation was corrected, and is then submitted
+- **THEN** the upload may keep its metadata, and the submission references only its sanitized copy
 
 ### Requirement: Association copies the uploaded image server-side
 When a new Public submission, Admin staged association or Admin addition to a saved submission names an uploaded image, the server SHALL copy it, from a source URL it builds from the validated upload `public_id` and its own cloud name, into a unique copy, and SHALL persist the copy's URL and dimensions instead of the client's. The server SHALL NOT fetch a URL chosen by the client.

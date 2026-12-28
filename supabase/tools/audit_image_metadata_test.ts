@@ -370,6 +370,7 @@ Deno.test(
         "png_meta.png",
         "webp_meta.webp",
         "gif_meta.gif",
+        "gif_animated.gif",
       ]
     ) {
       const path = await Deno.makeTempFile({

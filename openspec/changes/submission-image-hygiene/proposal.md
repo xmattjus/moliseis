@@ -21,11 +21,11 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 - **References by canonical identity.** References are counted by the canonical identity taken from the URL, not by literal URL equality, in every row of `submissions_assets` and `media`, including soft-deleted media and assets of rejected submissions.
 - **Stripping.** Personal metadata is removed with `fl_force_strip.awebp,f_webp`, chosen by the empirical check (`fl_force_strip` alone keeps PNG text chunks, and without `awebp` an animated GIF keeps everything), in three places:
   - the server copy, which is the guarantee for every new reference, and adds an explicit quality so that it is always stored as WebP;
-  - the content preset and the signed upload contract, so staging objects are clean too;
-  - the import upload.
+  - the content preset and the signed upload contract, with the same transformation, so staging objects are stripped too. An upload is never taken for sanitized: only its copy is referenced;
+  - the import upload, whose image is referenced only if Cloudinary answers that it stored a JPEG or a WebP. Any other is destroyed and not associated.
 - **Repair batch.** A local, resumable tool replaces the photos of pending submissions that do not pass that audit, through the deployed Admin and upload functions. It is a dry run unless its execution is requested for a named project, and a person compares every copy with its saved original.
 - **Audit tool.** A read-only audit tool classifies the personal metadata of referenced images. Fixing historical references, which still point at staging names or at older objects, is change 2B, recorded in #69 as a prerequisite of change 4; this change is 2A. Images hotlinked from third-party hosts are out of scope, as recorded in #69: the tool counts them apart and never as clean.
-- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy all passed between 2026-12-19 and 2026-12-23. The measurement scripts are not part of the change; they stay in the history of its PR.
+- **Operator gate.** Operator checks on the real account gate the rest of the change: stripping, destruction with CDN invalidation, backup, copy latency, the exact copy step and the delivered URL forms after a destroy all passed between 2026-12-19 and 2026-12-23, with images that could not show the two cases corrected on 2026-12-27 (task 1.8). The content preset aligned with that correction still has to be checked in production (task 1.9). The measurement scripts are not part of the change; they stay in the history of its PR.
 
 ## Capabilities
 
@@ -50,12 +50,12 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
   - `_shared/cloudinary.ts`: copy by URL, resource listing, destroy with invalidation, stripping transformation;
   - `submit-content` and `admin-content-submissions`: replay first, then copy;
   - the signed contract in `prepare-cloudinary-upload`;
-  - the import upload;
+  - the import upload and the check of its stored format;
   - a new cleanup function.
 - **Flutter:** the Admin repository and `AdminSubmissionEditorViewModel` accept the server copy and keep it in the open editor session, re-upload an unavailable receipt once, and report the new errors of `addAsset` and promotion. Public needs no code change, only a test of the retry path. The in-app Admin has no users (#69), so it ships together with the server.
 - **Operations:**
-  - the Cloudinary checks, already passed;
-  - the preset flag;
+  - the Cloudinary checks, passed except the one of the aligned preset (task 1.9);
+  - the transformation and formats of the preset;
   - a dry run;
   - an operator-managed cron with its own secret;
   - a manual status check in the runbook.

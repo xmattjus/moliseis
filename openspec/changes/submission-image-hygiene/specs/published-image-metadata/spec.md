@@ -33,6 +33,32 @@ Every image that a new Public or Admin association references, and every image s
 - **WHEN** an app upload, a copy or an import names a format outside the verified list
 - **THEN** Cloudinary refuses it and nothing is referenced
 
+### Requirement: An import is referenced only in a verified stored format
+An imported image SHALL be associated only when Cloudinary answers that it stored a JPEG or a WebP, the formats verified without personal metadata after the import transformation. An accepted source format, or an accepted request, SHALL NOT be taken for this. With any other, unknown or missing stored format the importer SHALL associate nothing.
+
+#### Scenario: Animated GIF stored as WebP
+- **WHEN** the source image is a GIF and Cloudinary answers that it stored a WebP
+- **THEN** the image is associated
+
+#### Scenario: Animated GIF stored as it is
+- **WHEN** Cloudinary answers that it stored a GIF, although WebP was requested
+- **THEN** no association is requested
+
+### Requirement: A refused import leaves no image behind
+The importer SHALL destroy an upload that it refuses for its stored format, because no row can reference it. It SHALL report the failure with the MIME type or `unknown`, without provider text, and whether the upload was destroyed. It SHALL NOT destroy an upload whose association may have taken effect.
+
+#### Scenario: Refused import
+- **WHEN** an import is refused for its stored format
+- **THEN** that upload is destroyed by its own `public_id`, and the event is reported with a failed image
+
+#### Scenario: Refused import that cannot be destroyed
+- **WHEN** the destroy of a refused import is not confirmed
+- **THEN** the report says so with its `public_id`, and the image is still not associated
+
+#### Scenario: Unknown outcome of an association
+- **WHEN** the association of an accepted import was requested and its outcome is unknown
+- **THEN** the image is not destroyed
+
 ### Requirement: Promotion does not publish unsanitized uploads
 Promotion SHALL refuse a submission with any asset whose URL is an upload name under `content_submissions/`, with the outcome `asset_not_sanitized`, writing nothing, until that reference is replaced by a copy. A URL that seems to name such an upload, in a form that does not resolve, SHALL be refused in the same way.
 
@@ -177,6 +203,10 @@ Before release, the stripping behavior SHALL be verified with synthetic images o
 #### Scenario: Release verification
 - **WHEN** the change is prepared for release
 - **THEN** the recorded evidence shows, for each tested case, that no personal metadata remains, and states the backup configuration and any retained copies with their expiry
+
+#### Scenario: Changed preset
+- **WHEN** the transformation of the content preset changes
+- **THEN** the release is not complete until the stored originals of a JPEG and of an animated GIF, uploaded with that preset and the present signature, are inspected, since a check made with another preset does not cover it
 
 #### Scenario: Backup keeps copies without a compatible expiry
 - **WHEN** the backup check finds copies that cannot be deleted within the deletion deadlines

@@ -24,7 +24,9 @@ done
 
 **If the rollout is interrupted**, the hold of step 1.1 stays in force. Read
 where it stands, finish the open entries of the repair of step 1.13, and go on
-from the first step without evidence:
+from the first step without evidence. If the repair stopped with
+`asset_copy_unavailable`, follow
+[Resume after the image correction](#resume-after-the-image-correction) instead.
 
 ```sql
 select
@@ -54,16 +56,120 @@ select
   1.7: follow the end of step 1.8.
 - Waits and the check of step 1.11 can be repeated at any time; a later time
   only makes them stricter.
-- If the functions of step 1.7 were deployed before the correction of task 1.8,
-  the repair stops with `asset_copy_unavailable` on some photos, and an animated
-  GIF is imported with its metadata. Deploy the four functions of step 1.7 again
-  from the corrected checkout, then go on. The preset, the migrations, the Admin
-  app and the repair workspace do not change: the entry that failed is resumed
-  with `--retry`. The audit repeated in step 1.13 covers what was imported in the
-  meantime.
 - If steps 1.1 to 1.11 are recorded and the audit of step 1.12 was rejected, go
   on from step 1.13. Nothing before it is repeated, as long as the query above
-  shows both migrations and an active importer.
+  shows both migrations and an active importer. If the importer is suspended,
+  find out why before you resume it: after the image correction it has a gate.
+
+### Resume after the image correction
+
+For a rollout that stopped in the pilot of step 1.13 because Cloudinary did not
+store a copy as WebP (tasks 1.8 and 3.6), with both migrations applied and the
+importer suspended. Each step that changes production needs its own go-ahead,
+and the hold of step 1.1 stays.
+
+**Do not repeat** the migrations, the release of the Admin app, the plan or the
+checks already recorded. The check of step 1.8 keeps the outcome it has: a
+signature made now follows another contract and proves nothing about it.
+
+**What expires.**
+
+| | |
+| --- | --- |
+| Export of associations | One hour, only to make a plan. A valid manifest does not expire. |
+| `ADMIN_ACCESS_TOKEN` | About one hour. Then `admin_login` again. |
+| Upload signature | One hour from its own signing, whatever is deployed later. |
+| Upload receipt in the manifest | Does not expire. It works as long as the upload exists, and nothing destroys uploads before section 3. |
+| Server copy | Its first reference must come within an hour. The server copies and associates in one request, so nobody waits for it. |
+| Sample of section 3 | 48 hours is its minimum age, not a deadline. |
+| Audit of step 1.12 | Ends the repair only if repeated after it, on a new count and a new complete export. |
+
+1. **Restore the session.** Check out the reviewed commit of the PR, with nothing
+   changed under `supabase/functions`: `git status` in step 2 lists nothing. Set the variables again, `evidence` and
+   `repair_workspace` as they were, and define the functions of steps 1.5, 1.12
+   and 1.13, and of [the check of the preset](#check-of-the-content-preset-task-19).
+   The query above must show both migrations, a suspended importer and no
+   cleanup. Never create, copy or edit the manifest.
+2. **Compare the deployed functions** with the checkout. It reads only:
+
+   ```sh
+   # deployed source
+   deployed() { # <function>: whether each of its files is the one of this checkout
+     local copy file
+     copy="$(mktemp -d)" && mkdir "$copy/supabase" && cp supabase/config.toml "$copy/supabase/" &&
+       supabase functions download "${1:?}" --use-api \
+         --remote="${release_project_ref:?}" --workdir "$copy" > /dev/null || return
+     [ -s "$copy/supabase/functions/$1/index.ts" ] &&
+       (cd "$copy" && find supabase/functions -type f) | while IFS= read -r file; do
+         cmp "$copy/$file" "$file" || exit 1
+       done && echo "$1: same" || { echo "$1: differs" && return 1; }
+   }
+   git rev-parse HEAD && git status --short supabase/functions
+   for name in prepare-cloudinary-upload submit-content admin-content-submissions import-external-events; do
+     deployed "$name"
+   done
+   ```
+
+   Deploy only those that do not answer `same`, always by name: without names
+   the command would deploy the cleanup function too. Then compare again until
+   all four are the same, and record the commit and the time of the last deploy.
+
+   ```sh
+   supabase functions deploy "${changed_function:?}" --remote="${release_project_ref:?}"
+   ```
+
+3. **Wait at least 400 seconds** after that time, so that no invocation of the
+   earlier functions is left. An upload signed by them can still arrive for one
+   hour, and an animated GIF among these can keep its metadata. It is only an
+   upload: never take it for sanitized, whatever its date. No row can reference
+   it, a submission gets its copy, and it stays until the cleanup of section 3.
+   Those functions cannot sign again, so if nobody tested such a signature
+   record `signature before the correction: not verified`.
+4. **Align the content preset** and check it as in
+   [Check of the content preset](#check-of-the-content-preset-task-19). Do not go
+   on without it.
+5. **Retry the pilot.** Its failed entry is still `uploaded`, with a recorded
+   problem, and a run without `--retry` leaves it out: `selected` 0 does not mean
+   that it is repaired. Read its submission from the manifest, without printing
+   it, and make a dry run:
+
+   ```sh
+   # pilot retry
+   pilot_submission="$(jq -er '[.body.entries[] | select(.problem == "asset_copy_unavailable") | .submission_id] |
+     if length == 1 then .[0] else error("not exactly one failed entry") end' "${repair_workspace:?}/manifest.json")" &&
+     admin_login && repair run --submission "$pilot_submission" --retry --limit 1
+   ```
+
+   It must answer `selected` 1, `by_state.uploaded` 1, and no entry in the states
+   `replacing`, `associated` or `verified`. Those may lack a photo, so they come
+   first whatever `--submission` says, and the run would be about another photo.
+   `actions` must be `add_then_delete`, or for five photos `delete_then_add` or
+   `undetermined`. Then, only with the go-ahead of the owner:
+
+   ```sh
+   # pilot retry, for real
+   repair run --submission "${pilot_submission:?}" --retry --limit 1 --execute
+   ```
+
+   `selected` and `completed` must be 1, `stopped` `null`, and
+   `asset_copy_unavailable` gone from `problems`. The tool has then audited the
+   stored copy and deleted the old photo. Do the checks of step 5 of the repair,
+   compare the pair and accept it with `repair accept --count 1`. If it stops
+   again, do not insist: read the reason in the log of
+   `admin-content-submissions`.
+6. **Resume the importer** with the statement of step 1.10, only when all of this
+   is recorded: `import-external-events` answers `same`, 400 seconds have passed, the check of the preset is passed, the pilot is repaired and compared,
+   and the owner agrees. After its first run with new events, read `assets_failed` and
+   `errors` in its answer, which `net._http_response` keeps for six hours.
+   `Stored image format refused` names what Cloudinary stored instead of a JPEG
+   or a WebP: the image was not associated, and is added by hand if it is needed.
+   If `cleanup` is `unconfirmed`, record its `publicId` privately and delete that
+   asset by hand: the cleanup never touches imports. If refusals repeat, suspend
+   the importer again and find out why.
+7. **Go back to the ordinary sequence** at step 5 of the repair, with the pilot
+   submission that is missing, then its step 6. From here the importer is active
+   as described there. The final audit of all the pending images includes what it
+   adds.
 
 ## 1. Release copies and stripping (task 5.1)
 
@@ -130,22 +236,24 @@ select
    functions="${SUPABASE_URL:?}/functions/v1"
    headers=(-H "apikey: ${SUPABASE_PUBLISHABLE_KEY:?}"
      -H "Authorization: Bearer ${USER_ACCESS_TOKEN:?}" -H 'Content-Type: application/json')
-   prepare() { # a new photo with personal metadata, and its signature
-     local hash
-     rm -f "${evidence:?}/$1".* &&
-       exiftool -q -Comment="$(uuidgen)" -o "$evidence/$1.jpg" \
-         supabase/tools/fixtures/image_metadata/jpeg_small.jpg &&
-       hash="$(sha256sum "$evidence/$1.jpg")" &&
+   prepare() { # <name> [fixture]: a new photo with personal metadata, and its signature
+     local hash fixture="${2:-jpeg_small.jpg}"
+     local photo="${evidence:?}/$1.${fixture##*.}"
+     rm -f "$evidence/$1".* &&
+       exiftool -q -Comment="$(uuidgen)" -o "$photo" \
+         "supabase/tools/fixtures/image_metadata/$fixture" &&
+       hash="$(sha256sum "$photo")" &&
        curl -fsS "${headers[@]}" "$functions/prepare-cloudinary-upload" \
          -d "{\"content_sha256\":\"${hash%% *}\"}" > "$evidence/$1.prepared.json" &&
        jq -er 'select(.outcome == "authorized") |
          .outcome, (.fields.timestamp | tonumber + 3300 | todate)' "$evidence/$1.prepared.json"
    }
    upload() {
-     local fields=() key value
+     local fields=() key value photo="${evidence:?}/$1.jpg"
+     [ -e "$photo" ] || photo="$evidence/$1.gif"
      while IFS=$'\t' read -r key value; do fields+=(--form-string "$key=$value"); done \
        < <(jq -r '.fields | to_entries[] | [.key, .value] | @tsv' "${evidence:?}/$1.prepared.json")
-     curl -fsS "${fields[@]}" -F "file=@$evidence/$1.jpg" \
+     curl -fsS "${fields[@]}" -F "file=@$photo" \
        "https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME:?}/image/upload" \
        > "$evidence/$1.uploaded.json"
    }
@@ -170,14 +278,18 @@ select
      by which `late` must be uploaded in step 8. If that time passes before step
      7, run `prepare late` again.
 6. In the Cloudinary content preset, set the incoming transformation to
-   `fl_force_strip,f_webp` and the allowed formats to `jpg,png,webp,heic,gif`.
+   `fl_force_strip.awebp,f_webp`, the same that the functions sign, and the
+   allowed formats to `jpg,png,webp,heic,gif`. Change nothing else, save, and read
+   the preset again.
 7. Together, deploy `prepare-cloudinary-upload`, `submit-content`,
    `admin-content-submissions` and `import-external-events`, and release the
    Admin app of the same version. `submit-content` and
    `admin-content-submissions` now also read `CLOUDINARY_CLOUD_NAME`,
    `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`, already set for the other
    two. An older Admin app refuses the copies that the new functions return.
-   Record the time at which the last function was deployed.
+   Record the time at which the last function was deployed. Then step 8, whose
+   time is limited, and right after it the
+   [check of the content preset](#check-of-the-content-preset-task-19).
 8. **Check an upload signed before the rollout and made after it.** Within the
    time of step 5:
 
@@ -315,9 +427,52 @@ select
     the usage conditions of every photo replaced or left out were reviewed, lift
     the hold of step 1. A submission with a photo that must not be published
     stays on hold. The section
-    is complete only if step 8 is verified too, or its missing evidence was
-    settled by a reviewed change. Record in the PR the outcomes of steps 4, 8,
+    is complete only if the check of the preset is passed, and step 8 is
+    verified too or its missing evidence was settled by a reviewed change. Record in the PR the outcomes of steps 4, 8,
     9, 11, 12, 13 and 14: of step 13, only the counts.
+
+### Check of the content preset (task 1.9)
+
+A signed upload gets both the transformation of the preset and the signed one:
+Cloudinary [merges them](https://cloudinary.com/documentation/upload_presets#upload_preset_precedence).
+Task 1.8 verified the signed one with a preset of `fl_force_strip,f_webp`, not
+with the aligned preset, and an accepted upload does not say what was stored. So
+right after the preset has the transformation of step 1.6 and the functions of
+step 1.7 are deployed, inspect the stored originals of a synthetic JPEG and of an
+animated GIF, both with author and location. It needs the functions of steps 1.5
+and 1.12:
+
+```sh
+# stored images
+stored() { # <Cloudinary URL> <private name>: its type and, if animated, the seconds it lasts
+  printf '%s\n' "${1:?}" > "${evidence:?}/${2:?}.url" &&
+    audit "$evidence/$2.url" "$evidence/$2.report.json" 1 > /dev/null &&
+    curl -fsS -o "$evidence/$2.stored" "${1%.*}" &&
+    exiftool -s3 -n -MIMEType -Duration "$evidence/$2.stored"
+}
+stored_upload() { stored "$(jq -er .secure_url "${evidence:?}/${1:?}.uploaded.json")" "$1.original"; }
+signs_stripping() {
+  jq -e '.fields.transformation | endswith("fl_force_strip.awebp,f_webp")' "${evidence:?}/${1:?}.prepared.json"
+}
+```
+
+```sh
+prepare preset_jpeg && signs_stripping preset_jpeg && upload preset_jpeg && stored_upload preset_jpeg
+prepare preset_gif gif_animated.gif && signs_stripping preset_gif && upload preset_gif && stored_upload preset_gif
+```
+
+`stored` prints the type only if the audit finds the original clean. The JPEG
+must be `image/webp` or `image/jpeg`. The GIF must be `image/webp` and last about
+0.6 seconds: without a duration it is one still frame. Then `submit preset_gif`,
+read the URL of its copy in `submissions_assets`, and run
+`stored "$copy_url" preset_gif_copy`: also `image/webp`, clean and of the same
+duration. Open the `.stored` files: they must show the pictures of the
+fixtures, and the GIF its three frames. Reject that submission, and record in
+the PR only the types, the durations and `clean`.
+
+If anything differs, **put `fl_force_strip,f_webp` back in the preset**, the value
+verified with the present signature, record the failure and stop. Task 1.9 and
+section 1 stay open.
 
 ### Repair of the photos that block the audit (step 1.13)
 
@@ -345,19 +500,23 @@ the final check is not accepted before.
   addition and a deletion together: if another session deleted the new photo in
   that instant, the tool would notice, but only after deleting the old one, and
   the photo would have to come back from the saved file;
-- the importer stays active. It never touches the photos of a pending submission
+- the importer stays active, except while you
+  [resume after the image correction](#resume-after-the-image-correction), until
+  the gate described there. It never touches the photos of a pending submission
   that has some. At worst it adds its own photo to a submission whose only photo
   is being replaced, and nothing is lost.
 
 1. Define the commands. `evidence` must be an absolute path, `release_project_ref`
    is the project that every command is limited to, and `SUPABASE_PUBLISHABLE_KEY`
-   and `CLOUDINARY_CLOUD_NAME` are those of step 5.
+   and `CLOUDINARY_CLOUD_NAME` are those of step 5. The block exports the key,
+   which the tool reads from its environment.
 
    ```sh
    # repair commands
    ! git -C "${evidence:?}" rev-parse 2> /dev/null || echo "choose a folder outside every repository"
    repair_workspace="${repair_workspace:-$evidence/repair}"
    mkdir -p "$repair_workspace" && chmod 700 "$repair_workspace"
+   export SUPABASE_PUBLISHABLE_KEY
    repair() { # a command, then its options
      TMPDIR="$repair_workspace" deno run --no-prompt \
        --allow-read="$evidence" --allow-write="$repair_workspace" --allow-run=exiftool \
@@ -497,7 +656,7 @@ the final check is not accepted before.
 
    | `stopped` | What to do |
    | --- | --- |
-   | `authentication_refused`, `credentials_missing` | `admin_login`, then the same command. |
+   | `authentication_refused`, `credentials_missing` | `admin_login`, then the same command. If credentials are still missing, set `SUPABASE_PUBLISHABLE_KEY` and repeat step 1. |
    | `outcome_unknown`, `original_not_deleted`, `replacement_not_inspected` | The same command: it reads the real state before it goes on. After the third time, stop. |
    | `download_failed`, `upload_not_prepared`, `upload_refused`, `asset_unavailable`, `asset_copy_unavailable` | The entry waits and the others go on: try it again later with `--retry`. If its photo may already be missing, every batch starts with it instead, until it succeeds. |
    | `place_taken` | Someone added a photo. Agree with them which one goes, then the same command. |
@@ -688,7 +847,7 @@ only proof that destruction works, so do not send it without an image to prove
 it on.
 
 1. Take the sample: the upload `late` of step 1.8 (or `fresh`), once it is older
-   than 48 hours. Its `public_id` and `created_at` are in its `.uploaded.json`.
+   than 48 hours, however much older. Its `public_id` and `created_at` are in its `.uploaded.json`.
    Check that it is eligible:
 
    ```sql
