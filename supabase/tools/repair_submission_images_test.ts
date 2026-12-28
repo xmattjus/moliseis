@@ -31,6 +31,7 @@ import {
   type Fault,
   hashOf,
   lateText,
+  openEntries,
   project,
   Services,
   token,
@@ -79,7 +80,8 @@ type Bench = {
     asset: number,
     file?: string,
   ) => ReturnType<typeof save>;
-  accept: (count: number) => ReturnType<typeof accept>;
+  /** With the list of the pairs as they are now, unless another is given. */
+  accept: (count: number, list?: string) => ReturnType<typeof accept>;
   contest: (submission: number, asset: number) => ReturnType<typeof contest>;
   check: () => ReturnType<typeof check>;
   entries: () => Promise<Entry[]>;
@@ -109,7 +111,12 @@ async function bench(test: (bench: Bench) => Promise<void>): Promise<void> {
         settle(dependencies, workspace, { project, submission, asset, ...how }),
       save: (submission, asset, file) =>
         save(dependencies, workspace, { project, submission, asset, file }),
-      accept: (count) => accept(workspace, { project, count }),
+      accept: async (count, list) => {
+        const compared = `${workspace}/open-entries.tsv`;
+        const { entries } = await loadManifest(workspace);
+        await Deno.writeTextFile(compared, list ?? openEntries(entries));
+        return await accept(workspace, { project, count, compared });
+      },
       contest: (submission, asset) =>
         contest(workspace, { project, submission, asset }),
       check: () => check(dependencies, workspace, { project }),
@@ -1873,3 +1880,37 @@ Deno.test({
     }
   },
 });
+
+Deno.test("only the pairs that a person compared are accepted, not as many others", () =>
+  bench(async ({ services, plan, run, accept, contest, settle, entries }) => {
+    const [a, b] = services.addSubmission(1, [
+      services.addImage({ label: "A", tags: { "EXIF:Artist": "x" } }),
+      services.addImage({ label: "B", tags: { "EXIF:Artist": "x" } }),
+    ]);
+    await plan();
+    await run();
+    const seen = openEntries(await entries());
+
+    // After the comparison one copy is replaced: the number stays the same.
+    await contest(1, a);
+    const old = (await entries())[0].replacement!.id;
+    services.rows = services.rows.filter(({ id }) => id !== old);
+    const [other] = services.addSubmission(1, [services.addCopy("A")]);
+    await settle(1, a, { replacement: other });
+    assertEquals(await stopCode(() => accept(2, seen)), "pairs_mismatch");
+    const lines = seen.split("\n");
+    for (
+      const list of ["", lines[0], [lines[0], lines[0]].join("\n")]
+    ) {
+      assertEquals(await stopCode(() => accept(2, list)), "pairs_mismatch");
+    }
+    assertEquals(
+      (await entries()).map(({ asset_id, state }) => [asset_id, state]),
+      [[a, "done"], [b, "done"]],
+    );
+    await accept(2);
+    assertEquals((await entries()).map(({ state }) => state), [
+      "accepted",
+      "accepted",
+    ]);
+  }));

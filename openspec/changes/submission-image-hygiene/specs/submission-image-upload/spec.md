@@ -40,14 +40,18 @@ A copy SHALL be stored as WebP whatever its accepted source format, also when th
 - **THEN** the server responds with `ASSET_COPY_UNAVAILABLE` and writes nothing
 
 ### Requirement: Failed copies are diagnosable
-The server SHALL log why each copy failed as a bounded category, without provider text, URLs or exception messages.
+The server SHALL log why each copy failed as a bounded category, without provider text, URLs or exception messages. The category SHALL keep the first failure also when the source is then missing, although a missing source alone decides the response.
 
 #### Scenario: Copy refused for its format
 - **WHEN** a copy is refused because it was not stored as WebP
-- **THEN** the log names the stored format, and the response stays the same as for other copy failures
+- **THEN** the log names the stored format, and the response is chosen as for any other copy failure
+
+#### Scenario: Copy refused for its format, source then missing
+- **WHEN** a copy is stored as JPEG and the lookup then finds that the upload no longer exists
+- **THEN** the server responds with `ASSET_UNAVAILABLE`, and the log names both the stored format and the missing source
 
 ### Requirement: Unavailable images are refused recoverably
-When the uploaded image of a new association no longer exists, the server SHALL refuse the association with the recoverable code `ASSET_UNAVAILABLE` (409). When the copy fails for any other reason, including a lookup that cannot tell whether the upload exists, it SHALL use the retryable `ASSET_COPY_UNAVAILABLE` (503). Either way it SHALL write nothing for that request, and a new upload or attempt SHALL be able to succeed.
+When the uploaded image of a new association no longer exists, the server SHALL refuse the association with the recoverable code `ASSET_UNAVAILABLE` (409). When the copy fails for any other reason, including a lookup that cannot tell whether the upload exists, it SHALL use the retryable `ASSET_COPY_UNAVAILABLE` (503). Either way it SHALL write nothing, and a new upload or attempt SHALL be able to succeed.
 
 #### Scenario: Upload destroyed before submission
 - **WHEN** a new Public submission names an upload that the cleanup already destroyed
@@ -56,3 +60,22 @@ When the uploaded image of a new association no longer exists, the server SHALL 
 #### Scenario: Copy times out
 - **WHEN** the copy of an image times out and the lookup of the upload also fails
 - **THEN** the server responds with `ASSET_COPY_UNAVAILABLE`, writes nothing, and does not treat the timeout as proof of absence
+
+### Requirement: Copies of submissions that are not created are limited
+Before copying the images of a new Public submission, the server SHALL reserve them against two hourly limits, per user and shared by all users, enforced by the database also for concurrent requests. Creating the submission SHALL release its reservation. The shared limit and a cleanup run SHALL fit together in the hourly allowance of the Cloudinary Admin API. A replay SHALL reserve nothing, and a refusal SHALL copy nothing and consume no quota.
+
+#### Scenario: Batch with a missing photo sent again and again
+- **WHEN** a user keeps sending a submission with valid photos and one that no longer exists
+- **THEN** after 25 images within an hour the server answers 429 and makes no further copy or lookup
+
+#### Scenario: Many users fail together
+- **WHEN** the reserved images of all users reach 150 within an hour
+- **THEN** further new submissions with photos are refused with the retryable `ASSET_COPY_UNAVAILABLE`, without a copy
+
+#### Scenario: Legitimate retry
+- **WHEN** a submission succeeds after a refused attempt
+- **THEN** it is created with the usual quota, and its own reservation is released
+
+#### Scenario: Release fails
+- **WHEN** the submission was created but its reservation cannot be released
+- **THEN** the server still answers that it was created

@@ -49,7 +49,13 @@ case "$url" in
     echo '{"access_token":"secret-token"}' ;;
   */submit-content) echo '{"ok":true}' ;;
   */image/upload/v1/x) ;; # a stored original, saved with -o
+  */ping) printf 'HTTP/2 200\r\nx-featureratelimit-limit: 500\r\nset-cookie: x\r\n' ;;
+  */resources/image/upload) # a listing of two pages
+    [[ ! -e "$STUB/fail_listing" ]] || exit 22
+    cat "$STUB/page$([[ "$*" == *next_cursor=* ]] && echo 2 || echo 1)" ;;
   *) if [[ "$*" == *http_code* ]]; then
+      while [[ "$1" != -o ]]; do shift; done
+      [[ "$url" != https://api.* || "$2" == /dev/null ]] || cp "$STUB/admin" "$2"
       grep -F "$url " "$STUB/status" | cut -d' ' -f2 || true
     else
       jq -n '{secure_url: "https://res.cloudinary.com/c/image/upload/v1/x.jpg", width: 1, height: 1}'
@@ -195,6 +201,7 @@ check "unless it is told otherwise" false "$(repair "$(grep -h '^repair run --li
 check "the pilot command is accepted" 0 \
   "$(repair "pilot_submission=7; $(grep -h '^repair run --submission.*--limit 5' "$work"/block*)" | jq .selected)"
 mkdir -p "$evidence/repair/originals"
+repair 'open_entries' > /dev/null
 check "a comparison that nobody made is refused" refused "$(repair "compared=1; $(grep -h '^ *repair accept' "$work"/block*)")"
 check "for that reason" "stopped: count_mismatch" "$(cat "$work/stderr")"
 for command in contest 'save .*_photo:[?]}"$' 'save .*--file' 'settle .*--replacement' 'settle .*--removed'; do
@@ -266,6 +273,20 @@ check "the next batch ends before an unknown profile" 1 "$(before_unknown "$chro
 check "or before one that could not be read" 1 "$(before_unknown "$none" unread)"
 check "which can be the first" 0 "$(before_unknown "$unknown" "$none")"
 check "and takes all the photos when each profile is verified" 2 "$(before_unknown "$none" "$chromium")"
+# The comparison is recorded only for the pairs of the list.
+compared_pair() { # <new photo in the manifest>
+  fail_entries '{submission_id: 8, asset_id: 2, url: "https://res.cloudinary.com/c/image/upload/v1/b.png", state: "done",
+    problem: null, known_ids: [2], replacement: {id: '"$1"', url: "https://res.cloudinary.com/c/image/upload/v1/submissions/copy.webp"},
+    original: {file: "originals/8-2.png", sha256: "'"$(echo original | sha256sum | cut -d' ' -f1)"'", look_at: ["orientation"]}}'
+}
+echo original > "$evidence/repair/originals/8-2.png"
+accept_pair() { repair "compared=1; $(grep -h '^ *repair accept' "$work"/block*)" | grep -o '"accepted":1\|refused' | xargs; }
+compared_pair 3
+repair 'open_entries' > /dev/null
+compared_pair 4
+check "a copy that changed after the list is refused" "refused stopped: pairs_mismatch" "$(accept_pair) $(cat "$work/stderr")"
+repair 'open_entries' > /dev/null
+check "and accepted after a new list" accepted:1 "$(accept_pair)"
 refused_retry() { # <block>
   repair "admin_login() { :; }; repair() { echo \"\$*\"; }; refused_submission=8; $(cat "$(block "$1")")"
 }
@@ -347,8 +368,13 @@ hash="$(printf 'a%.0s' {1..64})"
 cdn=https://res.cloudinary.com/c/image/upload
 admin="https://api.cloudinary.com/v1_1/c/resources/image/upload/content_submissions/$hash"
 forms=("$cdn/v12/content_submissions/$hash.webp" "$cdn/content_submissions/$hash.webp" "$cdn/w_400/content_submissions/$hash.webp")
-sample() { # <function> <secure_url>
-  jq -n --arg url "$2" '{secure_url: $url}' > "$evidence/late.uploaded.json"
+old="$(jq -nr 'now - 49 * 3600 | todate')"
+image() { # <jq changes>: what Cloudinary says of the sample
+  jq -n --arg id "content_submissions/$hash" --arg url "${sample_url:-${forms[0]}}" --arg old "$old" \
+    "{asset_id: \"a1\", public_id: \$id, version: 12, created_at: \$old, secure_url: \$url} | ${1:-.}"
+}
+sample() { # <commands> <secure_url>
+  sample_url="$2" image > "$evidence/late.uploaded.json"
   run "sample checks" "$1"
 }
 answers() { # <admin> <versioned> <unversioned> <transformed>
@@ -359,13 +385,45 @@ for url in "${forms[1]}" "${forms[2]}" "$cdn/v12/random.webp" "https://example.t
   check "not a sample: ${url#https://}" refused "$(sample sample_urls "$url")"
 done
 answers 200 200 200 200
+image > "$work/admin"
 check "a sample served in every form is present" present "$(sample sample_present "${forms[0]}")"
+check "and its time is kept" 1 "$(grep -c '^20..-..-..T' "$evidence/sample-present.txt")"
 for statuses in "404 200 200 200" "200 404 200 200" "200 200 302 200" "200 200 200 500"; do
   # shellcheck disable=SC2086
   answers $statuses
   check "a sample with $statuses is not present" refused "$(sample sample_present "${forms[0]}")"
 done
+check "nor does an earlier proof stay" "" "$(cat "$evidence/sample-present.txt" 2> /dev/null || true)"
+
+# The image that Cloudinary has now, not the one of the upload.
+answers 200 200 200 200
+check "the eligibility reads the current image" "[{\"public_id\":\"content_submissions/$hash\",\"created_at\":\"$old\"}]" \
+  "$(sample sample_images "${forms[0]}")"
+digest="$(printf 'content_submissions/%s' "$hash" | sha256sum | cut -d' ' -f1)"
+for dry in true false; do
+  check "the request names it by its digest: $dry" \
+    "{\"dry_run\":$dry,\"sample\":{\"created_at\":\"$old\",\"public_id_sha256\":\"$digest\"}}" \
+    "$(sample "sample_request $dry" "${forms[0]}")"
+done
+for change in '.asset_id = "a2"' '.version = 13' '.created_at = (now - 72 * 3600 | todate)' '.public_id += "b"' \
+  'del(.asset_id)' 'del(.created_at)' '.secure_url |= sub("/c/"; "/other/")' '{}'; do
+  image "$change" > "$work/admin"
+  for use in sample_images "sample_request true" sample_present; do
+    check "$use refuses another image: $change" refused "$(sample "$use" "${forms[0]}")"
+  done
+done
+echo '<html>' > "$work/admin"
+check "an answer that is not JSON is refused" refused "$(sample sample_images "${forms[0]}")"
+settled="$old"
+old="$(jq -nr 'now - 47 * 3600 | todate')"
+image > "$work/admin"
+check "a sample uploaded again within 48 hours is refused" refused "$(sample sample_images "${forms[0]}")"
+old="$settled"
+image > "$work/admin"
+
 gone() { # <admin status> <summary of the audit tool>
+  answers 200 200 200 200
+  sample sample_present "${forms[0]}" > /dev/null
   answers "$1" 404 404 404
   echo "$2" > "$work/summary"
   sample sample_gone "${forms[0]}"
@@ -377,5 +435,26 @@ check "one form does not prove it" refused "$(gone 404 '{"total":1,"verified":tr
 check "a form still served, redirected or failed does not" refused "$(gone 404 '{"total":3,"verified":false}')"
 check "a sample that Cloudinary still has is not gone" refused "$(gone 200 '{"total":3,"verified":true}')"
 check "an Admin API error does not prove it" refused "$(gone 401 '{"total":3,"verified":true}')"
+rm -f "$evidence/sample-present.txt"
+answers 404 404 404 404
+echo '{"total":3,"verified":true}' > "$work/summary"
+check "nor does the absence of a sample never seen" refused "$(sample sample_gone "${forms[0]}")"
+
+# Release of the corrections.
+check "the hourly allowance is read from the headers" "x-featureratelimit-limit: 500" \
+  "$(run "admin api allowance" admin_api_allowance)"
+page() { # <next cursor> <name, date>...
+  local cursor="$1" && shift
+  printf '%s\n' "$@" | jq -Rn --arg cursor "$cursor" '{resources: [inputs | split(" ") | {public_id: .[0], created_at: .[1]}]} +
+    if $cursor == "" then {} else {next_cursor: $cursor} end'
+}
+page more "early 2026-12-20T00:00:00Z" "submissions/x 2026-12-28T00:00:00Z" "content_submissions/x 2026-12-28T00:00:00Z" > "$work/page1"
+page "" "import 2026-12-28T00:00:00Z" "folder/image 2026-12-28T00:00:01Z" > "$work/page2"
+roots() { run "imports without a record" 'root_images 2026-12-27T18:00:00Z && root_names' | xargs; }
+check "images outside the two folders are listed from every page" '2 [import,folder/image]' "$(roots)"
+echo '{"error":{}}' > "$work/page2"
+check "an incomplete listing is refused" refused "$(roots)"
+touch "$work/fail_listing"
+check "and so is a failed one" refused "$(roots)"
 
 exit "$((failures > 0))"

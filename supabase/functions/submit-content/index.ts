@@ -4,7 +4,8 @@
  * Request parsing is complete before the privileged store is constructed. The
  * store's `submit_content` RPC owns quota, idempotency, content, and asset
  * writes. Uploaded images are copied before it, once a read-only lookup has
- * ruled out a replay and an exhausted quota.
+ * ruled out a replay and an exhausted quota, and the copies are reserved: the
+ * quota counts created submissions only, not the work of the failed ones.
  */
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
@@ -36,7 +37,9 @@ const JSON_HEADERS = { ...corsHeaders, "Content-Type": "application/json" };
 type FailureOutcome =
   | "persistence_failed"
   | "invalid_outcome"
-  | "asset_copy_failed";
+  | "asset_copy_failed"
+  | "copy_limit_reached"
+  | "copy_release_failed";
 
 type FailureLog = (
   operation: "submit_content",
@@ -172,12 +175,33 @@ export function createHandler(
     const submission = parsedSubmission.value;
     try {
       const store = dependencies.createStore();
+      let reservationId: number | undefined;
       if (submission.assets.length > 0) {
         const known = await store.findReplay({
           userId: user.id,
           clientSubmissionId: submission.client_submission_id,
         });
         if (known) return responseForResult(known, dependencies);
+
+        const reservation = await store.reserveCopies({
+          userId: user.id,
+          images: submission.assets.length,
+        });
+        if (reservation.outcome !== "reserved") {
+          logFailure(dependencies, "copy_limit_reached", reservation.outcome);
+          return reservation.outcome === "user_limit"
+            ? errorResponse(
+              "RATE_LIMIT_EXCEEDED",
+              "Too many image attempts, try again in one hour",
+              429,
+            )
+            : errorResponse(
+              "ASSET_COPY_UNAVAILABLE",
+              "Unable to store an uploaded image, try again later",
+              503,
+            );
+        }
+        reservationId = reservation.reservationId;
       }
 
       const copies = await Promise.allSettled(
@@ -201,6 +225,14 @@ export function createHandler(
           ),
         },
       });
+      if (reservationId !== undefined && result.outcome === "created") {
+        try {
+          await store.releaseCopies(reservationId);
+        } catch {
+          // The submission is committed; the reservation expires by itself.
+          logFailure(dependencies, "copy_release_failed");
+        }
+      }
       return responseForResult(result, dependencies);
     } catch {
       return persistenceFailure(dependencies, "persistence_failed");

@@ -244,6 +244,37 @@ export type Database = {
           },
         ];
       };
+      external_event_image_uploads: {
+        Row: {
+          claimed_at: string;
+          content_submission_id: number | null;
+          public_id: string;
+          state: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          claimed_at?: string;
+          content_submission_id?: number | null;
+          public_id?: string;
+          state?: string;
+        };
+        Update: {
+          claimed_at?: string;
+          content_submission_id?: number | null;
+          public_id?: string;
+          state?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName:
+              "external_event_image_uploads_content_submission_id_fkey";
+            columns: ["content_submission_id"];
+            isOneToOne: false;
+            referencedRelation: "content_submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       external_event_records: {
         Row: {
           created_at: string;
@@ -428,6 +459,28 @@ export type Database = {
           },
         ];
       };
+      submission_copy_reservations: {
+        Row: {
+          id: number;
+          images: number;
+          reserved_at: string;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: never;
+          images: number;
+          reserved_at?: string;
+          user_id?: string | null;
+        };
+        Update: {
+          id?: never;
+          images?: number;
+          reserved_at?: string;
+          user_id?: string | null;
+        };
+        Relationships: [];
+      };
       submission_image_cleanup_runs: {
         Row: {
           complete: boolean;
@@ -439,6 +492,7 @@ export type Database = {
           ended_at: string | null;
           id: number;
           listing_capacity: number;
+          mode: string;
           started_at: string;
           uploads_destroyed: number;
           uploads_kept: number;
@@ -456,6 +510,7 @@ export type Database = {
           ended_at?: string | null;
           id?: never;
           listing_capacity: number;
+          mode?: string;
           started_at?: string;
           uploads_destroyed?: number;
           uploads_kept?: number;
@@ -472,6 +527,7 @@ export type Database = {
           ended_at?: string | null;
           id?: never;
           listing_capacity?: number;
+          mode?: string;
           started_at?: string;
           uploads_destroyed?: number;
           uploads_kept?: number;
@@ -598,6 +654,7 @@ export type Database = {
         Args: { p_submission_id: number };
         Returns: {
           outcome: string;
+          public_id: string;
         }[];
       };
       delete_submission_asset: {
@@ -679,6 +736,12 @@ export type Database = {
           target_type: string;
         }[];
       };
+      recoverable_external_event_images: {
+        Args: { p_limit: number };
+        Returns: {
+          public_id: string;
+        }[];
+      };
       reject_external_event_submission: {
         Args: {
           p_acknowledge_current_source?: boolean;
@@ -690,6 +753,13 @@ export type Database = {
         Returns: {
           outcome: string;
           pending_submission_id: number;
+        }[];
+      };
+      reserve_submission_copies: {
+        Args: { p_images: number; p_user_id: string };
+        Returns: {
+          outcome: string;
+          reservation_id: number;
         }[];
       };
       set_source_ignored: {

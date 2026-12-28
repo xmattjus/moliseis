@@ -40,9 +40,11 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 - [x] 1.8 Find why the pilot of 5.1 answered `ASSET_COPY_UNAVAILABLE`, correct the request, and run the corrected helpers on the real account without deploying them. Verify that every copy is WebP for the Upload API, the Admin API and the stored bytes, without personal metadata for the audit classification, with the right picture, size and orientation, and that an unsupported format is refused.
 
   Recorded on 2026-12-27: Cloudinary had stored the copy as a JPEG, which the server refused. It does so when the WebP would be larger, as for detailed photos already compressed as JPEG. The fixtures of 1.1 and 1.6 were smooth gradients and one static GIF, always smaller as WebP, so those checks could not show it. Before the correction 3 JPEGs of this kind and an animated GIF were refused, and the import helper stored the animated GIF with author and location. After it, 14 synthetic sources (JPEG, PNG, WebP, HEIC and GIF, the 7 earlier fixtures included) and the upload of the pilot gave clean WebP copies, the import helper stored the GIF clean, and TIFF was refused. No imported or published GIF existed in production.
-- [ ] 1.9 In production, with the go-ahead of the owner, set the content preset to `fl_force_strip.awebp,f_webp` and run the check of the content preset in the runbook, on a synthetic JPEG and an animated GIF with author and location, signed by the corrected functions. Verify on the stored originals, not on a delivered URL or on the answer of the upload, that both have no personal metadata, that the JPEG is a WebP or a JPEG, and that the GIF and its copy are WebP and still animated. Otherwise restore `fl_force_strip,f_webp` and stop.
+- [x] 1.9 In production, with the go-ahead of the owner, set the content preset to `fl_force_strip.awebp,f_webp` and run the check of the content preset in the runbook, on a synthetic JPEG and an animated GIF with author and location, signed by the corrected functions. Verify on the stored originals, not on a delivered URL or on the answer of the upload, that both have no personal metadata, that the JPEG is a WebP or a JPEG, and that the GIF and its copy are WebP and still animated. Otherwise restore `fl_force_strip,f_webp` and stop.
 
-  Not executed. What the record of 1.8 does not show: its uploads used the preset `fl_force_strip,f_webp`, and for the copies of animated GIFs it gives format, metadata, size and picture, not that they still move. The importer's refusal of other stored formats (3.6) is tested only against simulated answers. The functions deployed between the rollout and the correction, from 2026-12-27 18:07 to 2026-12-28 09:54 UTC, can sign no more, and none of their signatures was tested with an animated GIF on the aligned preset: that stays not verified. It does not block this task, because no row can reference an upload.
+  Reported by the operator on 2026-12-28, in the PR: with the aligned preset the JPEG is stored as a clean WebP, and the animated GIF and its copy are clean WebP images with 3 frames and 0.6 s. It is their attestation: this repository holds no file of that check.
+
+  What stays not verified: the importer's refusal of other stored formats (3.6) is tested only against simulated answers. The functions deployed between the rollout and the correction, from 2026-12-27 18:07 to 2026-12-28 09:54 UTC, can sign no more, and none of their signatures was tested with an animated GIF on the aligned preset: that stays not verified. It does not block this task, because no row can reference an upload.
 
 ## 2. Database
 
@@ -68,6 +70,12 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - promotion of a submission with an upload-name asset returns `asset_not_sanitized` and writes nothing, while one with copies or import URLs is promoted as before.
 - [x] 2.3 Add a second migration, deployed after the Edge Functions of 3.2 and 3.3, that makes `add_submission_assets` refuse a new URL whose identity is an upload name, or that is ambiguous. Verify with a database test that an upload URL is refused, that replays of existing rows still succeed, and that import URLs outside both prefixes are accepted.
 - [x] 2.4 Regenerate the shared database types. Verify with the Edge Function type check.
+- [x] 2.5 Add a third migration, compatible with the functions already deployed, with the record of import images written by their claim, the RPC that finds those to recover, the hourly reservations of copies, and the mode of a cleanup run. Verify with database tests that:
+  - the claim and its record are one transaction, and a second claim returns no name;
+  - a refused image is found at once, a started one only after 24 hours, and one that a row references never, in any form of its URL;
+  - concurrent reservations cannot pass either limit, expired ones free it, and a created submission releases its own;
+  - neither guests nor signed-in users can read or call any of it;
+  - the functions and tests from before it still pass.
 
 ## 3. Edge Functions
 
@@ -93,7 +101,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - a promotion refused with `asset_not_sanitized`.
 - [x] 3.4 Add `cleanup-submission-images` with:
   - the `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET` header check, done with `safeEqual` before any privileged client is created, and JWT verification off in `config.toml`;
-  - full listing of both prefixes at each run, 500 per page, up to 100 pages or half of the time budget, with no state kept between runs;
+  - full listing of both prefixes at each run, 500 per page, up to 50 pages and a quarter of the time budget for each prefix, with no state kept between runs;
   - the reference RPC per batch of 500;
   - destroy of the candidates of both prefixes in random order, at most 10 at a time, until the budget ends, counting `ok` and `not found` as destroyed and anything else as undestroyed;
   - dry run, one run table row (start, end, dry run, complete, counts per prefix) inserted at the start and completed at the end, and a summary log line with counts only.
@@ -141,6 +149,20 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 - [x] 3.11 In the repairs by hand, never close or accept a replacement whose original cannot be verified, whatever the owner decided about the publication. In the runbook, count the decisions to go without an original apart from the files that are missing, and give the two ways to save an original as alternatives. Verify with tests:
   - a replacement without its original is refused by `settle`, `accept` and `check`, also in a manifest where an earlier version closed it, and a photo left out with a decision is still accepted and counted apart;
   - the counts of the runbook are those of `repair check`, also with a damaged file that ExifTool still reads.
+- [x] 3.12 Make imports recoverable (Import record in the design). Verify with function tests and with the real database functions:
+  - an answer lost by the upload, by the destroy and by the association, and an interruption before and after the destroy, each recovered by a later run, once or repeated;
+  - a refusal after the error list is full is recorded and recovered;
+  - an association that may have succeeded is never destroyed while a row references it.
+- [x] 3.13 Limit the copies of submissions that are not created (Limit on failed copies in the design). Verify with function and database tests:
+  - a batch with a valid and a missing photo sent again and again stops at the limit of the user, without another copy or lookup;
+  - concurrent requests and several users stop at the shared limit with a 503;
+  - a replay reserves nothing, also at the limits, and a refused attempt that succeeds later is created with its usual quota;
+  - a JPEG answer with a missing source is a 409, and with a present or uncertain source a 503, with both reasons in the log.
+- [x] 3.14 In `cleanup-submission-images`, give each prefix its own pages and time, measure the listing without the start of the run, record who sent the run, and say whether a sample was a candidate, by its digest. Verify with function and database tests:
+  - a first prefix at its limit with a second one populated, a timeout, a failed check and repeated scans, with the counts and the destroys of the verified batches;
+  - the SQL of the runbook on an answer that is missing, expired, timed out, refused after a success, of another run, or without a row, and on a cron that did not start;
+  - a late destroy that removes an upload made again, once and twice, with the recovery of Public and Admin and every associated copy untouched.
+- [x] 3.15 Bind `repair accept` to the list of pairs that the person compared: a pair that changed after the list is refused, also when the number is the same. Verify with tests of the tool and of the runbook commands.
 
 ## 4. Flutter
 
@@ -166,6 +188,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - lead the retry to prepare and upload the image again.
 
   Also verify that a Cloudinary 400 for a format outside `allowed_formats` is reported at the upload boundary without persisting the image, in both editors. No production change is expected.
+- [x] 4.3 Move the reusable helpers of the server-copy tests of `admin_live_save_test.dart` to `test/support/`. No production change. Run `flutter analyze` and the affected tests.
 
 ## 5. Release
 
@@ -174,8 +197,17 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - its retry with the same payload is a replay;
   - an Admin association returns a copy and its replay returns the same one;
   - promoting a pending submission with an upload-name asset is refused with `asset_not_sanitized`.
-- [ ] 5.2 Deploy `cleanup-submission-images` with its secret and run it in dry-run mode. Verify by recording in the PR the counts per prefix, the time per listing page, the resulting page cap and that nothing was destroyed.
-- [ ] 5.3 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check with its three incident conditions, and the forward-only rollback from the design. Send the first destructive run only with an eligible unreferenced image as its sample, and schedule the cron only after that image is confirmed as removed from Cloudinary and, in its versioned, unversioned and transformed forms, from the CDN. Verify by recording in the PR one complete production run with its counts and that confirmation.
+
+  Reported by the operator on 2026-12-28, in the PR: zero ambiguous references, audit of 307 of 307 images clean, 277 repairs accepted and none open, the usage conditions reviewed, the hold released and the importer active with a limit of 5. The upload `late` was signed at 18:03:09 UTC and uploaded at 18:09:36 UTC of 2026-12-27, and the operator attests that all four deploys had answered success before it. The exact time of the last deploy was not recovered. This task asks for the order, not for that time, so the attestation is accepted; the window of about 18:07 UTC written in 1.9 agrees with it. The first run of the cron with the limit of 5 was not observed: it is checked in 5.4.
+- [ ] 5.4 Release the corrections of 2.5 and 3.12 to 3.14 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
+  - the hourly allowance of the Admin API, at least 500;
+  - that the migration was applied with the importer suspended, and that the deployed functions are the ones of the checkout;
+  - a run of the importer's cron afterwards with no image left to recover;
+  - how many import images from before the record no row uses, and that the owner decided on each.
+- [ ] 5.2 Run `cleanup-submission-images` in dry-run mode, with its secret and the version of 5.4. Verify by recording in the PR the result of that request, the counts per prefix, the images that a run can list per prefix, that each could double, and that nothing was destroyed.
+
+  Not done. The operator reported on 2026-12-28 that an earlier version of the function is deployed and that the cleanup is not enabled. A deploy is not a dry run.
+- [ ] 5.3 Enable destruction, schedule the daily operator cron, and add to the operator runbook in `supabase/tools/` the manual status check with its three incident conditions, and the forward-only rollback from the design. Send the first destructive run only with an eligible unreferenced image as its sample, still the instance that the test uploaded and a candidate of a complete dry run of the same day. That run destroys every candidate. Schedule the cron only after that image is confirmed as removed from Cloudinary and, in its versioned, unversioned and transformed forms, from the CDN. Verify by recording in the PR one complete production run, read through its own request, with its counts and that confirmation, and then a complete run of the cron itself after the activation.
 
 ## Workflow follow-up
 

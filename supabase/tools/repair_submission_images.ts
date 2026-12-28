@@ -1118,16 +1118,28 @@ export async function contest(workspace: string, options: Target) {
 
 /**
  * Records that a person compared every copy still to compare with its original.
- * Their number must be the one that the person saw, so none is added unseen.
+ * They must be the pairs of the list that the person used, not only as many: a
+ * copy replaced meanwhile is another pair.
  */
 export async function accept(
   workspace: string,
-  options: { project: string; count: number },
+  options: { project: string; count: number; compared: string },
 ) {
   const manifest = await loadManifest(workspace);
   checkTarget(manifest, options.project);
   const compared = manifest.entries.filter(({ state }) => state === "done");
   if (compared.length !== options.count) throw new Stop("count_mismatch");
+  const list = await Deno.readTextFile(options.compared);
+  // Submission, photo, state, problem, what to look at, new photo.
+  const listed = list.split("\n").map((line) => line.split("\t"))
+    .filter(([, , state]) => state === "done")
+    .map(([submission, asset, , , , copy]) => `${submission}/${asset}/${copy}`);
+  const pairs = compared.map((entry) =>
+    `${entry.submission_id}/${entry.asset_id}/${entry.replacement?.id}`
+  );
+  if (listed.sort().join() !== pairs.sort().join()) {
+    throw new Stop("pairs_mismatch");
+  }
   for (const entry of compared) {
     await readOriginal(workspace, entry);
     entry.state = "accepted";
@@ -1186,7 +1198,7 @@ const USAGE =
   `Usage: repair_submission_images.ts <command> <workspace> --project <ref>
   plan   --cloud <name> --export <associations.csv>
   run    [--limit <1-${MAX_BATCH}, default 3>] [--submission <id>] [--retry] [--execute]
-  accept --count <pairs that a person compared>
+  accept --compared <open-entries.tsv> --count <pairs that a person compared>
   contest --submission <id> --asset <id>
   save   --submission <id> --asset <id> [--file <original>]
   settle --submission <id> --asset <id>
@@ -1200,7 +1212,7 @@ export function parseArguments(args: string[], command: string) {
   const allowed: Record<string, [string[], string[]]> = {
     plan: [["project", "cloud", "export"], []],
     run: [["project", "limit", "submission"], ["execute", "retry"]],
-    accept: [["project", "count"], []],
+    accept: [["project", "count", "compared"], []],
     contest: [["project", "submission", "asset"], []],
     save: [["project", "submission", "asset", "file"], []],
     settle: [[
@@ -1268,8 +1280,12 @@ export async function main(
         );
       case "accept": {
         const count = id("count");
-        if (!count) throw new Stop("usage");
-        return await accept(workspace, { project, count });
+        if (!count || !values.compared) throw new Stop("usage");
+        return await accept(workspace, {
+          project,
+          count,
+          compared: values.compared,
+        });
       }
       case "contest":
       case "save":

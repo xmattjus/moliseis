@@ -8,6 +8,7 @@ import {
   createCleanupStore,
   createHandler,
 } from "../functions/cleanup-submission-images/index.ts";
+import { createSubmissionStore } from "../functions/submit-content/submission_store.ts";
 import {
   auditUrls,
   parseUrlList,
@@ -26,6 +27,7 @@ import {
   cloud,
   type FakeImage,
   lateText,
+  openEntries,
   project,
   Services,
 } from "../tools/repair_submission_images_fixtures.ts";
@@ -739,7 +741,7 @@ Deno.test("a cleanup run through PostgREST keeps every referenced image and reco
       new Request("https://example.test/", {
         method: "POST",
         headers: { "x-cleanup-secret": "secret" },
-        body: JSON.stringify({ dry_run: false }),
+        body: JSON.stringify({ dry_run: false, mode: "scheduled" }),
       }),
     );
     const body = await response.json();
@@ -747,7 +749,7 @@ Deno.test("a cleanup run through PostgREST keeps every referenced image and reco
     try {
       assertEquals(destroyed.sort(), [orphan, upload].sort());
       const [run] = await sql`
-        select complete, dry_run, ended_at >= started_at as ended,
+        select complete, dry_run, mode, ended_at >= started_at as ended,
           array[uploads_listed, uploads_kept, uploads_destroyed, uploads_undestroyed,
             copies_listed, copies_kept, copies_destroyed, copies_undestroyed] as counts
         from public.submission_image_cleanup_runs where id = ${body.run_id}
@@ -755,8 +757,31 @@ Deno.test("a cleanup run through PostgREST keeps every referenced image and reco
       assertEquals({ ...run }, {
         complete: true,
         dry_run: false,
+        mode: "scheduled",
         ended: true,
         counts: [2, 1, 1, 0, 2, 1, 1, 0],
+      });
+      // The runbook recognizes the real answer of the function as this run.
+      const query = await runbookSql("-- run of a request");
+      await rolledBack(async (tx) => {
+        await tx`insert into net._http_response ${
+          tx({
+            id: 900_000_000,
+            status_code: 200,
+            timed_out: false,
+            content: JSON.stringify(body),
+          })
+        }`;
+        const [row] = await tx.unsafe(
+          query.replace("<request_id>", "900000000"),
+        );
+        assertEquals(
+          [Number(row.id), row.result],
+          [
+            body.run_id,
+            "complete scan, no eligible image left: confirm the sample",
+          ],
+        );
       });
     } finally {
       await sql`delete from public.submission_image_cleanup_runs where id = ${body.run_id}`;
@@ -1026,7 +1051,12 @@ Deno.test("the repair batch replaces photos under the real rules of the database
         ).sort(),
         copies.map((copy) => copy.id).sort(),
       );
-      await accept(workspace, { project, count: 3 });
+      const compared = `${workspace}/open-entries.tsv`;
+      await Deno.writeTextFile(
+        compared,
+        openEntries((await loadManifest(workspace)).entries),
+      );
+      await accept(workspace, { project, count: 3, compared });
       assertEquals(
         (await check(dependencies, workspace, { project })).accepted,
         true,
@@ -1086,47 +1116,434 @@ Deno.test("the runbook finds a transaction that started before the second migrat
   }
 });
 
-Deno.test("the runbook tells a complete scan from a destruction", async () => {
+/** Runs `test` in a transaction that is always rolled back. */
+async function rolledBack(test: (tx: Sql) => Promise<void>): Promise<void> {
   const sql = databaseClient();
   try {
-    const query = await runbookSql("-- run result");
     await sql.begin(async (tx) => {
-      const run = async (values: Record<string, unknown>) => {
-        await tx`insert into public.submission_image_cleanup_runs ${
-          tx({
-            dry_run: false,
-            complete: true,
-            ended_at: new Date(),
-            listing_capacity: 1,
-            uploads_kept: 9,
-            ...values,
-          })
-        }`;
-        return (await tx.unsafe(query))[0].result;
-      };
-      for (
-        const [values, result] of [
-          [{ ended_at: null, complete: false }, "incomplete scan"],
-          [{ complete: false, uploads_destroyed: 1 }, "incomplete scan"],
-          [{}, "complete scan, no eligible image"],
-          [{ dry_run: true }, "complete scan, no eligible image"],
-          [
-            { dry_run: true, uploads_undestroyed: 1 },
-            "complete scan, eligible images found",
-          ],
-          [
-            { uploads_destroyed: 1, copies_undestroyed: 1 },
-            "complete scan, images left undestroyed",
-          ],
-          [
-            { uploads_destroyed: 1 },
-            "complete scan, no eligible image left: confirm the sample",
-          ],
-        ] as const
-      ) assertEquals(await run(values), result);
+      await test(tx as unknown as Sql);
       throw new Error("rollback");
-    }).catch((error) => assertEquals(error.message, "rollback"));
+    }).catch((error) => {
+      if (error.message !== "rollback") throw error;
+    });
   } finally {
+    await sql.end();
+  }
+}
+
+const runCounts = {
+  uploads_listed: 0,
+  uploads_kept: 0,
+  uploads_destroyed: 0,
+  uploads_undestroyed: 0,
+  copies_listed: 0,
+  copies_kept: 0,
+  copies_destroyed: 0,
+  copies_undestroyed: 0,
+};
+
+/** A recorded run, and the answer that the function gave for it. */
+async function recordRun(tx: Sql, values: Record<string, unknown> = {}) {
+  const [row] = await tx`
+    insert into public.submission_image_cleanup_runs ${
+    tx({
+      dry_run: false,
+      mode: "manual",
+      complete: true,
+      started_at: new Date(),
+      ended_at: new Date(),
+      listing_capacity: 25_000,
+      ...runCounts,
+      ...values,
+    })
+  } returning *`;
+  const counts = Object.fromEntries(
+    Object.keys(runCounts).map((key) => [key, row[key]]),
+  );
+  return {
+    id: row.id,
+    body: {
+      run_id: Number(row.id),
+      dry_run: row.dry_run,
+      mode: row.mode,
+      complete: row.complete,
+      listing_pages: 2,
+      listing_ms: 1_000,
+      duration_ms: 1_200,
+      ...counts,
+    } as Record<string, unknown>,
+  };
+}
+
+Deno.test("the runbook reads only the run of its own request", async () => {
+  const query = await runbookSql("-- run of a request");
+  await rolledBack(async (tx) => {
+    let request = 900_000_000;
+    const read = async (response: Record<string, unknown> | null) => {
+      request++;
+      if (response) {
+        await tx`insert into net._http_response ${
+          tx({ id: request, status_code: 200, timed_out: false, ...response })
+        }`;
+      }
+      const rows = await tx.unsafe(
+        query.replace("<request_id>", String(request)),
+      );
+      assertEquals(rows.length, 1);
+      return rows[0];
+    };
+    const answer = async (
+      values: Record<string, unknown>,
+      body: Record<string, unknown> = {},
+    ) => {
+      const run = await recordRun(tx, values);
+      const row = await read({
+        content: JSON.stringify({ ...run.body, ...body }),
+      });
+      if (row.result.startsWith("not verified")) return row;
+      assertEquals(row.id, run.id);
+      return row;
+    };
+
+    for (
+      const [values, result] of [
+        [{ complete: false }, "incomplete scan"],
+        [{ complete: false, uploads_destroyed: 1 }, "incomplete scan"],
+        [{ uploads_kept: 9 }, "complete scan, no eligible image"],
+        [{ dry_run: true }, "complete scan, no eligible image"],
+        [
+          { dry_run: true, uploads_undestroyed: 1 },
+          "complete scan, eligible images found",
+        ],
+        [
+          { uploads_destroyed: 1, copies_undestroyed: 1 },
+          "complete scan, images left undestroyed",
+        ],
+        [
+          { uploads_destroyed: 1 },
+          "complete scan, no eligible image left: confirm the sample",
+        ],
+      ] as const
+    ) assertEquals((await answer(values)).result, result);
+    assertEquals(
+      (await answer({ uploads_destroyed: 1 }, { sample: "candidate" })).sample,
+      "candidate",
+    );
+
+    // From here the latest row is a success, of another request.
+    const success = await recordRun(tx, { uploads_destroyed: 1 });
+    for (
+      const [response, result] of [
+        [null, "not verified: no answer yet, or expired"],
+        [
+          { status_code: null, timed_out: true, error_msg: "Timeout" },
+          "not verified: timeout",
+        ],
+        [
+          { status_code: null, error_msg: "Couldn't connect" },
+          "not verified: HTTP error",
+        ],
+        // A wrong secret.
+        [
+          { status_code: 401, content: '{"code":"UNAUTHORIZED"}' },
+          "not verified: HTTP 401",
+        ],
+        [
+          { status_code: 500, content: '{"code":"INTERNAL_ERROR"}' },
+          "not verified: HTTP 500",
+        ],
+        // Another function, or a page, behind the URL.
+        [{ content: "<html>" }, "not verified: no run for this answer"],
+        [{ content: '{"inserted":1}' }, "not verified: no run for this answer"],
+        [
+          { content: JSON.stringify({ ...success.body, run_id: 1e9 }) },
+          "not verified: no run for this answer",
+        ],
+      ] as const
+    ) {
+      const row = await read(response);
+      assertEquals([row.result, row.id], [result, null]);
+    }
+
+    const differs = "not verified: the run differs from its answer";
+    for (
+      const [values, body] of [
+        [{}, { uploads_destroyed: 1 }],
+        [{ dry_run: true }, { dry_run: false }],
+        [{}, { mode: "scheduled" }],
+        [{ complete: false }, { complete: true }],
+        [{ ended_at: null }, {}],
+        [{ started_at: new Date(Date.now() - 3_600_000) }, {}],
+      ] as const
+    ) assertEquals((await answer(values, body)).result, differs);
+
+    // Two overlapping runs, each with its own answer.
+    const first = await recordRun(tx, { uploads_undestroyed: 2 });
+    const second = await recordRun(tx);
+    assertEquals(
+      [
+        (await read({ content: JSON.stringify(second.body) })).id,
+        (await read({ content: JSON.stringify(first.body) })).id,
+      ],
+      [second.id, first.id],
+    );
+  });
+});
+
+Deno.test("the runbook allows destruction only with room for twice the images", async () => {
+  const query = await runbookSql("-- run of a request");
+  await rolledBack(async (tx) => {
+    let request = 900_000_000;
+    for (
+      const [values, pages, ms, images, room] of [
+        // 500 ms a page: the 50 pages are the limit.
+        [{ uploads_listed: 12_500 }, 26, 13_000, 25_000, true],
+        [{ copies_listed: 12_501 }, 27, 13_500, 25_000, false],
+        // 2 seconds a page: 15 pages in 30 seconds.
+        [{ uploads_listed: 3_000 }, 7, 14_000, 7_500, true],
+        [{ copies_listed: 4_000 }, 9, 18_000, 7_500, false],
+        [{ uploads_listed: 100, complete: false }, 1, 10, 25_000, false],
+        [{}, 2, 0, 25_000, true],
+      ] as const
+    ) {
+      const run = await recordRun(tx, { dry_run: true, ...values });
+      await tx`insert into net._http_response ${
+        tx({
+          id: ++request,
+          status_code: 200,
+          timed_out: false,
+          content: JSON.stringify({
+            ...run.body,
+            listing_pages: pages,
+            listing_ms: ms,
+          }),
+        })
+      }`;
+      const [row] = await tx.unsafe(
+        query.replace("<request_id>", String(request)),
+      );
+      assertEquals([row.images_per_prefix, row.room_to_double], [images, room]);
+    }
+  });
+});
+
+Deno.test("the runbook proves a run of the cron itself, after its activation", async () => {
+  const query = await runbookSql("-- scheduled run");
+  const schedule = await runbookSql("select cron.schedule(");
+  await rolledBack(async (tx) => {
+    const activation = new Date(Date.now() - 24 * 3_600_000);
+    const read = async () => {
+      const rows = await tx.unsafe(
+        query.replace("<time of the activation>", activation.toISOString()),
+      );
+      assertEquals(rows.length, 1);
+      return rows[0].result;
+    };
+    const minutes = (value: number) =>
+      new Date(activation.getTime() + value * 60_000);
+    let runid = 900_000_000;
+    const start = (at: Date, status = "succeeded") =>
+      tx`insert into cron.job_run_details (runid, jobid, username, status, start_time)
+        select ${++runid}::bigint, jobid, current_user, ${status}, ${at}::timestamptz from cron.job
+        where jobname = 'cleanup-submission-images'`;
+    assertEquals(await read(), "not verified: no job");
+    await tx.unsafe(schedule);
+
+    // The cron never starts, whatever ran by hand or before the activation.
+    await recordRun(tx, { started_at: minutes(60) });
+    await start(minutes(-60));
+    await recordRun(tx, { mode: "scheduled", started_at: minutes(-60) });
+    const notStarted = "not verified: the cron has not started since then";
+    assertEquals(await read(), notStarted);
+    await tx`select cron.alter_job(jobid, active := false) from cron.job
+      where jobname = 'cleanup-submission-images'`;
+    assertEquals(await read(), "not verified: the job is not active");
+    await tx`select cron.alter_job(jobid, active := true) from cron.job
+      where jobname = 'cleanup-submission-images'`;
+
+    await start(minutes(100), "failed");
+    assertEquals(await read(), "not verified: the cron statement failed");
+
+    // It starts, but the function refuses it: a run by hand does not count.
+    await start(minutes(200));
+    await recordRun(tx, { started_at: minutes(201) });
+    const noRun = "not verified: no run recorded for that start";
+    assertEquals(await read(), noRun);
+    await recordRun(tx, {
+      mode: "scheduled",
+      dry_run: true,
+      started_at: minutes(201),
+    });
+    assertEquals(await read(), noRun);
+
+    for (
+      const [at, values, result] of [
+        [300, { ended_at: null, complete: false }, "incomplete scan"],
+        [
+          400,
+          { copies_undestroyed: 1 },
+          "scheduled run verified, images left undestroyed",
+        ],
+        [500, {}, "scheduled run verified"],
+      ] as const
+    ) {
+      await start(minutes(at));
+      await recordRun(tx, {
+        mode: "scheduled",
+        started_at: minutes(at + 0.1),
+        ...values,
+      });
+      assertEquals(await read(), result);
+    }
+  });
+});
+
+Deno.test("the status check is not satisfied by runs sent by hand", async () => {
+  const query = await runbookSql("-- status check");
+  await rolledBack(async (tx) => {
+    await tx`delete from public.submission_image_cleanup_runs`;
+    const read = async () => Object.values((await tx.unsafe(query))[0]);
+    assertEquals(await read(), [true, false, false]);
+    await recordRun(tx);
+    await recordRun(tx, { mode: "scheduled", dry_run: true });
+    assertEquals(await read(), [true, false, false]);
+    await recordRun(tx, { mode: "scheduled", copies_undestroyed: 1 });
+    assertEquals(await read(), [false, false, false]);
+    // Each prefix has its own limit.
+    await recordRun(tx, {
+      uploads_undestroyed: 1,
+      uploads_listed: 12_000,
+      copies_listed: 12_000,
+    });
+    assertEquals(await read(), [false, true, false]);
+    await recordRun(tx, { copies_listed: 12_501 });
+    assertEquals(await read(), [false, false, true]);
+  });
+});
+
+Deno.test("the runbook checks the sample as Cloudinary describes it now", async () => {
+  await withSubmission(async (sql, { id }) => {
+    const query = await runbookSql("-- sample eligibility");
+    const name = newUploadId();
+    const eligible = async (hours: number) =>
+      (await sql.unsafe(query.replace(
+        "<output of sample_images>",
+        JSON.stringify([{
+          public_id: name,
+          created_at: minutesFromNow(-hours * 60),
+        }]),
+      ))).map((row) => row.public_id);
+    assertEquals(await eligible(49), [name]);
+    assertEquals(await eligible(47), []);
+    await insertAsset(sql, id, receipt(name));
+    assertEquals(await eligible(49), []);
+  });
+});
+
+Deno.test("the runbook lists the import images that nobody uses or that stay open", async () => {
+  const unrecorded = await runbookSql("-- imports without a reference");
+  const open = await runbookSql("-- open import images");
+  await withSubmission(async (sql, { id }) => {
+    const names = {
+      used: `Import${crypto.randomUUID().slice(0, 8)}`,
+      unused: `import${crypto.randomUUID().slice(0, 8)}`,
+      refused: crypto.randomUUID(),
+      recent: crypto.randomUUID(),
+      lost: crypto.randomUUID(),
+    };
+    await sql`insert into public.submissions_assets (content_submission_id, url, width, height)
+      values (${id}, ${`https://res.cloudinary.com/c/image/upload/v1/${names.used}.webp`}, 1, 1)`;
+    await sql`insert into public.external_event_image_uploads (public_id, state, claimed_at)
+      values (${names.refused}, 'refused', now()), (${names.recent}, 'started', now()),
+        (${names.lost}, 'started', now() - interval '25 hours')`;
+    try {
+      assertEquals(
+        (await sql.unsafe(unrecorded.replace(
+          "<output of root_names>",
+          JSON.stringify(Object.values(names)),
+        ))).map((row) => row.name),
+        [names.unused],
+      );
+      const listed = (await sql.unsafe(open)).map((row) => row.public_id);
+      assertEquals(
+        [names.refused, names.recent, names.lost].map((name) =>
+          listed.includes(name)
+        ),
+        [true, false, true],
+      );
+    } finally {
+      await sql`delete from public.external_event_image_uploads
+        where public_id in ${sql([names.refused, names.recent, names.lost])}`;
+    }
+  });
+});
+
+Deno.test("failed copies are limited for a user and for everybody, also when concurrent", async () => {
+  const sql = databaseClient();
+  const users = [crypto.randomUUID(), crypto.randomUUID()];
+  const client = createClient<Database>(
+    Deno.env.get("API_URL")!,
+    Deno.env.get("SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+  const store = createSubmissionStore(client);
+  try {
+    for (const userId of users) {
+      await sql`insert into auth.users (id, aud, role, email)
+        values (${userId}, 'authenticated', 'authenticated', ${`copies-${userId}@example.test`})`;
+    }
+    const [userId, other] = users;
+    const reserve = (user = userId, images = 5) =>
+      store.reserveCopies({ userId: user, images });
+    const outcomes = await Promise.all(
+      Array.from({ length: 12 }, () => reserve()),
+    );
+    const reserved = outcomes.flatMap((result) =>
+      result.outcome === "reserved" ? [result.reservationId] : []
+    );
+    assertEquals([reserved.length, new Set(reserved).size], [5, 5]);
+    assertEquals(
+      outcomes.filter(({ outcome }) => outcome === "user_limit").length,
+      7,
+    );
+    // A created submission gives back its own place, and only that one.
+    await store.releaseCopies(reserved[0]);
+    assertEquals((await reserve()).outcome, "reserved");
+    assertEquals((await reserve(userId, 1)).outcome, "user_limit");
+
+    // Many users together: 25 of these 150 images are of this user.
+    const [{ held }] = await sql`
+      select coalesce(sum(images), 0)::integer as held
+      from public.submission_copy_reservations
+    `;
+    await sql`insert into public.submission_copy_reservations (images)
+      values (${150 - held - 5})`;
+    const last = await Promise.all([reserve(other), reserve(other)]);
+    assertEquals(last.map(({ outcome }) => outcome).sort(), [
+      "global_limit",
+      "reserved",
+    ]);
+
+    // An hour later there is room again, and nothing accumulates.
+    await sql`update public.submission_copy_reservations
+      set reserved_at = clock_timestamp() - interval '1 hour'`;
+    assertEquals((await reserve()).outcome, "reserved");
+    const [{ count }] = await sql`
+      select count(*)::integer as count from public.submission_copy_reservations
+    `;
+    assertEquals(count, 1);
+    // Deleting an account does not give its failed work back.
+    await sql`delete from auth.users where id = ${userId}`;
+    assertEquals(
+      [
+        ...await sql`select user_id, images from public.submission_copy_reservations`,
+      ].map((row) => ({ ...row })),
+      [{ user_id: null, images: 5 }],
+    );
+  } finally {
+    // The local database has no other reservation.
+    await sql`delete from public.submission_copy_reservations`;
+    await sql`delete from auth.users where id = any(${users}::uuid[])`;
     await sql.end();
   }
 });
@@ -1151,8 +1568,8 @@ Deno.test("the runbook schedules one executable daily destructive request", asyn
       assert(!jobs[0].command.includes("test-secret"));
       for (
         const [command, expected] of [
-          [jobs[0].command, false],
-          [dryRun, true],
+          [jobs[0].command, { dry_run: false, mode: "scheduled" }],
+          [dryRun, { dry_run: true }],
         ] as const
       ) {
         const [{ request_id }] = await tx.unsafe(command);
@@ -1169,7 +1586,7 @@ Deno.test("the runbook schedules one executable daily destructive request", asyn
             "x-cleanup-secret": "test-secret",
           },
           timeout_milliseconds: 150000,
-          body: { dry_run: expected },
+          body: expected,
         });
       }
       throw new Error("rollback");
@@ -1192,6 +1609,9 @@ Deno.test("the privileged image contracts are service_role only", async () => {
         "public.add_submission_assets(bigint,jsonb)",
         "public.add_admin_submission_asset_once(bigint,jsonb)",
         "public.promote_content_submission(bigint,text,uuid,boolean,text)",
+        "public.claim_external_event_source_asset(bigint)",
+        "public.recoverable_external_event_images(integer)",
+        "public.reserve_submission_copies(uuid,integer)",
       ]
     ) {
       const [row] = await sql`
@@ -1205,17 +1625,26 @@ Deno.test("the privileged image contracts are service_role only", async () => {
         signature,
       );
     }
-    const [table] = await sql`
-      select relrowsecurity as rls,
-        has_table_privilege('service_role', oid, 'insert') as service,
-        has_table_privilege('anon', oid, 'select, insert, update, delete') as anon,
-        has_table_privilege('authenticated', oid, 'select, insert, update, delete') as authenticated
-      from pg_class where oid = 'public.submission_image_cleanup_runs'::regclass
-    `;
-    assertEquals(
-      { ...table },
-      { rls: true, service: true, anon: false, authenticated: false },
-    );
+    for (
+      const name of [
+        "submission_image_cleanup_runs",
+        "external_event_image_uploads",
+        "submission_copy_reservations",
+      ]
+    ) {
+      const [table] = await sql`
+        select relrowsecurity as rls,
+          has_table_privilege('service_role', oid, 'insert') as service,
+          has_table_privilege('anon', oid, 'select, insert, update, delete') as anon,
+          has_table_privilege('authenticated', oid, 'select, insert, update, delete') as authenticated
+        from pg_class where oid = ${`public.${name}`}::regclass
+      `;
+      assertEquals(
+        { ...table },
+        { rls: true, service: true, anon: false, authenticated: false },
+        name,
+      );
+    }
   } finally {
     await sql.end();
   }

@@ -1,9 +1,16 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 
-import type {
-  CloudinaryDestroyOutcome,
-  CloudinaryListedImage,
+import type { User } from "npm:@supabase/supabase-js@2.112.3";
+
+import type { AdminSubmissionStore } from "../admin-content-submissions/admin_submission_store.ts";
+import { createHandler as createAdminHandler } from "../admin-content-submissions/index.ts";
+import {
+  CloudinaryAssetUnavailableError,
+  type CloudinaryDestroyOutcome,
+  type CloudinaryListedImage,
 } from "../_shared/cloudinary.ts";
+import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
+import { createHandler as createSubmitHandler } from "../submit-content/index.ts";
 import {
   type CleanupStore,
   createHandler,
@@ -26,7 +33,8 @@ class World {
   referenced = new Set<string>();
   outcomes = new Map<string, CloudinaryDestroyOutcome>();
   pageSize = 500;
-  /** Cost of one page and of one destroy, on the test clock. */
+  /** Cost of the start, of one page and of one destroy, on the test clock. */
+  startMs = 0;
   pageMs = 0;
   destroyMs = 0;
   listingFailsAfterPages = Infinity;
@@ -48,9 +56,14 @@ class World {
   failures: string[] = [];
 
   store: CleanupStore = {
-    startRun: ({ dryRun, listingCapacity }) => {
+    startRun: ({ dryRun, mode, listingCapacity }) => {
       if (this.startFails) return Promise.reject(new Error("database"));
-      this.runs.push({ dry_run: dryRun, listing_capacity: listingCapacity });
+      this.clock += this.startMs;
+      this.runs.push({
+        dry_run: dryRun,
+        mode,
+        listing_capacity: listingCapacity,
+      });
       return Promise.resolve(this.runs.length);
     },
     findUnreferenced: (batch) => {
@@ -102,13 +115,7 @@ class World {
       this.running--;
       this.clock += this.destroyMs;
       const outcome = this.outcomes.get(publicId) ?? "ok";
-      if (outcome === "ok") {
-        for (const prefix of [uploads, copies]) {
-          this.images[prefix] = this.images[prefix].filter((item) =>
-            item.publicId !== publicId
-          );
-        }
-      }
+      if (outcome === "ok") this.remove(publicId);
       return outcome;
     },
     now: () => this.clock,
@@ -116,6 +123,15 @@ class World {
     logSummary: (summary) => this.logs.push(summary),
     logFailure: (operation) => this.failures.push(operation),
   };
+
+  /** Cloudinary destroys by name, whichever image has it at that moment. */
+  remove(publicId: string) {
+    for (const prefix of [uploads, copies]) {
+      this.images[prefix] = this.images[prefix].filter((item) =>
+        item.publicId !== publicId
+      );
+    }
+  }
 
   async run(body: unknown = { dry_run: false }, headers: HeadersInit = {
     "x-cleanup-secret": secret,
@@ -177,7 +193,19 @@ Deno.test("only an explicit false destroys, anything malformed is refused", asyn
     assertEquals(world.attempted, []);
   }
   for (
-    const body of ["{", "[]", "null", { dry_run: "false" }, { dry_run: 0 }]
+    const body of [
+      "{",
+      "[]",
+      "null",
+      { dry_run: "false" },
+      { dry_run: 0 },
+      { mode: "cron" },
+      { sample: null },
+      { sample: { created_at: old } },
+      {
+        sample: { created_at: old, public_id_sha256: "content_submissions/a" },
+      },
+    ]
   ) {
     const world = new World();
     assertEquals(await world.run(body), {
@@ -218,7 +246,7 @@ Deno.test("old orphans of both prefixes are destroyed, recent and referenced ima
   assertEquals(counts(run), [[4, 2, 2, 0], [3, 2, 1, 0]]);
   assertEquals(
     [run.dry_run, run.complete, run.listing_capacity],
-    [false, true, 50_000],
+    [false, true, 25_000],
   );
   assert(typeof run.ended_at === "string");
   assertEquals(counts(body), counts(run));
@@ -226,7 +254,7 @@ Deno.test("old orphans of both prefixes are destroyed, recent and referenced ima
   assertEquals(world.logs, [body]);
   assertEquals(
     Object.values(body).filter((value) => typeof value === "string"),
-    [],
+    ["manual"],
   );
 });
 
@@ -292,22 +320,210 @@ Deno.test("a listing that fails or reaches a limit leaves the run incomplete", a
   assertEquals((await failing.run()).body.complete, false);
   assertEquals(counts(failing.runs[0]), [[2, 0, 2, 0], [2, 0, 2, 0]]);
 
-  // Both prefixes share the 100 pages.
+  // A first prefix at its limit, with images that are all kept, never hides the
+  // second one, in this run or in the next ones.
   const capped = listing((world) => {
     world.images[uploads] = Array.from(
       { length: 198 },
-      (_, index) => image(`${uploads}${index}`),
+      (_, index) => image(`${uploads}${index}`, recent),
     );
   });
   const cappedRun = (await capped.run()).body;
-  assertEquals([cappedRun.complete, cappedRun.listing_pages], [false, 100]);
-  assertEquals(counts(cappedRun), [[198, 0, 198, 0], [2, 0, 2, 0]]);
+  assertEquals([cappedRun.complete, cappedRun.listing_pages], [false, 53]);
+  assertEquals(counts(cappedRun), [[100, 100, 0, 0], [6, 0, 6, 0]]);
+  const again = (await capped.run()).body;
+  assertEquals(again.complete, false);
+  assertEquals(counts(again), [[100, 100, 0, 0], [0, 0, 0, 0]]);
 
-  // Half of the time budget is kept for the checks and the destroys.
-  const slow = listing((world) => world.pageMs = 20_000);
+  // A slow first prefix leaves time for the second, and half of the budget is
+  // kept for the checks and the destroys. The start is not listing time.
+  const slow = listing((world) => {
+    world.pageMs = 20_000;
+    world.startMs = 5_000;
+  });
   const slowRun = (await slow.run()).body;
   assertEquals([slowRun.complete, slowRun.listing_ms], [false, 60_000]);
-  assertEquals(counts(slowRun), [[6, 0, 6, 0], [0, 0, 0, 0]]);
+  assertEquals(counts(slowRun), [[4, 0, 4, 0], [2, 0, 2, 0]]);
+});
+
+Deno.test("a run records whether the cron or a person sent it", async () => {
+  const world = new World();
+  await world.run({ dry_run: true });
+  const { body } = await world.run({ dry_run: false, mode: "scheduled" });
+  assertEquals(world.runs.map(({ mode }) => mode), ["manual", "scheduled"]);
+  assertEquals(body.mode, "scheduled");
+});
+
+Deno.test("a sample is found among the candidates by hash, and never named", async () => {
+  const name = "content_submissions/sample";
+  const hash = [
+    ...new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
+    ),
+  ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const sample = { created_at: old, public_id_sha256: hash };
+  const result = async (configure: (world: World) => void) => {
+    const world = new World();
+    world.images[uploads] = [image("content_submissions/a"), image(name)];
+    configure(world);
+    const { body } = await world.run({ dry_run: true, sample });
+    const logged = JSON.stringify(world.logs);
+    assertEquals([logged.includes(name), logged.includes(hash)], [
+      false,
+      false,
+    ]);
+    return body.sample;
+  };
+
+  assertEquals(await result(() => {}), "candidate");
+  assertEquals(
+    await result((world) => world.referenced.add(name)),
+    "not_candidate",
+  );
+  assertEquals(
+    await result((world) => world.failedChecks.add(0)),
+    "not_candidate",
+  );
+  // The same name, uploaded again after the sample was chosen.
+  assertEquals(
+    await result((world) => world.images[uploads] = [image(name, recent)]),
+    "not_listed",
+  );
+  assertEquals(
+    await result((world) => world.listingFailsAfterPages = 0),
+    "not_listed",
+  );
+  assertEquals(Object.hasOwn((await new World().run()).body, "sample"), false);
+});
+
+Deno.test("a late destroy can remove a photo uploaded again, never its copy, and both apps recover", async () => {
+  const name = `content_submissions/${"a".repeat(64)}`;
+  const uploadUrl =
+    `https://res.cloudinary.com/demo/image/upload/v1/${name}.jpg`;
+  const receipt = {
+    url: uploadUrl,
+    width: 640,
+    height: 480,
+    mime_type: "image/webp",
+    duration_seconds: null,
+  };
+  const world = new World();
+  world.images[uploads] = [image(name)];
+  let associated: string[] = [];
+  let made = 0;
+  const copyAsset = (): Promise<CopiedSubmissionAsset> => {
+    if (!world.images[uploads].some(({ publicId }) => publicId === name)) {
+      return Promise.reject(new CloudinaryAssetUnavailableError());
+    }
+    const publicId = `submissions/${++made}`;
+    world.images[copies].push(image(publicId, recent));
+    return Promise.resolve({
+      ...receipt,
+      url: publicId,
+      mime_type: "image/webp",
+      duration_seconds: null,
+      copy_created_at: recent,
+    });
+  };
+  const associate = (copy: { url: string }) => {
+    associated = [...associated, copy.url];
+    world.referenced.add(copy.url);
+  };
+  const user = { id: "user", app_metadata: { admin: true } } as unknown as User;
+  const send = async (
+    handler: (request: Request) => Promise<Response>,
+    body: unknown,
+  ) => {
+    const response = await handler(
+      new Request("https://example.test/", {
+        method: "POST",
+        headers: { Authorization: "Bearer token" },
+        body: JSON.stringify(body),
+      }),
+    );
+    return [response.status, (await response.json()).code];
+  };
+  const submit = () =>
+    send(
+      createSubmitHandler({
+        authenticate: () => Promise.resolve(user),
+        cloudName: "demo",
+        copyAsset,
+        createStore: () => ({
+          findReplay: () => Promise.resolve(null),
+          reserveCopies: () =>
+            Promise.resolve({ outcome: "reserved", reservationId: 1 }),
+          releaseCopies: () => Promise.resolve(),
+          submit: ({ submission }) => {
+            submission.assets.forEach(associate);
+            return Promise.resolve({ outcome: "created", submissionId: 7 });
+          },
+        }),
+        logFailure: () => {},
+      }),
+      {
+        client_submission_id: "00000000-0000-4000-8000-000000000001",
+        city: "Campobasso",
+        name: "Teatro",
+        assets: [receipt],
+      },
+    );
+  const addInAdmin = () =>
+    send(
+      createAdminHandler({
+        authenticate: () => Promise.resolve(user),
+        cloudName: "demo",
+        copyAsset,
+        createStore: () => ({
+          findStagedAssociation: () => Promise.resolve(null),
+          associateStagedAsset: (_id: number, _receipt: unknown, copy: {
+            url: string;
+          }) => {
+            associate(copy);
+            return Promise.resolve({
+              outcome: "created",
+              asset: { ...copy, id: associated.length },
+            });
+          },
+        } as unknown as AdminSubmissionStore),
+        nowIso: () => recent,
+      }),
+      { operation: "associateStagedAsset", submission_id: 7, asset: receipt },
+    );
+
+  // Two runs find the old upload. The answers of both destroys are lost, and
+  // the provider applies them only later.
+  world.outcomes.set(name, "unknown");
+  await Promise.all([world.run(), world.run()]);
+  assertEquals(world.attempted, [name, name]);
+
+  for (const app of [submit, addInAdmin]) {
+    const before = associated.length;
+    // Each late destroy finds the upload that the app has just repeated, long
+    // before the 48 hours of grace of the new image.
+    for (let late = 0; late < 2; late++) {
+      world.images[uploads] = [image(name, recent)];
+      world.remove(name);
+      assertEquals(await app(), [409, "ASSET_UNAVAILABLE"]);
+      assertEquals(associated.length, before);
+    }
+    world.images[uploads] = [image(name, recent)];
+    const [status] = await app();
+    assert(status === 200 || status === 201);
+    assertEquals(associated.length, before + 1);
+  }
+
+  // Later destroys of the upload, and later runs, leave the copies alone.
+  world.remove(name);
+  world.images[copies] = world.images[copies].map((copy) => ({
+    ...copy,
+    createdAt: old,
+  }));
+  await world.run();
+  assertEquals(
+    world.images[copies].map(({ publicId }) => publicId),
+    associated,
+  );
 });
 
 Deno.test("failed, unknown and unattempted destroys are left to later runs that reach every image", async () => {

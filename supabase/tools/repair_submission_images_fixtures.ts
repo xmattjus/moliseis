@@ -15,7 +15,7 @@ import type {
 } from "../functions/admin-content-submissions/admin_submission_store.ts";
 import { createHandler as createAdminHandler } from "../functions/admin-content-submissions/index.ts";
 import { createHandler as createPrepareHandler } from "../functions/prepare-cloudinary-upload/index.ts";
-import type { Dependencies } from "./repair_submission_images.ts";
+import type { Dependencies, Entry } from "./repair_submission_images.ts";
 
 export const project = "abcdefghijklmnopqrst";
 export const cloud = "test";
@@ -391,3 +391,16 @@ export class Services {
     } as unknown as AdminSubmissionStore;
   }
 }
+
+/** What `open_entries` of the runbook lists of these entries. */
+export const openEntries = (entries: Entry[]) =>
+  entries.map((entry) =>
+    [
+      entry.submission_id,
+      entry.asset_id,
+      entry.state,
+      entry.problem,
+      entry.original?.look_at.join(" "),
+      entry.replacement?.id,
+    ].join("\t")
+  ).join("\n") + "\n";

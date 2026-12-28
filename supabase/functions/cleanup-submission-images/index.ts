@@ -1,11 +1,16 @@
 /**
  * Destroys the Cloudinary images of submissions that no row references.
  *
- * Safe without locks or claims: since the second migration no new row can
- * reference an upload, and a copy gets its first reference within one hour of
- * its creation or never. So a candidate stays unreferenced forever, and a late
- * or repeated destroy can only reach that same dead image. Anything uncertain
- * is left to the next run, which starts again from a full listing.
+ * Needs no locks or claims to keep every associated photo: since the second
+ * migration no new row can reference an upload, and a copy, whose name is never
+ * reused, gets its first reference within one hour of its creation or never.
+ *
+ * An upload name is reused, because it is the hash of the file. Cloudinary
+ * destroys by name, so a late destroy can also remove the same photo uploaded
+ * again a moment before, whatever its age. That costs a new upload, not an
+ * associated photo: the association answers `ASSET_UNAVAILABLE`.
+ *
+ * Anything uncertain is left to the next run, which lists everything again.
  *
  * Called by an operator-managed cron with a dedicated secret.
  */
@@ -27,14 +32,24 @@ import { safeEqual } from "../_shared/safe_equal.ts";
 const PREFIXES = ["content_submissions/", "submissions/"] as const;
 /** Listing pages, and reference checks, hold 500 images. */
 const BATCH_SIZE = 500;
-/** 100 of the 500 Admin API calls per hour of the free plan. */
-const MAX_LISTING_PAGES = 100;
+/**
+ * For each prefix, so that a full one cannot hide the other. Both together are
+ * 100 of the 500 Admin API calls per hour of the free plan.
+ */
+const MAX_LISTING_PAGES = 50;
 /**
  * No new work starts after this. One more Cloudinary timeout of 20 seconds
  * still ends inside the 150 seconds that the platform allows on Free plans.
  */
 const TIME_BUDGET_MS = 120_000;
 const MAX_CONCURRENT_DESTROYS = 10;
+
+type Mode = "manual" | "scheduled";
+
+/** One listed image, named by a hash that is safe to send and to log. */
+type Sample = { createdAt: string; publicIdSha256: string };
+
+type CleanupRequest = { dryRun: boolean; mode: Mode; sample?: Sample };
 
 type RunUpdate =
   Database["public"]["Tables"]["submission_image_cleanup_runs"]["Update"];
@@ -43,6 +58,7 @@ export interface CleanupStore {
   /** Returns the ID of the new run. */
   startRun(params: {
     dryRun: boolean;
+    mode: Mode;
     listingCapacity: number;
   }): Promise<number>;
   /** Names past their grace period that no row references. */
@@ -71,23 +87,67 @@ function jsonResponse(body: unknown, status = 200): Response {
   return Response.json(body, { status });
 }
 
+function parseSample(value: unknown): Sample | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { created_at: createdAt, public_id_sha256: publicIdSha256 } =
+    value as Record<string, unknown>;
+  return typeof createdAt === "string" && createdAt !== "" &&
+      typeof publicIdSha256 === "string" &&
+      /^[0-9a-f]{64}$/.test(publicIdSha256)
+    ? { createdAt, publicIdSha256 }
+    : null;
+}
+
 /** Destroys only when the caller says so: anything omitted is a dry run. */
-async function parseDryRun(request: Request): Promise<boolean | null> {
+async function parseRequest(request: Request): Promise<CleanupRequest | null> {
   try {
     const text = await request.text();
     const body: unknown = text.trim() ? JSON.parse(text) : {};
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
       return null;
     }
-    const { dry_run: dryRun = true } = body as Record<string, unknown>;
-    return typeof dryRun === "boolean" ? dryRun : null;
+    const { dry_run: dryRun = true, mode = "manual", sample } = body as Record<
+      string,
+      unknown
+    >;
+    if (
+      typeof dryRun !== "boolean" || (mode !== "manual" && mode !== "scheduled")
+    ) return null;
+    if (sample === undefined) return { dryRun, mode };
+    const parsed = parseSample(sample);
+    return parsed && { dryRun, mode, sample: parsed };
   } catch {
     return null;
   }
 }
 
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value),
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** What this run decided about one image, without naming it. */
+async function findSample(
+  { createdAt, publicIdSha256 }: Sample,
+  images: CloudinaryListedImage[],
+  candidates: Set<string>,
+): Promise<"candidate" | "not_candidate" | "not_listed"> {
+  for (const image of images) {
+    if (
+      image.createdAt === createdAt &&
+      await sha256(image.publicId) === publicIdSha256
+    ) return candidates.has(image.publicId) ? "candidate" : "not_candidate";
+  }
+  return "not_listed";
+}
+
 async function runCleanup(
-  dryRun: boolean,
+  { dryRun, mode, sample }: CleanupRequest,
   dependencies: HandlerDependencies,
 ): Promise<Record<string, unknown>> {
   const { now, logFailure } = dependencies;
@@ -98,23 +158,27 @@ async function runCleanup(
   const store = dependencies.createStore();
   const runId = await store.startRun({
     dryRun,
+    mode,
     listingCapacity: MAX_LISTING_PAGES * BATCH_SIZE,
   });
+  // After the database answered, or the time of a page would look longer.
+  const listingStartedAt = now();
 
   let complete = true;
   let pages = 0;
   const listed: CloudinaryListedImage[][] = [];
-  for (const prefix of PREFIXES) {
+  for (const [index, prefix] of PREFIXES.entries()) {
     const listing = await dependencies.listImages({
       prefix,
-      maxPages: MAX_LISTING_PAGES - pages,
-      mayContinue: () => withinBudget(0.5),
+      maxPages: MAX_LISTING_PAGES,
+      // Half of the budget, and a part of it for each prefix.
+      mayContinue: () => withinBudget(0.5 * (index + 1) / PREFIXES.length),
     });
     pages += listing.pages;
     complete &&= listing.complete;
     listed.push(listing.images);
   }
-  const listingMs = Math.round(now() - startedAt);
+  const listingMs = Math.round(now() - listingStartedAt);
 
   const candidates = PREFIXES.map(() => 0);
   const destroyed = PREFIXES.map(() => 0);
@@ -122,12 +186,20 @@ async function runCleanup(
   const images = listed.flatMap((found, prefix) =>
     found.map((image) => ({ ...image, prefix }))
   );
+  const batches: { order: number; batch: typeof images }[] = [];
   for (let start = 0; start < images.length; start += BATCH_SIZE) {
+    batches.push({
+      order: dependencies.random(),
+      batch: images.slice(start, start + BATCH_SIZE),
+    });
+  }
+  // Random like the destroys below, so slow checks do not always skip the same.
+  batches.sort((left, right) => left.order - right.order);
+  for (const { batch } of batches) {
     if (!withinBudget()) {
       complete = false;
       break;
     }
-    const batch = images.slice(start, start + BATCH_SIZE);
     let unreferenced: Set<string>;
     try {
       unreferenced = new Set(
@@ -182,11 +254,19 @@ async function runCleanup(
   return {
     run_id: runId,
     dry_run: dryRun,
+    mode,
     complete,
     listing_pages: pages,
     listing_ms: listingMs,
     duration_ms: Math.round(now() - startedAt),
     ...counts,
+    ...(sample && {
+      sample: await findSample(
+        sample,
+        images,
+        new Set(queue.map(({ publicId }) => publicId)),
+      ),
+    }),
   };
 }
 
@@ -201,11 +281,11 @@ export function createHandler(
     if (!safeEqual(secret, dependencies.secret)) {
       return jsonResponse({ code: "UNAUTHORIZED" }, 401);
     }
-    const dryRun = await parseDryRun(request);
-    if (dryRun === null) return jsonResponse({ code: "VALIDATION_ERROR" }, 400);
+    const parsed = await parseRequest(request);
+    if (parsed === null) return jsonResponse({ code: "VALIDATION_ERROR" }, 400);
 
     try {
-      const summary = await runCleanup(dryRun, dependencies);
+      const summary = await runCleanup(parsed, dependencies);
       dependencies.logSummary(summary);
       return jsonResponse(summary);
     } catch {
@@ -220,10 +300,10 @@ export function createCleanupStore(
   client: SupabaseClient<Database>,
 ): CleanupStore {
   return {
-    async startRun({ dryRun, listingCapacity }) {
+    async startRun({ dryRun, mode, listingCapacity }) {
       const { data, error } = await client
         .from("submission_image_cleanup_runs")
-        .insert({ dry_run: dryRun, listing_capacity: listingCapacity })
+        .insert({ dry_run: dryRun, mode, listing_capacity: listingCapacity })
         .select("id")
         .single();
       if (error) throw error;

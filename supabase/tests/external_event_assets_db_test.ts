@@ -3,7 +3,10 @@ import {
   type SupabaseClient,
 } from "npm:@supabase/supabase-js@2.112.3";
 import type { Database } from "../functions/_shared/database.types.ts";
-import { importSourceAssetIfEligible } from "../functions/import-external-events/index.ts";
+import {
+  importSourceAssetIfEligible,
+  recoverImportedImages,
+} from "../functions/import-external-events/index.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import postgres, { type Sql } from "npm:postgres@3.4.5";
 import {
@@ -328,6 +331,9 @@ async function committedAssetFixture(
     await run(sql, assetClient(), userId, source, eventIds, cityIds);
   } finally {
     if (source) {
+      await sql`delete from public.external_event_image_uploads where content_submission_id in (select id from public.content_submissions where external_event_record_id=${
+        String(source.record_id)
+      })`;
       await sql`delete from public.submissions_assets where content_submission_id in (select id from public.content_submissions where external_event_record_id=${
         String(source.record_id)
       })`;
@@ -648,7 +654,13 @@ Deno.test("M7 finalization after source upload claim cleans orphan and keeps irr
       Error,
       "not_pending",
     );
-    assertEquals(destroyed, [uploadedFixture.publicId]);
+    assertEquals(
+      destroyed,
+      (await sql`select public_id from public.external_event_image_uploads where state='destroyed' and content_submission_id=${
+        String(source.pending_submission_id)
+      }`).map((row) => row.public_id),
+    );
+    assertEquals(destroyed.length, 1);
     const [row] =
       await sql`select source_asset_import_claimed_at,status from public.content_submissions where id=${
         String(source.pending_submission_id)
@@ -831,4 +843,121 @@ Deno.test("M7 existing-asset writer serializes with claim and denies fresh budge
       if (claimerActive) await claimer`rollback`;
       await Promise.all([writer.end(), claimer.end()]);
     }
+  }));
+
+Deno.test("a claim and the record of its image commit together, once", () =>
+  fixture(async (sql, _userId, source) => {
+    const id = String(source.pending_submission_id);
+    const records = () =>
+      sql`select public_id, state from public.external_event_image_uploads where content_submission_id=${id}`;
+    await sql`set local role service_role`;
+    await sql`savepoint claim`;
+    await sql`select * from public.claim_external_event_source_asset(${id})`;
+    await sql`rollback to savepoint claim`;
+    assertEquals([...await records()], []);
+
+    const [claim] =
+      await sql`select * from public.claim_external_event_source_asset(${id})`;
+    assertEquals(claim.outcome, "claimed");
+    assertEquals([...await records()].map((row) => ({ ...row })), [
+      { public_id: claim.public_id, state: "started" },
+    ]);
+    const [again] =
+      await sql`select * from public.claim_external_event_source_asset(${id})`;
+    assertEquals({ ...again }, { outcome: "already_claimed", public_id: null });
+    assertEquals((await records()).length, 1);
+  }));
+
+Deno.test("only images without a reference are recovered, and an uncertain one after a day", () =>
+  fixture(async (sql, _userId, source, eventId) => {
+    const id = String(source.pending_submission_id);
+    const image = async (state: string, hours: number) => {
+      const [row] =
+        await sql`insert into public.external_event_image_uploads(state,claimed_at) values (${state},now()-make_interval(hours=>${hours})) returning public_id`;
+      return String(row.public_id);
+    };
+    const url = (name: string) =>
+      `https://res.cloudinary.com/test/image/upload/v1/${name}.webp`;
+    const refused = await image("refused", 0);
+    const recent = await image("started", 23);
+    const lost = await image("started", 25);
+    const associated = await image("started", 25);
+    const published = await image("started", 25);
+    const settled = await image("associated", 99);
+    const destroyed = await image("destroyed", 99);
+    await sql`insert into public.submissions_assets(content_submission_id,url,width,height) values (${id},${
+      url(associated)
+    },1,1)`;
+    await sql`insert into public.media(event_id,url,width,height) values (${eventId},${
+      url(published.toUpperCase())
+    },1,1)`;
+    await sql`set local role service_role`;
+    const all = [
+      refused,
+      recent,
+      lost,
+      associated,
+      published,
+      settled,
+      destroyed,
+    ];
+    const recoverable = async (limit = 1000) =>
+      (await sql`select public_id from public.recoverable_external_event_images(${limit})`)
+        .map((row) => row.public_id).filter((name) => all.includes(name))
+        .sort();
+    assertEquals(await recoverable(), [refused, lost].sort());
+    const states =
+      await sql`select public_id,state from public.external_event_image_uploads where public_id in ${
+        sql(all)
+      }`;
+    const state = (name: string) =>
+      states.find((row) => row.public_id === name)!.state;
+    assertEquals(all.map(state), [
+      "refused",
+      "started",
+      "started",
+      "associated",
+      "associated",
+      "associated",
+      "destroyed",
+    ]);
+    // Asking changes nothing else, so an interrupted recovery is repeated.
+    assertEquals(await recoverable(), [refused, lost].sort());
+    assertEquals(
+      (await sql`select * from public.recoverable_external_event_images(1)`)
+        .length,
+      1,
+    );
+  }));
+
+Deno.test("a refused import whose destroy fails is found in the database and destroyed later", () =>
+  committedAssetFixture(async (sql, client, _userId, source) => {
+    let uploadedId = "";
+    const error = await assertRejects(() =>
+      importSourceAssetIfEligible(client, assetParams(source), {
+        uploadRemoteImage: ({ publicId }) => {
+          uploadedId = publicId;
+          return Promise.resolve({
+            ...uploadedFixture,
+            publicId,
+            mimeType: "image/gif",
+          });
+        },
+        destroyCloudinaryImage: () =>
+          Promise.reject(new Error("not confirmed")),
+      })
+    );
+    assertEquals((error as Error & { cleanup: string }).cleanup, "unconfirmed");
+    const state = async () =>
+      (await sql`select state from public.external_event_image_uploads where public_id=${uploadedId}`)[
+        0
+      ].state;
+    assertEquals(await state(), "refused");
+    const attempted: string[] = [];
+    await recoverImportedImages(client, (publicId) => {
+      attempted.push(publicId);
+      return Promise.resolve("ok");
+    });
+    assertEquals(attempted.includes(uploadedId), true);
+    assertEquals(await state(), "destroyed");
   }));

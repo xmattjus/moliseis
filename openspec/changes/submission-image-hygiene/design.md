@@ -21,7 +21,7 @@ See proposal.md for motivation and `architecture-comparison.md` for the alternat
 - **Edge Function limits.** They run for at most 150 seconds on Free plans and 400 seconds on paid plans. `import-external-events` authorizes its cron caller with a dedicated secret header checked by `safeEqual`. Cron jobs are managed by the operator, not by migrations.
 - **Destroy and invalidation, measured on the real account (task 1).**
   - `destroyCloudinaryImage` destroys by `public_id`, without CDN invalidation.
-  - Destroy by `asset_id` was refused.
+  - Destroy by `asset_id` was refused, although the current documentation describes it.
   - Upload API destroy by `public_id` with `invalidate=true` made the CDN answer 404 at the first check.
   - The Admin API delete leaves the CDN copy served for minutes.
 
@@ -40,7 +40,7 @@ See proposal.md for motivation and `architecture-comparison.md` for the alternat
 - Removing references of rejected submissions (change 5).
 - Automatic alerting. The operator checks the status manually (decided by the owner).
 - Replacing historical references and sanitizing the objects they point at. That is a separate change, a prerequisite of change 4 recorded in #69. This change ships the read-only audit it starts from.
-- External event import names. Import uploads keep their unique random names and are stripped at upload, but they are not app uploads and the cleanup does not touch them.
+- Import images in the daily cleanup. They have unique names of their own, outside both prefixes. The importer itself recovers the ones that it refused or lost (see Import record).
 
 ## Decisions
 
@@ -50,7 +50,7 @@ See proposal.md for motivation and `architecture-comparison.md` for the alternat
 
 All the safety of the cleanup comes from two properties:
 
-1. **No new reference to a staging name.** After the second migration, `add_submission_assets` refuses a URL whose canonical identity is a staging name, and promotion refuses a submission with such an asset (see Promotion of historical images). So references to staging names form the fixed historical set, which can only shrink. If the cleanup destroys a staging name without references, the only object it can reach is a staging upload. When that upload is a fresh re-upload of the same bytes, the effect is that its copy fails and the association is refused recoverably.
+1. **No new reference to a staging name.** After the second migration, `add_submission_assets` refuses a URL whose canonical identity is a staging name, and promotion refuses a submission with such an asset (see Promotion of historical images). So references to staging names form the fixed historical set, which can only shrink. If the cleanup destroys a staging name without references, the only object it can reach is a staging upload. That upload can be newer than the 48-hour grace, which belongs to the object that was listed: see What a late destroy can reach.
 2. **A copy is referenced within one hour of its creation, or never.** `add_submission_assets` accepts a copy only when the `created_at` that Cloudinary returned for it is less than one hour before `clock_timestamp()`. The check is the last step before the insert, and it is made under the parent lock. Promotion again needs an existing reference. So a copy without references and older than one hour stays unreferenced forever, and destroying it needs no lock, claim or fence. A late or repeated destroy can only reach that same dead object, because its name is never reused.
 
 The second property rests on stated premises, each covered by a task:
@@ -60,6 +60,8 @@ The second property rests on stated premises, each covered by a task:
 - an association transaction ends long before 24 hours: the Edge Function wall-clock limit bounds the request, and task 2.1 records the `statement_timeout` that applies to `service_role` in production;
 - the reference RPC reads each batch of candidates in one call with one snapshot;
 - the cleanup is enabled only after the second migration, and after the release has checked that no transaction started before it is still running.
+
+**What a late destroy can reach.** Cloudinary destroys by name, and a staging name comes back when the same bytes are uploaded again. A destroy whose answer was lost, or of an overlapping run, can therefore remove an upload made seconds before. Reading the object again right before the destroy only makes the interval shorter. A destroy bound to one instance would close it: Cloudinary documents one by `asset_id`, but it failed on this account (task 1.2), and the Admin API delete by `asset_ids` leaves the CDN copy served. So the grace is not a guarantee for the new upload. What holds in every case is that no row references it, that its association answers `ASSET_UNAVAILABLE` without writing anything, and that another upload can succeed. The Public form keeps its content for the next attempt, and the Admin uploads again once per Save. Copies and the images of rows are never exposed, because their names are not reused. Accepted as a residual risk: the owner can ask Cloudinary for a supported destroy by instance, which would then be verified again as in task 1.2.
 
 **The boundary is permanent.** Once a destructive cleanup run has started, the second migration is never reverted and staging references are never accepted again, even with the cleanup unscheduled: a destroy that timed out can still take effect later, and it would reach a staging object that a reopened path had just referenced. A problem in the copy step is fixed forward, or associations are suspended, but they never fall back to staging names.
 
@@ -103,11 +105,28 @@ One shared helper in `_shared/cloudinary.ts` copies each new image for the three
    - An authoritative 404 means that the staging object is gone: the response is 409 `ASSET_UNAVAILABLE`.
    - Anything else (the object exists, or the lookup times out, is rate limited or fails) gives 503 `ASSET_COPY_UNAVAILABLE`, retryable.
 
-   The log names why each copy failed, as one bounded category: the HTTP status, `timeout`, `network`, `response_shape`, `stored_format` with the MIME type, or `stored_identity`, and whether the lookup failed too. It never holds provider text, URLs or exception messages.
+   The lookup decides the response, whatever the first failure was. A copy stored as JPEG whose source is then missing is a 409, because only a new upload can help, while the same copy with a source that is present or uncertain is a 503.
+
+   The log names why each copy failed, as one bounded category: the HTTP status, `timeout`, `network`, `response_shape`, `stored_format` with the MIME type, or `stored_identity`. A suffix says that the source was missing or that the lookup failed, so the first reason is never lost. It never holds provider text, URLs or exception messages.
 
    Either way the RPC is not called and nothing is written. Copies already made become orphans for the cleanup.
 
 A copy made before a request that then turns out to be a replay, or whose RPC refuses or fails, is an orphan. It is never referenced: the window check closes after one hour, and the cleanup removes it.
+
+### Limit on failed copies
+
+A failed submission does not consume the daily quota, and must not. But each attempt with one missing photo makes new copies of the others and one Admin API lookup, without an end, and the Admin API allowance is one for the whole account: the cleanup needs it too. So `submit-content` reserves its copies right after the replay lookup and before the first copy, with `reserve_submission_copies`:
+
+- a reservation counts images, lasts one hour, and is deleted only when its submission is created. A refused or interrupted attempt, and a concurrent duplicate, keep theirs, so work in progress counts too;
+- **25 images per user and hour**, five full submissions, like the daily quota. A legitimate retry fits. Over it the answer is the existing 429, which installed apps show as a refusal while keeping the form and its identity;
+- **150 images per hour for everybody**, because many users can fail at once. Over it the answer is `ASSET_COPY_UNAVAILABLE` (503), retryable;
+- replays reserve nothing, and an Admin is not limited.
+
+The numbers assume the 500 Admin API calls per hour of Cloudinary's free plan: at most 150 lookups for failed copies and 100 pages for a cleanup run leave half to the rest. The release reads the real allowance from the response headers before anything is deployed (task 5.4). The cost is one more RPC per submission, serialized on a small table.
+
+Two residuals stay. Whoever creates six guest accounts can use up the shared limit and stop submissions with photos for an hour; that is preferred to losing the allowance of the cleanup, and closing it needs a limit on new accounts, outside this change. And `prepare-cloudinary-upload` makes one lookup per image, as before this change, without a limit of its own; when it is refused it signs the upload anyway, but it uses the same allowance.
+
+*Rejected: reusing the copies of a failed attempt.* It needs a stored state for each copy and a second window, to save uploads that are not rate limited.
 
 ### Replay stays first
 
@@ -120,7 +139,7 @@ A copy made before a request that then turns out to be a replay, or whose RPC re
 
 ### Server responses
 
-- **Public.** `submit-content` returns the existing submission identifier for a replay, `ASSET_UNAVAILABLE` (409) when a staging object is gone, and `ASSET_COPY_UNAVAILABLE` (503) for other copy failures. A refusal writes nothing and consumes no quota.
+- **Public.** `submit-content` returns the existing submission identifier for a replay, `ASSET_UNAVAILABLE` (409) when a staging object is gone, and `ASSET_COPY_UNAVAILABLE` (503) for other copy failures. A refusal writes no submission or asset and consumes no quota; only its reservation stays, for one hour.
 - **Admin.** `admin-content-submissions` returns the stored copy (`id`, `url`, `width`, `height`) for both `created` and `replayed`.
 
 ### Promotion of historical images
@@ -164,6 +183,8 @@ A new Edge Function, `cleanup-submission-images`, is invoked daily by an operato
 - The secret is distinct from the importer's.
 - JWT verification is off in `config.toml`, as for the importer, so a Public or Admin session token grants nothing.
 
+The body may hold `dry_run`, `mode` (`manual`, or `scheduled`, sent only by the cron) and a `sample`: the creation date and the SHA-256 of the name of one image, for which the answer says whether it was a candidate of this run, listed but not a candidate, or not listed. The name itself is in no log or answer.
+
 Each run scans two prefixes:
 
 | Prefix | Candidate when |
@@ -177,25 +198,27 @@ A run has three steps:
 2. **Check.** One read-only RPC per batch of 500 returns the objects past their grace period that no row references. If the check of a batch fails, none of its objects is destroyed.
 3. **Destroy.** The candidates of both prefixes are mixed in random order and destroyed through the Upload API by `public_id` with `invalidate=true` (task 1.2), at most 10 at a time, until the time budget ends. The random order means that destroys that keep failing cannot always take the budget from the same other images, and that neither prefix comes first. `ok` and `not found` count as destroyed; anything else, or no time left, leaves the object to the next run.
 
-There is no lock, reservation or confirmation: the two properties above make a destroy of a candidate safe at any time, also minutes after its check or in two overlapping runs. An invalidating destroy clears every delivered URL form (task 1.7).
+There is no lock, reservation or confirmation: the two properties above keep every referenced image out of reach of a destroy, also minutes after its check or in two overlapping runs. It can reach an upload made again under the same name (see What a late destroy can reach). An invalidating destroy clears every delivered URL form (task 1.7).
 
-**Size.** The listing stops at 100 pages, or at half of the time budget. 100 pages are 50,000 images and use 100 of the 500 Admin API calls per hour of the free plan; on 2026-12-19 the audit counted about 430 referenced URLs. Imported images are outside both prefixes and do not count. The dry run of task 5.2 measures the time per page and lowers the cap if needed. A run that stops at a limit is recorded as incomplete, so the images it did not reach are never silently skipped. If the size approaches the cap, the planned extension is to split both prefixes by the first hexadecimal digit of the name (UUID or SHA-256), one digit per hourly run, chosen from the clock: 16 times the capacity, still without saved state. It is not built now.
+**Size.** Each prefix has its own 50 pages, 25,000 images, so the first one can never leave the second without a scan. The listing ends at a quarter of the time budget for the first prefix and at half for both. Both together use at most 100 of the 500 Admin API calls per hour of the free plan; on 2026-12-19 the audit counted about 430 referenced URLs. Imported images are outside both prefixes and do not count. The time per page is measured on the listing alone, without the start of the run. The dry run of task 5.2 must show that each prefix could double and still be listed in full; otherwise destruction is not enabled. A run that stops at a limit is recorded as incomplete, so the images it did not reach are never silently skipped. It still destroys the candidates of the batches that it checked. Repeating it starts again from the beginning, so it only recovers what those destroys freed: it is not a way to reach images behind many that are kept. If the size approaches the cap, the planned extension is to split both prefixes by the first hexadecimal digit of the name (UUID or SHA-256), one digit per hourly run, chosen from the clock: 16 times the capacity, still without saved state. It is not built now.
 
 The 48-hour staging grace lets a prepared or uploaded image be submitted within two days without a second upload. The 24-hour copy grace is a margin well beyond the one-hour window and any clock skew.
 
 A `dry_run` flag reads but never destroys. Each run inserts one row in a run table when it starts and completes it when it ends:
 
-- start and end time, and whether it was a dry run;
+- start and end time, whether it was a dry run, and whether the cron or a person sent it;
 - `complete`: both prefixes were listed to the end and every reference check succeeded;
 - per prefix, the counts of images listed, kept, destroyed and left undestroyed (failed or not attempted).
 
 Each run also logs one summary line with counts only.
 
+**Which run is it?** `pg_net` answers a request with an identifier, and keeps the HTTP response for about six hours. The response carries the `run_id`. So the runbook reads a run only through the identifier of its own request, and compares the mode, the times and every count of the response with the row. No response, a timeout, another status or a missing row is "not verified", also when another run succeeded. A run of the cron is proved by its row in `cron.job_run_details` after the activation, followed by a run with the mode `scheduled`; the runbook never confuses it with one sent by hand.
+
 Monitoring does not depend on the job running. The operator runbook includes a manual check of the run table, at least weekly. Each of these is an incident:
 
-- no complete run in the last three days;
+- no complete run of the cron in the last three days;
 - undestroyed candidates in two consecutive complete runs;
-- more than half of the listing cap in use, which calls for the split above.
+- more than half of the listing cap of either prefix in use, which calls for the split above.
 
 The response to the first two is to find the cause and run the cleanup by hand until nothing is left undestroyed. With a 48-hour grace, a daily run and a weekly check, an image is destroyed within a month unless such an incident stays open.
 
@@ -210,7 +233,26 @@ The stripping transformation is `fl_force_strip.awebp,f_webp`, chosen by task 1.
 
 So `awebp` is part of the stripping everywhere, and only the copy, whose contract is WebP, adds `q_80`. A copy that is not WebP is still refused: the validation of the answer is the guarantee, not the behavior of the provider. An import or a staging upload can remain a JPEG without metadata. Whether a PNG whose WebP is larger stays a PNG was not observed. The quality makes the copy of a losslessly compressed PNG lossy.
 
-An import has the same rule on what was stored, with JPEG and WebP: the verified results of its transformation. `uploadAndPersistImportedAsset` checks the format in the upload's answer before the association, so no other lookup is needed. It refuses a GIF, a PNG or an unknown format, even a clean one, because nothing verified them. The refused upload is destroyed with the same step used when the database refuses an association for certain: its name was generated for this upload and never sent to the database. An association with an unknown outcome still destroys nothing. The event stays, its image is not tried again, as for any failed import, and the note on the submission asks to add it by hand. The check is in the importer and not in the shared upload helper because only the importer can dispose of the asset and report it, and the copy already has its stricter rule.
+An import has the same rule on what was stored, with JPEG and WebP: the verified results of its transformation. `uploadAndPersistImportedAsset` checks the format in the upload's answer before the association, so no other lookup is needed. It refuses a GIF, a PNG or an unknown format, even a clean one, because nothing verified them. The refused upload is marked as refused in its record, then destroyed, as when the database refuses an association for certain. An association with an unknown outcome still destroys nothing in that run. The event stays, its image is not tried again, as for any failed import, and the note on the submission asks to add it by hand. The check is in the importer and not in the shared upload helper because only the importer can dispose of the asset and report it, and the copy already has its stricter rule.
+
+### Import record
+
+An import cannot be uploaded again: the claim allows one attempt for each submission, and a Cloudinary name chosen by the provider is known only from an answer that can be lost. A refused image whose destroy failed would stay public with its metadata, and the errors of a run are a limited list. So `claim_external_event_source_asset` also generates the name, a UUID, and writes it to `external_event_image_uploads` in the transaction of the claim, before the upload. The upload uses that name with `overwrite=false`.
+
+| State | Meaning | What a later run does |
+|---|---|---|
+| `started` | nobody knows whether the image exists or is referenced | after 24 hours, destroys it only if no row references it; otherwise marks it `associated` |
+| `refused` | certain that no row references it: refused format, or a definite refusal by the database | destroys it at once |
+| `associated` | a submission references it | nothing |
+| `destroyed` | Cloudinary answered `ok` or `not found` | nothing |
+
+`refused` is written before the destroy, so an interruption between the two is recovered. If that write fails the image stays `started`, and is recovered a day later. An unknown association is never `refused`. The 24 hours are far longer than an Edge Function or a transaction can last, so nothing can associate the image after the check.
+
+Every importer run that is not dry first recovers at most 10 images, before it uses its time for new events, and reports how many it recovered and how many are left. The choice is random, so images that keep failing do not hide the others. The names are readable by the operator in the database and are in no log or answer. The record does not cover images imported before it: the release lists those once (task 5.4), and the owner decides.
+
+*Rejected: importing under `submissions/`.* The daily cleanup would remove them, but those names promise a copy associated within one hour, which the importer does not check. *Rejected: a longer error list.* It does not survive an interruption.
+
+### Where the transformation is applied
 
 The transformation is applied in four places:
 
@@ -275,6 +317,8 @@ This change only destroys images without references. Change 3 removes or withdra
 - **[Cloudinary backup keeps destroyed copies]** Task 1.3 found backup disabled, with no copies retained. If that changes, destruction stops and the design is revised.
 - **[A writer of `submissions_assets` or `media` outside the five known paths creates a reference]** It would break property 1 or 2. Task 2.1 audits every writer.
 - **[Client-declared digests]** A false digest lets one upload stand in for other users' duplicates. Existing and accepted; copies are stripped either way.
+- **[A late destroy can remove an upload made again]** No row is affected, and the association is refused recoverably. See What a late destroy can reach.
+- **[Failed copies are limited for everybody together]** A few guest accounts can use up the hour. See Limit on failed copies.
 - **[Copies lose deduplication]** Identical images of different submissions get separate copies. That is intended: deleting one submission's copy never affects another.
 
 ## Migration Plan
@@ -282,14 +326,17 @@ This change only destroys images without references. Change 3 removes or withdra
 1. **Cloudinary gate.** Task 1, passed: stripping, destroy with invalidation, backup, copy latency, the end-to-end copy and the delivered URL forms after destroy.
 2. **First migration and functions.** Hold the promotion of imports from before the rollout until the end of the audit and its repairs. Suspend the importer's cron and wait for a run in progress to end. Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies. An upload signed with the old contract is prepared before this deploy and made after it, within the hour of its signature. If that time is missed the check stays open: an upload made before the deploy is not equivalent, and the old contract is not reopened to sign another. The promotion refusal is checked before any repair. Resume the importer's cron. If the functions are corrected during the rollout, as in tasks 1.8 and 3.6, only those that changed are deployed again, and the importer stays suspended until its deployed source, the preset and the repair pilot are verified.
 3. **Second migration.** Once no invocation of the old functions can be running (400 seconds), it makes `add_submission_assets` refuse staging URLs, so no stale function version can create one. Check that no transaction started before it is still running. Then audit the images of pending submissions, replace those that are not clean and close every open repair.
-4. **Dry run.** Deploy `cleanup-submission-images` with its secret, and run it in dry-run mode. Review the counts and the listing time.
-5. **Enable.** Send one destructive run, only when there is an eligible image to prove it on. A complete run proves the listing and the checks, not the destruction: confirm that a known unreferenced image, present just before, is gone from Cloudinary and from the CDN. The run's own count does not tell a removed image from one that was not found. Only then configure the daily cron. Without an eligible image, wait for one past its grace period, which is never lowered. Add the manual status check to the operator runbook.
+4. **Corrections (task 5.4).** Check the Admin API allowance. Suspend the importer, wait for a run in progress to end, and apply the third migration. It only adds: the functions already deployed keep working with it, while the new ones fail without it. Then deploy the five functions and resume the importer. An old importer after the migration would leave records without an image, so it stays suspended until the new one is deployed. List once the import images that have no record.
+5. **Dry run.** Run `cleanup-submission-images` in dry-run mode, read the run of that request, and check that each prefix could double.
+6. **Enable.** Send one destructive run, only when there is an eligible image to prove it on, still the instance that the test uploaded and a candidate of the dry run of the same day. That run destroys every candidate, not only the sample. A complete run proves the listing and the checks, not the destruction: confirm that the sample, present just before, is gone from Cloudinary and from the CDN. The run's own count does not tell a removed image from one that was not found. Only then configure the daily cron, and prove its first run. Without an eligible image, wait for one past its grace period, which is never lowered. Add the manual status check to the operator runbook.
 
 Rollback is forward-only:
 
 - **The cleanup:** unschedule the cron. Nothing needs reconciling.
+- **Admin associations:** already before the first destructive run, a committed copy whose answer was lost is recovered only by its replay. The function from before this change demands the receipt's URL and dimensions in the answer and fails on a copy, and so does the earlier Admin app. So the minimum to keep is the first migration, `admin-content-submissions` with the copy step (3.3) and the Admin app with 4.1.
+- **The corrections:** each function can go back alone, with the third migration in place.
 - **The copy step:** before the first destructive run, the second migration can still be reverted. After it, never (see The boundary is permanent): a faulty copy step is fixed forward, or associations are suspended. Images with personal metadata are never restored.
 
 ## Open Questions
 
-None on the design. Stripping, destroy, backup, copy latency, the copy step and the delivered URL forms were verified on the real account. Still to verify there is the aligned content preset (task 1.9). The cleanup saves no cursor, so it does not depend on how long one lives.
+None that changes the design. Stripping, destroy, backup, copy latency, the copy step, the delivered URL forms and the aligned preset were verified on the real account. The release still has to verify the hourly Admin API allowance, on which the limit on failed copies rests (task 5.4). The owner may revisit two accepted residuals: the late destroy of an upload made again, and the shared limit that several guest accounts can use up. The cleanup saves no cursor, so it does not depend on how long one lives.

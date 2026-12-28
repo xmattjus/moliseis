@@ -11,6 +11,7 @@ import {
   CloudinaryLookupAuthenticationError,
   CloudinaryLookupError,
   cloudinarySignature,
+  CloudinaryUploadError,
   copyCloudinaryUpload,
   destroyCloudinaryImage,
   listCloudinaryImages,
@@ -64,9 +65,32 @@ Deno.test("Cloudinary signature sorts signed parameters before hashing", async (
   );
 });
 
+Deno.test("an import stored under another name than the recorded one is refused", async () => {
+  await assertRejects(
+    () =>
+      uploadRemoteImage({
+        sourceUrl: "https://example.test/source-image",
+        publicId: "recorded",
+        config,
+        fetchImpl: () =>
+          Promise.resolve(Response.json({
+            secure_url:
+              "https://res.cloudinary.com/test-cloud/image/upload/image",
+            width: 10,
+            height: 20,
+            public_id: "other",
+            format: "webp",
+          })),
+      }),
+    CloudinaryUploadError,
+    "another name",
+  );
+});
+
 async function uploadMimeType(format: unknown): Promise<string | null> {
   const result = await uploadRemoteImage({
     sourceUrl: "https://example.test/source-image",
+    publicId: "test-image",
     config,
     fetchImpl: () =>
       Promise.resolve(
@@ -100,6 +124,7 @@ Deno.test("Cloudinary upload leaves missing and unknown MIME types null", async 
 Deno.test("trusted importer upload signs stripping and the verified formats", async () => {
   await uploadRemoteImage({
     sourceUrl: "https://example.test/source-image?size=small",
+    publicId: "test-image",
     config,
     fetchImpl: async (_input, init) => {
       const form = init?.body as FormData;
@@ -111,9 +136,15 @@ Deno.test("trusted importer upload signs stripping and the verified formats", as
         "allowed_formats",
         "api_key",
         "file",
+        "overwrite",
+        "public_id",
         "signature",
         "timestamp",
         "transformation",
+      ]);
+      assertEquals([fields.public_id, fields.overwrite], [
+        "test-image",
+        "false",
       ]);
       assertEquals(fields.transformation, "fl_force_strip.awebp,f_webp");
       assertEquals(fields.allowed_formats, "jpg,png,webp,heic,gif");
@@ -121,6 +152,8 @@ Deno.test("trusted importer upload signs stripping and the verified formats", as
         fields.signature,
         await cloudinarySignature(
           {
+            public_id: "test-image",
+            overwrite: "false",
             timestamp: fields.timestamp as string,
             transformation: "fl_force_strip.awebp,f_webp",
             allowed_formats: "jpg,png,webp,heic,gif",
@@ -372,6 +405,7 @@ Deno.test("remote upload timeout includes response body consumption", async () =
   await assertRejects(() =>
     uploadRemoteImage({
       sourceUrl: "https://example.test/source-image",
+      publicId: "test-image",
       config,
       timeoutMs: 1,
       fetchImpl: (_input, init) => {
@@ -697,6 +731,8 @@ Deno.test("a failed copy is logged as one bounded category", async (t) => {
         }.jpg`,
     }));
   const lookupFails = () => Promise.reject(new TypeError(secret));
+  const lookupMissing = () =>
+    Promise.resolve(new Response(null, { status: 404 }));
   for (
     const [reasons, copy, lookup] of [
       // The production incident of 2026-12-27.
@@ -732,11 +768,9 @@ Deno.test("a failed copy is logged as one bounded category", async (t) => {
         existingUpload,
       ],
       ["stored_format:image/jpeg+source_lookup_failed", jpeg, lookupFails],
-      [
-        "source_missing",
-        refusedCopy,
-        () => Promise.resolve(new Response(null, { status: 404 })),
-      ],
+      ["http_400+source_missing", refusedCopy, lookupMissing],
+      // Both facts stay, and the missing upload decides the answer.
+      ["stored_format:image/jpeg+source_missing", jpeg, lookupMissing],
     ] as Array<[
       string,
       (form: FormData, signal: AbortSignal) => Promise<Response>,
@@ -745,7 +779,14 @@ Deno.test("a failed copy is logged as one bounded category", async (t) => {
   ) {
     await t.step(reasons, async () => {
       const { error } = await failedCopy(copy, lookup);
-      assertEquals(assetCopyFailure([error]).reasons, reasons);
+      const failure = assetCopyFailure([error]);
+      assertEquals(failure.reasons, reasons);
+      assertEquals(
+        [failure.status, failure.code],
+        lookup === lookupMissing
+          ? [409, "ASSET_UNAVAILABLE"]
+          : [503, "ASSET_COPY_UNAVAILABLE"],
+      );
     });
   }
   assertEquals(

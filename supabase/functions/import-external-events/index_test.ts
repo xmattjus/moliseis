@@ -7,6 +7,7 @@ import {
 
 import {
   type CloudinaryConfig,
+  type CloudinaryDestroyOutcome,
   type CloudinaryUploadResult,
   destroyCloudinaryImage,
   uploadRemoteImage,
@@ -18,6 +19,7 @@ import {
   importSourceAssetIfEligible,
   ingestExternalEvent,
   ingestPreparedObservations,
+  recoverImportedImages,
   uploadAndPersistImportedAsset,
 } from "./index.ts";
 import {
@@ -36,11 +38,12 @@ const cloudinaryConfig: CloudinaryConfig = {
 };
 
 const uploadedAsset: CloudinaryUploadResult = {
-  url: "https://res.cloudinary.com/test-cloud/image/upload/v1/imported.webp",
+  url:
+    "https://res.cloudinary.com/test-cloud/image/upload/v1/9d0b7d0e-6d0c-4b8f-9a36-5a8f3f1c2b7a.webp",
   width: 1200,
   height: 800,
   mimeType: "image/webp",
-  publicId: "import-external-events/imported",
+  publicId: "9d0b7d0e-6d0c-4b8f-9a36-5a8f3f1c2b7a",
 };
 
 const createdAssetRow = {
@@ -103,6 +106,7 @@ function persistImportedAsset(
         {
           submissionId: 17,
           sourceUrl: "https://eventimolise.it/import-test.png",
+          publicId: uploadedAsset.publicId,
           cloudinary: cloudinaryConfig,
         },
         testDependencies(destroyedPublicIds),
@@ -165,7 +169,7 @@ async function importStoredAs(
         data: [
           name === "add_submission_assets"
             ? { outcome: "created", id: 1, url: stored, width: 32, height: 32 }
-            : { outcome: "claimed" },
+            : { outcome: "claimed", public_id: "a" },
         ],
         error: null,
       });
@@ -352,6 +356,7 @@ Deno.test("actual SDK network and decoding failures retain the upload", async ()
         uploadAndPersistImportedAsset(client, {
           submissionId: 17,
           sourceUrl: "https://eventimolise.it/import-test.png",
+          publicId: uploadedAsset.publicId,
           cloudinary: cloudinaryConfig,
         }, testDependencies(destroyed)),
       ImportedAssetError,
@@ -380,6 +385,7 @@ Deno.test("thrown or absent RPC response remains unknown; upload failure never a
           {
             submissionId: 17,
             sourceUrl: "https://eventimolise.it/import-test.png",
+            publicId: uploadedAsset.publicId,
             cloudinary: cloudinaryConfig,
           },
           testDependencies(destroyed),
@@ -400,6 +406,7 @@ Deno.test("thrown or absent RPC response remains unknown; upload failure never a
       } as unknown as SupabaseClient<Database>, {
         submissionId: 17,
         sourceUrl: "https://eventimolise.it/import-test.png",
+        publicId: uploadedAsset.publicId,
         cloudinary: cloudinaryConfig,
       }, {
         uploadRemoteImage: () => Promise.reject(cause),
@@ -432,6 +439,7 @@ Deno.test("cleanup uncertainty preserves the primary SQL rejection", async () =>
         {
           submissionId: 17,
           sourceUrl: "https://eventimolise.it/import-test.png",
+          publicId: uploadedAsset.publicId,
           cloudinary: cloudinaryConfig,
         },
         {
@@ -816,9 +824,10 @@ class ClaimImporterClient {
     this.calls.push({ functionName, args });
     return Promise.resolve({
       data: [
-        functionName === "add_submission_assets"
-          ? createdAssetRow
-          : { outcome: this.outcomes.shift()! },
+        functionName === "add_submission_assets" ? createdAssetRow : {
+          outcome: this.outcomes.shift()!,
+          public_id: uploadedAsset.publicId,
+        },
       ],
       error: null,
     });
@@ -940,7 +949,7 @@ Deno.test("batch reporting partitions certainty and preserves primary errors wit
           if (payload.p_submission_id === 6) {
             throw new Error("secret claim response");
           }
-          body = [{ outcome: "claimed" }];
+          body = [{ outcome: "claimed", public_id: uploadedAsset.publicId }];
         } else if (url.pathname.endsWith("add_submission_assets")) {
           if (payload.p_submission_id === 1) {
             throw new Error("secret association response");
@@ -1052,7 +1061,12 @@ Deno.test("failure notes use one stored-value CAS and diagnostic failures do not
                   );
                 if (
                   url.pathname.endsWith("claim_external_event_source_asset")
-                ) return json([{ outcome: "claimed" }]);
+                ) {
+                  return json([{
+                    outcome: "claimed",
+                    public_id: uploadedAsset.publicId,
+                  }]);
+                }
                 if (url.pathname.endsWith("add_submission_assets")) {
                   const payload = JSON.parse(String(init?.body));
                   return json(
@@ -1155,7 +1169,7 @@ Deno.test("unexpected note-query exceptions preserve rejection and continue proc
     rpc: (name: string, args: { p_submission_id: number }) =>
       Promise.resolve({
         data: name === "claim_external_event_source_asset"
-          ? [{ outcome: "claimed" }]
+          ? [{ outcome: "claimed", public_id: uploadedAsset.publicId }]
           : args.p_submission_id === 1
           ? [{
             outcome: "not_found",
@@ -1186,4 +1200,218 @@ Deno.test("unexpected note-query exceptions preserve rejection and continue proc
     "Asset association rejected: not_found",
   );
   assertEquals(report.errors[0].note, "unconfirmed");
+});
+
+/** The private records of the images, with the rules of the SQL functions. */
+class ImageRecords {
+  states = new Map<string, string>();
+  /** Images that exist in Cloudinary. */
+  stored = new Set<string>();
+  referenced = new Set<string>();
+  /** Writes of these states fail. */
+  failing = new Set<string>();
+  association: "created" | "limit_reached" | "lost" = "created";
+
+  client = {
+    rpc: (name: string, args: Record<string, never>) => {
+      const answer = (row: unknown) =>
+        Promise.resolve({ data: [row], error: null });
+      if (name === "claim_external_event_source_asset") {
+        const id = `image-${args.p_submission_id}`;
+        this.states.set(id, "started");
+        return answer({ outcome: "claimed", public_id: id });
+      }
+      if (name === "add_submission_assets") {
+        const [asset] = args.p_assets as { url: string }[];
+        const none = { id: null, url: null, width: null, height: null };
+        if (this.association === "limit_reached") {
+          return answer({ outcome: "limit_reached", ...none });
+        }
+        this.referenced.add(asset.url);
+        return this.association === "lost"
+          ? Promise.reject(new TypeError("lost answer"))
+          : answer({ ...createdAssetRow, ...asset });
+      }
+      assertEquals(name, "recoverable_external_event_images");
+      return Promise.resolve({
+        data: [...this.states].filter(([id, state]) =>
+          state === "refused" ||
+          (state === "started" && !this.referenced.has(id))
+        ).slice(0, args.p_limit).map(([public_id]) => ({ public_id })),
+        error: null,
+      });
+    },
+    from: (table: string) => {
+      if (table !== "external_event_image_uploads") throw new Error("no note");
+      return {
+        update: ({ state }: { state: string }) => ({
+          eq: (_column: string, id: string) => {
+            if (this.failing.has(state)) {
+              return Promise.resolve({ error: new Error("database") });
+            }
+            this.states.set(id, state);
+            return Promise.resolve({ error: null });
+          },
+        }),
+      };
+    },
+  } as unknown as SupabaseClient<Database>;
+
+  import(
+    ids: number[],
+    { mimeType = "image/webp", destroy = "ok", loseUpload = false }: {
+      mimeType?: string;
+      destroy?: "ok" | "fails" | "interrupted" | "lost";
+      loseUpload?: boolean;
+    } = {},
+  ) {
+    return importObservedAssets(
+      this.client,
+      ids.map((id) => observedAsset(id)),
+      cloudinaryConfig,
+      {
+        uploadRemoteImage: ({ publicId }) => {
+          // Recorded first, or an interruption here would lose the image.
+          assertEquals(this.states.get(publicId), "started");
+          this.stored.add(publicId);
+          return loseUpload
+            ? Promise.reject(new TypeError("lost answer"))
+            : Promise.resolve({
+              ...uploadedAsset,
+              publicId,
+              url: publicId,
+              mimeType,
+            });
+        },
+        destroyCloudinaryImage: ({ publicId }) => {
+          assertEquals(
+            this.states.get(publicId),
+            this.failing.has("refused") ? "started" : "refused",
+          );
+          // The run ends here, so nothing after it happens.
+          if (destroy === "interrupted") return new Promise(() => {});
+          if (destroy !== "fails") this.stored.delete(publicId);
+          return destroy === "ok"
+            ? Promise.resolve()
+            : Promise.reject(new Error("not confirmed"));
+        },
+      },
+    );
+  }
+
+  recover = (outcome?: CloudinaryDestroyOutcome) =>
+    recoverImportedImages(
+      this.client,
+      (id) =>
+        Promise.resolve(
+          outcome ?? (this.stored.delete(id) ? "ok" : "not_found"),
+        ),
+    );
+}
+
+Deno.test("a refused import that was not destroyed is destroyed by a later run", async (t) => {
+  for (const destroy of ["fails", "lost", "interrupted"] as const) {
+    await t.step(destroy, async () => {
+      const records = new ImageRecords();
+      const running = records.import([1], { mimeType: "image/gif", destroy });
+      if (destroy === "interrupted") {
+        await new Promise((resolve) => setTimeout(resolve));
+      } else {
+        assertEquals((await running).errors[0].cleanup, "unconfirmed");
+      }
+      assertEquals(records.states.get("image-1"), "refused");
+
+      // Nothing is proved by an uncertain answer, and trying again is safe.
+      for (const outcome of ["unknown", "failed"] as const) {
+        assertEquals(await records.recover(outcome), {
+          images_recovered: 0,
+          images_unrecovered: 1,
+        });
+      }
+      assertEquals(records.states.get("image-1"), "refused");
+      assertEquals(await records.recover(), {
+        images_recovered: 1,
+        images_unrecovered: 0,
+      });
+      assertEquals(records.stored.size, 0);
+      assertEquals(records.states.get("image-1"), "destroyed");
+      assertEquals(await records.recover(), {
+        images_recovered: 0,
+        images_unrecovered: 0,
+      });
+    });
+  }
+});
+
+Deno.test("images beyond the limited error list stay recorded, and later runs reach them all", async () => {
+  const records = new ImageRecords();
+  const report = await records.import(
+    Array.from({ length: 60 }, (_, index) => index + 1),
+    { mimeType: "image/gif", destroy: "fails" },
+  );
+  assertEquals([report.assets_failed, report.errors.length], [60, 50]);
+  assertEquals(records.stored.size, 60);
+  for (let run = 0; run < 6; run++) await records.recover();
+  assertEquals(records.stored.size, 0);
+  assertEquals(new Set(records.states.values()), new Set(["destroyed"]));
+});
+
+Deno.test("a lost upload answer or a failed record keeps the image recoverable", async () => {
+  const lost = new ImageRecords();
+  const [error] = (await lost.import([1], { loseUpload: true })).errors;
+  assertEquals([error.phase, error.publicId], ["upload", "image-1"]);
+  assertEquals(lost.states.get("image-1"), "started");
+  await lost.recover();
+  assertEquals([lost.stored.size, lost.states.get("image-1")], [
+    0,
+    "destroyed",
+  ]);
+
+  const unrecorded = new ImageRecords();
+  unrecorded.failing = new Set(["refused", "destroyed"]);
+  const report = await unrecorded.import([1], { mimeType: "image/gif" });
+  // The database that fails changes neither the outcome nor the destroy.
+  assertEquals(
+    [report.errors[0].outcome, report.errors[0].cleanup],
+    ["rejected", "confirmed"],
+  );
+  assertEquals(unrecorded.states.get("image-1"), "started");
+  unrecorded.failing.clear();
+  assertEquals(await unrecorded.recover(), {
+    images_recovered: 1,
+    images_unrecovered: 0,
+  });
+});
+
+Deno.test("only a certain refusal is recorded as such, an uncertain association is kept", async () => {
+  for (
+    const [association, state, stored] of [
+      ["created", "associated", 1],
+      ["lost", "started", 1],
+      ["limit_reached", "destroyed", 0],
+    ] as const
+  ) {
+    const records = new ImageRecords();
+    records.association = association;
+    await records.import([1]);
+    assertEquals(
+      [records.states.get("image-1"), records.stored.size],
+      [state, stored],
+    );
+    assertEquals((await records.recover())?.images_recovered, 0);
+    assertEquals(records.stored.size, stored);
+  }
+});
+
+Deno.test("recovery that cannot read the records destroys nothing", async () => {
+  const client = {
+    rpc: () =>
+      Promise.resolve({ data: null, error: { message: "secret details" } }),
+  } as unknown as SupabaseClient<Database>;
+  assertEquals(
+    await recoverImportedImages(client, () => {
+      throw new Error("must not destroy");
+    }),
+    null,
+  );
 });

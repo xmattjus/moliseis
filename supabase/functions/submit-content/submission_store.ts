@@ -16,6 +16,10 @@ export type PersistedContentSubmission =
   & Omit<ValidatedContentSubmission, "assets">
   & { assets: CopiedSubmissionAsset[] };
 
+export type CopyReservation =
+  | { outcome: "reserved"; reservationId: number }
+  | { outcome: "user_limit" | "global_limit" };
+
 export interface SubmissionStore {
   /**
    * Answers without writing when the submission is already committed or the
@@ -25,6 +29,15 @@ export interface SubmissionStore {
     userId: string;
     clientSubmissionId: string;
   }): Promise<SubmissionStoreResult | null>;
+  /**
+   * Counts copies against the hourly limits before they are made. What is not
+   * released, because no submission was created, counts for one hour.
+   */
+  reserveCopies(params: {
+    userId: string;
+    images: number;
+  }): Promise<CopyReservation>;
+  releaseCopies(reservationId: number): Promise<void>;
   submit(params: {
     userId: string;
     submission: PersistedContentSubmission;
@@ -101,6 +114,28 @@ export function createSubmissionStore(
         );
       }
       return result;
+    },
+    async reserveCopies({ userId, images }) {
+      const { data, error } = await client.rpc("reserve_submission_copies", {
+        p_user_id: userId,
+        p_images: images,
+      });
+      if (error) throw new SubmissionStoreError(error);
+      const row = Array.isArray(data) && data.length === 1 ? data[0] : null;
+      if (
+        row?.outcome === "reserved" && Number.isSafeInteger(row.reservation_id)
+      ) return { outcome: row.outcome, reservationId: row.reservation_id };
+      if (row?.outcome === "user_limit" || row?.outcome === "global_limit") {
+        return { outcome: row.outcome };
+      }
+      throw new SubmissionStoreError(
+        new Error("Copy reservation returned an invalid outcome"),
+      );
+    },
+    async releaseCopies(reservationId) {
+      const { error } = await client.from("submission_copy_reservations")
+        .delete().eq("id", reservationId);
+      if (error) throw new SubmissionStoreError(error);
     },
     async submit({ userId, submission }): Promise<SubmissionStoreResult> {
       // `supabase gen types` currently renders nullable SQL function inputs as

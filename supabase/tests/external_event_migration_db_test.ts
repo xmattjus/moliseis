@@ -487,6 +487,7 @@ for (const priorAttempt of ["removed", "failed", "unknown"] as const) {
         await uploadAndPersistImportedAsset(localClient(), {
           submissionId: pending.id,
           sourceUrl: sourceImage,
+          publicId: crypto.randomUUID(),
           cloudinary,
         }, {
           uploadRemoteImage: () => {
@@ -509,6 +510,7 @@ for (const priorAttempt of ["removed", "failed", "unknown"] as const) {
             uploadAndPersistImportedAsset(localClient(), {
               submissionId: pending.id,
               sourceUrl: sourceImage,
+              publicId: crypto.randomUUID(),
               cloudinary,
             }, {
               uploadRemoteImage: () => {

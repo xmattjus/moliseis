@@ -35,16 +35,20 @@ export async function copySubmissionAsset(
 }
 
 function failureReason(error: unknown): string {
-  if (error instanceof CloudinaryAssetUnavailableError) return "source_missing";
-  if (!(error instanceof CloudinaryCopyUnavailableError)) return "unexpected";
+  const sourceMissing = error instanceof CloudinaryAssetUnavailableError;
+  if (!sourceMissing && !(error instanceof CloudinaryCopyUnavailableError)) {
+    return "unexpected";
+  }
   const reason = error.cause instanceof CloudinaryUploadError
     ? error.cause.reason
     : "unexpected";
+  if (sourceMissing) return `${reason}+source_missing`;
   return error.sourceLookupFailed ? `${reason}+source_lookup_failed` : reason;
 }
 
 /**
- * Only a proven absence is `ASSET_UNAVAILABLE`; any doubt stays retryable.
+ * Only a proven absence is `ASSET_UNAVAILABLE`, and it wins over any other
+ * reason, because a retry cannot help; any doubt stays retryable.
  * `reasons` is for the log only: one bounded category for each error.
  */
 export function assetCopyFailure(

@@ -85,7 +85,7 @@ An upload without references that was created more than 48 hours ago, and a copy
 - **THEN** it does not destroy that image
 
 ### Requirement: Destruction never reaches a referenced image
-The cleanup SHALL destroy only images that no row references and that can never become referenced again, so that its safety does not depend on locks, on the order in which requests finish, or on when Cloudinary completes a destroy. A destroy with an unknown outcome SHALL be evaluated again by a later run.
+The cleanup SHALL destroy only images that no row references and that can never become referenced again, so that its safety does not depend on locks, on the order in which requests finish, or on when Cloudinary completes a destroy. A destroy with an unknown outcome SHALL be evaluated again by a later run. The grace period belongs to the image that was listed: it does not protect another upload made later under the same name.
 
 #### Scenario: Upload destroyed while a submission copies it
 - **GIVEN** an unreferenced upload older than 48 hours was returned to a guest by preparation
@@ -95,7 +95,11 @@ The cleanup SHALL destroy only images that no row references and that can never 
 #### Scenario: Late destroy after a re-upload
 - **GIVEN** a destroy of an upload name is still being processed by Cloudinary
 - **WHEN** the same bytes are uploaded again and the late destroy removes the new upload
-- **THEN** no row references it, and its association is refused recoverably and uploaded again
+- **THEN** no row references it, its association is refused with `ASSET_UNAVAILABLE` and writes nothing, and another upload and association can succeed
+
+#### Scenario: Late destroy reaches the second upload too
+- **WHEN** the upload made again is also removed before its copy
+- **THEN** the Public form or the Admin photo is kept for another attempt, and copies already associated stay
 
 #### Scenario: Destroy outcome unknown
 - **WHEN** a destroy call times out or its response is lost
@@ -109,7 +113,7 @@ The cleanup SHALL require a dedicated operator secret, distinct from other cron 
 - **THEN** it responds unauthorized without reading or changing any state
 
 ### Requirement: The cleanup supports a dry run and reports its state
-The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record when it started and ended, whether it was complete, and per prefix how many images it listed, kept, destroyed and left undestroyed. The operator SHALL check these records manually, independently of whether the job runs.
+The cleanup SHALL offer a dry run that destroys nothing and reports what it would do. Every run SHALL record when it started and ended, whether the cron or a person sent it, whether it was complete, and per prefix how many images it listed, kept, destroyed and left undestroyed. The operator SHALL check these records manually, independently of whether the job runs.
 
 #### Scenario: Dry run
 - **WHEN** the operator runs the cleanup in dry-run mode
@@ -117,7 +121,23 @@ The cleanup SHALL offer a dry run that destroys nothing and reports what it woul
 
 #### Scenario: Job stops running
 - **WHEN** the cron is no longer invoked
-- **THEN** the operator's periodic check finds no complete run in the last three days
+- **THEN** the operator's periodic check finds no complete run of the cron in the last three days, also when runs were sent by hand
+
+### Requirement: A run is verified through its own request
+The operator SHALL read the outcome of a run through the identifier of the request that started it, and SHALL accept it only when the response and the recorded run agree on run, mode, completeness, counts and times. A missing or expired response, a timeout, another status or a missing record SHALL be reported as not verified, whatever other runs did. A complete scan, a scan without candidates, candidates left undestroyed and the proof of a destroyed sample SHALL be distinct outcomes.
+
+#### Scenario: Wrong secret after a success
+- **GIVEN** an earlier run succeeded
+- **WHEN** a new request is refused for its secret
+- **THEN** that request is reported as not verified
+
+#### Scenario: Concurrent run
+- **WHEN** another run ends while the response of this request is missing
+- **THEN** the other run is not reported as the outcome of this request
+
+#### Scenario: Cron that does not start
+- **WHEN** only runs sent by hand are recorded after the activation
+- **THEN** the scheduled cleanup is not verified
 
 ### Requirement: Destruction is proved before it is scheduled
 Before the first destructive run, the operator SHALL establish that no reference is ambiguous and that no invocation or transaction of the earlier write contract is still running. The operator SHALL schedule the daily cleanup only after confirming that a destructive run removed a known unreferenced image, which existed just before the run, and that the CDN no longer delivers it. A complete run, or a count that includes images Cloudinary did not find, SHALL NOT be taken as that proof.
@@ -135,9 +155,19 @@ Before the first destructive run, the operator SHALL establish that no reference
 - **WHEN** a delivery form of the sample is missing from the check, or answers anything else than 404
 - **THEN** the activation is not verified and nothing is scheduled
 
-### Requirement: No image is skipped silently
-Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs. The record SHALL show when the number of listed images exceeds half of what a run can list.
+### Requirement: The sample is part of the scan
+The first destructive run destroys every candidate, so the operator SHALL send it only with a sample that is a candidate of a complete dry run of the same day, and SHALL confirm the same of the destructive run. The sample SHALL still be the instance that the operator uploaded, in the same account, with the same creation date. Its name SHALL NOT reach a log.
 
+#### Scenario: Sample uploaded again under the same name
+- **WHEN** Cloudinary returns for the sample another instance, version or creation date than the uploaded one
+- **THEN** it is not a sample, and nothing is sent
+
+#### Scenario: Eligible sample that the scan did not reach
+- **WHEN** the sample is eligible on its own but the dry run did not find it as a candidate
+- **THEN** no destructive run is sent
+
+### Requirement: No image is skipped silently
+Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs.
 #### Scenario: A recent image is listed before an old one
 - **GIVEN** an image within its grace period is listed before an unreferenced image past it
 - **WHEN** the run completes
@@ -155,3 +185,10 @@ Every run SHALL evaluate both prefixes from their beginning, whatever the listin
 #### Scenario: More images than a run can list
 - **WHEN** a run reaches its listing limit
 - **THEN** it is recorded as incomplete, and the operator's periodic check finds it
+
+### Requirement: Both prefixes have capacity
+Each prefix SHALL have its own share of the pages and of the time of a run, so that one cannot leave the other without a scan. The record SHALL show when the images listed under either prefix exceed half of what a run can list there. Destruction SHALL NOT be enabled until a complete dry run shows that each prefix could double and still be listed in full.
+
+#### Scenario: First prefix at its limit
+- **WHEN** the first prefix holds more images than its share
+- **THEN** the second one is still scanned, and the run is incomplete

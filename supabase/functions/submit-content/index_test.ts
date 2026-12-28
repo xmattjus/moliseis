@@ -99,6 +99,28 @@ class FakeStore implements SubmissionStore {
     return this.known;
   }
 
+  /** The hourly limits of the SQL function, without the hour. */
+  reserved = new Map<number, { userId: string; images: number }>();
+  reservations = 0;
+  releaseError: Error | null = null;
+
+  async reserveCopies({ userId, images }: { userId: string; images: number }) {
+    const total = (user?: string) =>
+      [...this.reserved.values()].filter((held) =>
+        !user || held.userId === user
+      )
+        .reduce((sum, held) => sum + held.images, 0);
+    if (total(userId) + images > 25) return { outcome: "user_limit" as const };
+    if (total() + images > 150) return { outcome: "global_limit" as const };
+    this.reserved.set(++this.reservations, { userId, images });
+    return { outcome: "reserved" as const, reservationId: this.reservations };
+  }
+
+  async releaseCopies(reservationId: number) {
+    if (this.releaseError) throw this.releaseError;
+    this.reserved.delete(reservationId);
+  }
+
   async submit(params: {
     userId: string;
     submission: PersistedContentSubmission;
@@ -509,6 +531,7 @@ Deno.test("a known replay or exhausted quota answers without copying or writing"
     assertEquals(response.status, status);
     assertEquals(await responseJson(response), body);
     assertEquals(harness.store.calls, []);
+    assertEquals(harness.store.reservations, 0);
     assertEquals(harness.calls.logs, []);
   }
 });
@@ -527,20 +550,23 @@ Deno.test("a failed replay lookup copies nothing and keeps the retryable error",
 });
 
 Deno.test("one failed copy refuses the whole submission without calling the RPC", async () => {
-  const gone = () => new CloudinaryAssetUnavailableError();
+  const gone = () =>
+    new CloudinaryAssetUnavailableError(
+      new CloudinaryUploadError("http_400", "private details"),
+    );
   const uncertain = () =>
     new CloudinaryCopyUnavailableError(
       new CloudinaryUploadError("http_500", "private details"),
     );
   for (
     const [failures, status, code, reasons] of [
-      [{ b: gone }, 409, "ASSET_UNAVAILABLE", "source_missing"],
+      [{ b: gone }, 409, "ASSET_UNAVAILABLE", "http_400+source_missing"],
       [{ b: uncertain }, 503, "ASSET_COPY_UNAVAILABLE", "http_500"],
       [
         { a: uncertain, b: gone },
         409,
         "ASSET_UNAVAILABLE",
-        "http_500,source_missing",
+        "http_500,http_400+source_missing",
       ],
       [
         { a: () => new Error("bug") },
@@ -582,4 +608,83 @@ Deno.test("a concurrent duplicate that copied its images receives the replay", a
     replayed: true,
   });
   assertEquals(harness.calls.copies, [uploadUrl("a")]);
+});
+
+Deno.test("failed copies count against the hourly limits, created submissions do not", async () => {
+  // One valid photo and one that is gone: a new copy for each attempt.
+  let gone = true;
+  let activeUser = userId;
+  const harness = createHarness({
+    authenticate: () => Promise.resolve({ ...user(), id: activeUser }),
+    copyAsset: async (url) => {
+      harness.calls.copies.push(url);
+      if (gone && url === uploadUrl("b")) {
+        throw new CloudinaryAssetUnavailableError();
+      }
+      return copyOf(url);
+    },
+  });
+  const submit = async () => {
+    const response = await harness.handler(
+      request(submissionWithImages("a", "b")),
+    );
+    const { code } = await response.json();
+    return [response.status, code];
+  };
+
+  // Concurrent attempts share the limit of 25 images.
+  const attempts = await Promise.all(Array.from({ length: 20 }, submit));
+  assertEquals(attempts.filter(([status]) => status === 409).length, 12);
+  assertEquals(
+    attempts.filter(([status, code]) =>
+      status === 429 && code === "RATE_LIMIT_EXCEEDED"
+    ).length,
+    8,
+  );
+  assertEquals(harness.calls.copies.length, 24);
+  assertEquals(harness.store.calls, []);
+
+  // Other users are bounded together, with an answer that they can retry.
+  for (let index = 0; index < 6; index++) {
+    activeUser = `user-${index}`;
+    await Promise.all(Array.from({ length: 12 }, submit));
+  }
+  assertEquals(harness.calls.copies.length, 150);
+  assertEquals(await submit(), [503, "ASSET_COPY_UNAVAILABLE"]);
+  assertEquals(harness.calls.copies.length, 150);
+
+  // A committed submission still answers, and copies nothing.
+  harness.store.known = { outcome: "replayed", submissionId: 7 };
+  assertEquals((await submit())[0], 200);
+  harness.store.known = null;
+
+  // One hour later the same request works, and leaves no reservation.
+  harness.store.reserved.clear();
+  gone = false;
+  for (let index = 0; index < 30; index++) {
+    assertEquals((await submit())[0], 201);
+  }
+  assertEquals(harness.store.reserved.size, 0);
+});
+
+Deno.test("copies that no created submission uses stay reserved", async () => {
+  for (
+    const result of [
+      { outcome: "replayed", submissionId: 7 },
+      { outcome: "rate_limited" },
+    ] as const
+  ) {
+    const harness = createHarness();
+    harness.store.result = result;
+    await (await harness.handler(request(submissionWithImages("a")))).text();
+    assertEquals(harness.store.reserved.size, 1);
+  }
+});
+
+Deno.test("a reservation that cannot be released does not change the created answer", async () => {
+  const harness = createHarness();
+  harness.store.releaseError = new Error("database details");
+  const response = await harness.handler(request(submissionWithImages("a")));
+  assertEquals(response.status, 201);
+  assertEquals(harness.calls.logs, ["submit_content:copy_release_failed"]);
 });

@@ -1882,10 +1882,15 @@ Deno.test("both asset writes refuse a failed copy without writing", async () => 
     for (
       const [failure, status, code, reason] of [
         [
-          new CloudinaryAssetUnavailableError(),
+          new CloudinaryAssetUnavailableError(
+            new CloudinaryUploadError(
+              "stored_format:image/jpeg",
+              "private details",
+            ),
+          ),
           409,
           "ASSET_UNAVAILABLE",
-          "source_missing",
+          "stored_format:image/jpeg+source_missing",
         ],
         [
           new CloudinaryCopyUnavailableError(

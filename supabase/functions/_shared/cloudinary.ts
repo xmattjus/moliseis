@@ -43,9 +43,12 @@ export class CloudinaryLookupAuthenticationError extends Error {
   }
 }
 
-/** The uploaded image is authoritatively gone: only a new upload can help. */
+/**
+ * The uploaded image is authoritatively gone: only a new upload can help,
+ * whatever else made the copy fail. That first failure is the cause.
+ */
 export class CloudinaryAssetUnavailableError extends Error {
-  constructor() {
+  constructor(override readonly cause?: unknown) {
     super("The uploaded image no longer exists");
     this.name = "CloudinaryAssetUnavailableError";
   }
@@ -413,13 +416,29 @@ async function uploadImageByUrl(params: {
   }, params.timeoutMs);
 }
 
+/**
+ * Uploads under a name that the caller recorded before, so that the image can
+ * be found even when this answer is lost.
+ */
 export async function uploadRemoteImage(params: {
   sourceUrl: string;
+  publicId: string;
   config: CloudinaryConfig;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
 }): Promise<CloudinaryUploadResult> {
-  return (await uploadImageByUrl(params)).result;
+  const { publicId, ...upload } = params;
+  const { result } = await uploadImageByUrl({
+    ...upload,
+    extraFields: { public_id: publicId, overwrite: "false" },
+  });
+  if (result.publicId !== publicId) {
+    throw new CloudinaryUploadError(
+      "stored_identity",
+      "Cloudinary stored the image under another name",
+    );
+  }
+  return result;
 }
 
 /** One app upload, as named by a validated receipt URL. */
@@ -517,7 +536,7 @@ export async function copyCloudinaryUpload(params: {
       throw new CloudinaryCopyUnavailableError(cause, true);
     }
     throw upload === null
-      ? new CloudinaryAssetUnavailableError()
+      ? new CloudinaryAssetUnavailableError(cause)
       : new CloudinaryCopyUnavailableError(cause);
   }
 }
