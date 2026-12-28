@@ -311,7 +311,7 @@ if command -v exiftool > /dev/null; then
   cp "$evidence/repair/manifest.json" "$work/manifest"
   entry() { echo "{submission_id: 7, asset_id: $1, state: \"$2\", problem: null, original: $3}"; }
   jq ".body.entries = [$(entry 1 removed '{file: "originals/7-1.bin"}'), $(entry 2 accepted '{file: "originals/7-2.jpg"}'),
-    $(entry 3 accepted null), $(entry 4 rejected null), $(entry 5 done '{file: "originals/7-5.png", look_at: ["orientation"]}'),
+    $(entry 3 accepted null), $(entry 4 rejected null), $(entry 5 done '{file: "originals/7-5.png", sha256: "'$unknown'", look_at: ["orientation"]}'),
     $(entry 6 removed null) + {without_original: \"owner\"}, $(entry 8 removed '{file: "originals/7-8.png"}') + {without_original: \"owner\"}]" \
     "$work/manifest" > "$evidence/repair/manifest.json"
   # What the tool recorded when it saved each file, and then a damaged file that is still read.

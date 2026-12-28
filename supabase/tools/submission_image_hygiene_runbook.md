@@ -305,8 +305,9 @@ the hold, the importer suspended and the cleanup unscheduled.
 
    ```sh
    # saved original of the refused copy
+   # The sha256sum of uutils prints a missing file on stdout despite --status.
    jq -r '"\(.original.sha256)  \(.original.file)"' <<< "${refused:?}" |
-     (cd "${repair_workspace:?}" && sha256sum --status -c -) &&
+     (cd "${repair_workspace:?}" && sha256sum --status -c - > /dev/null) &&
      echo "saved original intact" || echo "STOP: saved original missing or damaged"
    ```
 
@@ -968,7 +969,7 @@ the final check is not accepted before.
      "\(.original.sha256 // "none") \(.original.file // "\(.submission_id)-\(.asset_id)")"' \
      "$repair_workspace/manifest.json" |
      while read -r digest file; do
-       sha256sum --status -c - 2> /dev/null <<< "$digest  $repair_workspace/$file" &&
+       sha256sum --status -c - > /dev/null 2>&1 <<< "$digest  $repair_workspace/$file" &&
          grep -qF "/$file" "$evidence/usage-conditions.csv" || echo "$file"
      done > "$evidence/usage-missing.txt"
    echo "without original: $(wc -l < "$evidence/usage-without-original.txt" | tr -d ' ')"
