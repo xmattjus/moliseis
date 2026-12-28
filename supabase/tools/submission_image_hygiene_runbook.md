@@ -27,6 +27,8 @@ where it stands, finish the open entries of the repair of step 1.13, and go on
 from the first step without evidence. If the repair stopped with
 `asset_copy_unavailable`, follow
 [Resume after the image correction](#resume-after-the-image-correction) instead.
+If it stopped with `replacement_not_clean` only for the text of a colour profile,
+see [the section on that case](#resume-after-a-copy-refused-for-its-colour-profile).
 
 ```sql
 select
@@ -170,6 +172,112 @@ signature made now follows another contract and proves nothing about it.
    submission that is missing, then its step 6. From here the importer is active
    as described there. The final audit of all the pending images includes what it
    adds.
+
+### Resume after a copy refused for its colour profile
+
+For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
+whose only finding is the text of the sRGB profile that Chromium browsers write
+(task 3.7). The gate does not change: any other cause still stops everything,
+and the owner decides after an independent review of the corrected audit. Until
+point 6 nothing changes, here or remotely. Never create, copy or edit the
+manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
+
+1. **Check out the reviewed commit** and see what it changes from the one that
+   ran the batch, `operational_commit`. This machine only:
+
+   ```sh
+   # changes since the batch
+   git status --short supabase
+   git diff --name-only "${operational_commit:?}" HEAD -- supabase/functions supabase/migrations \
+     supabase/tools/repair_submission_images.ts
+   ```
+
+   The first command lists nothing. The second may list only files of
+   `import-external-events`, which the repair never calls: do not deploy it here,
+   it has its own gate in
+   [Resume after the image correction](#resume-after-the-image-correction).
+   Without `repair_submission_images.ts` in the list the manifest is read as
+   before. Any other file needs a decision first. Then set the variables again,
+   `evidence` and `repair_workspace` as they were, and define the functions of
+   steps 1.12 and 1.13.
+2. **Audit the stored copy again.** It reads its URL from the manifest without
+   printing it:
+
+   ```sh
+   # refused copy
+   refused="$(jq -ec '[.body.entries[] | select(.state == "replacing" or .state == "associated" or .state == "verified")] |
+     if length == 1 and .[0].problem == "replacement_not_clean" and .[0].state == "associated" then .[0]
+     else error("not exactly one refused copy") end' "${repair_workspace:?}/manifest.json")" &&
+     jq -r .replacement.url <<< "$refused" > "$evidence/refused-copy-url.txt" &&
+     refused_submission="$(jq .submission_id <<< "$refused")" &&
+     audit "$evidence/refused-copy-url.txt" "$evidence/refused-copy-report.json" 1
+   ```
+
+   `by_status` must be exactly `{"clean": 1}`. With anything else stop here: the
+   correction does not cover this copy.
+3. **Count the photos that are clean now.** The plan can hold a photo that only
+   this profile blocked. If its name is not the one of an upload, the batch stops
+   on it with `original_already_clean`, before it changes anything:
+
+   ```sh
+   # planned photos that are clean now
+   jq -r '[.body.entries[] | select(.state == "planned") | .url | select(contains("/content_submissions/") | not)] |
+     unique[]' "${repair_workspace:?}/manifest.json" > "$evidence/planned-urls.txt" &&
+     audit "$evidence/planned-urls.txt" "$evidence/planned-report.json" "$(wc -l < "$evidence/planned-urls.txt")"
+   ```
+
+   The last line is `false` as long as photos wait for their repair: read only
+   `by_status.clean`. If it is missing nothing changes. Otherwise the owner
+   decides before the next batch, not before this retry, whether those photos are
+   repaired by hand or the tool needs another reviewed change.
+4. **Read the submission** in the SQL editor, with the ID in `refused_submission`:
+
+   ```sql
+   -- refused submission
+   select submission.status, asset.id, asset.url
+   from public.content_submissions as submission
+   join public.submissions_assets as asset
+     on asset.content_submission_id = submission.id
+   where submission.id = <refused_submission>
+   order by asset.id;
+   ```
+
+   It must be `pending`, with the `asset_id` and `url` of the entry and the `id`
+   and `url` of its `replacement`. In the Admin app the original is the cover. Any
+   difference is a reason to stop.
+5. **Dry run** of that entry only:
+
+   ```sh
+   # refused copy retry
+   admin_login && repair run --submission "${refused_submission:?}" --retry --limit 1
+   ```
+
+   It must answer `selected` 1, `actions` `{"verify_then_delete": 1}`,
+   `by_state.associated` 1, `problems` `{"replacement_not_clean": 1}` and the
+   other counts of the checkpoint. An entry in this state comes first whatever
+   `--submission` and `--retry` say, so **from here no `--execute` is harmless**:
+   an ordinary batch would start with it too.
+6. **Retry, only with the explicit go-ahead of the owner** on the answers above:
+
+   ```sh
+   # refused copy retry, for real
+   repair run --submission "${refused_submission:?}" --retry --limit 1 --execute
+   ```
+
+   It audits the stored copy again, saves it in `copies`, and only then deletes
+   the original. It uploads and adds nothing. `selected` and `completed` must be
+   1, `stopped` `null` and `problems` `{}`, with one more `done` and no
+   `associated`. If it stops, the entry stays where it is: do not insist.
+7. **Compare before accepting.** `repair check` must answer `"inconsistent": 0`
+   and `originals.missing` 0. `open_entries` lists every pair still `done`, the
+   ones of the interrupted batch included: compare each. In the Admin app the
+   submission is still pending, with the copy as its only photo and an acceptable
+   cover. Only then record the pairs with `repair accept`, as in step 6 of the
+   repair.
+8. **Go on with the batches** only with another go-ahead. They upload, so with
+   the preset checked as in
+   [Check of the content preset](#check-of-the-content-preset-task-19), and after
+   the decision of point 3.
 
 ## 1. Release copies and stripping (task 5.1)
 
@@ -663,7 +771,7 @@ the final check is not accepted before.
    | `photo_not_new` | The server answered with a photo that was already there, or of another repair. It does **not** mean that the two show the same picture: delete nothing for this reason. Find out what happened, then `--retry`, or repair by hand. |
    | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
    | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`, `saved_original_damaged` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
-   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. |
+   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a colour profile, see [this case](#resume-after-a-copy-refused-for-its-colour-profile). |
 
    For `asset_copy_unavailable`, the log of `admin-content-submissions` says why
    after the code. `stored_format` does not pass by itself: do not go on with

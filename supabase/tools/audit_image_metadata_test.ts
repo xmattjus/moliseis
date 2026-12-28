@@ -4,11 +4,19 @@ import {
   auditUrls,
   checkRetiredUrls,
   exifTool,
+  isVerifiedIccProfile,
   originalUrl,
   parseUrlList,
   personalMetadataCategories,
   summarize,
 } from "./audit_image_metadata.ts";
+import {
+  canvasWebp,
+  chromiumProfile,
+  exifChunk,
+  webpWith,
+  withProfileText,
+} from "./audit_image_metadata_fixtures.ts";
 
 // CI runs every tool test without ExifTool; this one runs only when granted.
 const ignore = Deno.permissions.querySync({ name: "run", command: "exiftool" })
@@ -391,5 +399,170 @@ Deno.test(
         await Deno.remove(path);
       }
     }
+  },
+);
+
+// Text of ICC profiles --------------------------------------------------------
+
+const encode = (text: string) => new TextEncoder().encode(text);
+
+Deno.test("the profile of the fixture is the one that was observed", async () => {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    chromiumProfile as Uint8Array<ArrayBuffer>,
+  );
+  assertEquals(
+    [...new Uint8Array(digest)].map((byte) =>
+      byte.toString(16).padStart(2, "0")
+    )
+      .join(""),
+    "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc",
+  );
+});
+
+Deno.test("only the whole verified profile, alone, is recognized", async () => {
+  const base64 = (bytes: Uint8Array) =>
+    `base64:${btoa(String.fromCharCode(...bytes))}`;
+  const verified = {
+    SourceFile: "x",
+    "ICC_Profile:ICC_Profile": base64(chromiumProfile),
+    "ICC_Profile:ProfileCopyright": "Google Inc. 2016",
+    "ICC_Profile:ProfileDescription": "sRGB",
+  };
+  assertEquals(await isVerifiedIccProfile(verified), true);
+
+  const refused: Record<string, Record<string, unknown>> = {
+    "the same texts, one other byte": {
+      ...verified,
+      "ICC_Profile:ICC_Profile": base64(
+        chromiumProfile.with(67, chromiumProfile[67] ^ 1),
+      ),
+    },
+    "truncated": {
+      ...verified,
+      "ICC_Profile:ICC_Profile": base64(chromiumProfile.slice(0, -1)),
+    },
+    "not extracted": { ...verified, "ICC_Profile:ICC_Profile": undefined },
+    "a placeholder": {
+      ...verified,
+      "ICC_Profile:ICC_Profile": "(Binary data 456 bytes)",
+    },
+    "no tag": { SourceFile: "x" },
+    "one text only": {
+      "ICC_Profile:ICC_Profile": verified["ICC_Profile:ICC_Profile"],
+      "ICC_Profile:ProfileCopyright": "Google Inc. 2016",
+    },
+    "the profile twice": {
+      ...verified,
+      "ICC_Profile:Copy1:ICC_Profile": verified["ICC_Profile:ICC_Profile"],
+    },
+    "the texts of a second profile": {
+      ...verified,
+      "ICC_Profile2:ProfileDescription": "sRGB",
+    },
+    "a hidden copy of a text": {
+      ...verified,
+      "ICC_Profile:Copy1:ProfileCopyright": "Mario Rossi",
+    },
+    "a text of another group": {
+      ...verified,
+      "XMP-x:ProfileDescription": "sRGB",
+    },
+  };
+  for (const [name, reading] of Object.entries(refused)) {
+    assertEquals(await isVerifiedIccProfile(reading), false, name);
+  }
+});
+
+Deno.test("without a verified profile its texts are not trusted", () => {
+  for (
+    const key of [
+      "ICC_Profile:ProfileDescription",
+      "ICC_Profile:ProfileCopyright",
+      "ICC_Profile2:ProfileDescription",
+      "XMP-x:ProfileDescription",
+      "IFD0:ProfileCopyright",
+    ]
+  ) {
+    for (const value of ["sRGB", "Google Inc. 2016"]) {
+      assertEquals(
+        personalMetadataCategories({ [key]: value }),
+        ["unreviewed"],
+        key,
+      );
+    }
+  }
+});
+
+Deno.test(
+  { name: "real ExifTool: only the verified profile is clean", ignore },
+  async () => {
+    const profile = chromiumProfile;
+    const other = withProfileText("sRGB", "Mari");
+    const sameTexts = profile.with(67, profile[67] ^ 1); // rendering intent
+    const artist = exifChunk(0x013b, 2, encode("SENTINEL\0"));
+    const profileInExif = (data: Uint8Array) => exifChunk(0x8773, 7, data);
+    const xmp: [string, Uint8Array] = [
+      "XMP ",
+      encode(
+        `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="SENTINEL" photoshop:Instructions="SENTINEL"/></rdf:RDF></x:xmpmeta>`,
+      ),
+    ];
+    const cases: [string, Uint8Array, string, string[]][] = [
+      ["verified", canvasWebp, "clean", []],
+      ["rebuilt", webpWith([profile]), "clean", []],
+      ["no profile", webpWith([]), "clean", []],
+      ["same texts", webpWith([sameTexts]), "personal", ["unreviewed"]],
+      ["other text", webpWith([other]), "personal", ["unreviewed"]],
+      ["with EXIF", webpWith([profile], [artist]), "personal", ["author"]],
+      ["with XMP", webpWith([profile], [xmp]), "personal", [
+        "location",
+        "unreviewed",
+      ]],
+      ["twice", webpWith([profile, profile]), "personal", ["unreviewed"]],
+      ["other second", webpWith([profile, other]), "personal", ["unreviewed"]],
+      ["other first", webpWith([other, profile]), "personal", ["unreviewed"]],
+      [
+        "other in EXIF",
+        webpWith([profile], [profileInExif(other)]),
+        "personal",
+        ["unreviewed"],
+      ],
+      // A warning is never clean, whatever the profile.
+      ["short profile", webpWith([profile.slice(0, 300)]), "unverified", []],
+      [
+        "longer profile",
+        webpWith([new Uint8Array([...profile, ...encode("SENTINEL")])]),
+        "unverified",
+        [],
+      ],
+      [
+        "broken second",
+        webpWith([profile, encode("SENTINEL")]),
+        "unverified",
+        [],
+      ],
+      ["cut image", canvasWebp.slice(0, -20), "unverified", []],
+    ];
+    for (const [name, bytes, status, categories] of cases) {
+      const url = `${cdn}/v1/a`;
+      assertEquals(
+        await auditUrls(
+          [url],
+          (() =>
+            Promise.resolve(
+              new Response(bytes as Uint8Array<ArrayBuffer>),
+            )) as unknown as typeof fetch,
+        ),
+        [{ url, status, categories }],
+        name,
+      );
+    }
+    // Nothing else is taken out of the record.
+    const record = await exifTool(canvasWebp);
+    assertEquals(record["ICC-header:ProfileVersion"], 1072);
+    assertEquals("ICC_Profile:MediaWhitePoint" in record, true);
+    assertEquals("ICC_Profile:ProfileCopyright" in record, false);
+    assertEquals("ICC_Profile:ProfileDescription" in record, false);
   },
 );

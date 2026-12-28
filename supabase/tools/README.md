@@ -129,8 +129,9 @@ Supabase credentials and makes no Admin API calls. It prints counts by status
 `error`, which includes invalid URLs) and by category (`location`, `author`, `device`, `capture_time`, and
 `description` for free-text fields, which need a manual look). Any other tag
 that is not known technical metadata counts as `unreviewed`: unknown is never
-clean. Cloudinary URLs are audited on the stored original, without their
-delivery transformations and without their extension, which is a conversion too.
+clean. The text of an ICC profile is `unreviewed` too, except the description
+and the copyright of [one verified profile](#verified-icc-profile).
+Cloudinary URLs are audited on the stored original, without their delivery transformations and without their extension, which is a conversion too.
 A Cloudinary URL whose original cannot be told for certain, a file that ExifTool
 does not read as an image, and an ExifTool error or warning are `unverified`.
 Images hotlinked from other sites are `out_of_scope`: they are counted and
@@ -170,12 +171,39 @@ deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
 
 Its tests use the synthetic images in `fixtures/image_metadata/` (fake GPS,
 author, device and capture time), which `make_fixtures.sh` regenerates with
-ImageMagick and ExifTool. The two that need ExifTool run only when it is granted:
+ImageMagick and ExifTool, and a browser canvas in `audit_image_metadata_fixtures.ts`.
+Those that need ExifTool run only when it is granted:
 
 ```sh
 deno test --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/audit_image_metadata_test.ts
 ```
+
+### Verified ICC profile
+
+Chromium browsers write an sRGB profile in the images that a canvas encodes. Its
+description is `sRGB` and its copyright `Google Inc. 2016`, which name no person.
+The operator reported the copyright in the
+[source of Skia](https://github.com/google/skia/blob/main/src/encode/SkICC.cpp),
+the graphics library that writes it. The audit ignores these two tags only when
+the SHA-256 of the whole profile is the one in `audit_image_metadata.ts`, and the file holds no
+other profile, description or copyright of a profile. It reads bytes and texts
+in one ExifTool call, made only for an image with one of the two tags. Nothing
+is decided from the texts, and every other tag is judged as before.
+
+Google does not publish this digest: it was measured on images. On 2026-12-28 it
+was the same in the JPEG and in the WebP of a synthetic canvas made with
+Chromium 159.0.8154.112, and the operator reported it from Brave 159.1.101.67. To
+check it again, run the script in `audit_image_metadata_fixtures.ts` in a
+browser, save the image and compare:
+
+```sh
+exiftool -b -ICC_Profile canvas.webp | sha256sum
+```
+
+A browser with another version of Skia can write another profile, which stays
+`unreviewed`. Accept a digest only from a synthetic image made on purpose, with
+the same review: never one taken only from a stored photo.
 
 ## Repair of the pending photos that do not pass the audit
 
@@ -196,7 +224,7 @@ which defines the `repair` command, the login and every step.
 All of them need `--project`. The workspace must be a private folder outside the
 repository: it holds the manifest, the original photos and their copies.
 
-Its tests need no service. The one that reads a real PNG runs only when ExifTool
+Its tests need no service. Those that use the real ExifTool run only when it
 is granted. `supabase/tests/run_submission_image_hygiene_db_test.sh` runs a batch
 with the real database functions of a local Supabase.
 

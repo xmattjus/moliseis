@@ -225,6 +225,33 @@ check "with it the entry is, and needs credentials" "refused stopped: credential
   "$(repair 'repair run --submission 7 --retry --limit 1') $(cat "$work/stderr")"
 fail_entries "$failed, $failed"
 check "two failed entries are not a pilot" refused "$(retry "pilot retry")"
+# The copy refused for its colour profile.
+refused='{submission_id: 8, asset_id: 2, url: "https://res.cloudinary.com/c/image/upload/v1/b.png",
+  state: "associated", problem: "replacement_not_clean", known_ids: [2],
+  replacement: {id: 3, url: "https://res.cloudinary.com/c/image/upload/v1/submissions/copy.webp"}}'
+planned='{submission_id: 9, asset_id: 4, url: "https://res.cloudinary.com/c/image/upload/v1/c.png",
+  state: "planned", problem: null, known_ids: [4]}'
+uploaded='{submission_id: 9, asset_id: 5, url: "https://res.cloudinary.com/c/image/upload/v1/content_submissions/d.png",
+  state: "planned", problem: null, known_ids: [5]}'
+refused_copy() { # <commands>: after the block, with the audit stubbed out
+  repair "audit() { cat \"\$1\"; echo \" \$3\"; }; $(cat "$(block "$1")") ${2:-}"
+}
+fail_entries "$refused, $planned, $planned, $uploaded"
+check "the refused copy is audited alone, from the manifest" \
+  "https://res.cloudinary.com/c/image/upload/v1/submissions/copy.webp18" \
+  "$(refused_copy "refused copy" '&& echo "$refused_submission"')"
+check "the planned photos without an upload name are counted once" \
+  "https://res.cloudinary.com/c/image/upload/v1/c.png1" "$(refused_copy "planned photos that are clean now")"
+refused_retry() { # <block>
+  repair "admin_login() { :; }; repair() { echo \"\$*\"; }; refused_submission=8; $(cat "$(block "$1")")"
+}
+check "its retry is a dry run" "run--submission8--retry--limit1" "$(refused_retry "refused copy retry")"
+check "and executed only when asked" "run--submission8--retry--limit1--execute" \
+  "$(refused_retry "refused copy retry, for real")"
+fail_entries "$refused, $refused"
+check "two refused copies are not this case" refused "$(refused_copy "refused copy")"
+fail_entries "$(sed 's/replacement_not_clean/size_changed/' <<< "$refused")"
+check "nor is another problem" refused "$(refused_copy "refused copy")"
 cp "$work/manifest" "$evidence/repair/manifest.json"
 check "another project is refused" refused "$(repair 'release_project_ref=zzzzzzzzzzzzzzzzzzzz; repair check')"
 

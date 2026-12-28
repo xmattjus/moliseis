@@ -29,9 +29,22 @@ const TAGS: Record<Exclude<Category, "unreviewed">, RegExp> = {
 // Technical metadata that a stripped image keeps. Anything else that is not a
 // known personal tag is "unreviewed": unknown is never treated as clean.
 const TECHNICAL_GROUPS = /^(File|Composite|JFIF|RIFF|GIF|ICC.*)$/;
-// Human text inside ICC profiles can name a person; it is reviewed by hand.
+// Human text inside ICC profiles can name a person; it is reviewed by hand,
+// except that of the verified profile below.
 const ICC_TEXT =
   /^(ProfileCopyright|ProfileDescription|ProfileCreator|DeviceManufacturer|DeviceModel|DeviceMfgDesc|DeviceModelDesc|ViewingCondDesc)$/;
+/**
+ * SHA-256 of the whole sRGB profile that Skia, the graphics library of Chromium
+ * browsers, writes in the images it encodes. Its texts name no person. README.md
+ * says how it was checked: never add a digest taken only from a stored photo.
+ */
+const VERIFIED_ICC_PROFILE =
+  "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc";
+/** The only tags that the verified profile exempts. */
+const VERIFIED_ICC_TEXTS = [
+  "ICC_Profile:ProfileCopyright",
+  "ICC_Profile:ProfileDescription",
+];
 const TECHNICAL_PNG =
   /^(ImageWidth|ImageHeight|BitDepth|ColorType|Compression|Filter|Interlace|Gamma|SRGBRendering|PixelsPerUnitX|PixelsPerUnitY|PixelUnits|Palette|Transparency|BackgroundColor|WhitePointX|WhitePointY|RedX|RedY|GreenX|GreenY|BlueX|BlueY)$/;
 
@@ -273,21 +286,68 @@ export function parseUrlList(text: string): string[] {
   return [...new Set(urls)];
 }
 
+/**
+ * Whether one reading, with the profile and every description and copyright of
+ * a profile in the file, holds the verified profile and nothing else. A second
+ * profile adds a tag, whose group is numbered or marked as a copy.
+ */
+export async function isVerifiedIccProfile(
+  reading: ExifToolRecord,
+): Promise<boolean> {
+  const { SourceFile: _, "ICC_Profile:ICC_Profile": profile, ...texts } =
+    reading;
+  if (
+    typeof profile !== "string" || !profile.startsWith("base64:") ||
+    Object.keys(texts).sort().join() !== VERIFIED_ICC_TEXTS.join()
+  ) return false;
+  const bytes = Uint8Array.from(
+    atob(profile.slice("base64:".length)),
+    (character) => character.charCodeAt(0),
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return VERIFIED_ICC_PROFILE ===
+    [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function readTags(
+  path: string,
+  options: string[],
+): Promise<ExifToolRecord> {
+  const output = await new Deno.Command("exiftool", {
+    args: ["-j", "-a", "-n", ...options, path],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  if (!output.success) throw new Error("exiftool failed");
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(output.stdout));
+  if (!Array.isArray(parsed) || !parsed[0] || typeof parsed[0] !== "object") {
+    throw new Error("exiftool returned an unexpected shape");
+  }
+  return parsed[0] as ExifToolRecord;
+}
+
+/** The tags of an image, without the two texts of a verified ICC profile. */
 export async function exifTool(bytes: Uint8Array): Promise<ExifToolRecord> {
   const path = await Deno.makeTempFile({ prefix: "moliseis-audit-" });
   try {
     await Deno.writeFile(path, bytes);
-    const output = await new Deno.Command("exiftool", {
-      args: ["-j", "-a", "-G1", "-n", path],
-      stdout: "piped",
-      stderr: "null",
-    }).output();
-    if (!output.success) throw new Error("exiftool failed");
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(output.stdout));
-    if (!Array.isArray(parsed) || !parsed[0] || typeof parsed[0] !== "object") {
-      throw new Error("exiftool returned an unexpected shape");
+    const record = await readTags(path, ["-G1"]);
+    if (VERIFIED_ICC_TEXTS.some((tag) => tag in record)) {
+      // Group 4 marks the copies, which JSON would otherwise hide.
+      const reading = await readTags(path, [
+        "-b",
+        "-G1:4",
+        "-ICC_Profile",
+        "-ProfileCopyright",
+        "-ProfileDescription",
+      ]);
+      if (await isVerifiedIccProfile(reading)) {
+        for (const tag of VERIFIED_ICC_TEXTS) {
+          if (record[tag] === reading[tag]) delete record[tag];
+        }
+      }
     }
-    return parsed[0] as ExifToolRecord;
+    return record;
   } finally {
     await Deno.remove(path);
   }

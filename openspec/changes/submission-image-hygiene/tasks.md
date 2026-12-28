@@ -120,6 +120,10 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
   - a GIF, PNG or JPEG source stored as WebP or JPEG is associated as before;
   - a stored GIF, PNG, unknown or missing format never reaches `add_submission_assets`, is destroyed once by its own `public_id`, and is reported without provider text, also when the destroy is not confirmed;
   - an uncertain association still destroys nothing.
+- [x] 3.7 In `audit_image_metadata.ts`, exempt the description and the copyright of the sRGB profile of Chromium browsers, recognized by the SHA-256 of its complete bytes. This task is only the tool and its local verification: the retry of the refused repair in production belongs to 5.1. Verify with a synthetic browser image and the real ExifTool:
+  - with the verified profile alone the image is clean, and with EXIF or XMP as well it keeps their categories;
+  - the same texts in other bytes, a truncated profile, a second one, also inside EXIF, and the same tags in other groups are never clean;
+  - from a manifest with a copy refused as not clean, a dry run selects only that entry and changes nothing, and its execution audits the stored copy before it deletes the original, uploads and adds nothing, and leaves the repair to be compared.
 
 ## 4. Flutter
 

@@ -132,6 +132,11 @@ The tool that replaces the photos of pending submissions in batches SHALL change
 - **WHEN** the stored original of a replacement does not pass the audit
 - **THEN** the original photo is not deleted because of it, the batch stops and the repair stays open
 
+#### Scenario: Stored replacement that passes a later audit
+- **GIVEN** a repair is open because its stored replacement did not pass the audit, and both photos are on the submission
+- **WHEN** the operator requests its execution again and the same replacement passes
+- **THEN** the original photo is deleted only after that audit, nothing is uploaded or added, and the submission stays pending with the replacement to be compared by a person
+
 #### Scenario: Photo lost after its repair
 - **GIVEN** every repair is recorded as closed
 - **WHEN** a replacement is no longer on its submission
@@ -179,6 +184,19 @@ A read-only audit tool SHALL classify the personal metadata of every Cloudinary 
 #### Scenario: URL that cannot be checked
 - **WHEN** the audit cannot download an image, ExifTool does not read it as an image or reports an error or warning, the URL is invalid, or it names Cloudinary in a form that does not tell the stored original for certain
 - **THEN** the audit is not verified
+
+#### Scenario: Text of a verified colour profile
+- **GIVEN** the only text of a stored image is the description and the copyright of its only ICC profile, whose complete bytes are those of a profile verified on a synthetic image
+- **WHEN** the operator runs the audit
+- **THEN** the image is clean
+
+#### Scenario: Text of any other colour profile
+- **WHEN** an image holds the same texts in a profile with other bytes, a profile that cannot be extracted, or more than one profile
+- **THEN** the image is not clean
+
+#### Scenario: Verified colour profile with other metadata
+- **WHEN** an image with the verified profile also holds personal or unknown metadata
+- **THEN** that metadata is reported as without the profile
 
 #### Scenario: Clean conversion of an image with metadata
 - **GIVEN** a stored JPEG holds GPS metadata, and its URL has a transformation or the extension of another format
