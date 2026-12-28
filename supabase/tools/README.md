@@ -122,27 +122,26 @@ implementation.
 
 ## Personal metadata audit of referenced images
 
-`audit_image_metadata.ts` is read-only. It downloads each referenced image from
-the public CDN and inspects it with ExifTool. It needs no Cloudinary or Supabase
-credentials and makes no Admin API calls. It prints counts by status (`clean`,
-`personal`, `out_of_scope`, `unavailable` for a 404, `unverified`, `error`,
-which includes invalid URLs) and by category (`location`, `author`, `device`,
-`capture_time`, and `description` for free-text fields, which need a manual
-look). Any other tag that is not known technical metadata counts as
-`unreviewed`: unknown is never clean. The text of an ICC profile is `unreviewed`
-too, except five tags of [a few verified profiles](#verified-icc-profiles), and
-so is all XMP, except the two tags of
-[one verified packet](#verified-xmp-packet). Cloudinary URLs are audited on the
-stored original, without their delivery transformations and without their
-extension, which is a conversion too. A Cloudinary URL whose original cannot be
-told for certain, a file that ExifTool does not read as an image, and an
-ExifTool error or warning are `unverified`. Images hotlinked from other sites
-are `out_of_scope`: they are counted and reported, never downloaded. A list with
-no image in scope is never `verified`: compare `total` with a `select count(*)`
-of the same export. `verified` is true only when every image in scope was
-checked and found clean: use the first run for discovery, and require `verified`
-for the final check. The per-URL list of images that are not clean goes to the
-report file: keep it private and out of the repository.
+`audit_image_metadata.ts` is read-only. It downloads each referenced image
+from the public CDN and inspects it with ExifTool. It needs no Cloudinary or
+Supabase credentials and makes no Admin API calls. It prints counts by status
+(`clean`, `personal`, `out_of_scope`, `unavailable` for a 404, `unverified`,
+`error`, which includes invalid URLs) and by category (`location`, `author`, `device`, `capture_time`, and
+`description` for free-text fields, which need a manual look). Any other tag
+that is not known technical metadata counts as `unreviewed`: unknown is never
+clean. The text of an ICC profile is `unreviewed` too, except five tags
+of [a few verified profiles](#verified-icc-profiles), and so is all XMP, except
+the two tags of [one verified packet](#verified-xmp-packet).
+Cloudinary URLs are audited on the stored original, without their delivery transformations and without their extension, which is a conversion too.
+A Cloudinary URL whose original cannot be told for certain, a file that ExifTool
+does not read as an image, and an ExifTool error or warning are `unverified`.
+Images hotlinked from other sites are `out_of_scope`: they are counted and
+reported, never downloaded. A list with no image in scope is never `verified`:
+compare `total` with a `select count(*)` of the same export.
+`verified` is true only when every image in scope was checked and found clean:
+use the first run for discovery, and require `verified` for the final check. The
+per-URL list of images that are not clean goes to the report file: keep it
+private and out of the repository.
 
 Export the URLs from the Supabase SQL editor as CSV, one query per table, so
 that published images are counted apart from submission images:
@@ -163,8 +162,8 @@ deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
 
 With `--retired`, the tool requests each URL of a list of retired URLs exactly
 as stored, transformations included, and inspects nothing. Each URL is
-`unavailable` (404), `served` or `error`; `verified` is true only when every URL
-is `unavailable`.
+`unavailable` (404), `served` or `error`; `verified` is true only when every
+URL is `unavailable`.
 
 ```sh
 deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
@@ -173,9 +172,8 @@ deno run --allow-net=res.cloudinary.com --allow-read --allow-write \
 
 Its tests use the synthetic images in `fixtures/image_metadata/` (fake GPS,
 author, device and capture time), which `make_fixtures.sh` regenerates with
-ImageMagick and ExifTool, and a browser canvas in
-`audit_image_metadata_fixtures.ts`. Those that need ExifTool run only when it is
-granted:
+ImageMagick and ExifTool, and a browser canvas in `audit_image_metadata_fixtures.ts`.
+Those that need ExifTool run only when it is granted:
 
 ```sh
 deno test --allow-read --allow-write --allow-run=exiftool \
@@ -192,15 +190,15 @@ only the description, the copyright and the three signatures of the header
 made only for an image with one of those tags. Nothing is decided from the
 texts, and every other tag is judged as before.
 
-| SHA-256             | Profile                                                                                                                                                                           | Texts                                 |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `12afb4d9…edb37bc`  | The sRGB profile that Chromium browsers write in the images that a canvas encodes                                                                                                 | `sRGB`, `Google Inc. 2016`            |
+| SHA-256 | Profile | Texts |
+| --- | --- | --- |
+| `12afb4d9…edb37bc` | The sRGB profile that Chromium browsers write in the images that a canvas encodes | `sRGB`, `Google Inc. 2016` |
 | `0a8a33ae…dbacda7a` | [`sRGB-v2-micro.icc`](https://github.com/saucecontrol/Compact-ICC-Profiles/blob/bdd84663061bc4ae95ca70decff54f581e27f702/profiles/sRGB-v2-micro.icc) of Compact ICC Profiles, CC0 | `uRGB`, `CC0`, `saws`, `ctrl`, `hand` |
-| `2e2c5534…1ba995`   | The same, with 28 instead of 95 as the size of its description                                                                                                                    | the same                              |
+| `2e2c5534…1ba995` | The same, with 28 instead of 95 as the size of its description | the same |
 
 **Chromium.** Google does not publish this digest: it was measured on images. On
-2026-12-28 it was the same in the JPEG and in the WebP of a synthetic canvas
-made with Chromium 159.0.8154.112, and the operator reported it from Brave
+2026-12-28 it was the same in the JPEG and in the WebP of a synthetic canvas made
+with Chromium 159.0.8154.112, and the operator reported it from Brave
 159.1.101.67, and the copyright in the
 [source of Skia](https://github.com/google/skia/blob/main/src/encode/SkICC.cpp),
 the graphics library that writes it. To check it again, run the script in
@@ -225,8 +223,7 @@ filled with 0's" when unused.
 - The published file declares them, so its size is right. It is a tolerated
   deviation: other tags are packed inside those 67 bytes. The rule against
   partial overlaps is explicit only in
-  [later versions](https://www.color.org/specification/ICC.1-2022-05.pdf)
-  (7.3.1).
+  [later versions](https://www.color.org/specification/ICC.1-2022-05.pdf) (7.3.1).
 - The other file is **malformed**: its size stops right before the 67 bytes.
   Readers tolerate it: lcms
   [says so in its code](https://github.com/mm2/Little-CMS/blob/lcms2.16/src/cmstypes.c)
@@ -236,9 +233,9 @@ filled with 0's" when unused.
 It is accepted all the same, because the audit looks for personal data, not for
 conformity. Header, tag table and tags cover all of its 456 bytes, equal to the
 published ones except for a number that holds no text. A reader that trusts the
-size, or one that goes on for 67 bytes, finds only them: no Unicode or Macintosh
-text, since both counts are 0. This holds for this file only, and says nothing
-about a malformed description in another one.
+size, or one that goes on for 67 bytes, finds only them: no Unicode or
+Macintosh text, since both counts are 0. This holds for this file only, and says
+nothing about a malformed description in another one.
 
 **Another profile.** It stays `unreviewed` and stops the batch, also when a
 browser, a library or a phone writes it in every image. To accept it, find the
@@ -251,19 +248,18 @@ the way out is to stop storing them, with a conversion to sRGB in the copy. That
 changes the functions and the colours, and needs its own change.
 
 **Known limit**, for profiles that are not verified. ExifTool shows neither the
-Unicode and Macintosh parts of a description nor private tags, so a profile made
-on purpose with a text only there, and no other text, is reported as clean.
+Unicode and Macintosh parts of a description nor private tags, so a profile
+made on purpose with a text only there, and no other text, is reported as clean.
 
 ### Verified XMP packet
 
 [`DigitalSourceType`](http://cv.iptc.org/newscodes/digitalsourcetype/) is the
 IPTC field that says how a picture was made, for example with AI. It is worth
 keeping, and it is not personal data, but its value and the packet around it can
-hold any text. So the audit ignores two tags, `XMP-iptcExt:DigitalSourceType`
-and `XMP-x:XMPToolkit`, only when all the XMP of the file is the 2924 bytes that
-ExifTool writes for one code, `compositeWithTrainedAlgorithmicMedia`, and
-nothing else. No tag, namespace, address or name of a program is trusted by
-itself.
+hold any text. So the audit ignores two tags, `XMP-iptcExt:DigitalSourceType` and
+`XMP-x:XMPToolkit`, only when all the XMP of the file is the 2924 bytes that
+ExifTool writes for one code, `compositeWithTrainedAlgorithmicMedia`, and nothing
+else. No tag, namespace, address or name of a program is trusted by itself.
 
 The reference is made from a fixture, never from a stored photo:
 
@@ -286,11 +282,11 @@ rest, with the padding and the `xpacket` instructions, is compared by SHA-256
 after the version is put back to `13.55`. There is no XML parser.
 
 **What is read**: one call gives the raw bytes of every packet in the file, then
-the values of every tag with these two names, in any group. The whole output
-must be the packet and its two values. A second packet, also inside EXIF, a tag
-with the same name elsewhere, a comment, or one more byte makes it something
-else, and then both tags stay `unreviewed`. The output is not JSON, because
-there ExifTool drops the NUL bytes. A failed call is an `error`.
+the values of every tag with these two names, in any group. The whole output must
+be the packet and its two values. A second packet, also inside EXIF, a tag with
+the same name elsewhere, a comment, or one more byte makes it something else, and
+then both tags stay `unreviewed`. The output is not JSON, because there ExifTool
+drops the NUL bytes. A failed call is an `error`.
 
 **Another packet** stays `unreviewed` and stops the batch: another code of IPTC,
 such as `trainedAlgorithmicMedia`, a second field, or another way to write the
@@ -317,8 +313,8 @@ which defines the `repair` command, the login and every step.
 All of them need `--project`. The workspace must be a private folder outside the
 repository: it holds the manifest, the original photos and their copies.
 
-Its tests need no service. Those that use the real ExifTool run only when it is
-granted. `supabase/tests/run_submission_image_hygiene_db_test.sh` runs a batch
+Its tests need no service. Those that use the real ExifTool run only when it
+is granted. `supabase/tests/run_submission_image_hygiene_db_test.sh` runs a batch
 with the real database functions of a local Supabase.
 
 ```sh

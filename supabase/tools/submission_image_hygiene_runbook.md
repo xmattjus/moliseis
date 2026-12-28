@@ -34,8 +34,7 @@ from the first step without evidence. If the repair stopped with
 [Resume after the image correction](#resume-after-the-image-correction) instead.
 If it stopped with `replacement_not_clean`, only two cases have a procedure: the
 [text of a colour profile](#resume-after-a-copy-refused-for-its-colour-profile)
-and an
-[XMP packet with a digital source code](#resume-after-a-copy-refused-for-its-xmp-packet).
+and an [XMP packet with a digital source code](#resume-after-a-copy-refused-for-its-xmp-packet).
 
 ```sql
 select
@@ -83,23 +82,22 @@ signature made now follows another contract and proves nothing about it.
 
 **What expires.**
 
-|                                |                                                                                                                        |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Export of associations         | One hour, only to make a plan. A valid manifest does not expire.                                                       |
-| `ADMIN_ACCESS_TOKEN`           | About one hour. Then `admin_login` again.                                                                              |
-| Upload signature               | One hour from its own signing, whatever is deployed later.                                                             |
-| Upload receipt in the manifest | Does not expire. It works as long as the upload exists, and nothing destroys uploads before section 3.                 |
-| Server copy                    | Its first reference must come within an hour. The server copies and associates in one request, so nobody waits for it. |
-| Sample of section 3            | 48 hours is its minimum age, not a deadline.                                                                           |
-| Audit of step 1.12             | Ends the repair only if repeated after it, on a new count and a new complete export.                                   |
+| | |
+| --- | --- |
+| Export of associations | One hour, only to make a plan. A valid manifest does not expire. |
+| `ADMIN_ACCESS_TOKEN` | About one hour. Then `admin_login` again. |
+| Upload signature | One hour from its own signing, whatever is deployed later. |
+| Upload receipt in the manifest | Does not expire. It works as long as the upload exists, and nothing destroys uploads before section 3. |
+| Server copy | Its first reference must come within an hour. The server copies and associates in one request, so nobody waits for it. |
+| Sample of section 3 | 48 hours is its minimum age, not a deadline. |
+| Audit of step 1.12 | Ends the repair only if repeated after it, on a new count and a new complete export. |
 
-1. **Restore the session.** Check out the reviewed commit of the PR, with
-   nothing changed under `supabase/functions`: `git status` in step 2 lists
-   nothing. Set the variables again, `evidence` and `repair_workspace` as they
-   were, and define the functions of steps 1.5, 1.12 and 1.13, and of
-   [the check of the preset](#check-of-the-content-preset-task-19). The query
-   above must show both migrations, a suspended importer and no cleanup. Never
-   create, copy or edit the manifest.
+1. **Restore the session.** Check out the reviewed commit of the PR, with nothing
+   changed under `supabase/functions`: `git status` in step 2 lists nothing. Set the variables again, `evidence` and
+   `repair_workspace` as they were, and define the functions of steps 1.5, 1.12
+   and 1.13, and of [the check of the preset](#check-of-the-content-preset-task-19).
+   The query above must show both migrations, a suspended importer and no
+   cleanup. Never create, copy or edit the manifest.
 2. **Compare the deployed functions** with the checkout. It reads only:
 
    ```sh
@@ -136,12 +134,12 @@ signature made now follows another contract and proves nothing about it.
    Those functions cannot sign again, so if nobody tested such a signature
    record `signature before the correction: not verified`.
 4. **Align the content preset** and check it as in
-   [Check of the content preset](#check-of-the-content-preset-task-19). Do not
-   go on without it.
+   [Check of the content preset](#check-of-the-content-preset-task-19). Do not go
+   on without it.
 5. **Retry the pilot.** Its failed entry is still `uploaded`, with a recorded
-   problem, and a run without `--retry` leaves it out: `selected` 0 does not
-   mean that it is repaired. Read its submission from the manifest, without
-   printing it, and make a dry run:
+   problem, and a run without `--retry` leaves it out: `selected` 0 does not mean
+   that it is repaired. Read its submission from the manifest, without printing
+   it, and make a dry run:
 
    ```sh
    # pilot retry
@@ -150,12 +148,11 @@ signature made now follows another contract and proves nothing about it.
      admin_login && repair run --submission "$pilot_submission" --retry --limit 1
    ```
 
-   It must answer `selected` 1, `by_state.uploaded` 1, and no entry in the
-   states `replacing`, `associated` or `verified`. Those may lack a photo, so
-   they come first whatever `--submission` says, and the run would be about
-   another photo. `actions` must be `add_then_delete`, or for five photos
-   `delete_then_add` or `undetermined`. Then, only with the go-ahead of the
-   owner:
+   It must answer `selected` 1, `by_state.uploaded` 1, and no entry in the states
+   `replacing`, `associated` or `verified`. Those may lack a photo, so they come
+   first whatever `--submission` says, and the run would be about another photo.
+   `actions` must be `add_then_delete`, or for five photos `delete_then_add` or
+   `undetermined`. Then, only with the go-ahead of the owner:
 
    ```sh
    # pilot retry, for real
@@ -188,13 +185,13 @@ signature made now follows another contract and proves nothing about it.
 ### Resume after a copy refused for its colour profile
 
 For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
-whose only finding is the text of a colour profile that the reviewed commit has
-added to the [verified ones](README.md#verified-icc-profiles) (tasks 3.7 and
-3.8). It says nothing about other profiles: each needs that review first. The
-gate does not change: any other cause still stops everything, and the owner
-decides after an independent review of the corrected audit. Until point 6
-nothing changes remotely or in the manifest. Never create, copy or edit the
-manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
+whose only finding is the text of a colour profile that the reviewed commit has added to
+the [verified ones](README.md#verified-icc-profiles) (tasks 3.7 and 3.8). It says
+nothing about other profiles: each needs that review first. The gate does not
+change: any other cause still stops everything, and the owner decides after an
+independent review of the corrected audit. Until point 6 nothing changes
+remotely or in the manifest. Never create, copy or edit the manifest, and keep
+the hold, the importer suspended and the cleanup unscheduled.
 
 1. **Check out the reviewed commit** and see what it changes from the one that
    ran the batch, `operational_commit`, and from the one of the functions in
@@ -210,11 +207,11 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    The first command lists nothing, and the second only what was reviewed. The
    third may list only files of `import-external-events`, which the repair never
    calls: do not deploy it here, it has its own gate in
-   [Resume after the image correction](#resume-after-the-image-correction). Any
-   other file needs a decision first.
+   [Resume after the image correction](#resume-after-the-image-correction).
+   Any other file needs a decision first.
 
-   If the second list has `repair_submission_images.ts`, read what changed in
-   it, commit by commit:
+   If the second list has `repair_submission_images.ts`, read what changed in it,
+   commit by commit:
 
    ```sh
    # changes of the repair tool
@@ -224,16 +221,17 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
      grep -E '^[-+].*(VERSION|saveManifest|loadManifest)' || echo "same format of the manifest"
    ```
 
-   For this retry only one change matters: in `repairEntry`, from `verified`,
-   the call to `readOriginal` right before the one to `deleteOriginal` (task
-   3.10). The changes of `settle`, `accept`, `check` and the usage text belong
-   to the repairs by hand (task 3.11), and this retry does not use them. The
-   last line must be `same format of the manifest`: only then the manifest is
+   For this retry only one change matters: in `repairEntry`, from `verified`, the
+   call to `readOriginal` right before the one to `deleteOriginal` (task 3.10).
+   The changes of `settle`, `accept`, `check` and the usage text belong to the
+   repairs by hand (task 3.11), and this retry does not use them.
+   The last line must be `same format of the manifest`: only then the manifest is
    read as before. Anything else needs a decision first.
 
-   Then set the variables again, `evidence` and `repair_workspace` as they were,
-   and define the functions of steps 1.12 and 1.13. Each incident has its own
-   folder, named by you, so that it never replaces the evidence of another:
+   Then set the variables again,
+   `evidence` and `repair_workspace` as they were, and define the functions of
+   steps 1.12 and 1.13. Each incident has its own folder, named by you, so that
+   it never replaces the evidence of another:
 
    ```sh
    # incident folder
@@ -253,11 +251,11 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
      audit "$incident_evidence/refused-copy-url.txt" "$incident_evidence/refused-copy-report.json" 1
    ```
 
-   `by_status` must be exactly `{"clean": 1}` and `verified` true. With anything
-   else stop here: the correction does not cover this copy.
+   `by_status` must be exactly `{"clean": 1}` and `verified` true. With anything else stop here: the
+   correction does not cover this copy.
 3. **Count the photos that are clean now.** The plan can hold a photo that only
-   this finding blocked. If its name is not the one of an upload, the batch
-   stops on it with `original_already_clean`, before it changes the submission:
+   this finding blocked. If its name is not the one of an upload, the batch stops
+   on it with `original_already_clean`, before it changes the submission:
 
    ```sh
    # planned photos that are clean now
@@ -269,13 +267,12 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
 
    The last line is `false` as long as photos wait for their repair: read only
    `by_status.clean`. If it is missing nothing changes. Otherwise the owner
-   decides before the next batch, not before this retry, whether those photos
-   are repaired by hand or the tool needs another reviewed change.
+   decides before the next batch, not before this retry, whether those photos are
+   repaired by hand or the tool needs another reviewed change.
 
    When a profile stopped a batch, the copy had the same one as its original,
-   byte for byte. So look now for the profiles that would stop the next batches,
-   and review them together. This prints only digests and how many photos have
-   each:
+   byte for byte. So look now for the profiles that would stop the next batches, and
+   review them together. This prints only digests and how many photos have each:
 
    ```sh
    # profiles of the planned photos
@@ -291,14 +288,12 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    cut -f1 "$incident_evidence/planned-profiles.tsv" | sort | uniq -c
    ```
 
-   `e3b0c442…b855` is no profile, and the digests of the README are verified.
-   Any other will probably stop a batch: it does not block this retry, but
-   review it before the next one, as the README says. `unread` says nothing
-   about a photo. This is a forecast, not an audit: only the audit of each
-   stored copy decides. It says nothing about XMP, which is written again in the
-   copy.
-4. **Read the submission** in the SQL editor, with the ID in
-   `refused_submission`:
+   `e3b0c442…b855` is no profile, and the digests of the README are verified. Any
+   other will probably stop a batch: it does not block this retry, but review it
+   before the next one, as the README says. `unread` says nothing about a photo.
+   This is a forecast, not an audit: only the audit of each stored copy decides.
+   It says nothing about XMP, which is written again in the copy.
+4. **Read the submission** in the SQL editor, with the ID in `refused_submission`:
 
    ```sql
    -- refused submission
@@ -311,8 +306,8 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    ```
 
    It must be `pending`, with the `asset_id` and `url` of the entry and the `id`
-   and `url` of its `replacement`. In the Admin app the original is the cover.
-   Any difference is a reason to stop.
+   and `url` of its `replacement`. In the Admin app the original is the cover. Any
+   difference is a reason to stop.
 
    Then check the original saved on this machine, in the shell of point 2:
 
@@ -337,8 +332,8 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    It must answer `selected` 1, `actions` `{"verify_then_delete": 1}`,
    `by_state.associated` 1, `problems` `{"replacement_not_clean": 1}` and the
    other counts of the checkpoint. An entry in this state comes first whatever
-   `--submission` and `--retry` say, so **from here no `--execute` is
-   harmless**: an ordinary batch would start with it too.
+   `--submission` and `--retry` say, so **from here no `--execute` is harmless**:
+   an ordinary batch would start with it too.
 6. **Retry, only with the explicit go-ahead of the owner** on the answers above:
 
    ```sh
@@ -347,20 +342,20 @@ manifest, and keep the hold, the importer suspended and the cleanup unscheduled.
    ```
 
    It audits the stored copy again, saves it in `copies`, checks the digest of
-   the saved original, and only then deletes the one on the server. It uploads
-   and adds nothing. `selected` and `completed` must be 1, `stopped` `null` and
-   `problems` `{}`, with one more `done` and no `associated`. If it stops, the
-   entry stays where it is: do not insist.
+   the saved original, and only then deletes the one on the server. It uploads and adds nothing. `selected` and `completed` must be
+   1, `stopped` `null` and `problems` `{}`, with one more `done` and no
+   `associated`. If it stops, the entry stays where it is: do not insist.
 7. **Compare before accepting.** `repair check` must answer `"inconsistent": 0`
-   and `originals.missing` 0. Copy `open-entries.tsv` to the incident folder,
-   then `open_entries` rewrites it with every pair still `done`, the ones of the
-   interrupted batch included: compare each. In the Admin app the submission is
-   still pending, with the copy as its only photo and an acceptable cover. Only
-   then record the pairs with `repair accept`, as in step 6 of the repair.
+   and `originals.missing` 0. Copy `open-entries.tsv` to the incident folder, then
+   `open_entries` rewrites it with every pair still `done`, the ones of the
+   interrupted batch included: compare each. In the Admin app the
+   submission is still pending, with the copy as its only photo and an acceptable
+   cover. Only then record the pairs with `repair accept`, as in step 6 of the
+   repair.
 8. **Go on with the batches** only with another go-ahead. They upload, so with
    the preset checked as in
-   [Check of the content preset](#check-of-the-content-preset-task-19), and
-   after the decisions of point 3. The limit of a batch is at most the number of
+   [Check of the content preset](#check-of-the-content-preset-task-19), and after
+   the decisions of point 3. The limit of a batch is at most the number of
    planned photos before the first one whose profile is unknown or `unread`:
 
    ```sh
@@ -385,17 +380,16 @@ For a batch of step 1.13 that stopped with `replacement_not_clean` on a copy
 whose only findings are `XMP-iptcExt:DigitalSourceType` and `XMP-x:XMPToolkit`,
 in the packet that the reviewed commit has added as the
 [verified one](README.md#verified-xmp-packet) (task 3.9). It is not the case of
-the colour profile: here the copy has no text of a profile, and its original
-held another packet, so nothing in the original tells which copies will be
-refused.
+the colour profile: here the copy has no text of a profile, and its original held
+another packet, so nothing in the original tells which copies will be refused.
 
 Do not decide from the two values: a packet with other text can show the same
 ones. Only the new audit of the stored copy, in point 2, says that its bytes are
 the verified ones. Follow the
 [eight points above](#resume-after-a-copy-refused-for-its-colour-profile), with
-a new `incident` name. They do not depend on the cause, and neither do the
-gates: nothing changes before the go-ahead of point 6, and the original is
-deleted only after the copy passes.
+a new `incident` name. They do not depend on the cause, and neither do the gates:
+nothing changes before the go-ahead of point 6, and the original is deleted only
+after the copy passes.
 
 Another code of IPTC, another program or another field stops the batch again.
 That is right: stop, and have that packet reviewed first.
@@ -508,8 +502,8 @@ That is right: stop, and have that packet reviewed first.
      7, run `prepare late` again.
 6. In the Cloudinary content preset, set the incoming transformation to
    `fl_force_strip.awebp,f_webp`, the same that the functions sign, and the
-   allowed formats to `jpg,png,webp,heic,gif`. Change nothing else, save, and
-   read the preset again.
+   allowed formats to `jpg,png,webp,heic,gif`. Change nothing else, save, and read
+   the preset again.
 7. Together, deploy `prepare-cloudinary-upload`, `submit-content`,
    `admin-content-submissions` and `import-external-events`, and release the
    Admin app of the same version. `submit-content` and
@@ -542,8 +536,7 @@ That is right: stop, and have that packet reviewed first.
    rollout, so it can only show that a historical upload is copied clean.
    - Record `old signature: not verified`.
    - Check the copy and the replay with a new photo, whose upload becomes the
-     sample of section 3:
-     `prepare fresh && upload fresh && submit fresh && submit fresh`.
+     sample of section 3: `prepare fresh && upload fresh && submit fresh && submit fresh`.
    - Go on with the next steps, which do not depend on it. Task 5.1 stays open
      and section 2 does not start, until a reviewed change to that task either
      accepts the missing evidence with its reason or defines another test. The
@@ -588,8 +581,8 @@ That is right: stop, and have that packet reviewed first.
     if something stays, find out what it is and do not go on. Record the result:
     section 3 needs it.
 12. Audit the images of every pending submission, whatever their host or URL
-    form: a filter here could leave one out. Set `expected` to the count, and
-    save the export as `pending-urls.csv` in the `evidence` folder.
+    form: a filter here could leave one out. Set `expected` to the count, and save
+    the export as `pending-urls.csv` in the `evidence` folder.
 
     ```sql
     -- audit population
@@ -656,22 +649,21 @@ That is right: stop, and have that packet reviewed first.
     of step 4 returns no row, no repair entry is open or still to compare, and
     the usage conditions of every photo replaced or left out were reviewed, lift
     the hold of step 1. A submission with a photo that must not be published
-    stays on hold. The section is complete only if the check of the preset is
-    passed, and step 8 is verified too or its missing evidence was settled by a
-    reviewed change. Record in the PR the outcomes of steps 4, 8, 9, 11, 12, 13
-    and 14: of step 13, only the counts.
+    stays on hold. The section
+    is complete only if the check of the preset is passed, and step 8 is
+    verified too or its missing evidence was settled by a reviewed change. Record in the PR the outcomes of steps 4, 8,
+    9, 11, 12, 13 and 14: of step 13, only the counts.
 
 ### Check of the content preset (task 1.9)
 
 A signed upload gets both the transformation of the preset and the signed one:
-Cloudinary
-[merges them](https://cloudinary.com/documentation/upload_presets#upload_preset_precedence).
+Cloudinary [merges them](https://cloudinary.com/documentation/upload_presets#upload_preset_precedence).
 Task 1.8 verified the signed one with a preset of `fl_force_strip,f_webp`, not
 with the aligned preset, and an accepted upload does not say what was stored. So
 right after the preset has the transformation of step 1.6 and the functions of
-step 1.7 are deployed, inspect the stored originals of a synthetic JPEG and of
-an animated GIF, both with author and location. It needs the functions of steps
-1.5 and 1.12:
+step 1.7 are deployed, inspect the stored originals of a synthetic JPEG and of an
+animated GIF, both with author and location. It needs the functions of steps 1.5
+and 1.12:
 
 ```sh
 # stored images
@@ -693,17 +685,17 @@ prepare preset_gif gif_animated.gif && signs_stripping preset_gif && upload pres
 ```
 
 `stored` prints the type only if the audit finds the original clean. The JPEG
-must be `image/webp` or `image/jpeg`. The GIF must be `image/webp` and last
-about 0.6 seconds: without a duration it is one still frame. Then
-`submit preset_gif`, read the URL of its copy in `submissions_assets`, and run
+must be `image/webp` or `image/jpeg`. The GIF must be `image/webp` and last about
+0.6 seconds: without a duration it is one still frame. Then `submit preset_gif`,
+read the URL of its copy in `submissions_assets`, and run
 `stored "$copy_url" preset_gif_copy`: also `image/webp`, clean and of the same
-duration. Open the `.stored` files: they must show the pictures of the fixtures,
-and the GIF its three frames. Reject that submission, and record in the PR only
-the types, the durations and `clean`.
+duration. Open the `.stored` files: they must show the pictures of the
+fixtures, and the GIF its three frames. Reject that submission, and record in
+the PR only the types, the durations and `clean`.
 
-If anything differs, **put `fl_force_strip,f_webp` back in the preset**, the
-value verified with the present signature, record the failure and stop. Task 1.9
-and section 1 stay open.
+If anything differs, **put `fl_force_strip,f_webp` back in the preset**, the value
+verified with the present signature, record the failure and stop. Task 1.9 and
+section 1 stay open.
 
 ### Repair of the photos that block the audit (step 1.13)
 
@@ -724,24 +716,23 @@ the final check is not accepted before.
 
 **Exclusion.** From the plan to the last `repair check`:
 
-- the hold of step 1 covers every submission with an open entry, imported or
-  not;
+- the hold of step 1 covers every submission with an open entry, imported or not;
 - one person runs the batch, with one workspace, and nobody else edits photos or
   moderates pending submissions in the Admin app, whose open editors are closed
-  first. No server lock covers an addition and a deletion together: if another
-  session deleted the new photo in that instant, the tool would notice, but only
-  after deleting the old one, and the photo would have to come back from the
-  saved file;
+  first. No server lock covers an
+  addition and a deletion together: if another session deleted the new photo in
+  that instant, the tool would notice, but only after deleting the old one, and
+  the photo would have to come back from the saved file;
 - the importer stays active, except while you
   [resume after the image correction](#resume-after-the-image-correction), until
   the gate described there. It never touches the photos of a pending submission
   that has some. At worst it adds its own photo to a submission whose only photo
   is being replaced, and nothing is lost.
 
-1. Define the commands. `evidence` must be an absolute path,
-   `release_project_ref` is the project that every command is limited to, and
-   `SUPABASE_PUBLISHABLE_KEY` and `CLOUDINARY_CLOUD_NAME` are those of step 5.
-   The block exports the key, which the tool reads from its environment.
+1. Define the commands. `evidence` must be an absolute path, `release_project_ref`
+   is the project that every command is limited to, and `SUPABASE_PUBLISHABLE_KEY`
+   and `CLOUDINARY_CLOUD_NAME` are those of step 5. The block exports the key,
+   which the tool reads from its environment.
 
    ```sh
    # repair commands
@@ -809,11 +800,12 @@ the final check is not accepted before.
    version of the tool is refused as `manifest_incompatible`: if nothing was
    executed with it, plan in another folder. `to_repair` counts the
    associations, their distinct URLs, the submissions, those at the five-photo
-   limit and those whose photos will be in another order: a new photo goes last,
-   and the app shows the first one as the cover. `blocked` counts what needs a
-   repair by hand. `audit_incomplete` means that a photo could not be downloaded
-   or read: plan again, and if it repeats look for `error` in the private report
-   of step 1.12. `open_entries` writes the detail to `open-entries.tsv`.
+   limit and those whose photos will be in another order: a new photo goes
+   last, and the app shows the first one as the cover. `blocked` counts what
+   needs a repair by hand. `audit_incomplete` means that a photo could not be
+   downloaded or read: plan again, and if it repeats look for `error` in the
+   private report of step 1.12. `open_entries` writes the detail to
+   `open-entries.tsv`.
 4. Dry run. It reads the submissions as they are now and changes nothing.
 
    ```sh
@@ -823,14 +815,14 @@ the final check is not accepted before.
    `actions` says what would happen to each photo, if its submission does not
    change in the meantime:
 
-   | `actions`                                                             | What the batch does                                                                                             |
-   | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-   | `add_then_delete`                                                     | Adds the copy, checks it, then deletes the old photo.                                                           |
-   | `delete_then_add`                                                     | The submission has five photos. The old one goes first, and is missing until the copy arrives.                  |
-   | `undetermined`                                                        | One of the five photos can be a copy whose answer was lost. If it is, the old photo goes last, otherwise first. |
-   | `add_missing_photo`                                                   | The old photo is already gone: adds the copy, or finds it.                                                      |
-   | `verify_then_delete`, `confirm`                                       | The copy is there: checks what is left to check, and deletes the old photo if it is still there.                |
-   | `original_missing`, `unsupported_reference`, `submission_not_pending` | Nothing. The batch stops there with that reason.                                                                |
+   | `actions` | What the batch does |
+   | --- | --- |
+   | `add_then_delete` | Adds the copy, checks it, then deletes the old photo. |
+   | `delete_then_add` | The submission has five photos. The old one goes first, and is missing until the copy arrives. |
+   | `undetermined` | One of the five photos can be a copy whose answer was lost. If it is, the old photo goes last, otherwise first. |
+   | `add_missing_photo` | The old photo is already gone: adds the copy, or finds it. |
+   | `verify_then_delete`, `confirm` | The copy is there: checks what is left to check, and deletes the old photo if it is still there. |
+   | `original_missing`, `unsupported_reference`, `submission_not_pending` | Nothing. The batch stops there with that reason. |
 
    A refusal, for example of the format, is known only during the run.
 5. **Pilot**, only with the go-ahead of the owner on the plan. Choose from
@@ -881,31 +873,31 @@ the final check is not accepted before.
 
    To stop, wait for the end of a batch, or interrupt it: every change is
    recorded before the next one starts. To resume, run the same command. A photo
-   that may be missing or double on its submission always goes first, and
-   nothing already done is repeated. In a new shell repeat step 1 and
-   `admin_login`. Never copy, edit or delete the workspace while an entry is
-   open. If it is lost, stop: compare the Admin app with the last
-   `open-entries.tsv` before you plan again.
+   that may be missing or double on its submission always goes first, and nothing
+   already done is repeated. In a new shell repeat step 1 and `admin_login`.
+   Never copy, edit or delete the workspace while an entry is open. If it is
+   lost, stop: compare the Admin app with the last `open-entries.tsv` before you
+   plan again.
 7. The first failure ends a batch, with its reason in `stopped`:
 
-   | `stopped`                                                                                                                                                                                                                       | What to do                                                                                                                                                                                                                                                                                                                       |
-   | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `authentication_refused`, `credentials_missing`                                                                                                                                                                                 | `admin_login`, then the same command. If credentials are still missing, set `SUPABASE_PUBLISHABLE_KEY` and repeat step 1.                                                                                                                                                                                                        |
-   | `outcome_unknown`, `original_not_deleted`, `replacement_not_inspected`                                                                                                                                                          | The same command: it reads the real state before it goes on. After the third time, stop.                                                                                                                                                                                                                                         |
-   | `download_failed`, `upload_not_prepared`, `upload_refused`, `asset_unavailable`, `asset_copy_unavailable`                                                                                                                       | The entry waits and the others go on: try it again later with `--retry`. If its photo may already be missing, every batch starts with it instead, until it succeeds.                                                                                                                                                             |
-   | `place_taken`                                                                                                                                                                                                                   | Someone added a photo. Agree with them which one goes, then the same command.                                                                                                                                                                                                                                                    |
-   | `photo_not_new`                                                                                                                                                                                                                 | The server answered with a photo that was already there, or of another repair. It does **not** mean that the two show the same picture: delete nothing for this reason. Find out what happened, then `--retry`, or repair by hand.                                                                                               |
-   | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below.                                                                                                                                                                                                                                                                                                           |
-   | `saved_original_damaged`                                                                                                                                                                                                        | Nothing was deleted. Find out what changed the file, then `repair save` (step 8) downloads it again, and the same command goes on. If it cannot be downloaded, stop.                                                                                                                                                             |
-   | `replacement_missing`, `replacement_not_a_copy`, `submission_missing`                                                                                                                                                           | Another session or a disk changed something. Find out what before you go on, then repair by hand.                                                                                                                                                                                                                                |
-   | `replacement_not_clean`, `submission_not_pending`                                                                                                                                                                               | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a [colour profile](#resume-after-a-copy-refused-for-its-colour-profile) or a [verified XMP packet](#resume-after-a-copy-refused-for-its-xmp-packet) there is a procedure. |
+   | `stopped` | What to do |
+   | --- | --- |
+   | `authentication_refused`, `credentials_missing` | `admin_login`, then the same command. If credentials are still missing, set `SUPABASE_PUBLISHABLE_KEY` and repeat step 1. |
+   | `outcome_unknown`, `original_not_deleted`, `replacement_not_inspected` | The same command: it reads the real state before it goes on. After the third time, stop. |
+   | `download_failed`, `upload_not_prepared`, `upload_refused`, `asset_unavailable`, `asset_copy_unavailable` | The entry waits and the others go on: try it again later with `--retry`. If its photo may already be missing, every batch starts with it instead, until it succeeds. |
+   | `place_taken` | Someone added a photo. Agree with them which one goes, then the same command. |
+   | `photo_not_new` | The server answered with a photo that was already there, or of another repair. It does **not** mean that the two show the same picture: delete nothing for this reason. Find out what happened, then `--retry`, or repair by hand. |
+   | `unsupported_reference`, `original_unavailable`, `original_not_an_image`, `unsupported_format`, `size_changed`, `original_missing`, `original_changed`, `original_differs`, `original_already_clean`, `asset_metadata_conflict` | Repair by hand, below. |
+   | `saved_original_damaged` | Nothing was deleted. Find out what changed the file, then `repair save` (step 8) downloads it again, and the same command goes on. If it cannot be downloaded, stop. |
+   | `replacement_missing`, `replacement_not_a_copy`, `submission_missing` | Another session or a disk changed something. Find out what before you go on, then repair by hand. |
+   | `replacement_not_clean`, `submission_not_pending` | **Stop everything.** The sanitization does not work as verified, or a submission was accepted during the hold. The owner decides. Only for the text of a [colour profile](#resume-after-a-copy-refused-for-its-colour-profile) or a [verified XMP packet](#resume-after-a-copy-refused-for-its-xmp-packet) there is a procedure. |
 
    For `asset_copy_unavailable`, the log of `admin-content-submissions` says why
    after the code. `stored_format` does not pass by itself: do not go on with
    `--retry`, find out why Cloudinary did not store a WebP.
 
-   The other answers (`manifest_corrupt`, `project_mismatch`,
-   `workspace_in_use`, `export_stale` and the like) come before any change.
+   The other answers (`manifest_corrupt`, `project_mismatch`, `workspace_in_use`,
+   `export_stale` and the like) come before any change.
 8. **By hand**, for the entries that the tool leaves open and those that you
    contested. `old_photo` is always the photo of the entry, even if it is gone.
 
@@ -940,13 +932,12 @@ the final check is not accepted before.
       The tool closes it only if the original is saved, the old photo and any
       earlier copy are gone, and the new one was added after the plan and is a
       clean copy.
-   4. Compare and accept it as in step 6: `settle` puts the new copy in
-      `copies`.
+   4. Compare and accept it as in step 6: `settle` puts the new copy in `copies`.
 
    If the new photo is wrong again, contest it. The Admin app names an upload
-   after its bytes, so the server can have an older one, or a photo, for the
-   same file. This makes a file with other bytes and the same picture, whose
-   label the server removes. Here `original_file` is the one in `originals`:
+   after its bytes, so the server can have an older one, or a photo, for the same
+   file. This makes a file with other bytes and the same picture, whose label the
+   server removes. Here `original_file` is the one in `originals`:
 
    ```sh
    exiftool -XMP:Label=again -o "${new_file:?}" "${original_file:?}"
@@ -964,13 +955,13 @@ the final check is not accepted before.
 
      The final check counts it as `removed`, never as replaced;
    - **an original that cannot be saved**, neither downloaded nor from another
-     source. Its usage conditions are unknown, which is not the same as none:
-     the owner decides whether the content may be published. That decision says
-     nothing about what a copy shows, and without the original nobody can
-     compare it. So the photo is left out: delete also any copy of it, and add
+     source. Its usage conditions are unknown, which is not the same as none: the
+     owner decides whether the content may be published. That decision says
+     nothing about what a copy shows, and without the original nobody can compare
+     it. So the photo is left out: delete also any copy of it, and add
      `--without-original "$decision"` to the `settle` command with `--removed`.
-     With `--replacement` the tool refuses it (`original_needed_to_compare`),
-     and the entry stays open.
+     With `--replacement` the tool refuses it (`original_needed_to_compare`), and
+     the entry stays open.
 9. **Review the usage conditions.** A copy has no author, licence or
    instructions left, and neither a clean audit nor an original without metadata
    is a permission to publish. When no entry is open, this lists those of every
@@ -998,15 +989,14 @@ the final check is not accepted before.
 
    `without original` must be the number of the decisions of the owner to go
    without one, and `missing` 0: these are files that should be there and are
-   lost, damaged or not read, listed in `usage-missing.txt`. Both must agree
-   with `originals` of `repair check`. A damaged file can still have a row,
-   which says nothing about the original. A person reads each row, manual
-   repairs and photos left out included, and records the decision in that
-   private file: nothing to keep, attribution to add to the content, or not to
-   be published. An empty row says that the file records nothing: judge it from
-   the source of the submission. Do it before the promotion of that submission.
-   The link to the source and the provenance of imported submissions do not
-   change.
+   lost, damaged or not read, listed in `usage-missing.txt`. Both must agree with
+   `originals` of `repair check`. A damaged file can still have a row, which
+   says nothing about the original. A person reads each row, manual repairs and photos left out
+   included, and records the decision in that private file: nothing to keep,
+   attribution to add to the content, or not to be published. An empty row says
+   that the file records nothing: judge it from the source of the submission.
+   Do it before the promotion of that submission. The link to the source and the
+   provenance of imported submissions do not change.
 10. **Finish.** `repair check` reads every repaired submission again:
 
     ```sh
@@ -1019,9 +1009,9 @@ the final check is not accepted before.
     `originals.without_original` must be the numbers of the decisions of step 8.
     Then repeat all of step 1.12, with a new count and a new export. **Go on to
     step 1.14 only when both are accepted.** If one is not, the hold stays, task
-    5.1 stays open and section 2 does not start. A photo that is not in the
-    plan, for example of a later submission, needs a new plan, made after this
-    check with `repair_workspace` set to another empty folder inside `evidence`.
+    5.1 stays open and section 2 does not start. A photo that is not in the plan,
+    for example of a later submission, needs a new plan, made after this check
+    with `repair_workspace` set to another empty folder inside `evidence`.
 
 Keep the workspace until section 3 is finished, then delete it with the rest of
 the `evidence` folder: it holds the original photos and their metadata. The
