@@ -806,7 +806,15 @@ void main() {
                 focused: focused,
               );
               expect(focusRingArea(tester, button), area);
-              if (focused) await expectFocusRing(tester, button, unfocused!);
+              if (focused) {
+                await expectFocusRing(
+                  tester,
+                  button,
+                  look,
+                  saved: saved,
+                  unfocused: unfocused,
+                );
+              }
 
               var expected = resting;
               for (final (state, opacity) in [
@@ -906,7 +914,7 @@ void main() {
                   .descendant(of: button, matching: find.byType(type))
                   .evaluate()) {
             final rect = tester.getRect(find.byWidget(content.widget));
-            expect(edge.deflate(4).expandToInclude(rect), edge.deflate(4));
+            expect(edge.deflate(5).expandToInclude(rect), edge.deflate(5));
           }
         }
 
@@ -915,7 +923,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         final corners = <double>{};
         for (var frame = 0; frame < 12; frame++) {
-          await expectWholeFocusRing(tester, button);
+          await expectFocusRing(tester, button, look, saved: saved);
           corners.add(paintedCornerRadius(tester, button));
           await tester.pump(const Duration(milliseconds: 20));
         }
@@ -926,7 +934,7 @@ void main() {
         await press.cancel();
         for (var frame = 0; frame < 12; frame++) {
           await tester.pump(const Duration(milliseconds: 20));
-          await expectWholeFocusRing(tester, button);
+          await expectFocusRing(tester, button, look, saved: saved);
         }
         await tester.pumpWidget(const SizedBox());
       }
@@ -953,7 +961,7 @@ void main() {
       ]) {
         expect(focus.hasPrimaryFocus, isTrue);
         expectFavouriteLook(tester, button, look, saved: false, focused: true);
-        await expectWholeFocusRing(tester, button);
+        await expectFocusRing(tester, button, look, saved: false);
 
         final touch = await tester.startGesture(touched);
         await touch.cancel();
@@ -963,7 +971,7 @@ void main() {
 
         await moveKeyboardFocus(tester);
       }
-      await expectWholeFocusRing(tester, button);
+      await expectFocusRing(tester, button, look, saved: false);
     });
 
     testOwnerUI('the ${look.name} button follows a theme change', (

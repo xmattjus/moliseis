@@ -111,7 +111,13 @@ void main() {
         final area = focusRingArea(tester, button);
         final unfocused = await paintedArea(tester, area);
         await focusWithKeyboard(tester, button);
-        await expectFocusRing(tester, button, unfocused);
+        await expectFocusRing(
+          tester,
+          button,
+          FavouriteLook.labelled,
+          saved: false,
+          unfocused: unfocused,
+        );
         expect(focusRingArea(tester, button), area);
         expect(tester.getRect(find.byType(HorizontalButtonList)), row);
       });
@@ -152,10 +158,20 @@ void main() {
           );
           await focusWithKeyboard(tester, button);
           await tester.pumpAndSettle();
-          await expectWholeFocusRing(tester, button);
+          await expectFocusRing(
+            tester,
+            button,
+            FavouriteLook.labelled,
+            saved: false,
+          );
           await moveKeyboardFocus(tester);
           await moveKeyboardFocus(tester, back: true);
-          await expectWholeFocusRing(tester, button);
+          await expectFocusRing(
+            tester,
+            button,
+            FavouriteLook.labelled,
+            saved: false,
+          );
         }
       }
     });

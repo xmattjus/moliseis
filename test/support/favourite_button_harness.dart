@@ -110,18 +110,24 @@ Future<void> moveKeyboardFocus(WidgetTester tester, {bool back = false}) async {
 Rect focusRingArea(WidgetTester tester, Finder button) =>
     tester.getRect(find.byWidget(buttonMaterial(tester, button))).inflate(8);
 
-/// Expects [button] to paint its whole focus ring now: 2 dp dark at its edge,
-/// then 2 dp light, and nothing of it further out or in.
+/// Expects [button] to paint the whole focus ring of [look] now, and nothing of
+/// it further out or in.
 ///
-/// At every point one of the two strokes must reach 3:1 against the background
-/// of the button, and one against what surrounds it. Returns the points
-/// examined on the dark and on the light stroke.
-Future<List<(Offset, Offset)>> expectWholeFocusRing(
+/// Compares only colours that touch. On photographs the background of the
+/// button lies on both sides of the ring, and the ring must reach 3:1 against
+/// both. Elsewhere, at every point, one of its two edges must.
+///
+/// With [unfocused], the same pixels in the same state without focus, one
+/// stroke must also reach 3:1 against them at every point.
+Future<void> expectFocusRing(
   WidgetTester tester,
   Finder button,
-) async {
+  FavouriteLook look, {
+  required bool saved,
+  Color Function(Offset at)? unfocused,
+}) async {
   final colors = Theme.of(tester.element(button)).colorScheme;
-  final (dark, light) = (colors.onSecondaryFixed, colors.secondaryFixed);
+  final ring = look.focusRing(colors, saved: saved);
   final edge = tester.getRect(find.byWidget(buttonMaterial(tester, button)));
   final corner = paintedCornerRadius(tester, button);
   final painted = await paintedArea(tester, focusRingArea(tester, button));
@@ -147,68 +153,44 @@ Future<List<(Offset, Offset)>> expectWholeFocusRing(
     ];
   }
 
-  final strokes = [(1.0, dark), (3.0, light)];
-  for (final (by, color) in strokes) {
-    for (final at in outline(by)) {
+  for (final (:from, :to, :color) in ring) {
+    for (final at in [...outline(from + 1), ...outline(to - 1)]) {
       expect(painted(at), isSameColorAs(color), reason: 'at $at of $edge');
     }
   }
-  for (final at in [...outline(-1), ...outline(5)]) {
-    final beside = painted(at);
-    for (final (_, color) in strokes) {
-      expect(beside, isNot(isSameColorAs(color)), reason: 'at $at of $edge');
+  final outside = outline(ring.first.from - 1);
+  final inside = outline(ring.last.to + 1);
+  final strokes = [for (final stroke in ring) outline(stroke.from + 1)];
+  final screen = Offset.zero & tester.binding.renderViews.single.size;
+  for (var point = 0; point < outside.length; point++) {
+    // At the edge of the screen the ring has no neighbour there.
+    if (!screen.contains(outside[point])) continue;
+    final (outer, inner) = (painted(outside[point]), painted(inside[point]));
+    final reason = '$outer, ring, $inner at ${outside[point]} of $edge';
+    for (final stroke in ring) {
+      expect(outer, isNot(isSameColorAs(stroke.color)), reason: reason);
+      expect(inner, isNot(isSameColorAs(stroke.color)), reason: reason);
     }
+    final edges = [
+      contrastRatio(ring.first.color, outer),
+      contrastRatio(ring.last.color, inner),
+    ];
     expect(
-      math.max(contrastRatio(dark, beside), contrastRatio(light, beside)),
+      edges.reduce(look == FavouriteLook.overlay ? math.min : math.max),
       greaterThanOrEqualTo(3),
-      reason: 'beside $beside at $at of $edge',
+      reason: reason,
     );
-  }
-  return [
-    for (final (index, at) in outline(1).indexed) (at, outline(3)[index]),
-  ];
-}
-
-/// Like [expectWholeFocusRing], and expects the ring to stand out from
-/// [unfocused], the same pixels in the same state without focus.
-///
-/// At every point one stroke must reach 3:1. Over a [patterned] image, where
-/// the two strokes can lie on different details, single points may miss it if
-/// the area that reaches 3:1 is as large as a 2 dp line along the edge.
-Future<void> expectFocusRing(
-  WidgetTester tester,
-  Finder button,
-  Color Function(Offset at) unfocused, {
-  bool patterned = false,
-}) async {
-  final points = await expectWholeFocusRing(tester, button);
-  final area = focusRingArea(tester, button);
-  final painted = await paintedArea(tester, area);
-  double change(Offset at) => contrastRatio(painted(at), unfocused(at));
-
-  final weakest = points
-      .map((point) => math.max(change(point.$1), change(point.$2)))
-      .reduce(math.min);
-  if (!patterned || weakest >= 3) {
-    expect(weakest, greaterThanOrEqualTo(3));
-    return;
-  }
-  final colors = Theme.of(tester.element(button)).colorScheme;
-  var line = 0;
-  var contrasting = 0;
-  // Only whole pixels of a stroke count, not those that smooth its edges.
-  for (var y = area.top + 1 / 6; y < area.bottom; y += 1 / 3) {
-    for (var x = area.left + 1 / 6; x < area.right; x += 1 / 3) {
-      final at = Offset(x, y);
-      final color = painted(at);
-      final isDark = color == colors.onSecondaryFixed;
-      if (isDark) line++;
-      if ((isDark || color == colors.secondaryFixed) && change(at) >= 3) {
-        contrasting++;
-      }
+    if (unfocused != null) {
+      expect(
+        [
+          for (final stroke in strokes)
+            contrastRatio(painted(stroke[point]), unfocused(stroke[point])),
+        ].reduce(math.max),
+        greaterThanOrEqualTo(3),
+        reason: 'change, $reason',
+      );
     }
   }
-  expect(contrasting, greaterThanOrEqualTo(line), reason: 'weakest $weakest');
 }
 
 /// The three presentations of the favourite toggle.
@@ -242,6 +224,18 @@ enum FavouriteLook {
       : this == overlay
       ? Colors.white
       : colors.onSurfaceVariant;
+
+  /// The strokes of the focus ring from the outside in, each with its distance
+  /// from the edge of the button.
+  List<({double from, double to, Color color})> focusRing(
+    ColorScheme colors, {
+    required bool saved,
+  }) => this == overlay
+      ? [(from: 2, to: 5, color: contentColor(colors, saved: saved))]
+      : [
+          (from: 0, to: 2, color: colors.onSecondaryFixed),
+          (from: 2, to: 4, color: colors.secondaryFixed),
+        ];
 }
 
 /// Expects [button] to look and be exposed as [saved] and [usable], with the
@@ -290,7 +284,7 @@ void expectFavouriteLook(
   // button must not carry its layers.
   expect(
     find.descendant(of: button, matching: find.byType(AnimatedContainer)),
-    findsNWidgets(focused ? 2 : 0),
+    findsNWidgets(focused ? look.focusRing(colors, saved: saved).length : 0),
   );
 
   final labelled = look == FavouriteLook.labelled;

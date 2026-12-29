@@ -129,9 +129,9 @@ Keyboard focus SHALL be shown by a ring that follows the shape of the favourite 
 - **WHEN** keyboard focus reaches the control of saved content on a list, a photographic card or the Post page
 - **THEN** the ring marks it, and the saved background and the filled heart stay recognizable
 
-### Requirement: Focus ring is the same everywhere and never cut
+### Requirement: Focus ring is inside the control and never cut
 
-The focus ring SHALL lie entirely inside the control, with a dark stroke along its edge and a light stroke within, in the same two colours on lists, photographs and the Post page, in both themes, whether or not the content is saved. It SHALL NOT touch the heart or label. It SHALL be whole wherever keyboard focus scrolls the control.
+The focus ring SHALL lie entirely inside the control, in both themes, whether or not the content is saved. On photographs it SHALL be one stroke in the colour of the heart, with the control's background on both sides. On lists and the Post page it SHALL be a dark stroke along the edge and a light stroke within. It SHALL NOT touch the heart or label. It SHALL be whole wherever keyboard focus scrolls the control.
 
 #### Scenario: Focus moves backwards through a list
 
@@ -145,22 +145,36 @@ The focus ring SHALL lie entirely inside the control, with a dark stroke along i
 
 #### Scenario: Focus on a photographic card
 
-- **WHEN** keyboard focus reaches the control of a photographic card
-- **THEN** the ring lies on the scrim or saved background of the control, without covering the image around it
+- **WHEN** keyboard focus reaches the control of a photographic card, also while cards scroll sideways
+- **THEN** the ring is whole on the scrim or saved background of the control, and does not touch the image around it
 
 ### Requirement: Focus ring contrast
 
-At every point of the focus ring, also while the control is hovered or pressed, one of its strokes SHALL reach at least 3:1 contrast against the control's background, one against what surrounds the control, and one against the same place without focus. Over a photograph with strong local detail, single points MAY miss the last if the area that reaches it is at least that of a 2 dp line along the control's edge.
+At every point, at rest, hovered or once a press has settled, the focus ring SHALL reach at least 3:1 contrast against the colours it touches. On photographs that is the control's background on both sides. On lists and the Post page it is what surrounds the control, for the outer stroke, or the control's background, for the inner one.
 
 #### Scenario: Focus over a bright photograph
 
 - **WHEN** an unsaved control on a photographic card has keyboard focus and is pressed over a white image
-- **THEN** at every point one stroke reaches at least 3:1 against the scrim, and one against the same place without focus
+- **THEN** at every point the ring reaches at least 3:1 against the scrim on both sides
+
+#### Scenario: Focus on a saved control over a dark photograph
+
+- **WHEN** a saved control on a photographic card has keyboard focus in the light theme over a dark image
+- **THEN** at every point the ring reaches at least 3:1 against the saved background on both sides
 
 #### Scenario: Focus over a detailed photograph
 
-- **WHEN** an unsaved control has keyboard focus and is hovered and pressed over an image of small white and black squares
-- **THEN** the part of the ring that reaches 3:1 against the same place without focus is as large as a 2 dp line along the edge
+- **WHEN** a control on a photographic card has keyboard focus and is hovered and pressed over an image of small white and black squares
+- **THEN** no point of the ring falls below 3:1 against the control's background
+
+### Requirement: Focus changes the control visibly
+
+At every point of the focus ring, at rest, hovered or once a press has settled, one of its strokes SHALL reach at least 3:1 contrast against the same place in the same state without focus.
+
+#### Scenario: Focus on a hovered and pressed control
+
+- **WHEN** a hovered and pressed control receives the focus ring, on any surface
+- **THEN** at every point one stroke reaches at least 3:1 against the same control without focus
 
 ### Requirement: Control shape follows its container
 

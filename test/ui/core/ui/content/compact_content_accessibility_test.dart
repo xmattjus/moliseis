@@ -491,7 +491,13 @@ void main() {
             focusRingArea(tester, button),
           );
           await focusWithKeyboard(tester, button);
-          await expectFocusRing(tester, button, unfocused);
+          await expectFocusRing(
+            tester,
+            button,
+            FavouriteLook.list,
+            saved: saved,
+            unfocused: unfocused,
+          );
           FocusManager.instance.primaryFocus!.unfocus();
           await tester.pump();
           await tester.tap(button);
@@ -503,44 +509,49 @@ void main() {
     }
   }
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets('no list ring is cut by the screen when focus moves forwards '
-        'or backwards: ${scale}x', (tester) async {
-      await pumpCompactContent(
-        tester,
-        _grid([
-          for (var id = 1; id <= 12; id++)
-            makePlace(remoteId: id, name: 'Luogo $id'),
-        ]),
-        size: const Size(360, 600),
-        scale: scale,
-      );
-      await focusWithKeyboard(tester, find.bySubtype<IconButton>().first);
-      final visited = <int>[];
-      for (final back in [false, true]) {
-        // A row and its favourite are two stops.
-        for (var stop = 0; stop <= 22; stop++) {
-          final focused = find.ancestor(
-            of: find.byElementPredicate(
-              (element) =>
-                  element == FocusManager.instance.primaryFocus!.context,
-            ),
-            matching: find.byType(FavouriteButton),
-          );
-          if (focused.evaluate().isNotEmpty) {
-            visited.add(
-              tester.widget<FavouriteButton>(focused).content.remoteId,
+  for (final (look, surface) in [
+    (FavouriteLook.list, _grid),
+    (FavouriteLook.overlay, _nearby),
+  ]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('no ${look.name} ring is cut by the screen when focus moves '
+          'forwards or backwards: ${scale}x', (tester) async {
+        await pumpCompactContent(
+          tester,
+          surface([
+            for (var id = 1; id <= 12; id++)
+              makePlace(remoteId: id, name: 'Luogo $id'),
+          ]),
+          size: const Size(360, 600),
+          scale: scale,
+        );
+        await focusWithKeyboard(tester, find.bySubtype<IconButton>().first);
+        final visited = <int>[];
+        for (final back in [false, true]) {
+          // A content item and its favourite are two stops.
+          for (var stop = 0; stop <= 22; stop++) {
+            final focused = find.ancestor(
+              of: find.byElementPredicate(
+                (element) =>
+                    element == FocusManager.instance.primaryFocus!.context,
+              ),
+              matching: find.byType(FavouriteButton),
             );
-            await expectWholeFocusRing(tester, focused);
+            if (focused.evaluate().isNotEmpty) {
+              visited.add(
+                tester.widget<FavouriteButton>(focused).content.remoteId,
+              );
+              await expectFocusRing(tester, focused, look, saved: false);
+            }
+            if (stop < 22) await moveKeyboardFocus(tester, back: back);
           }
-          if (stop < 22) await moveKeyboardFocus(tester, back: back);
         }
-      }
-      expect(visited, [
-        for (var id = 1; id <= 12; id++) id,
-        for (var id = 12; id >= 1; id--) id,
-      ]);
-    });
+        expect(visited, [
+          for (var id = 1; id <= 12; id++) id,
+          for (var id = 12; id >= 1; id--) id,
+        ]);
+      });
+    }
   }
 
   group('a busy favourite target stores nothing more', () {
@@ -739,39 +750,43 @@ void main() {
           final mouse = await tester.createGesture(
             kind: PointerDeviceKind.mouse,
           );
-          final unfocused = <Color Function(Offset)>[];
-          for (final focused in [false, true]) {
-            if (focused) {
-              await mouse.removePointer();
-              await focusWithKeyboard(tester, button);
-            }
-            for (final enter in [
-              () async {},
-              () => mouse.addPointer(location: area.center),
-              () => mouse.down(area.center),
-            ].indexed) {
-              await enter.$2();
-              await tester.pump(const Duration(milliseconds: 150));
-              await tester.pump(const Duration(milliseconds: 200));
-              if (focused) {
-                await expectFocusRing(
-                  tester,
-                  button,
-                  unfocused[enter.$1],
-                  patterned: image == 'checked',
-                );
-              } else {
-                unfocused.add(await paintedArea(tester, area));
+          for (final saved in [false, true]) {
+            final unfocused = <Color Function(Offset)>[];
+            for (final focused in [false, true]) {
+              if (focused) await focusWithKeyboard(tester, button);
+              for (final (index, enter) in [
+                () async {},
+                () => mouse.addPointer(location: area.center),
+                () => mouse.down(area.center),
+              ].indexed) {
+                await enter();
+                await tester.pump(const Duration(milliseconds: 150));
+                await tester.pump(const Duration(milliseconds: 200));
+                if (focused) {
+                  await expectFocusRing(
+                    tester,
+                    button,
+                    FavouriteLook.overlay,
+                    saved: saved,
+                    unfocused: unfocused[index],
+                  );
+                } else {
+                  unfocused.add(await paintedArea(tester, area));
+                }
               }
+              await mouse.cancel();
+              await mouse.removePointer();
+              await tester.pump(const Duration(milliseconds: 300));
             }
-            await mouse.cancel();
-            await tester.pump(const Duration(milliseconds: 300));
-          }
-          await mouse.removePointer();
+            FocusManager.instance.primaryFocus!.unfocus();
+            await tester.pump();
+            if (saved) continue;
 
-          await tester.tap(button);
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+            await tester.tap(button);
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+          }
           expect(tester.takeException(), isNull);
         });
       }

@@ -106,6 +106,19 @@ class FavouriteButton extends StatelessWidget {
         ? BorderSide(color: colorScheme.outlineVariant)
         // Not null, which would bring back the default outline.
         : BorderSide.none;
+    // On photographs the button controls the colours on both sides of the ring,
+    // so one stroke in its own content colour is enough.
+    final focusRing = isOverlay
+        ? [BorderSide(color: foreground, width: 3, strokeAlign: -7 / 3)]
+        : [
+            BorderSide(
+              color: colorScheme.secondaryFixed,
+              width: 3,
+              strokeAlign: -5 / 3,
+            ),
+            // Covers the first dp of the light one.
+            BorderSide(color: colorScheme.onSecondaryFixed, width: 2),
+          ];
 
     OutlinedBorder shapeFor(Set<WidgetState> states) {
       if (isOverlay) {
@@ -134,7 +147,11 @@ class FavouriteButton extends StatelessWidget {
       shape: WidgetStateProperty.resolveWith(shapeFor),
       backgroundBuilder: (_, states, child) =>
           states.contains(WidgetState.focused)
-          ? _FocusRing(shape: shapeFor(states), child: child!)
+          ? _FocusRing(
+              shape: shapeFor(states),
+              strokes: focusRing,
+              child: child!,
+            )
           : child!,
     );
   }
@@ -186,15 +203,21 @@ class FavouriteButton extends StatelessWidget {
   }
 }
 
-/// The focus ring proposed for `material_ui`, above the state layers.
+/// A focus ring inside [shape], above the state layers.
 ///
-/// The fixed roles contrast more than the proposed `secondary` pair, which is
-/// too faint on photographs. Prefer the ring of `material_ui` once it has one,
-/// with these colours: https://github.com/flutter/flutter/issues/198090
+/// A stand-in until `material_ui` has its own, which should then replace it:
+/// https://github.com/flutter/flutter/issues/198090
 class _FocusRing extends StatefulWidget {
-  const _FocusRing({required this.shape, required this.child});
+  const _FocusRing({
+    required this.shape,
+    required this.strokes,
+    required this.child,
+  });
 
   final OutlinedBorder shape;
+
+  /// In painting order.
+  final List<BorderSide> strokes;
   final Widget child;
 
   @override
@@ -223,28 +246,17 @@ class _FocusRingState extends State<_FocusRing> {
     if (FocusManager.instance.highlightMode == FocusHighlightMode.touch) {
       return widget.child;
     }
-    final colorScheme = context.colorScheme;
-    return _stroke(
-      BorderSide(color: colorScheme.onSecondaryFixed, width: 2),
-      // 1 dp from the edge. The other stroke covers its first dp.
-      _stroke(
-        BorderSide(
-          color: colorScheme.secondaryFixed,
-          width: 3,
-          strokeAlign: -5 / 3,
+    return widget.strokes.fold(
+      widget.child,
+      // Follows the shape of the button, which Material animates like this.
+      (child, stroke) => AnimatedContainer(
+        duration: kThemeChangeDuration,
+        curve: Curves.fastOutSlowIn,
+        foregroundDecoration: ShapeDecoration(
+          shape: widget.shape.copyWith(side: stroke),
         ),
-        widget.child,
+        child: child,
       ),
     );
   }
-
-  /// Follows the shape of the button, which Material animates like this.
-  Widget _stroke(BorderSide side, Widget child) => AnimatedContainer(
-    duration: kThemeChangeDuration,
-    curve: Curves.fastOutSlowIn,
-    foregroundDecoration: ShapeDecoration(
-      shape: widget.shape.copyWith(side: side),
-    ),
-    child: child,
-  );
 }

@@ -49,6 +49,14 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
   - the ring disappears on blur, on touch and when the button is disabled, returns with the next key, and adds nothing to a button without focus;
   - these tests fail with the ring of 3.9, with `secondary` and `onSecondary`, and with the strokes swapped.
 
+  Superseded by 3.11 on photographs: these checks compared both strokes with the same neighbour, so they passed where neither stood out from the colour it touches.
+- [x] 3.11 On photographs, replace the two strokes with the single one of design.md, inside the button, and keep them on lists and the Post page. Verify from rendered pixels, in light and dark, that:
+  - the ring of each surface is whole, in the widths, position and colours of design.md, clear of the heart and label, for saved and unsaved content, and follows the corners during the press animation;
+  - nothing cuts it when keyboard focus moves forwards and backwards through a list and a sideways row of cards, and on the Post row, at 1× and 2× text;
+  - the contrast rule of design.md holds between touching colours, at rest, hovered, pressed, and hovered and pressed, for saved and unsaved content, on list and Post surfaces and on white, checked, loading, failed and absent photographs;
+  - the ring still reacts to blur, touch, keys and a disabled button as in 3.10;
+  - these tests fail with the ring of 3.10 on photographs, also when only its contrast is checked, with the single ring at the edge or thinner, and with the single ring on lists and the Post page.
+
 ## 4. Cards and removal of the blur (after group 3)
 
 - [x] 4.1 Show the event date of photographic cards on the scrim, with the standard card's inner radius. Point the date finder in `compact_content_accessibility_test.dart` to the new container without relaxing any assertion. Verify that the existing date, overlap and contrast tests pass at 1×, 1.5× and 2×, and that the date reaches 4.5:1 with the white image loaded.
@@ -57,8 +65,8 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 
 ## 5. Implementation verification (after group 4)
 
-- [x] 5.1 Run `dart format` on the changed files, `flutter analyze` and the full autonomous suite as CI does. Verify that all pass, and that only the changes listed under Tests in design.md touched existing assertions. Repeated after 3.10.
-- [x] 5.2 Run `openspec validate optimize-content-list-rendering --strict` and compare the implementation with the delta spec. Verify that each scenario has a named test or a recorded manual check. Repeated after 3.10.
+- [x] 5.1 Run `dart format` on the changed files, `flutter analyze` and the full autonomous suite as CI does. Verify that all pass, and that only the changes listed under Tests in design.md touched existing assertions. Repeated after 3.11.
+- [x] 5.2 Run `openspec validate optimize-content-list-rendering --strict` and compare the implementation with the delta spec. Verify that each scenario has a named test or a recorded manual check. Repeated after 3.11.
 - [ ] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the focus ring on every surface, the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
 - [ ] 5.4 On a physical Android phone, check press feedback and corner animation, the brief dimming while a favourite is stored, and one TalkBack pass over a list row, a card and the Post action. Record what was observed in the PR, and any missing check as NOT VERIFIED.
 
