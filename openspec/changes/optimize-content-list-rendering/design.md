@@ -66,7 +66,7 @@ Alternatives: separate list and card widgets (duplicates the interaction), a boo
 | Unsaved | transparent, outlined heart in `onSurfaceVariant` | scrim, outlined white heart |
 | Saved | `tertiaryContainer`, filled heart in `onTertiaryContainer` | the same resolved colours |
 | Pressed, focused / hovered | 10% / 8% state layer in the heart colour of that state | same rule |
-| Focused | plus a `secondary` ring outside the button | plus a ring in the heart colour inside it |
+| Focused by keyboard | plus the focus ring | the same ring |
 | Disabled | background of its saved state, heart at 38% | same rule |
 | Painted size / target | 40 / 48 dp | 48 / 48 dp |
 
@@ -100,14 +100,14 @@ A disabled small button must still claim its taps. While it is disabled it is wr
 | Unsaved, at rest | full | transparent | `onSurfaceVariant`, outlined heart, "Salva" | 1 dp `outlineVariant` | none |
 | Saved, at rest | `cornerMedium`, 12 dp | `tertiaryContainer` | `onTertiaryContainer`, filled heart, "Rimuovi" | none | none |
 | Hovered | as at rest | as at rest | as at rest | as at rest | 8% of the label colour |
-| Focused by keyboard | as at rest | as at rest | as at rest | focus ring in `secondary` | 10% |
+| Focused by keyboard | as at rest | as at rest | as at rest | as at rest, under the focus ring | 10% |
 | Pressed, saved or unsaved | `cornerSmall`, 8 dp | as at rest | as at rest | as at rest | 10% |
 | Disabled | as at rest | as at rest | at 38% | as at rest | none |
 
 "As at rest" always means the row of the current membership. Combined states resolve in this order:
 
 - **Corners:** pressed, then membership. Focus and hover never change them.
-- **Outline:** focused, then membership. A button that is focused and pressed has 8 dp corners and the focus ring.
+- **Outline:** membership. The focus ring covers it. A button that is focused and pressed has 8 dp corners and the focus ring.
 - **State layers** add up. The framework paints one layer per active state, for the native Expressive button too.
 - **Disabled** excludes pressed and focused. The shape follows membership, so a pending removal is round and a pending save is square.
 
@@ -119,7 +119,7 @@ What Material asks for and what the app chooses:
 | Disabled content at 38% | Dimmed from the current label colour, and the saved container does not fade, as on the small button |
 | Focus shown by the state layer; 1.13.0 defines no ring | the focus ring, as on the small button |
 
-The specification does not state the outline of a focused or disabled toggle in its text. The disabled outline follows the 1.13.0 source and the focused one is the ring below.
+The specification does not state the outline of a focused or disabled toggle in its text. The disabled outline follows the 1.13.0 source, and the ring below covers the focused one.
 
 **On the pinned 1.5.0:** a `ButtonStyle` on the existing `OutlinedButton.icon` resolves the table from membership and the button's own states, with 16 dp horizontal padding and a 20 dp icon as in the Small size. Three details matter:
 
@@ -127,7 +127,7 @@ The specification does not state the outline of a focused or disabled toggle in 
 - The saved outline is `BorderSide.none`. A null value would fall back to the default outline.
 - `OutlinedButton` has no `isSelected` here. `Semantics(selected: ...)` around the label merges into the button's node, so one node carries label, button role, selected and enabled state.
 
-**Later, on 1.13.0 or newer:** `isSelected` and the Expressive variant replace the corners, unfocused outline, state layers, sizes and the `Semantics` wrapper. The saved colours, their disabled form and the focus ring remain as overrides. The app's `outlinedButtonTheme` sets its own shape, which hides the native selected and pressed shapes, so the upgrade must handle that. In a throwaway 1.13.0 package the native button gave the same corners, unfocused outlines, size and selected state as the prototype of this design. Tests check what is rendered, so they stay valid across the upgrade.
+**Later, on 1.13.0 or newer:** `isSelected` and the Expressive variant replace the corners, outline, state layers, sizes and the `Semantics` wrapper. The saved colours, their disabled form and the focus ring remain as overrides. The app's `outlinedButtonTheme` sets its own shape, which hides the native selected and pressed shapes, so the upgrade must handle that. In a throwaway 1.13.0 package the native button gave the same corners, unfocused outlines, size and selected state as the prototype of this design. Tests check what is rendered, so they stay valid across the upgrade.
 
 **Target:** in `HorizontalButtonList`, 4 dp above and below move from the row's own padding to its children, which are centred. The Post row keeps its height and painted buttons, and their targets become 48 dp. The other user, the gallery, passes no padding and does not change.
 
@@ -146,23 +146,53 @@ The labelled action uses the same pair, as described above. In the empty Favouri
 
 ### Focus ring
 
-The first version was a 2 dp ring in the heart colour, painted at the edge of the button. On a photograph the white ring of an unsaved button touched the image and disappeared on a bright one, 1.0:1. On lists it had the colour of the heart, so focus looked like part of the favourite state.
+One ring for the three forms of the button, saved or not, in both themes. It lies inside the button, so nothing outside can cut it.
 
-| | List and Post | Photograph |
-| --- | --- | --- |
-| Colour | `secondary`, saved or not | white unsaved, `onTertiaryContainer` saved |
-| Thickness | 3 dp | 3 dp |
-| Position | outside, 2 dp from the edge | inside, 2 dp from the edge |
+| Stroke | Colour | Width | From the edge | Painted |
+| --- | --- | --- | --- | --- |
+| Outer | `onSecondaryFixed`, dark | 2 dp | 0 dp | second |
+| Inner | `secondaryFixed`, light | 3 dp, of which 2 dp stay visible | 1 dp | first |
 
-- **Source:** colour, thickness and outer gap are those of the focus indicator in Material's button tokens (Material Web 2.5.0). The pinned `material_ui` defines no ring.
-- **Why two positions:** around a list or Post button the background is a theme colour. Around a photographic button it can be any image, so the ring stays where the button controls both of its sides. With a gap of 0 or 1 dp the outer side still touches the image at some pixel densities; 2 dp is the smallest whole value that separates them.
-- **Why one colour:** the background on both sides is known, so a second, contrasting stroke is not needed.
-- **Precedence:** focused, then membership. Hover and press add their layers and, on lists and the Post page, the pressed corners; the ring stays and follows the shape. A disabled button cannot hold focus and shows no ring.
-- **How:** the `side` of the same `ButtonStyle`, moved with `strokeAlign`. No other widget, listener or painter is added, and nothing changes for buttons without focus. The ring takes no part in layout: it extends 1 dp beyond the 48 dp target and leaves 3 dp to the next Post button.
-- **Contrast:** at least 3:1 against the colours on both sides and against the same pixels without focus, in both themes, at rest, hovered, pressed, and hovered and pressed. The worst measured case is an unsaved photographic button over pure white, focused, hovered and pressed: 3.1:1 beside the ring and 3.7:1 for the same pixels. The area that changes by 3:1 is larger than a 2 dp perimeter in every state. This is not a claim of conformance for the whole app.
-- **Rejected:** `secondary` inside the button, because on the saved dark background it falls to a calculated 2.9:1 when hovered and pressed; the two strokes of Material's optional inset ring, which are not needed.
+**What was wrong before.** The first version, one stroke in the heart colour at the edge, disappeared on bright photographs. The second was 3 dp thick and lay 2 dp outside list and Post buttons. Moving focus scrolls a button only just into view, so the screen or scroll edge cut up to 5 dp off that ring, a whole side:
 
-**Later upgrade:** if a newer `material_ui` paints its own focus indicator, compare it with this table before removing the override. The photographic position must stay inside.
+| Where | Cut |
+| --- | --- |
+| Post row, scrolled sideways, 320 to 412 dp wide, 1× to 2× text | 12 of 224 positions |
+| Post row at the bottom of the screen, at 1× and at 2× text | 8 of 13 each |
+| List rows, moving backwards with Shift+Tab, at 1× / 2× text | 8 / 9 of 13 |
+
+An earlier version of this document said that it happened only on the Post row, with large text on small screens. That was wrong.
+
+- **Geometry:** the one proposed for `material_ui` in [flutter/flutter#198090](https://github.com/flutter/flutter/issues/198090) and drafted in [flutter/packages#14060](https://github.com/flutter/packages/pull/14060), which follows Compose. On 29 December 2026 neither was released or final. A first attempt, [flutter/packages#13508](https://github.com/flutter/packages/pull/13508), was reverted by [flutter/packages#13859](https://github.com/flutter/packages/pull/13859).
+- **Colours are a choice of this app.** Upstream uses `secondary` outside `onSecondary`. On the app's photographic buttons that pair falls to 2.2:1 against the same pixels without focus while hovered and pressed. The fixed pair has the same values in both themes, `#001F2A` and `#BDE9FF`, 13.2:1 between them against 6.5:1 and 7.7:1.
+- **Order:** the dark stroke is outside in both themes. With the light one outside, one case fails the contrast rule below: dark theme, a checked photograph, hovered and pressed, at 1× pixel density. The price is that on the dark page only the light stroke stands out, and that the area below is met less often.
+- **Precedence:** hover and press add their layers under the ring and, on lists and the Post page, change the corners; the ring follows them during the animation. The resting outline stays under the ring. A disabled button cannot hold focus and shows no ring.
+- **When it shows:** while the button has focus and `FocusManager` reports the traditional highlight mode, like the focus layer of the button. In Flutter a mouse counts as traditional. Touching the screen hides it and the next key shows it again.
+- **How:** `ButtonStyle.backgroundBuilder` puts a small widget around the content of a focused button. It paints two `AnimatedContainer`s with the duration and curve with which `Material` animates the shape, and listens to the highlight mode, because a button that keeps its focus is not rebuilt when the mode changes. The `side` of the style is not enough: it allows one stroke, painted under the state layers. A button without focus gets nothing. Layout, targets, hit testing, semantics and scrolling do not change.
+
+**Contrast rule.** At every point of the ring, at rest, hovered, pressed, and both:
+
+1. one stroke reaches 3:1 against the background of the button, and one against what surrounds the button;
+2. one stroke reaches 3:1 against the same pixels without focus. Over a photograph with strong local detail, single points may miss it if the area that reaches it is as large as a 2 dp line along the edge.
+
+The second sentence of point 2 is new. Where the two strokes lie on different details of a photograph, the fixed pair can miss 3:1 at single points. Pure black and white, tested only as a control, reach 3.7:1 there. The rest is as strict as before.
+
+Measured on rendered pixels, over eight kinds of photograph and the real surfaces at pixel densities 1×, 2× and 3×, and over three kinds at 1.5×, 2.625× and 3.5×. The worst values, rounded down:
+
+| State | Same pixels without focus | Button background | Surroundings |
+| --- | --- | --- | --- |
+| Focused | 5.2:1 | 4.1:1 | 3.6:1 |
+| Focused and hovered | 4.4:1 | 3.4:1 | 3.6:1 |
+| Focused and pressed | 3.3:1 | 3.3:1 | 3.6:1 |
+| Focused, hovered and pressed | 3.3:1, or 2.9:1 with the exception | 3.3:1 | 3.6:1 |
+
+- Only photographs of white and black squares, hovered and pressed, use the exception: 2.9:1 at up to 14% of the points, with 1.05 times the required area or more.
+- For a moment during the press animation, the bright edge of the ripple lowers up to 3% of the points to 2.7:1.
+- WCAG 2.2 Focus Appearance (AAA) asks for the area of a 2 dp line in every state. Where only the inner stroke contrasts, the ring covers 89 to 95% of it, because that stroke is shorter. Without hover or press this is the case for every button in the dark theme and for unsaved photographic buttons in the light one. Black and white do not avoid it either: it comes from the geometry. The previous, thicker ring met it. This is not a claim of conformance for the app.
+
+**Rejected:** scrolling further when focus moves, extra focus widgets, one ring outside lists and another inside photographs, `secondary` with `onSecondary`.
+
+**Later upgrade:** when a `material_ui` with its own ring is adopted, delete the private ring widget and the `backgroundBuilder`, enable the native ring and give it these two colours. Run the ring tests before keeping its default colours.
 
 ### One scrim
 
@@ -206,7 +236,7 @@ Extend `favourite_button_test.dart`, `favourite_screen_test.dart`, `compact_cont
 
 - **Reference changes only**, with no assertion relaxed: the date container is found through its decorated box, the heart colour is read from the resolved icon theme, and the theme test drops the deleted property.
 - **Intentional contract change:** the group "legacy look of the labelled action" describes today's outline, corners and colours. It is replaced by tests of the table above. The behavior tests of the same action stay.
-- **Photographs:** a `Media` entry does not prove that a photograph is painted. Tests that depend on the image use the four states already covered by the characterization tests: loaded with a white image, loading, failed and absent.
+- **Photographs:** a `Media` entry does not prove that a photograph is painted. Tests that depend on the image use the four states already covered by the characterization tests, loaded with a white image, loading, failed and absent, and a checked image for the focus ring.
 
 One structural assertion is justified by the rendering constraint: no `BackdropFilter` inside the affected favourite controls and event dates. It is scoped to them, so other uses of image filters stay possible.
 
@@ -359,8 +389,8 @@ A scenario that cannot be run on physical hardware is NOT VERIFIED. Emulator res
 - [Selected state and a label that changes with it are announced together, "remove from favourites, selected"] → Both are correct, and the label is existing behavior. Checked once with TalkBack.
 - [The saved container is close to the light surface, 1.2:1] → Selection is also shown by the filled heart, the label and the corners, and exposed to assistive technology.
 - [A button that has keyboard focus loses it if storing lasts longer than a frame, because disabled buttons cannot hold focus] → Already the case today on every toggle. Changing it would alter the admission contract, so it is left out.
-- [The outer focus ring can be cut by the edge of the screen on the Post row, because moving focus scrolls a button only just into view] → Measured from 320 to 412 dp wide: only with 1.5× or 2× text on screens up to 360 dp. The rest of the ring is still 1.5 times the area of a 2 dp perimeter. Leaving room would change keyboard scrolling of the shared row, so it is left out.
-- [The tooltip of a hovered list button covers the outermost 1 dp of the ring below it] → At most 5% of the ring, only with a mouse over a button that also has keyboard focus.
+- [The ring is a local stand-in for one that `material_ui` does not have yet, and its proposal can still change] → It is one private widget. See the later upgrade under Focus ring.
+- [In the dark theme only the 2 dp light stroke of the ring stands out on the page] → It reaches 14:1 there. Same review.
 - [All hearts dim briefly while any favourite is stored] → New on photographs, where the disabled state had no visible effect. The colour change is animated, so a short write is barely visible. Checked on the device.
 - [Raster gains depend on the device, and long frames remain without blur] → Judged by the comparison above, not assumed.
 - [`harden-compact-content-accessibility` is complete but not archived] → It owns separate requirements, so the two can be archived in any order. Its tests must stay green.

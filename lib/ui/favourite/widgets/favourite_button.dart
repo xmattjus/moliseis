@@ -102,17 +102,24 @@ class FavouriteButton extends StatelessWidget {
         : isOverlay
         ? AppColorsThemeExtension.imageScrim
         : Colors.transparent;
-    // Material's focus indicator, 3 dp thick and 2 dp clear of the edge. On
-    // photographs it lies inside, where the button controls the background.
-    final focusedSide = BorderSide(
-      color: isOverlay ? foreground : colorScheme.secondary,
-      width: 3,
-      strokeAlign: isOverlay ? -7 / 3 : 7 / 3,
-    );
-    final restingSide = _type == FavouriteButtonType.wide && !isSaved
+    final side = _type == FavouriteButtonType.wide && !isSaved
         ? BorderSide(color: colorScheme.outlineVariant)
         // Not null, which would bring back the default outline.
         : BorderSide.none;
+
+    OutlinedBorder shapeFor(Set<WidgetState> states) {
+      if (isOverlay) {
+        return RoundedRectangleBorder(
+          borderRadius: borderRadius ?? corners.cornerExtraSmall,
+        );
+      }
+      if (states.contains(WidgetState.pressed)) {
+        return RoundedRectangleBorder(borderRadius: corners.cornerSmall);
+      }
+      return isSaved
+          ? RoundedRectangleBorder(borderRadius: corners.cornerMedium)
+          : const StadiumBorder();
+    }
 
     // Also derives the pressed, hovered and focused layers from [foreground].
     return OutlinedButton.styleFrom(
@@ -123,23 +130,12 @@ class FavouriteButton extends StatelessWidget {
           ? const Size.square(kMinInteractiveDimension)
           : null,
     ).copyWith(
-      side: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.focused) ? focusedSide : restingSide,
-      ),
-      shape: WidgetStateProperty.resolveWith((states) {
-        if (isOverlay) {
-          return RoundedRectangleBorder(
-            borderRadius: borderRadius ?? corners.cornerExtraSmall,
-          );
-        }
-        if (states.contains(WidgetState.pressed)) {
-          return RoundedRectangleBorder(borderRadius: corners.cornerSmall);
-        }
-        return isSaved
-            ? RoundedRectangleBorder(borderRadius: corners.cornerMedium)
-            : const StadiumBorder();
-      }),
+      side: WidgetStatePropertyAll(side),
+      shape: WidgetStateProperty.resolveWith(shapeFor),
+      backgroundBuilder: (_, states, child) =>
+          states.contains(WidgetState.focused)
+          ? _FocusRing(shape: shapeFor(states), child: child!)
+          : child!,
     );
   }
 
@@ -188,4 +184,67 @@ class FavouriteButton extends StatelessWidget {
       showSnackBarGenericError(context: context);
     }
   }
+}
+
+/// The focus ring proposed for `material_ui`, above the state layers.
+///
+/// The fixed roles contrast more than the proposed `secondary` pair, which is
+/// too faint on photographs. Prefer the ring of `material_ui` once it has one,
+/// with these colours: https://github.com/flutter/flutter/issues/198090
+class _FocusRing extends StatefulWidget {
+  const _FocusRing({required this.shape, required this.child});
+
+  final OutlinedBorder shape;
+  final Widget child;
+
+  @override
+  State<_FocusRing> createState() => _FocusRingState();
+}
+
+class _FocusRingState extends State<_FocusRing> {
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_handleModeChange);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_handleModeChange);
+    super.dispose();
+  }
+
+  // The button keeps its focus, so nothing else rebuilds it.
+  void _handleModeChange(FocusHighlightMode _) => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    // Like the focus layer of the button, hidden while the user touches.
+    if (FocusManager.instance.highlightMode == FocusHighlightMode.touch) {
+      return widget.child;
+    }
+    final colorScheme = context.colorScheme;
+    return _stroke(
+      BorderSide(color: colorScheme.onSecondaryFixed, width: 2),
+      // 1 dp from the edge. The other stroke covers its first dp.
+      _stroke(
+        BorderSide(
+          color: colorScheme.secondaryFixed,
+          width: 3,
+          strokeAlign: -5 / 3,
+        ),
+        widget.child,
+      ),
+    );
+  }
+
+  /// Follows the shape of the button, which Material animates like this.
+  Widget _stroke(BorderSide side, Widget child) => AnimatedContainer(
+    duration: kThemeChangeDuration,
+    curve: Curves.fastOutSlowIn,
+    foregroundDecoration: ShapeDecoration(
+      shape: widget.shape.copyWith(side: side),
+    ),
+    child: child,
+  );
 }

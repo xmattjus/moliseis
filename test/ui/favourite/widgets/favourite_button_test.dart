@@ -740,6 +740,7 @@ void main() {
             {WidgetState.pressed},
             {WidgetState.focused, WidgetState.pressed},
             {WidgetState.focused, WidgetState.hovered},
+            {WidgetState.focused, WidgetState.hovered, WidgetState.pressed},
           ]) {
             testOwnerUI('${states.map((state) => state.name)}', (tester) async {
               final (button, _, repository) = await pumpFavouriteButton(
@@ -764,20 +765,38 @@ void main() {
               final focused = states.contains(WidgetState.focused);
               final pressed = states.contains(WidgetState.pressed);
               final area = focusRingArea(tester, button);
-              final unfocused = await paintedArea(tester, area);
-              if (focused) await focusWithKeyboard(tester, button);
-              if (states.contains(WidgetState.hovered)) {
-                final mouse = await tester.createGesture(
-                  kind: PointerDeviceKind.mouse,
-                );
-                addTearDown(mouse.removePointer);
-                await mouse.addPointer(location: tester.getCenter(button));
+              Future<Future<void> Function()> enter() async {
+                TestGesture? mouse;
+                if (states.contains(WidgetState.hovered)) {
+                  mouse = await tester.createGesture(
+                    kind: PointerDeviceKind.mouse,
+                  );
+                  await mouse.addPointer(location: tester.getCenter(button));
+                }
+                final press = pressed
+                    ? await tester.startGesture(tester.getCenter(button))
+                    : null;
+                await tester.pump(const Duration(milliseconds: 150));
+                await tester.pump(const Duration(milliseconds: 300));
+                // On photographs it lies against the edge of the button.
+                Tooltip.dismissAllToolTips();
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 300));
+                return () async {
+                  await press?.cancel();
+                  await mouse?.removePointer();
+                  await tester.pumpAndSettle();
+                };
               }
-              final press = pressed
-                  ? await tester.startGesture(tester.getCenter(button))
-                  : null;
-              await tester.pump(const Duration(milliseconds: 150));
-              await tester.pump(const Duration(milliseconds: 300));
+
+              Color Function(Offset at)? unfocused;
+              if (focused) {
+                final leave = await enter();
+                unfocused = await paintedArea(tester, area);
+                await leave();
+                await focusWithKeyboard(tester, button);
+              }
+              final leave = await enter();
               expectFavouriteLook(
                 tester,
                 button,
@@ -787,19 +806,7 @@ void main() {
                 focused: focused,
               );
               expect(focusRingArea(tester, button), area);
-              if (focused) {
-                // On hover it covers the outermost pixels below the button.
-                Tooltip.dismissAllToolTips();
-                await tester.pump();
-                await tester.pump(const Duration(milliseconds: 300));
-                await expectFocusRing(
-                  tester,
-                  button,
-                  look,
-                  unfocused,
-                  saved: saved,
-                );
-              }
+              if (focused) await expectFocusRing(tester, button, unfocused!);
 
               var expected = resting;
               for (final (state, opacity) in [
@@ -839,8 +846,7 @@ void main() {
                 );
               }
 
-              await press?.cancel();
-              await tester.pumpAndSettle();
+              await leave();
               expectFavouriteLook(
                 tester,
                 button,
@@ -881,6 +887,84 @@ void main() {
         });
       }
     }
+
+    testOwnerUI('the ${look.name} ring follows the animated corners and leaves '
+        'the content clear', (tester) async {
+      for (final saved in [false, true]) {
+        final (button, _, _) = await pumpFavouriteButton(
+          tester,
+          look.create,
+          saved: saved,
+        );
+        await focusWithKeyboard(tester, button);
+        final edge = tester.getRect(
+          find.byWidget(buttonMaterial(tester, button)),
+        );
+        for (final type in [Icon, Text]) {
+          for (final content
+              in find
+                  .descendant(of: button, matching: find.byType(type))
+                  .evaluate()) {
+            final rect = tester.getRect(find.byWidget(content.widget));
+            expect(edge.deflate(4).expandToInclude(rect), edge.deflate(4));
+          }
+        }
+
+        final press = await tester.startGesture(tester.getCenter(button));
+        // The press is recognized after 100 ms and animates for 200 ms.
+        await tester.pump(const Duration(milliseconds: 100));
+        final corners = <double>{};
+        for (var frame = 0; frame < 12; frame++) {
+          await expectWholeFocusRing(tester, button);
+          corners.add(paintedCornerRadius(tester, button));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(
+          corners.length,
+          look == FavouriteLook.overlay ? 1 : greaterThan(5),
+        );
+        await press.cancel();
+        for (var frame = 0; frame < 12; frame++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          await expectWholeFocusRing(tester, button);
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testOwnerUI('touch hides the ${look.name} ring and keys show it', (
+      tester,
+    ) async {
+      final (button, _, _) = await pumpFavouriteButton(
+        tester,
+        look.create,
+        saved: false,
+      );
+      final focus = Focus.of(
+        tester.element(
+          find.descendant(of: button, matching: find.byType(Icon)),
+        ),
+      );
+      // It is the only stop, so its focus never changes from here on.
+      await moveKeyboardFocus(tester);
+      for (final touched in [
+        tester.getCenter(button),
+        tester.getRect(button).bottomRight + const Offset(40, 40),
+      ]) {
+        expect(focus.hasPrimaryFocus, isTrue);
+        expectFavouriteLook(tester, button, look, saved: false, focused: true);
+        await expectWholeFocusRing(tester, button);
+
+        final touch = await tester.startGesture(touched);
+        await touch.cancel();
+        await tester.pumpAndSettle();
+        expect(focus.hasPrimaryFocus, isTrue);
+        expectFavouriteLook(tester, button, look, saved: false);
+
+        await moveKeyboardFocus(tester);
+      }
+      await expectWholeFocusRing(tester, button);
+    });
 
     testOwnerUI('the ${look.name} button follows a theme change', (
       tester,

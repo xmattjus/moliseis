@@ -482,18 +482,16 @@ void main() {
         );
         final button = find.bySubtype<IconButton>();
         for (final saved in [false, true]) {
+          expect(
+            tester.widget<IconButton>(button).tooltip,
+            saved ? 'Rimuovi dai preferiti' : 'Salva nei preferiti',
+          );
           final unfocused = await paintedArea(
             tester,
             focusRingArea(tester, button),
           );
           await focusWithKeyboard(tester, button);
-          await expectFocusRing(
-            tester,
-            button,
-            FavouriteLook.list,
-            unfocused,
-            saved: saved,
-          );
+          await expectFocusRing(tester, button, unfocused);
           FocusManager.instance.primaryFocus!.unfocus();
           await tester.pump();
           await tester.tap(button);
@@ -503,6 +501,46 @@ void main() {
         }
       });
     }
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('no list ring is cut by the screen when focus moves forwards '
+        'or backwards: ${scale}x', (tester) async {
+      await pumpCompactContent(
+        tester,
+        _grid([
+          for (var id = 1; id <= 12; id++)
+            makePlace(remoteId: id, name: 'Luogo $id'),
+        ]),
+        size: const Size(360, 600),
+        scale: scale,
+      );
+      await focusWithKeyboard(tester, find.bySubtype<IconButton>().first);
+      final visited = <int>[];
+      for (final back in [false, true]) {
+        // A row and its favourite are two stops.
+        for (var stop = 0; stop <= 22; stop++) {
+          final focused = find.ancestor(
+            of: find.byElementPredicate(
+              (element) =>
+                  element == FocusManager.instance.primaryFocus!.context,
+            ),
+            matching: find.byType(FavouriteButton),
+          );
+          if (focused.evaluate().isNotEmpty) {
+            visited.add(
+              tester.widget<FavouriteButton>(focused).content.remoteId,
+            );
+            await expectWholeFocusRing(tester, focused);
+          }
+          if (stop < 22) await moveKeyboardFocus(tester, back: back);
+        }
+      }
+      expect(visited, [
+        for (var id = 1; id <= 12; id++) id,
+        for (var id = 12; id >= 1; id--) id,
+      ]);
+    });
   }
 
   group('a busy favourite target stores nothing more', () {
@@ -580,8 +618,18 @@ void main() {
       ('nearby card', true),
       ('carousel', false),
     ]) {
-      for (final image in ['loaded', 'loading', 'failed', 'absent']) {
-        testWidgets('$surface, event=$isEvent, image $image', (tester) async {
+      for (final (image, brightness) in [
+        for (final image in [
+          'loaded',
+          'checked',
+          'loading',
+          'failed',
+          'absent',
+        ])
+          for (final brightness in Brightness.values) (image, brightness),
+      ]) {
+        testWidgets('$surface, event=$isEvent, image $image, '
+            '${brightness.name}', (tester) async {
           PaintingBinding.instance.imageCache
             ..clear()
             ..clearLiveImages();
@@ -601,17 +649,21 @@ void main() {
               _ => _grid([content]),
             },
             size: surface == 'grid card' ? _portrait.last : _portrait.first,
+            brightness: brightness,
             cacheManager: images,
           );
 
           // Prove what is painted: a Media entry alone says nothing about it.
           switch (image) {
-            case 'loaded':
+            case 'loaded' || 'checked':
+              final checked = image == 'checked';
               final files = TestImageFiles.create();
               addTearDown(files.dispose);
               images.complete(
                 0,
-                files.createSizedPng(64, 64, white: true).readAsBytesSync(),
+                files
+                    .createSizedPng(64, 64, white: !checked, checked: checked)
+                    .readAsBytesSync(),
               );
               await tester.pump();
               await tester.runAsync(() async {
@@ -619,7 +671,10 @@ void main() {
                   tester.widget<Image>(find.byType(Image)).image,
                 );
                 final pixels = await frame.image.toByteData();
-                expect(pixels!.buffer.asUint8List(), everyElement(255));
+                expect(
+                  pixels!.buffer.asUint8List().toSet(),
+                  checked ? {255, 0} : {255},
+                );
                 frame.dispose();
               });
               await tester.pumpAndSettle();
@@ -702,9 +757,8 @@ void main() {
                 await expectFocusRing(
                   tester,
                   button,
-                  FavouriteLook.overlay,
                   unfocused[enter.$1],
-                  saved: false,
+                  patterned: image == 'checked',
                 );
               } else {
                 unfocused.add(await paintedArea(tester, area));

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/core/ui/horizontal_button_list.dart';
 import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
 import 'package:moliseis/ui/post/widgets/components/post_section_action_buttons.dart';
@@ -110,17 +111,54 @@ void main() {
         final area = focusRingArea(tester, button);
         final unfocused = await paintedArea(tester, area);
         await focusWithKeyboard(tester, button);
-        await expectFocusRing(
-          tester,
-          button,
-          FavouriteLook.labelled,
-          unfocused,
-          saved: false,
-        );
+        await expectFocusRing(tester, button, unfocused);
         expect(focusRingArea(tester, button), area);
         expect(tester.getRect(find.byType(HorizontalButtonList)), row);
       });
     }
+  }
+
+  for (final scale in [1.0, 1.5, 2.0]) {
+    testWidgets('no ring on the Post row is cut by the screen: ${scale}x', (
+      tester,
+    ) async {
+      final button = find.descendant(
+        of: find.byType(FavouriteButton),
+        matching: find.bySubtype<OutlinedButton>(),
+      );
+      // Long and short categories move the action along the row; the space
+      // above moves the row across the bottom of the screen.
+      for (final width in [320.0, 360.0]) {
+        for (final (category, above) in [
+          for (final category in ContentCategory.values) (category, 0.0),
+          for (var above = 520.0; above <= 592; above += 8)
+            (ContentCategory.values.first, above),
+        ]) {
+          await pumpCompactContent(
+            tester,
+            CustomScrollView(
+              key: UniqueKey(),
+              slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: above)),
+                PostSectionActionButtons(
+                  content: makePlace(category: category),
+                  onCategoryPressed: () {},
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 900)),
+              ],
+            ),
+            size: Size(width, 600),
+            scale: scale,
+          );
+          await focusWithKeyboard(tester, button);
+          await tester.pumpAndSettle();
+          await expectWholeFocusRing(tester, button);
+          await moveKeyboardFocus(tester);
+          await moveKeyboardFocus(tester, back: true);
+          await expectWholeFocusRing(tester, button);
+        }
+      }
+    });
   }
 
   testWidgets('a row without padding is as high as its painted buttons', (
