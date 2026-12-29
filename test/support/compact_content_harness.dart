@@ -31,6 +31,9 @@ final compactContentMedia = <Media>[
 
 /// Pumps [home] with the app theme and Italian dates at [size] and [scale].
 ///
+/// Pass [placeRepository] to control favourite writes and [cacheManager] to
+/// control image bytes. By default writes succeed and images never load.
+///
 /// Returns the text inputs, which can change while the tree stays mounted.
 Future<ValueNotifier<MediaQueryData>> pumpCompactContent(
   WidgetTester tester,
@@ -38,6 +41,8 @@ Future<ValueNotifier<MediaQueryData>> pumpCompactContent(
   required Size size,
   double scale = 1,
   Brightness brightness = Brightness.light,
+  FakePlaceRepository? placeRepository,
+  CacheManager? cacheManager,
 }) async {
   tester.view
     ..physicalSize = size
@@ -50,7 +55,7 @@ Future<ValueNotifier<MediaQueryData>> pumpCompactContent(
   final favourites = FavouriteViewModel(
     favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
       eventRepository: FakeEventRepository(),
-      placeRepository: FakePlaceRepository(),
+      placeRepository: placeRepository ?? FakePlaceRepository(),
     ),
   );
   addTearDown(favourites.dispose);
@@ -59,7 +64,7 @@ Future<ValueNotifier<MediaQueryData>> pumpCompactContent(
     MultiProvider(
       providers: [
         ChangeNotifierProvider<FavouriteViewModel>.value(value: favourites),
-        Provider<CacheManager>(create: (_) => FakeCacheManager()),
+        Provider<CacheManager>.value(value: cacheManager ?? FakeCacheManager()),
         Provider<Logger?>.value(value: null),
       ],
       child: Builder(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
@@ -456,5 +457,171 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
+  });
+
+  testOwnerUI('a cancelled press stores nothing', (tester) async {
+    final event = makeEvent();
+    final eventRepository = FakeEventRepository();
+    final viewModel = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: eventRepository,
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(viewModel.dispose);
+    await tester.pumpWidget(
+      favouriteButtonHarness(
+        viewModel: viewModel,
+        ownsViewModel: true,
+        child: FavouriteButton(content: event),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(IconButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+
+    expect(eventRepository.setFavouriteEventCalls, isEmpty);
+    expect(viewModel.isFavourite(event), isFalse);
+    expect(find.byTooltip('Salva nei preferiti'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testOwnerUI('a rejected removal restores the saved button', (tester) async {
+    final event = makeEvent();
+    final pendingWrite = Completer<Result<void>>();
+    final eventRepository = FakeEventRepository(
+      getFavouriteEventIdsResult: Result.success([event.remoteId]),
+      getByIdResults: {event.remoteId: Result.success(event)},
+      setFavouriteEventHandler: (_, {required save}) => pendingWrite.future,
+    );
+    final viewModel = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: eventRepository,
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(viewModel.dispose);
+    await tester.pumpWidget(
+      favouriteButtonHarness(
+        viewModel: viewModel,
+        ownsViewModel: true,
+        child: FavouriteButton(content: event),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Salva nei preferiti'), findsOneWidget);
+
+    pendingWrite.complete(Result.error(TestException('write failed')));
+    await tester.pumpAndSettle();
+
+    expect(eventRepository.setFavouriteEventCalls, [
+      (id: event.remoteId, save: false),
+    ]);
+    expect(viewModel.isFavourite(event), isTrue);
+    expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(find.byType(IconButton)).onPressed,
+      isNotNull,
+    );
+    expect(
+      find.text('Si è verificato un errore, riprova più tardi'),
+      findsOneWidget,
+    );
+  });
+
+  for (final (:saved, :label, :nextLabel, :icon) in [
+    (
+      saved: false,
+      label: 'Salva',
+      nextLabel: 'Rimuovi',
+      icon: Symbols.favorite_border,
+    ),
+    (saved: true, label: 'Rimuovi', nextLabel: 'Salva', icon: Symbols.favorite),
+  ]) {
+    testOwnerUI('the labelled action toggles once from saved=$saved', (
+      tester,
+    ) async {
+      final pendingWrite = Completer<Result<void>>();
+      final (
+        button,
+        event,
+        eventRepository,
+      ) = await pumpLabelledFavouriteAction(
+        tester,
+        saved: saved,
+        onWrite: () => pendingWrite.future,
+      );
+
+      expect(find.text(label), findsOneWidget);
+      expect(tester.widget<Icon>(find.byIcon(icon)).fill, saved ? 1 : 0);
+
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(label), findsOneWidget);
+      expect(find.byIcon(icon), findsOneWidget);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(eventRepository.setFavouriteEventCalls, isEmpty);
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.text(nextLabel), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(button).enabled, isFalse);
+      await tester.tap(button);
+      expect(eventRepository.setFavouriteEventCalls, [
+        (id: event.remoteId, save: !saved),
+      ]);
+
+      pendingWrite.complete(const Result.success(null));
+      await tester.pumpAndSettle();
+      expect(find.text(nextLabel), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(button).enabled, isTrue);
+    });
+  }
+
+  // Not a lasting contract: optimize-content-list-rendering replaces this look
+  // with the Expressive one, and this group with tests of its state matrix.
+  group('legacy look of the labelled action', () {
+    for (final (:saved, :outline, :radius) in [
+      (saved: false, outline: 1.0, radius: 1000.0),
+      (saved: true, outline: 2.0, radius: 12.0),
+    ]) {
+      testOwnerUI('saved=$saved', (tester) async {
+        final (button, _, _) = await pumpLabelledFavouriteAction(
+          tester,
+          saved: saved,
+        );
+        BorderRadiusGeometry corners() =>
+            (buttonShape(tester, button) as RoundedRectangleBorder)
+                .borderRadius;
+
+        expect(buttonShape(tester, button).side.width, outline);
+        expect(corners(), BorderRadius.circular(radius));
+        if (!saved) {
+          final colors = Theme.of(tester.element(button)).colorScheme;
+          final material = buttonMaterial(tester, button);
+          expect(material.color, Colors.transparent);
+          expect(material.textStyle!.color, colors.primary);
+          expect(buttonShape(tester, button).side.color, colors.outline);
+        }
+
+        final gesture = await tester.startGesture(tester.getCenter(button));
+        await tester.pump(const Duration(milliseconds: 200));
+        // Saved content already rests at 12 dp, so a press changes nothing.
+        expect(corners(), BorderRadius.circular(12));
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(corners(), BorderRadius.circular(radius));
+      });
+    }
   });
 }

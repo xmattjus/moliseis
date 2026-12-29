@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
 import 'package:moliseis/ui/core/ui/skeletons/skeleton_content_sliver_grid.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
@@ -59,6 +64,66 @@ void main() {
     expect(
       find.text('Non hai ancora aggiunto nulla ai preferiti.'),
       findsOneWidget,
+    );
+  });
+
+  testOwnerUI('empty favourites show a decorative outlined heart', (
+    tester,
+  ) async {
+    final vm = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: FakeEventRepository(),
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(vm.dispose);
+    await tester.pumpWidget(
+      favouriteButtonHarness(
+        viewModel: vm,
+        ownsViewModel: true,
+        child: FavouriteScreen(viewModel: vm),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final heart = find.byIcon(Symbols.favorite_border);
+    expect(heart, findsOneWidget);
+    // An enabled ink response or gesture detector registers a recognizer here;
+    // an inactive one does not. Drags belong to the scroll view.
+    final tapHandlers = find.byWidgetPredicate(
+      (widget) => switch (widget) {
+        RawGestureDetector(:final gestures) => gestures.keys.any(
+          const {
+            TapGestureRecognizer,
+            DoubleTapGestureRecognizer,
+            SerialTapGestureRecognizer,
+            LongPressGestureRecognizer,
+          }.contains,
+        ),
+        Listener(:final onPointerUp) => onPointerUp != null,
+        _ => false,
+      },
+    );
+    expect(
+      find.descendant(
+        of: find.byType(FavouriteScreen),
+        matching: find.ancestor(of: heart, matching: tapHandlers),
+      ),
+      findsNothing,
+    );
+    final semantics = tester.getSemantics(heart).getSemanticsData();
+    expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+    expect(semantics.hasAction(SemanticsAction.longPress), isFalse);
+    expect(semantics.flagsCollection.isButton, isFalse);
+    expect(semantics.flagsCollection.isLink, isFalse);
+    expect(semantics.flagsCollection.isEnabled, Tristate.none);
+    expect(
+      tester.getRect(heart).bottom,
+      lessThan(
+        tester
+            .getRect(find.text('Non hai ancora aggiunto nulla ai preferiti.'))
+            .top,
+      ),
     );
   });
 }
