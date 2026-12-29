@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/city.dart';
 import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/event.dart';
+import 'package:moliseis/domain/models/media.dart';
 import 'package:moliseis/ui/core/ui/blurred_box.dart';
+import 'package:moliseis/ui/core/ui/cards/card_base.dart';
 import 'package:moliseis/ui/core/ui/content/content_base_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/content/content_name_and_city.dart';
 import 'package:moliseis/ui/core/ui/content/content_sliver_grid.dart';
@@ -351,6 +353,100 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         semantics.dispose();
       });
+    }
+  });
+
+  group('the whole favourite target works without opening the content', () {
+    for (final media in [compactContentMedia, const <Media>[]]) {
+      final place = makePlace(name: 'Castello', city: _city, media: media);
+      final event = makeEvent(name: 'Concerto', city: _city, media: media);
+      for (final (surface, content, size) in [
+        ('list row', place, _portrait.first),
+        ('list row', event, _portrait.first),
+        ('grid card', place, _portrait.last),
+        ('grid card', event, _portrait.last),
+        ('nearby card', place, _portrait.first),
+        ('nearby card', event, _portrait.first),
+        ('carousel', place, _portrait.first),
+      ]) {
+        testWidgets('$surface, ${content.name}, image=${media.isNotEmpty}', (
+          tester,
+        ) async {
+          var presses = 0;
+          await pumpCompactContent(tester, switch (surface) {
+            'nearby card' => _nearby([content], onPressed: (_) => presses++),
+            'carousel' => _carousel(content),
+            _ => _grid([content], onPressed: (_) => presses++),
+          }, size: size);
+
+          final target = tester.getRect(find.byType(FavouriteButton));
+          expect(target.width, greaterThanOrEqualTo(48));
+          expect(target.height, greaterThanOrEqualTo(48));
+          if (surface != 'list row') {
+            final surfaceRect = tester.getRect(
+              surface == 'carousel'
+                  ? find
+                        .ancestor(
+                          of: find.byType(FavouriteButton),
+                          matching: find.byType(ClipRRect),
+                        )
+                        .last
+                  : find.byType(CardBase),
+            );
+            expect(
+              target,
+              surfaceRect.topRight + const Offset(-56, 8) & const Size(48, 48),
+            );
+          }
+
+          var saved = false;
+          for (final edge in [
+            target.centerLeft + const Offset(1, 0),
+            target.topCenter + const Offset(0, 1),
+            target.centerRight - const Offset(1, 0),
+            target.bottomCenter - const Offset(0, 1),
+          ]) {
+            await tester.tapAt(edge);
+            await tester.pumpAndSettle();
+            saved = !saved;
+            expect(
+              find.byTooltip(
+                saved ? 'Rimuovi dai preferiti' : 'Salva nei preferiti',
+              ),
+              findsOneWidget,
+              reason: 'tap at $edge',
+            );
+          }
+          expect(presses, 0);
+          // The carousel opens through a router, which is absent here.
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  });
+
+  testWidgets('place and event cards fill their grid cell and Nearby slot', (
+    tester,
+  ) async {
+    final items = [
+      makePlace(name: 'Castello', city: _city, media: compactContentMedia),
+      makeEvent(name: 'Concerto', city: _city, media: compactContentMedia),
+    ];
+    // Two 280 dp columns, 16 dp margins and an 8 dp gap.
+    await pumpCompactContent(tester, _grid(items), size: _portrait.last);
+    for (var index = 0; index < items.length; index++) {
+      expect(
+        tester.getSize(find.byType(CardBase).at(index)),
+        const Size(280, kGridViewCardHeight),
+      );
+    }
+
+    await pumpCompactContent(tester, _nearby(items), size: _portrait.last);
+    for (var index = 0; index < items.length; index++) {
+      expect(
+        tester.getSize(find.byType(CardBase).at(index)).width,
+        kGridViewCardWidth,
+      );
     }
   });
 

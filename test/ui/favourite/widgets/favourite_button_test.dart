@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
@@ -457,4 +458,169 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testOwnerUI('a cancelled press stores nothing', (tester) async {
+    final event = makeEvent();
+    final eventRepository = FakeEventRepository();
+    final viewModel = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: eventRepository,
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(viewModel.dispose);
+    await tester.pumpWidget(
+      favouriteButtonHarness(
+        viewModel: viewModel,
+        ownsViewModel: true,
+        child: FavouriteButton(content: event),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(IconButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+
+    expect(eventRepository.setFavouriteEventCalls, isEmpty);
+    expect(viewModel.isFavourite(event), isFalse);
+    expect(find.byTooltip('Salva nei preferiti'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testOwnerUI('a rejected removal restores the saved button', (tester) async {
+    final event = makeEvent();
+    final pendingWrite = Completer<Result<void>>();
+    final eventRepository = FakeEventRepository(
+      getFavouriteEventIdsResult: Result.success([event.remoteId]),
+      getByIdResults: {event.remoteId: Result.success(event)},
+      setFavouriteEventHandler: (_, {required save}) => pendingWrite.future,
+    );
+    final viewModel = FavouriteViewModel(
+      favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+        eventRepository: eventRepository,
+        placeRepository: FakePlaceRepository(),
+      ),
+    );
+    addTearDown(viewModel.dispose);
+    await tester.pumpWidget(
+      favouriteButtonHarness(
+        viewModel: viewModel,
+        ownsViewModel: true,
+        child: FavouriteButton(content: event),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Salva nei preferiti'), findsOneWidget);
+
+    pendingWrite.complete(Result.error(TestException('write failed')));
+    await tester.pumpAndSettle();
+
+    expect(eventRepository.setFavouriteEventCalls, [
+      (id: event.remoteId, save: false),
+    ]);
+    expect(viewModel.isFavourite(event), isTrue);
+    expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(find.byType(IconButton)).onPressed,
+      isNotNull,
+    );
+    expect(
+      find.text('Si è verificato un errore, riprova più tardi'),
+      findsOneWidget,
+    );
+  });
+
+  for (final (:saved, :label, :nextLabel, :icon, :outline, :radius) in [
+    (
+      saved: false,
+      label: 'Salva',
+      nextLabel: 'Rimuovi',
+      icon: Symbols.favorite_border,
+      outline: 1.0,
+      radius: 1000.0,
+    ),
+    (
+      saved: true,
+      label: 'Rimuovi',
+      nextLabel: 'Salva',
+      icon: Symbols.favorite,
+      outline: 2.0,
+      radius: 12.0,
+    ),
+  ]) {
+    testOwnerUI('the labelled action presents and toggles saved=$saved', (
+      tester,
+    ) async {
+      final event = makeEvent();
+      final pendingWrite = Completer<Result<void>>();
+      final eventRepository = FakeEventRepository(
+        getFavouriteEventIdsResult: Result.success([if (saved) event.remoteId]),
+        getByIdResults: {event.remoteId: Result.success(event)},
+        setFavouriteEventHandler: (_, {required save}) => pendingWrite.future,
+      );
+      final viewModel = FavouriteViewModel(
+        favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+          eventRepository: eventRepository,
+          placeRepository: FakePlaceRepository(),
+        ),
+      );
+      addTearDown(viewModel.dispose);
+      await tester.pumpWidget(
+        favouriteButtonHarness(
+          viewModel: viewModel,
+          ownsViewModel: true,
+          child: FavouriteButton.wide(content: event),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final button = find.bySubtype<OutlinedButton>();
+      Material material() => tester.widget<Material>(
+        find.descendant(of: button, matching: find.byType(Material)),
+      );
+      RoundedRectangleBorder shape() =>
+          material().shape! as RoundedRectangleBorder;
+
+      expect(find.text(label), findsOneWidget);
+      expect(tester.widget<Icon>(find.byIcon(icon)).fill, saved ? 1 : 0);
+      expect(shape().side.width, outline);
+      expect(shape().borderRadius, BorderRadius.circular(radius));
+      if (!saved) {
+        final colors = Theme.of(tester.element(button)).colorScheme;
+        expect(material().color, Colors.transparent);
+        expect(material().textStyle!.color, colors.primary);
+        expect(shape().side.color, colors.outline);
+      }
+
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(shape().borderRadius, BorderRadius.circular(12));
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(shape().borderRadius, BorderRadius.circular(radius));
+      expect(eventRepository.setFavouriteEventCalls, isEmpty);
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.text(nextLabel), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(button).enabled, isFalse);
+      await tester.tap(button);
+      expect(eventRepository.setFavouriteEventCalls, [
+        (id: event.remoteId, save: !saved),
+      ]);
+
+      pendingWrite.complete(const Result.success(null));
+      await tester.pumpAndSettle();
+      expect(find.text(nextLabel), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(button).enabled, isTrue);
+    });
+  }
 }
