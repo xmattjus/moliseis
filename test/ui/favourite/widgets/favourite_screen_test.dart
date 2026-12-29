@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -85,10 +88,35 @@ void main() {
 
     final heart = find.byIcon(Symbols.favorite_border);
     expect(heart, findsOneWidget);
+    // An enabled ink response or gesture detector registers a recognizer here;
+    // an inactive one does not. Drags belong to the scroll view.
+    final tapHandlers = find.byWidgetPredicate(
+      (widget) => switch (widget) {
+        RawGestureDetector(:final gestures) => gestures.keys.any(
+          const {
+            TapGestureRecognizer,
+            DoubleTapGestureRecognizer,
+            SerialTapGestureRecognizer,
+            LongPressGestureRecognizer,
+          }.contains,
+        ),
+        Listener(:final onPointerUp) => onPointerUp != null,
+        _ => false,
+      },
+    );
     expect(
-      find.ancestor(of: heart, matching: find.bySubtype<InkResponse>()),
+      find.descendant(
+        of: find.byType(FavouriteScreen),
+        matching: find.ancestor(of: heart, matching: tapHandlers),
+      ),
       findsNothing,
     );
+    final semantics = tester.getSemantics(heart).getSemanticsData();
+    expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+    expect(semantics.hasAction(SemanticsAction.longPress), isFalse);
+    expect(semantics.flagsCollection.isButton, isFalse);
+    expect(semantics.flagsCollection.isLink, isFalse);
+    expect(semantics.flagsCollection.isEnabled, Tristate.none);
     expect(
       tester.getRect(heart).bottom,
       lessThan(

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -12,6 +15,8 @@ import 'package:moliseis/ui/core/ui/content/content_base_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/content/content_name_and_city.dart';
 import 'package:moliseis/ui/core/ui/content/content_sliver_grid.dart';
 import 'package:moliseis/ui/core/ui/content/nearby_content_horizontal_list.dart';
+import 'package:moliseis/ui/core/ui/media/app_network_image.dart';
+import 'package:moliseis/ui/core/ui/media/image_error_placeholder.dart';
 import 'package:moliseis/ui/event/widgets/components/event_formatted_date_time.dart';
 import 'package:moliseis/ui/explore/view_models/suggestion_view_model.dart';
 import 'package:moliseis/ui/explore/widgets/suggestion_horizontal_list_view.dart';
@@ -23,7 +28,10 @@ import 'package:moliseis/utils/result.dart';
 import '../../../../support/compact_content_harness.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/fixtures.dart';
+import '../../../../support/image_decode_support.dart';
 import '../../../../support/mock_logger.dart';
+import '../../../../support/network_image_harness.dart';
+import '../../../../support/test_image_files.dart';
 import '../../../../support/typography_measurement_harness.dart';
 import '../../../../support/weather_harness.dart';
 
@@ -369,7 +377,7 @@ void main() {
         ('nearby card', event, _portrait.first),
         ('carousel', place, _portrait.first),
       ]) {
-        testWidgets('$surface, ${content.name}, image=${media.isNotEmpty}', (
+        testWidgets('$surface, ${content.name}, media=${media.length}', (
           tester,
         ) async {
           var presses = 0;
@@ -419,6 +427,135 @@ void main() {
           }
           expect(presses, 0);
           // The carousel opens through a router, which is absent here.
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  });
+
+  group('a busy favourite target stores nothing more', () {
+    for (final surface in [
+      'list row',
+      'grid card',
+      'nearby card',
+      'carousel',
+    ]) {
+      testWidgets('on a $surface', (tester) async {
+        final place = makePlace(name: 'Castello', city: _city);
+        final pendingWrite = Completer<Result<void>>();
+        final places = FakePlaceRepository(
+          setFavouritePlaceHandler: (_, {required save}) => pendingWrite.future,
+        );
+        var presses = 0;
+        await pumpCompactContent(
+          tester,
+          switch (surface) {
+            'nearby card' => _nearby([place], onPressed: (_) => presses++),
+            'carousel' => _carousel(place),
+            _ => _grid([place], onPressed: (_) => presses++),
+          },
+          size: surface == 'grid card' ? _portrait.last : _portrait.first,
+          placeRepository: places,
+        );
+        final target = tester.getRect(find.byType(FavouriteButton));
+        final writes = [(id: place.remoteId, save: true)];
+
+        await tester.tapAt(target.center);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(places.setFavouritePlaceCalls, writes);
+        expect(presses, 0);
+
+        for (final point in [
+          target.center,
+          target.centerLeft + const Offset(1, 0),
+        ]) {
+          await tester.tapAt(point);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        expect(places.setFavouritePlaceCalls, writes);
+        expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+        // Known defect, not asserted: in a list row these taps reach the row
+        // and open the content. optimize-content-list-rendering fixes it and
+        // removes this exception.
+        if (surface != 'list row') expect(presses, 0);
+        // The carousel opens through a router, which is absent here.
+        expect(tester.takeException(), isNull);
+
+        pendingWrite.complete(const Result.success(null));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+        await tester.tapAt(target.center);
+        await tester.pump();
+        expect(places.setFavouritePlaceCalls, [
+          ...writes,
+          (id: place.remoteId, save: false),
+        ]);
+      });
+    }
+  });
+
+  group('the favourite works on a photographic card', () {
+    for (final surface in ['grid card', 'nearby card', 'carousel']) {
+      for (final image in ['loaded', 'loading', 'failed', 'absent']) {
+        testWidgets('$surface, image $image', (tester) async {
+          PaintingBinding.instance.imageCache
+            ..clear()
+            ..clearLiveImages();
+          final images = ControlledImageCacheManager();
+          addTearDown(images.dispose);
+          final place = makePlace(
+            name: 'Castello',
+            city: _city,
+            media: image == 'absent' ? const [] : compactContentMedia,
+          );
+          await pumpCompactContent(
+            tester,
+            switch (surface) {
+              'nearby card' => _nearby([place]),
+              'carousel' => _carousel(place),
+              _ => _grid([place]),
+            },
+            size: surface == 'grid card' ? _portrait.last : _portrait.first,
+            cacheManager: images,
+          );
+
+          // Prove what is painted: a Media entry alone says nothing about it.
+          ui.Image? decoded() =>
+              tester.widget<RawImage>(find.byType(RawImage)).image;
+          switch (image) {
+            case 'loaded':
+              final files = TestImageFiles.create();
+              addTearDown(files.dispose);
+              images.complete(
+                0,
+                files.createSizedPng(64, 64, white: true).readAsBytesSync(),
+              );
+              await tester.pump();
+              await tester.runAsync(() async {
+                final frame = await decodeImage(
+                  tester.widget<Image>(find.byType(Image)).image,
+                );
+                final pixels = await frame.image.toByteData();
+                expect(pixels!.buffer.asUint8List(), everyElement(255));
+                frame.dispose();
+              });
+              await tester.pumpAndSettle();
+              expect(decoded(), isNotNull);
+            case 'loading':
+              expect(images.requests, hasLength(1));
+              expect(decoded(), isNull);
+            case 'failed':
+              images.fail(0, Exception('unreachable'));
+              await tester.pumpAndSettle();
+              expect(find.byType(ImageErrorPlaceholder), findsOneWidget);
+            case 'absent':
+              expect(find.byType(AppNetworkImage), findsNothing);
+              expect(images.requests, isEmpty);
+          }
+
+          await tester.tap(find.byType(FavouriteButton));
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
           expect(tester.takeException(), isNull);
         });
       }

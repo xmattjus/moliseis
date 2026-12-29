@@ -34,9 +34,12 @@ final class TestImageFiles {
   }
 
   /// Writes an opaque RGBA PNG with real dimensions for decoder regressions.
-  File createSizedPng(int width, int height) {
+  ///
+  /// With [white] every pixel is pure white, the worst case for a dark scrim.
+  File createSizedPng(int width, int height, {bool white = false}) {
     final row = Uint8List(width * 4 + 1);
-    for (var x = 0; x < width; x++) {
+    if (white) row.fillRange(1, row.length, 255);
+    for (var x = 0; !white && x < width; x++) {
       row[x * 4 + 1] = x.isEven ? 255 : 32;
       row[x * 4 + 3] = 128;
       row[x * 4 + 4] = 255;

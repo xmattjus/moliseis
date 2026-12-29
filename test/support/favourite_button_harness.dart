@@ -1,3 +1,4 @@
+import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/ui/core/themes/app_theme_data.dart';
@@ -29,3 +30,11 @@ Widget favouriteButtonHarness({
           );
   },
 );
+
+/// The [Material] that [button] paints now. Read it again after every pump.
+Material buttonMaterial(WidgetTester tester, Finder button) =>
+    tester.widget(find.descendant(of: button, matching: find.byType(Material)));
+
+/// The outline and corners that [button] paints now.
+OutlinedBorder buttonShape(WidgetTester tester, Finder button) =>
+    buttonMaterial(tester, button).shape! as OutlinedBorder;
