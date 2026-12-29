@@ -4,148 +4,139 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/content_base.dart';
-import 'package:moliseis/ui/core/ui/blurred_box.dart';
+import 'package:moliseis/ui/core/themes/app_colors_theme_extension.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:provider/provider.dart';
 
-enum FavouriteButtonType { small, wide }
+enum FavouriteButtonType { small, overlay, wide }
 
+/// A toggle that sets the saved state of [content].
+///
+/// Its appearance follows only whether [content] is a favourite. While any
+/// favourite is being stored it is dimmed and rejects activation.
 class FavouriteButton extends StatelessWidget {
-  /// Creates an actionable [IconButton] or [OutlinedButton.icon] to set the
-  /// saved state of the content.
+  /// Creates an [IconButton] for ordinary surfaces such as list rows.
+  const FavouriteButton({required this.content, super.key})
+    : borderRadius = null,
+      _type = FavouriteButtonType.small;
+
+  /// Creates an [IconButton] for photographs, legible over any image.
   ///
-  /// Defaults to [IconButton].
-  const FavouriteButton({
-    required this.content,
-    this.color,
-    this.borderRadius,
-    super.key,
-  }) : _type = FavouriteButtonType.small;
-
-  /// Creates an actionable [OutlinedButton.icon] to set the saved state of the
-  /// content.
-  const FavouriteButton.wide({
+  /// [borderRadius] defaults to the one concentric with standard cards.
+  const FavouriteButton.overlay({
     required this.content,
     this.borderRadius,
     super.key,
-  }) : color = null,
-       _type = FavouriteButtonType.wide;
+  }) : _type = FavouriteButtonType.overlay;
 
-  final Color? color;
+  /// Creates a labelled [OutlinedButton.icon].
+  const FavouriteButton.wide({required this.content, super.key})
+    : borderRadius = null,
+      _type = FavouriteButtonType.wide;
+
   final ContentBase content;
   final BorderRadius? borderRadius;
   final FavouriteButtonType _type;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    final appShapes = context.appShapes;
-
     return Consumer<FavouriteViewModel>(
       builder: (_, viewModel, _) {
         final isSaved = viewModel.isFavourite(content);
-        final isUpdating = viewModel.isUpdating;
-
-        final shape = RoundedRectangleBorder(
-          borderRadius:
-              borderRadius ??
-              (isSaved
-                  ? appShapes.circular.cornerMedium
-                  : appShapes.circular.cornerFull),
+        final onPressed = viewModel.isUpdating
+            ? null
+            : () => unawaited(_handlePressed(context, content, viewModel));
+        final style = _style(context, isSaved: isSaved);
+        final icon = Icon(
+          isSaved ? Symbols.favorite : Symbols.favorite_border,
+          fill: isSaved ? 1.0 : 0.0,
         );
 
-        switch (_type) {
-          case FavouriteButtonType.small:
-            final feedbackColor = colorScheme.onSurfaceVariant;
-            final splashColor = colorScheme.onSurface;
-
-            // Keeps the tooltip on the button: it would otherwise label the
-            // enclosing content's own tap action.
-            return MergeSemantics(
-              child: Tooltip(
-                message: "${isSaved ? 'Rimuovi dai' : 'Salva nei'} preferiti",
-                child: AnimatedSwitcher(
-                  duration: Durations.short3,
-                  transitionBuilder: (child, animation) {
-                    return FadeTransition(opacity: animation, child: child);
-                  },
-                  child: BlurredBox(
-                    backgroundColor: isSaved
-                        ? Color.alphaBlend(
-                            Colors.red.withAlpha(36),
-                            colorScheme.surfaceContainer.withAlpha(64),
-                          )
-                        : null,
-                    borderRadius: shape.borderRadius as BorderRadius?,
-                    child: IconButton(
-                      key: ValueKey<bool>(isSaved),
-                      onPressed: isUpdating
-                          ? null
-                          : () => unawaited(
-                              _handlePressed(context, content, viewModel),
-                            ),
-                      focusColor: feedbackColor.withValues(alpha: 0.08),
-                      hoverColor: feedbackColor.withValues(alpha: 0.08),
-                      splashColor: splashColor.withValues(alpha: 0.1),
-                      constraints: const BoxConstraints.expand(
-                        width: 40,
-                        height: 40,
-                      ),
-                      icon: Icon(
-                        isSaved ? Symbols.favorite : Symbols.favorite_border,
-                        fill: isSaved ? 1.0 : 0.0,
-                        color: isSaved ? Colors.redAccent : color,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
+        if (_type == FavouriteButtonType.wide) {
+          return OutlinedButton.icon(
+            onPressed: onPressed,
+            style: style.copyWith(
+              iconSize: const WidgetStatePropertyAll(20),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 16),
               ),
-            );
-          case FavouriteButtonType.wide:
-            return OutlinedButton.icon(
-              onPressed: isUpdating
-                  ? null
-                  : () =>
-                        unawaited(_handlePressed(context, content, viewModel)),
-              style: ButtonStyle(
-                side: WidgetStateProperty.resolveWith((states) {
-                  if (isSaved && !states.contains(WidgetState.pressed)) {
-                    return BorderSide(
-                      color: Colors.redAccent,
-                      width: context.appSizes.borderSide.large,
-                    );
-                  }
-
-                  return null;
-                }),
-                shape: WidgetStateProperty.resolveWith((states) {
-                  if (states.contains(WidgetState.pressed)) {
-                    return RoundedRectangleBorder(
-                      borderRadius: appShapes.circular.cornerMedium,
-                    );
-                  }
-
-                  return shape;
-                }),
-                foregroundColor: WidgetStateProperty.resolveWith((states) {
-                  if (states.contains(WidgetState.pressed)) {
-                    return colorScheme.onSurfaceVariant;
-                  }
-
-                  return isSaved ? Colors.redAccent : null;
-                }),
-              ),
-              icon: Icon(
-                isSaved ? Symbols.favorite : Symbols.favorite_border,
-                fill: isSaved ? 1.0 : 0.0,
-              ),
-              label: Text(isSaved ? 'Rimuovi' : 'Salva'),
-            );
+            ),
+            icon: icon,
+            label: Semantics(
+              selected: isSaved,
+              child: Text(isSaved ? 'Rimuovi' : 'Salva'),
+            ),
+          );
         }
+
+        return GestureDetector(
+          // A disabled button lets taps through to the content behind it.
+          onTap: onPressed == null ? () {} : null,
+          excludeFromSemantics: true,
+          child: IconButton(
+            onPressed: onPressed,
+            isSelected: isSaved,
+            tooltip: "${isSaved ? 'Rimuovi dai' : 'Salva nei'} preferiti",
+            style: style,
+            icon: icon,
+          ),
+        );
       },
+    );
+  }
+
+  ButtonStyle _style(BuildContext context, {required bool isSaved}) {
+    final colorScheme = context.colorScheme;
+    final corners = context.appShapes.circular;
+    final isOverlay = _type == FavouriteButtonType.overlay;
+
+    final foreground = isSaved
+        ? colorScheme.onTertiaryContainer
+        : isOverlay
+        ? Colors.white
+        : colorScheme.onSurfaceVariant;
+    final background = isSaved
+        ? colorScheme.tertiaryContainer
+        : isOverlay
+        ? AppColorsThemeExtension.imageScrim
+        : Colors.transparent;
+    final focusedSide = BorderSide(
+      color: foreground,
+      width: context.appSizes.borderSide.large,
+    );
+    final restingSide = _type == FavouriteButtonType.wide && !isSaved
+        ? BorderSide(color: colorScheme.outlineVariant)
+        // Not null, which would bring back the default outline.
+        : BorderSide.none;
+
+    // Also derives the pressed, hovered and focused layers from [foreground].
+    return OutlinedButton.styleFrom(
+      foregroundColor: foreground,
+      disabledForegroundColor: foreground.withValues(alpha: 0.38),
+      backgroundColor: background,
+      minimumSize: isOverlay
+          ? const Size.square(kMinInteractiveDimension)
+          : null,
+    ).copyWith(
+      side: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.focused) ? focusedSide : restingSide,
+      ),
+      shape: WidgetStateProperty.resolveWith((states) {
+        if (isOverlay) {
+          return RoundedRectangleBorder(
+            borderRadius: borderRadius ?? corners.cornerExtraSmall,
+          );
+        }
+        if (states.contains(WidgetState.pressed)) {
+          return RoundedRectangleBorder(borderRadius: corners.cornerSmall);
+        }
+        return isSaved
+            ? RoundedRectangleBorder(borderRadius: corners.cornerMedium)
+            : const StadiumBorder();
+      }),
     );
   }
 

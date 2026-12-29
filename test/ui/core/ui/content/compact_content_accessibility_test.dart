@@ -8,7 +8,7 @@ import 'package:moliseis/domain/models/city.dart';
 import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/models/media.dart';
-import 'package:moliseis/ui/core/ui/blurred_box.dart';
+import 'package:moliseis/ui/core/themes/app_colors_theme_extension.dart';
 import 'package:moliseis/ui/core/ui/cards/card_base.dart';
 import 'package:moliseis/ui/core/ui/content/content_base_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/content/content_name_and_city.dart';
@@ -26,6 +26,7 @@ import 'package:moliseis/utils/result.dart';
 
 import '../../../../support/compact_content_harness.dart';
 import '../../../../support/fake_repositories.dart';
+import '../../../../support/favourite_button_harness.dart';
 import '../../../../support/fixtures.dart';
 import '../../../../support/image_decode_support.dart';
 import '../../../../support/mock_logger.dart';
@@ -117,10 +118,12 @@ Future<void> _expectReadableCard(
   final name = find.text(content.name);
   final city = find.text(content.city!.name);
   final favourite = find.byType(FavouriteButton);
-  final chip = find.ancestor(
-    of: find.byType(EventFormattedDateTime),
-    matching: find.byType(BlurredBox),
-  );
+  final chip = find
+      .ancestor(
+        of: find.byType(EventFormattedDateTime),
+        matching: find.byType(DecoratedBox),
+      )
+      .first;
 
   expectFullyVisible(tester, city, card);
   if (content is Event) {
@@ -148,6 +151,18 @@ Future<void> _expectReadableCard(
   await tester.pumpAndSettle();
   expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
   expect(presses(), 1, reason: 'favourite must not open the content');
+}
+
+/// Expects the favourite control and event date to be painted without filters.
+void _expectNoBackdropFilter() {
+  final filter = find.byType(BackdropFilter);
+  for (final control in [
+    find.byType(FavouriteButton),
+    find.byType(EventFormattedDateTime),
+  ]) {
+    expect(find.descendant(of: control, matching: filter), findsNothing);
+    expect(find.ancestor(of: control, matching: filter), findsNothing);
+  }
 }
 
 void main() {
@@ -348,16 +363,30 @@ void main() {
           open.evaluate().single.getSemanticsData().label,
           contains(_longCity),
         );
+        SemanticsFinder favourite(String tooltip) => find.semantics.byPredicate(
+          (node) =>
+              !node.isMergedIntoParent &&
+              node.getSemanticsData().tooltip == tooltip,
+        );
         expect(
-          find.semantics.byPredicate(
-            (node) =>
-                !node.isMergedIntoParent &&
-                node.getSemanticsData().tooltip == 'Salva nei preferiti',
+          favourite('Salva nei preferiti'),
+          isSemantics(
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: false,
           ),
-          isSemantics(isButton: true, hasTapAction: true),
         );
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+        await tester.tap(find.byType(FavouriteButton));
+        await tester.pumpAndSettle();
+        expect(
+          favourite('Rimuovi dai preferiti'),
+          isSemantics(isButton: true, hasTapAction: true, isSelected: true),
+        );
+        expect(open, isSemantics(tooltip: '', hasTapAction: true));
         semantics.dispose();
       });
     }
@@ -423,6 +452,13 @@ void main() {
               findsOneWidget,
               reason: 'tap at $edge',
             );
+            _expectNoBackdropFilter();
+            if (surface != 'list row') {
+              expect(
+                paintedCornerRadius(tester, find.byType(FavouriteButton)),
+                moreOrLessEquals(surface == 'carousel' ? 20 : 4, epsilon: 0.1),
+              );
+            }
           }
           expect(presses, 0);
           // The carousel opens through a router, which is absent here.
@@ -473,10 +509,16 @@ void main() {
         }
         expect(places.setFavouritePlaceCalls, writes);
         expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
-        // Known defect, not asserted: in a list row these taps reach the row
-        // and open the content. optimize-content-list-rendering fixes it and
-        // removes this exception.
-        if (surface != 'list row') expect(presses, 0);
+        expect(presses, 0);
+        expect(
+          tester.getSemantics(find.bySubtype<IconButton>()),
+          isSemantics(
+            tooltip: 'Rimuovi dai preferiti',
+            hasEnabledState: true,
+            isEnabled: false,
+            hasTapAction: false,
+          ),
+        );
         // The carousel opens through a router, which is absent here.
         expect(tester.takeException(), isNull);
 
@@ -494,25 +536,32 @@ void main() {
   });
 
   group('the favourite works on a photographic card', () {
-    for (final surface in ['grid card', 'nearby card', 'carousel']) {
+    for (final (surface, isEvent) in [
+      ('grid card', false),
+      ('grid card', true),
+      ('nearby card', false),
+      ('nearby card', true),
+      ('carousel', false),
+    ]) {
       for (final image in ['loaded', 'loading', 'failed', 'absent']) {
-        testWidgets('$surface, image $image', (tester) async {
+        testWidgets('$surface, event=$isEvent, image $image', (tester) async {
           PaintingBinding.instance.imageCache
             ..clear()
             ..clearLiveImages();
           final images = ControlledImageCacheManager();
           addTearDown(images.dispose);
-          final place = makePlace(
-            name: 'Castello',
-            city: _city,
-            media: image == 'absent' ? const [] : compactContentMedia,
-          );
+          final media = image == 'absent'
+              ? const <Media>[]
+              : compactContentMedia;
+          final content = isEvent
+              ? makeEvent(name: 'Concerto', city: _city, media: media)
+              : makePlace(name: 'Castello', city: _city, media: media);
           await pumpCompactContent(
             tester,
             switch (surface) {
-              'nearby card' => _nearby([place]),
-              'carousel' => _carousel(place),
-              _ => _grid([place]),
+              'nearby card' => _nearby([content]),
+              'carousel' => _carousel(content),
+              _ => _grid([content]),
             },
             size: surface == 'grid card' ? _portrait.last : _portrait.first,
             cacheManager: images,
@@ -556,7 +605,44 @@ void main() {
               expect(images.requests, isEmpty);
           }
 
-          await tester.tap(find.byType(FavouriteButton));
+          final button = find.byType(FavouriteButton);
+          expect(
+            buttonMaterial(tester, button).color,
+            AppColorsThemeExtension.imageScrim,
+          );
+          await expectContrast(
+            tester,
+            find.descendant(of: button, matching: find.byType(Icon)),
+            heartColor(tester, button),
+            ratio: 3,
+          );
+          if (isEvent) {
+            final date = find.text('1 gennaio');
+            expect(
+              tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(of: date, matching: find.byType(DecoratedBox))
+                        .first,
+                  )
+                  .decoration,
+              BoxDecoration(
+                color: AppColorsThemeExtension.imageScrim,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(of: date, matching: find.byType(RichText)),
+            );
+            await expectContrast(
+              tester,
+              date,
+              paragraph.text.style!.color!,
+              ratio: 4.5,
+            );
+          }
+
+          await tester.tap(button);
           await tester.pump(const Duration(milliseconds: 300));
           expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
           expect(tester.takeException(), isNull);
@@ -628,7 +714,7 @@ void main() {
           await expectContrast(
             tester,
             heart,
-            tester.widget<Icon>(heart).color!,
+            heartColor(tester, find.byType(FavouriteButton)),
             ratio: 3,
           );
         });

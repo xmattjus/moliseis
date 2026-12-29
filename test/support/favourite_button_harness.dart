@@ -1,8 +1,14 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
+import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
+import 'package:moliseis/ui/core/themes/app_colors_theme_extension.dart';
 import 'package:moliseis/ui/core/themes/app_theme_data.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
 import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
@@ -18,11 +24,14 @@ Widget favouriteButtonHarness({
   required FavouriteViewModel viewModel,
   required Widget child,
   bool ownsViewModel = false,
+  Brightness brightness = Brightness.light,
 }) => Builder(
   builder: (context) {
     final app = MaterialApp(
       scaffoldMessengerKey: $scaffoldMessengerKey,
-      theme: AppThemeData.light(context: context),
+      theme: brightness == Brightness.light
+          ? AppThemeData.light(context: context)
+          : AppThemeData.dark(context: context),
       home: Scaffold(body: child),
     );
     return ownsViewModel
@@ -46,6 +55,136 @@ Material buttonMaterial(WidgetTester tester, Finder button) =>
 OutlinedBorder buttonShape(WidgetTester tester, Finder button) =>
     buttonMaterial(tester, button).shape! as OutlinedBorder;
 
+/// The corner radius that [button] really paints, measured on its clip.
+double paintedCornerRadius(WidgetTester tester, Finder button) {
+  final box = find.descendant(of: button, matching: find.byType(PhysicalShape));
+  final rect = Offset.zero & tester.getSize(box);
+  final path = tester.widget<PhysicalShape>(box).clipper.getClip(rect.size);
+  // On the diagonal a round corner starts at radius * (1 - 1 / sqrt(2)).
+  var outside = 0.0;
+  var inside = rect.shortestSide / 2;
+  while (inside - outside > 0.001) {
+    final middle = (inside + outside) / 2;
+    path.contains(Offset(middle, middle)) ? inside = middle : outside = middle;
+  }
+  return inside / (1 - math.sqrt1_2);
+}
+
+/// The colour that [button] gives to its heart, once animations have settled.
+Color heartColor(WidgetTester tester, Finder button) {
+  final heart = find.descendant(of: button, matching: find.byType(Icon));
+  return tester.widget<Icon>(heart).color ??
+      IconTheme.of(tester.element(heart)).color!;
+}
+
+/// The three presentations of the favourite toggle.
+enum FavouriteLook {
+  list(FavouriteButton.new, unsaved: 20, saved: 12, pressed: 8),
+  overlay(FavouriteButton.overlay, unsaved: 4, saved: 4, pressed: 4),
+  labelled(FavouriteButton.wide, unsaved: 20, saved: 12, pressed: 8);
+
+  const FavouriteLook(
+    this.create, {
+    required this.unsaved,
+    required this.saved,
+    required this.pressed,
+  });
+
+  final FavouriteButton Function({required ContentBase content}) create;
+
+  /// Painted corner radius in each state, for a 40 dp high round button.
+  final double unsaved;
+  final double saved;
+  final double pressed;
+
+  Color containerColor(ColorScheme colors, {required bool saved}) => saved
+      ? colors.tertiaryContainer
+      : this == overlay
+      ? AppColorsThemeExtension.imageScrim
+      : Colors.transparent;
+
+  Color contentColor(ColorScheme colors, {required bool saved}) => saved
+      ? colors.onTertiaryContainer
+      : this == overlay
+      ? Colors.white
+      : colors.onSurfaceVariant;
+}
+
+/// Expects [button] to look and be exposed as [saved] and [usable], with the
+/// corners and outline of [pressed] and [focused].
+void expectFavouriteLook(
+  WidgetTester tester,
+  Finder button,
+  FavouriteLook look, {
+  required bool saved,
+  bool usable = true,
+  bool pressed = false,
+  bool focused = false,
+}) {
+  final colors = Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+  final container = look.containerColor(colors, saved: saved);
+  final content = look.contentColor(colors, saved: saved);
+  final shownContent = usable ? content : content.withValues(alpha: 0.38);
+
+  expect(buttonMaterial(tester, button).color, container);
+  expect(heartColor(tester, button), shownContent);
+  final heart = tester.widget<Icon>(
+    find.descendant(of: button, matching: find.byType(Icon)),
+  );
+  expect(heart.icon, saved ? Symbols.favorite : Symbols.favorite_border);
+  expect(heart.fill, saved ? 1 : 0);
+
+  expect(
+    paintedCornerRadius(tester, button),
+    moreOrLessEquals(
+      pressed
+          ? look.pressed
+          : saved
+          ? look.saved
+          : look.unsaved,
+      epsilon: 0.1,
+    ),
+  );
+  final side = buttonShape(tester, button).side;
+  if (focused) {
+    expect(side, BorderSide(color: content, width: 2));
+  } else if (look == FavouriteLook.labelled && !saved) {
+    expect(side, BorderSide(color: colors.outlineVariant));
+  } else {
+    expect(side, BorderSide.none);
+  }
+
+  final labelled = look == FavouriteLook.labelled;
+  if (labelled) {
+    final label = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.descendant(of: button, matching: find.byType(Text)),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(label.text.style!.color, shownContent);
+  }
+  final node = tester.getSemantics(button);
+  expect(
+    node,
+    isSemantics(
+      label: labelled ? (saved ? 'Rimuovi' : 'Salva') : '',
+      tooltip: labelled
+          ? ''
+          : saved
+          ? 'Rimuovi dai preferiti'
+          : 'Salva nei preferiti',
+      isButton: true,
+      hasEnabledState: true,
+      isEnabled: usable,
+      hasSelectedState: true,
+      isSelected: saved,
+      hasTapAction: usable,
+    ),
+  );
+  expect(node.childrenCount, 0);
+}
+
 /// Pumps the labelled favourite action of an event, loaded as [saved] or not.
 ///
 /// Returns a finder for its button, the event, and the repository that records
@@ -54,6 +193,20 @@ Future<(Finder, Event, FakeEventRepository)> pumpLabelledFavouriteAction(
   WidgetTester tester, {
   required bool saved,
   Future<Result<void>> Function()? onWrite,
+}) => pumpFavouriteButton(
+  tester,
+  FavouriteButton.wide,
+  saved: saved,
+  onWrite: onWrite,
+);
+
+/// Like [pumpLabelledFavouriteAction], for the button that [create] returns.
+Future<(Finder, Event, FakeEventRepository)> pumpFavouriteButton(
+  WidgetTester tester,
+  FavouriteButton Function({required ContentBase content}) create, {
+  required bool saved,
+  Future<Result<void>> Function()? onWrite,
+  Brightness brightness = Brightness.light,
 }) async {
   final event = makeEvent();
   final eventRepository = FakeEventRepository(
@@ -74,9 +227,14 @@ Future<(Finder, Event, FakeEventRepository)> pumpLabelledFavouriteAction(
     favouriteButtonHarness(
       viewModel: viewModel,
       ownsViewModel: true,
-      child: FavouriteButton.wide(content: event),
+      brightness: brightness,
+      child: Center(child: create(content: event)),
     ),
   );
   await tester.pumpAndSettle();
-  return (find.bySubtype<OutlinedButton>(), event, eventRepository);
+  final button = find.descendant(
+    of: find.byType(FavouriteButton),
+    matching: find.bySubtype<ButtonStyleButton>(),
+  );
+  return (button, event, eventRepository);
 }

@@ -3,7 +3,6 @@ import 'package:moliseis/ui/core/themes/app_snack_bar_colors.dart';
 
 class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
   const AppColorsThemeExtension._({
-    required this.blurredBoxBackgroundColor,
     required this.modalBorderColor,
     required this.paneColor,
     required this.infoSnackBar,
@@ -15,10 +14,6 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
     final info = _MaterialColorTest.light(colorScheme.primary);
     final warning = _MaterialColorTest.light(Colors.orange);
     return AppColorsThemeExtension._(
-      blurredBoxBackgroundColor: Color.alphaBlend(
-        colorScheme.primary.withAlpha(17),
-        colorScheme.surfaceContainer.withAlpha(64),
-      ),
       modalBorderColor: const Color.fromRGBO(255, 255, 255, 0.4),
       paneColor: colorScheme.surfaceContainerLowest.withAlpha(
         192,
@@ -45,10 +40,6 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
     final info = _MaterialColorTest.dark(colorScheme.primary);
     final warning = _MaterialColorTest.dark(Colors.orange);
     return AppColorsThemeExtension._(
-      blurredBoxBackgroundColor: Color.alphaBlend(
-        colorScheme.primary.withAlpha(17),
-        colorScheme.surface.withAlpha(102),
-      ),
       modalBorderColor: const Color.fromRGBO(255, 255, 255, 0.15),
       paneColor: colorScheme.surfaceContainerLowest,
       infoSnackBar: AppSnackBarColors(
@@ -69,7 +60,11 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
     );
   }
 
-  final Color blurredBoxBackgroundColor;
+  /// Background of white controls and text over photographs.
+  ///
+  /// White on it reaches 4.5:1 even over a white image, in both themes.
+  static const Color imageScrim = Colors.black54;
+
   final Color modalBorderColor;
   final Color paneColor;
   final AppSnackBarColors infoSnackBar;
@@ -78,15 +73,12 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
 
   @override
   ThemeExtension<AppColorsThemeExtension> copyWith({
-    Color? blurredBoxBackgroundColor,
     Color? modalBorderColor,
     Color? paneColor,
     AppSnackBarColors? infoSnackBar,
     AppSnackBarColors? warningSnackBar,
     AppSnackBarColors? errorSnackBar,
   }) => AppColorsThemeExtension._(
-    blurredBoxBackgroundColor:
-        blurredBoxBackgroundColor ?? this.blurredBoxBackgroundColor,
     modalBorderColor: modalBorderColor ?? this.modalBorderColor,
     paneColor: paneColor ?? this.paneColor,
     infoSnackBar: infoSnackBar ?? this.infoSnackBar,
@@ -103,11 +95,6 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
       return this;
     }
     return AppColorsThemeExtension._(
-      blurredBoxBackgroundColor: Color.lerp(
-        blurredBoxBackgroundColor,
-        other.blurredBoxBackgroundColor,
-        t,
-      )!,
       modalBorderColor: Color.lerp(
         modalBorderColor,
         other.modalBorderColor,

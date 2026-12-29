@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/ui/core/ui/horizontal_button_list.dart';
+import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
 import 'package:moliseis/ui/post/widgets/components/post_section_action_buttons.dart';
 
 import '../../../../support/compact_content_harness.dart';
@@ -37,6 +38,48 @@ void main() {
           find.byWidget(buttonMaterial(tester, buttons.at(index))),
         );
         expect((painted.top, painted.bottom), (row.top + 16, row.bottom - 16));
+      }
+    });
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('the whole labelled target works on the Post row: ${scale}x', (
+      tester,
+    ) async {
+      await pumpCompactContent(
+        tester,
+        CustomScrollView(
+          slivers: [PostSectionActionButtons(content: makePlace())],
+        ),
+        size: const Size(800, 600),
+        scale: scale,
+      );
+      final button = find.descendant(
+        of: find.byType(FavouriteButton),
+        matching: find.bySubtype<OutlinedButton>(),
+      );
+      final target = tester.getRect(button);
+      expect(target.width, greaterThanOrEqualTo(48));
+      expect(target.height, 48);
+
+      expect(find.text('Salva'), findsOneWidget);
+      for (final (edge, label) in [
+        (target.topCenter + const Offset(0, 1), 'Rimuovi'),
+        (target.bottomCenter - const Offset(0, 1), 'Salva'),
+      ]) {
+        await tester.tapAt(edge);
+        await tester.pumpAndSettle();
+        final text = find.text(label);
+        expect(text, findsOneWidget, reason: 'tap at $edge');
+        expectFullyVisible(
+          tester,
+          text,
+          tester.getRect(find.byWidget(buttonMaterial(tester, button))),
+        );
+        expect(
+          glyphRects(tester, text).map((word) => word.top).toSet(),
+          hasLength(1),
+        );
       }
     });
   }

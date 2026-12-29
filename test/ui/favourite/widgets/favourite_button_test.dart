@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,8 +10,10 @@ import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
 import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
+import 'package:provider/provider.dart';
 
 import '../../../support/command_test_support.dart';
+import '../../../support/compact_content_harness.dart';
 import '../../../support/fake_repositories.dart';
 import '../../../support/favourite_button_harness.dart';
 import '../../../support/fixtures.dart';
@@ -588,40 +592,307 @@ void main() {
     });
   }
 
-  // Not a lasting contract: optimize-content-list-rendering replaces this look
-  // with the Expressive one, and this group with tests of its state matrix.
-  group('legacy look of the labelled action', () {
-    for (final (:saved, :outline, :radius) in [
-      (saved: false, outline: 1.0, radius: 1000.0),
-      (saved: true, outline: 2.0, radius: 12.0),
-    ]) {
-      testOwnerUI('saved=$saved', (tester) async {
-        final (button, _, _) = await pumpLabelledFavouriteAction(
+  for (final look in FavouriteLook.values) {
+    group('the ${look.name} button follows membership while', () {
+      testOwnerUI('a save is stored, then undone', (tester) async {
+        final writes = <Completer<Result<void>>>[];
+        final (button, _, _) = await pumpFavouriteButton(
           tester,
-          saved: saved,
+          look.create,
+          saved: false,
+          onWrite: () => (writes..add(Completer())).last.future,
         );
-        BorderRadiusGeometry corners() =>
-            (buttonShape(tester, button) as RoundedRectangleBorder)
-                .borderRadius;
+        expectFavouriteLook(tester, button, look, saved: false);
+        final element = tester.element(button);
 
-        expect(buttonShape(tester, button).side.width, outline);
-        expect(corners(), BorderRadius.circular(radius));
-        if (!saved) {
-          final colors = Theme.of(tester.element(button)).colorScheme;
-          final material = buttonMaterial(tester, button);
-          expect(material.color, Colors.transparent);
-          expect(material.textStyle!.color, colors.primary);
-          expect(buttonShape(tester, button).side.color, colors.outline);
-        }
-
-        final gesture = await tester.startGesture(tester.getCenter(button));
-        await tester.pump(const Duration(milliseconds: 200));
-        // Saved content already rests at 12 dp, so a press changes nothing.
-        expect(corners(), BorderRadius.circular(12));
-        await gesture.cancel();
+        await tester.tap(button);
         await tester.pumpAndSettle();
-        expect(corners(), BorderRadius.circular(radius));
+        expectFavouriteLook(tester, button, look, saved: true, usable: false);
+        expect(tester.element(button), same(element));
+        await tester.tap(button, warnIfMissed: false);
+        expect(writes, hasLength(1));
+        writes.last.complete(const Result.success(null));
+        await tester.pumpAndSettle();
+        expectFavouriteLook(tester, button, look, saved: true);
+
+        await tester.tap(find.text('Annulla'));
+        await tester.pumpAndSettle();
+        expectFavouriteLook(tester, button, look, saved: false, usable: false);
+        writes.last.complete(const Result.success(null));
+        await tester.pumpAndSettle();
+        expectFavouriteLook(tester, button, look, saved: false);
+        expect(writes, hasLength(2));
       });
+
+      testOwnerUI('an Undo fails', (tester) async {
+        final writes = <Completer<Result<void>>>[];
+        final (button, _, _) = await pumpFavouriteButton(
+          tester,
+          look.create,
+          saved: false,
+          onWrite: () => (writes..add(Completer())).last.future,
+        );
+        await tester.tap(button);
+        writes.last.complete(const Result.success(null));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Annulla'));
+        await tester.pumpAndSettle();
+        expectFavouriteLook(tester, button, look, saved: false, usable: false);
+
+        writes.last.complete(Result.error(TestException('undo failed')));
+        await tester.pumpAndSettle();
+        expectFavouriteLook(tester, button, look, saved: true);
+      });
+
+      for (final saved in [false, true]) {
+        testOwnerUI('${saved ? 'a removal' : 'a save'} is stored', (
+          tester,
+        ) async {
+          final write = Completer<Result<void>>();
+          final (button, _, _) = await pumpFavouriteButton(
+            tester,
+            look.create,
+            saved: saved,
+            onWrite: () => write.future,
+          );
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          expectFavouriteLook(
+            tester,
+            button,
+            look,
+            saved: !saved,
+            usable: false,
+          );
+          write.complete(const Result.success(null));
+          await tester.pumpAndSettle();
+          expectFavouriteLook(tester, button, look, saved: !saved);
+        });
+
+        testOwnerUI('${saved ? 'a removal' : 'a save'} fails', (tester) async {
+          final write = Completer<Result<void>>();
+          final (button, _, _) = await pumpFavouriteButton(
+            tester,
+            look.create,
+            saved: saved,
+            onWrite: () => write.future,
+          );
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          expectFavouriteLook(
+            tester,
+            button,
+            look,
+            saved: !saved,
+            usable: false,
+          );
+          write.complete(Result.error(TestException('write failed')));
+          await tester.pumpAndSettle();
+          expectFavouriteLook(tester, button, look, saved: saved);
+          expect(
+            find.text('Si è verificato un errore, riprova più tardi'),
+            findsOneWidget,
+          );
+        });
+
+        testOwnerUI('other content is stored, saved=$saved', (tester) async {
+          final write = Completer<Result<void>>();
+          final (button, _, repository) = await pumpFavouriteButton(
+            tester,
+            look.create,
+            saved: saved,
+            onWrite: () => write.future,
+          );
+          unawaited(
+            tester
+                .element(button)
+                .read<FavouriteViewModel>()
+                .setFavourite(makeEvent(remoteId: 2), save: true),
+          );
+          await tester.pumpAndSettle();
+          expectFavouriteLook(
+            tester,
+            button,
+            look,
+            saved: saved,
+            usable: false,
+          );
+          await tester.tap(button, warnIfMissed: false);
+          expect(repository.setFavouriteEventCalls, [(id: 2, save: true)]);
+          write.complete(const Result.success(null));
+          await tester.pumpAndSettle();
+          expectFavouriteLook(tester, button, look, saved: saved);
+        });
+      }
+    });
+  }
+
+  for (final look in FavouriteLook.values) {
+    for (final brightness in Brightness.values) {
+      for (final saved in [false, true]) {
+        group('${look.name}, ${brightness.name}, saved=$saved:', () {
+          for (final states in [
+            <WidgetState>{},
+            {WidgetState.hovered},
+            {WidgetState.focused},
+            {WidgetState.pressed},
+            {WidgetState.focused, WidgetState.pressed},
+            {WidgetState.focused, WidgetState.hovered},
+          ]) {
+            testOwnerUI('${states.map((state) => state.name)}', (tester) async {
+              FocusManager.instance.highlightStrategy =
+                  FocusHighlightStrategy.alwaysTraditional;
+              addTearDown(
+                () => FocusManager.instance.highlightStrategy =
+                    FocusHighlightStrategy.automatic,
+              );
+              final (button, _, repository) = await pumpFavouriteButton(
+                tester,
+                look.create,
+                saved: saved,
+                brightness: brightness,
+              );
+              final colors = Theme.of(tester.element(button)).colorScheme;
+              final content = look.contentColor(colors, saved: saved);
+              // Beside the heart and label, clear of the 2 dp focus outline.
+              final beside =
+                  tester
+                      .getRect(find.byWidget(buttonMaterial(tester, button)))
+                      .centerLeft +
+                  const Offset(5, 0);
+              final resting = Color.alphaBlend(
+                look.containerColor(colors, saved: saved),
+                colors.surface,
+              );
+
+              final focused = states.contains(WidgetState.focused);
+              final pressed = states.contains(WidgetState.pressed);
+              if (focused) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              }
+              if (states.contains(WidgetState.hovered)) {
+                final mouse = await tester.createGesture(
+                  kind: PointerDeviceKind.mouse,
+                );
+                addTearDown(mouse.removePointer);
+                await mouse.addPointer(location: tester.getCenter(button));
+              }
+              final press = pressed
+                  ? await tester.startGesture(tester.getCenter(button))
+                  : null;
+              await tester.pump(const Duration(milliseconds: 150));
+              await tester.pump(const Duration(milliseconds: 300));
+              expectFavouriteLook(
+                tester,
+                button,
+                look,
+                saved: saved,
+                pressed: pressed,
+                focused: focused,
+              );
+
+              var expected = resting;
+              for (final (state, opacity) in [
+                (WidgetState.focused, 0.1),
+                (WidgetState.hovered, 0.08),
+              ]) {
+                if (states.contains(state)) {
+                  expected = Color.alphaBlend(
+                    content.withValues(alpha: opacity),
+                    expected,
+                  );
+                }
+              }
+              final painted = await paintedColor(tester, beside);
+              if (pressed) {
+                // The ripple is still spreading over its own 10% layer.
+                expect(painted, isNot(isSameColorAs(expected, threshold: .02)));
+                expect(
+                  tester
+                      .widget<InkWell>(
+                        find.descendant(
+                          of: button,
+                          matching: find.byType(InkWell),
+                        ),
+                      )
+                      .overlayColor!
+                      .resolve({WidgetState.pressed}),
+                  isSameColorAs(content.withValues(alpha: 0.1)),
+                );
+              } else {
+                expect(painted, isSameColorAs(expected, threshold: 0.01));
+              }
+              if (states.isEmpty) {
+                expect(
+                  contrastRatio(content, painted),
+                  greaterThanOrEqualTo(4.5),
+                );
+              }
+
+              await press?.cancel();
+              await tester.pumpAndSettle();
+              expectFavouriteLook(
+                tester,
+                button,
+                look,
+                saved: saved,
+                focused: focused,
+              );
+              expect(repository.setFavouriteEventCalls, isEmpty);
+            });
+          }
+
+          testOwnerUI('storing the change, after focus', (tester) async {
+            final (button, _, _) = await pumpFavouriteButton(
+              tester,
+              look.create,
+              saved: !saved,
+              brightness: brightness,
+              onWrite: () => Completer<Result<void>>().future,
+            );
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pumpAndSettle();
+            expectFavouriteLook(
+              tester,
+              button,
+              look,
+              saved: saved,
+              usable: false,
+            );
+          });
+        });
+      }
     }
-  });
+
+    testOwnerUI('the ${look.name} button follows a theme change', (
+      tester,
+    ) async {
+      final event = makeEvent();
+      final viewModel = FavouriteViewModel(
+        favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+          eventRepository: FakeEventRepository(
+            getFavouriteEventIdsResult: Result.success([event.remoteId]),
+            getByIdResults: {event.remoteId: Result.success(event)},
+          ),
+          placeRepository: FakePlaceRepository(),
+        ),
+      );
+      addTearDown(viewModel.dispose);
+      for (final brightness in Brightness.values) {
+        await tester.pumpWidget(
+          favouriteButtonHarness(
+            viewModel: viewModel,
+            brightness: brightness,
+            child: Center(child: look.create(content: event)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final button = find.bySubtype<ButtonStyleButton>();
+        expect(Theme.of(tester.element(button)).brightness, brightness);
+        expectFavouriteLook(tester, button, look, saved: true);
+      }
+    });
+  }
 }

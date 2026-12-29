@@ -77,11 +77,7 @@ class ContentSliverGrid extends StatelessWidget {
         content,
         key: ValueKey<String>('grid-item:${content.remoteId}-$index'),
         onPressed: onPressed,
-        trailing: FavouriteButton(
-          color: Colors.white,
-          content: content,
-          borderRadius: context.appShapes.circular.cornerSmall,
-        ),
+        trailing: FavouriteButton.overlay(content: content),
       );
     }, childCount: items.length);
 

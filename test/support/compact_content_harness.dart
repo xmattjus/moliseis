@@ -157,30 +157,35 @@ Future<void> expectContrast(
   required double ratio,
 }) async {
   final rect = tester.getRect(target);
-  final view = tester.binding.renderViews.single;
-  final width = view.size.width.toInt();
-  final pixels = await tester.runAsync(() async {
-    final image = await (view.debugLayer! as OffsetLayer).toImage(
-      Offset.zero & view.size,
-    );
-    final data = await image.toByteData();
-    image.dispose();
-    return data!;
-  });
-  final offset = (rect.center.dy.toInt() * width + (rect.left - 2).toInt()) * 4;
-  final background = Color.fromARGB(
-    255,
-    pixels!.getUint8(offset),
-    pixels.getUint8(offset + 1),
-    pixels.getUint8(offset + 2),
+  final background = await paintedColor(
+    tester,
+    Offset(rect.left - 2, rect.center.dy),
   );
-  final luminances = [
-    foreground.computeLuminance(),
-    background.computeLuminance(),
-  ]..sort();
   expect(
-    (luminances.last + 0.05) / (luminances.first + 0.05),
+    contrastRatio(foreground, background),
     greaterThanOrEqualTo(ratio),
     reason: '$foreground on $background',
   );
+}
+
+/// The WCAG contrast ratio of two opaque colours.
+double contrastRatio(Color a, Color b) {
+  final luminances = [a.computeLuminance(), b.computeLuminance()]..sort();
+  return (luminances.last + 0.05) / (luminances.first + 0.05);
+}
+
+/// The colour actually painted at the global position [at].
+Future<Color> paintedColor(WidgetTester tester, Offset at) async {
+  final view = tester.binding.renderViews.single;
+  final pixel = at * view.flutterView.devicePixelRatio;
+  final rgba = await tester.runAsync(() async {
+    final image = await (view.debugLayer! as OffsetLayer).toImage(
+      Offset(pixel.dx.floorToDouble(), pixel.dy.floorToDouble()) &
+          const Size.square(1),
+    );
+    final data = await image.toByteData();
+    image.dispose();
+    return data!.buffer.asUint8List();
+  });
+  return Color.fromARGB(255, rgba![0], rgba[1], rgba[2]);
 }

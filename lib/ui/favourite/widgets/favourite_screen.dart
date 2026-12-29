@@ -9,6 +9,7 @@ import 'package:moliseis/ui/core/ui/content/content_sliver_grid.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/ui/core/ui/skeletons/skeleton_content_sliver_grid.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
+import 'package:moliseis/utils/extensions/extensions.dart';
 import 'package:moliseis/utils/result_command.dart';
 
 class FavouriteScreen extends StatelessWidget {
@@ -34,14 +35,22 @@ class FavouriteScreen extends StatelessWidget {
                 if (snapshot.completed) {
                   if (viewModel.favouriteEventIds.isEmpty &&
                       viewModel.favouritePlaceIds.isEmpty) {
-                    return const SliverFillRemaining(
+                    final colorScheme = context.colorScheme;
+                    return SliverFillRemaining(
                       hasScrollBody: false,
                       child: EmptyView(
-                        icon: Icon(
-                          Symbols.favorite_border,
-                          color: Colors.redAccent,
+                        icon: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: colorScheme.tertiaryContainer,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Symbols.favorite_border,
+                            color: colorScheme.onTertiaryContainer,
+                          ),
                         ),
-                        text: Text(
+                        text: const Text(
                           'Non hai ancora aggiunto nulla ai preferiti.',
                           textAlign: TextAlign.center,
                         ),
