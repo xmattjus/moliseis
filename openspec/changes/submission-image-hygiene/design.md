@@ -133,7 +133,7 @@ A failed submission does not consume the daily quota, and must not. But each att
 - **150 images per hour for everybody**, because many users can fail at once. Over it the answer is `ASSET_COPY_UNAVAILABLE` (503), retryable;
 - replays reserve nothing, and an Admin is not limited.
 
-The numbers assume the 500 Admin API calls per hour of Cloudinary's free plan: at most 150 lookups for failed copies and 100 pages for a cleanup run are half of it. The release reads the real allowance from the response headers before anything is deployed (task 5.4). The cost is one more RPC per submission, serialized on a small table.
+The numbers assume the 500 Admin API calls per hour of Cloudinary's free plan: at most 150 lookups for failed copies and 100 pages for a cleanup run are half of it. The operator read that limit in production on 2026-12-29 (Open Questions). It is the total, which every caller shares, not the calls left at a given time. The cost is one more RPC per submission, serialized on a small table.
 
 **Accepted: the shared limit can be used up.** Six accounts, each with five failed attempts of five photos, reach 150. From then on every new submission with photos answers 503, without a copy, until reservations expire. Each one expires after its own hour, and a refused attempt reserves nothing, but whoever keeps trying can take the freed places again, so the block can last longer than an hour. Replays, submissions without photos and the Admin app go on. No data is lost and no quota is used. It is preferred to failed copies without an end. A lower risk needs a limit on new accounts, outside this change.
 
@@ -143,7 +143,7 @@ The numbers assume the 500 Admin API calls per hour of Cloudinary's free plan: a
 - a failed copy has no certain lookup, so it answers 503 instead of 409;
 - a cleanup run is incomplete. It destroys only what it checked, and nothing if it was sent with a sample. The status check finds it after three days.
 
-The repository proves no limit before that function: it requires a signed-in user, and guests count. `config.toml` has limits for sign-ins, but it describes the local stack, where guest accounts are off, and a CAPTCHA is not configured there. Those limits would slow down new accounts only: a session that exists already can prepare photos without any. The production values must be read before task 5.4, and what to do is an open question below.
+The repository proves no limit before that function: it requires a signed-in user, and guests count. `config.toml` has limits for sign-ins, but it describes the local stack, where guest accounts are off, and a CAPTCHA is not configured there. Those limits would slow down new accounts only: a session that exists already can prepare photos without any. In production the operator reported 30 anonymous sign-ins per hour for each address and no CAPTCHA. The owner accepted this risk for this change (Open Questions).
 
 *Rejected: reusing the copies of a failed attempt.* It needs a stored state for each copy and a second window, to save uploads that are not rate limited.
 
@@ -352,7 +352,7 @@ This change only destroys images without references. Change 3 removes or withdra
 - **[Client-declared digests]** A false digest lets one upload stand in for other users' duplicates. Existing and accepted; copies are stripped either way.
 - **[A late destroy can remove an upload made again]** No row is affected, and the association is refused recoverably. See What a late destroy can reach.
 - **[Failed copies are limited for everybody together]** Six accounts can use up the hour, and prolong it. Accepted. See Limit on failed copies.
-- **[The Admin API allowance has no guard before the upload preparation]** One user can use it up, and the cleanup then stays incomplete. Not decided, see Open Questions.
+- **[The Admin API allowance has no guard before the upload preparation]** One user can use it up, and the cleanup then stays incomplete. Accepted by the owner on 2026-12-29; a shared limit is a separate change (#91). See Open Questions.
 - **[Copies lose deduplication]** Identical images of different submissions get separate copies. That is intended: deleting one submission's copy never affects another.
 
 ## Migration Plan
@@ -360,7 +360,7 @@ This change only destroys images without references. Change 3 removes or withdra
 1. **Cloudinary gate.** Task 1, passed: stripping, destroy with invalidation, backup, copy latency, the end-to-end copy and the delivered URL forms after destroy.
 2. **First migration and functions.** Hold the promotion of imports from before the rollout until the end of the audit and its repairs. Suspend the importer's cron and wait for a run in progress to end. Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies. An upload signed with the old contract is prepared before this deploy and made after it, within the hour of its signature. If that time is missed the check stays open: an upload made before the deploy is not equivalent, and the old contract is not reopened to sign another. The promotion refusal is checked before any repair. Resume the importer's cron. If the functions are corrected during the rollout, as in tasks 1.8 and 3.6, only those that changed are deployed again, and the importer stays suspended until its deployed source, the preset and the repair pilot are verified.
 3. **Second migration.** Once no invocation of the old functions can be running (400 seconds), it makes `add_submission_assets` refuse staging URLs, so no stale function version can create one. Check that no transaction started before it is still running. Then audit the images of pending submissions, replace those that are not clean and close every open repair.
-4. **Corrections (task 5.4).** Check the Admin API allowance, how much of it is left in practice, and the limits of sign-ins in production, and record the decisions of the open questions below. Suspend the importer, wait for a run in progress to end, and apply the third migration. It only adds: the functions already deployed keep working with it, while the new ones fail without it. Then deploy the five functions and resume the importer. An old importer after the migration would leave records without an image, so it stays suspended until the new one is deployed. After the cron has started the importer at the next midnight in Rome, verify that run and that no import image is open. List once the import images that have no record.
+4. **Corrections (task 5.4).** The Admin API allowance, the limits of sign-ins in production and the decisions of the owner are recorded below. Suspend the importer, wait for a run in progress to end, and apply the third migration. It only adds: the functions already deployed keep working with it, while the new ones fail without it. Then deploy the five functions and resume the importer. An old importer after the migration would leave records without an image, so it stays suspended until the new one is deployed. After the cron has started the importer at the next midnight in Rome, verify that run and that no import image is open. List once the import images that have no record.
 5. **Dry run.** Run `cleanup-submission-images` in dry-run mode, read the run of that request, and check that each prefix could double, from its own pages and times. No answer is not a yes.
 6. **Enable.** Send one destructive run, only when there is an eligible image to prove it on, still the instance that the test uploaded and a candidate of the dry run of the same day. That run destroys every candidate, not only the sample, or none if the sample is not a candidate of its own complete scan. A complete run proves the listing and the checks, not the destruction: confirm that the sample, present just before, is gone from Cloudinary and from the CDN. The run's own count does not tell a removed image from one that was not found. Only then configure the daily cron, and prove its first run. Without an eligible image, wait for one past its grace period, which is never lowered. Add the manual status check to the operator runbook.
 
@@ -373,43 +373,50 @@ Rollback is forward-only:
 
 ## Open Questions
 
-The owner decides these before task 5.4. The recommendations come from the code; the numbers of production are still missing, and none of them is assumed here.
+None is left for the owner before task 5.4. The first two were decided on 2026-12-29, with values of production that the operator reported. The third is a condition of task 5.3 that the dry run answers.
 
 ### 1. The Admin API allowance
 
 The Admin API of Cloudinary is not the Admin app. The owner reports fewer than five Admin users, rarely more than two at a time. The editor makes one lookup for each new photo, at most five for a submission, and one more for a photo uploaded again. So its ordinary load is small. That says nothing about the Public app, which uses the same allowance: how many submissions and new attempts it sends, and how many users are already signed in, is not known.
 
-**Recommended:**
+**Evidence.** On 2026-12-29 the operator read these headers from the production account:
+
+```
+x-featureratelimit-reset: Tue, 29 Dec 2026 09:00:00 GMT
+x-featureratelimit-remaining: 499
+x-featureratelimit-limit: 500
+```
+
+The limit is 500 calls per hour, the minimum that task 5.4 asks for. The 499 calls left are those of that moment: they say nothing about past use, the busiest hour or what will be left later.
+
+**Decided by the owner on 2026-12-29:**
 - Keep 25 images per user and 150 for everybody for the reservations of copies.
-- Keep the lookup of duplicates while there is room. Without it each new attempt sends every photo again, up to five of 10 MiB, often on a mobile network.
-- Add, as a separate decision, a limit on the lookups of `prepare-cloudinary-upload`, shared by all its instances. Over it the function signs without a lookup, which is already its answer when a lookup fails, and refuses nobody. The code has no equal control before it.
+- Keep the lookup of duplicates in `prepare-cloudinary-upload` as it is. Without it each new attempt sends every photo again, up to five of 10 MiB, often on a mobile network.
+- Build no shared limit on those lookups here. It is a separate change, tracked in #91, and tasks 5.4, 5.2 and 5.3 do not wait for it.
+- Ask for no series of measurements before the release or the cleanup. A problem seen in operation is what starts a further investigation.
 
 | Option | What it protects | Cost |
 |---|---|---|
-| Shared limit, then sign | bounds the calls of this function in each hour | one table, one RPC and one database call for each photo, and database access as a service for a function that has none. A migration and a deploy of their own. Photos are sent again only over the limit |
+| Leave it (chosen) | nothing | none now. One signed-in user can use up the allowance |
+| Shared limit, then sign (#91) | bounds the calls of this function in each hour | one table, one RPC and one database call for each photo, and database access as a service for a function that has none. A migration and a deploy of their own. Photos are sent again only over the limit |
 | Never look up | the function makes no call | no database, but every new attempt of everybody sends all its photos again |
-| Leave it | nothing | none now. One signed-in user can use up the allowance |
 | A counter in each instance | nothing: instances do not share memory, and each new one starts from zero | rejected |
 
-*Acceptance of the shared limit, if it is chosen.* Concurrent requests of several instances cannot pass it; over it, and when the counter itself fails, the answer is `authorized` with `overwrite=false`, and never an error; a new photo, a duplicate and a photo sent again work under and over it; no app changes. It has two levels, like the copies: per user, so that one session cannot take everything, and for everybody.
+*Left to #91:* the numbers of the shared limit, which are not decided, and its acceptance. Before that limit is released, because it signs more often without a lookup: a check on the real account that an upload with `overwrite=false` and the incoming transformation, for a name that exists, answers with the existing image, its version and its dimensions, and changes nothing. The documentation says so and the stubs assume it.
 
-*Its number is not chosen here.* It is what is left of the measured limit after 100 calls for a cleanup run, 150 for failed copies, and what the Admin app and any other consumer of the account were measured to use. With 500 calls that is less than 250. The windows matter too: the counter must not allow two full quotas around the moment when Cloudinary renews its own.
+**Accepted risk.** One user can use up the allowance, by mistake or on purpose, for as long as they go on. The search for duplicates then stops and photos are uploaded again, copies that fail answer 503, other users of the Admin API can fail, and cleanup runs can stay incomplete. The 100 calls of a scan are the most that it can need, not a reserve: calls left at 03:00 can be gone at 03:20, because lookups, new attempts, failed copies and other consumers run meanwhile. No photo or submission is lost.
 
-*Before any option that signs more often:* a check on the real account that an upload with `overwrite=false` and the incoming transformation, for a name that exists, answers with the existing image, its version and its dimensions, and changes nothing. The documentation says so and the stubs assume it. The installed apps need no change: they read the URL and the dimensions of that answer in the same way.
+To recover: read the calls left and the time of the renewal in the headers, wait for it, and send the cleanup again until it is complete. The function does not log who calls it, so stopping an abuse depends on what the logs of the platform show, which is not verified.
 
-*Missing evidence:* the real hourly limit; the calls left in the busiest hour and before 03:20 UTC, on several days; which other consumers use the account.
-
-*To proceed with 5.4:* a limit of at least 500, the measures recorded, and one option chosen by the owner. The shared limit would be a change of its own: 5.4 waits for it, or the owner accepts the risk below until it is released. The 100 calls of a scan are the most that it can need, not a reserve: calls left at 03:00 can be gone at 03:20, because lookups, new attempts, failed copies and other consumers run meanwhile.
-
-*If the owner leaves it as it is,* the risk to accept in the PR is that one user can use up the allowance, by mistake or on purpose, for as long as they go on. No photo or submission is lost: photos are uploaded again, copies that fail answer 503, and cleanup runs stay incomplete. To recover: read the calls left and the time of the renewal in the headers, wait for it, and send the cleanup again until it is complete. The function does not log who calls it, so stopping an abuse depends on what the logs of the platform show, which is not verified. A blocked or incomplete run destroys nothing that it did not check.
+It is a risk for availability only. A blocked or incomplete run still destroys nothing that it did not check, and the month of invariant 18 does not get longer: a cleanup that stays incomplete is an incident of the status check, to close before then.
 
 ### 2. Anonymous sign-ins
 
-**Recommended:** change nothing with this release, and read the values. The limit of new accounts for each address, and a CAPTCHA, make it slower to use up the 150 copies with six accounts. They do not limit the requests of a session that exists, so they do not replace the limit above.
+**Evidence.** On 2026-12-29 the operator reported the values of the production project: 30 anonymous sign-ins per hour for each IP address, from the Rate Limits page of Supabase Auth, and a CAPTCHA that is off and was never on.
 
-*Missing evidence:* the limit for each address and the state of the CAPTCHA in production. `config.toml` does not prove them.
+**Decided by the owner on 2026-12-29:** change nothing. The limit stays at 30 and the CAPTCHA stays off: the app calls `signInAnonymously` without a token, so the installed versions could not sign in. Turning it on needs a version of the app that sends the token, and time for users to have it.
 
-*To proceed with 5.4:* both recorded. The CAPTCHA stays off: the app calls `signInAnonymously` without a token, so the installed versions could not sign in. It needs a version of the app that sends the token, and time for users to have it. If it is already on, stop: guests could not contribute, which contradicts what the app needs.
+Both controls only make it slower to create new accounts, and so to use up the 150 copies with six of them. They do not limit the requests of a session that exists, so they do not replace the limit of #91.
 
 ### 3. Capacity of a cleanup run
 
@@ -423,4 +430,4 @@ It is not sufficient. It measures the listing of one scan: not whether 100 calls
 
 ### Already closed
 
-The rest was verified on the real account: stripping, destroy, backup, copy latency, the copy step, the delivered URL forms and the aligned preset. The owner may revisit two accepted residuals: the late destroy of an upload made again, and the shared limit that several guest accounts can use up. The cleanup saves no cursor, so it does not depend on how long one lives.
+The rest was verified on the real account: stripping, destroy, backup, copy latency, the copy step, the delivered URL forms and the aligned preset. The owner may revisit three accepted residuals: the late destroy of an upload made again, the shared limit that several guest accounts can use up, and the Admin API allowance that one user can use up. The cleanup saves no cursor, so it does not depend on how long one lives.

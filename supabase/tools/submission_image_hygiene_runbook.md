@@ -1027,7 +1027,11 @@ failed submissions and tells the cleanup runs apart. The migration comes first:
 the functions already deployed work with it, but the new ones fail without it.
 The app does not change.
 
-1. **Check the Admin API allowance**, with one call:
+1. **The Admin API allowance and the sign-ins: already recorded.** On 2026-12-29
+   the operator read a limit of 500 calls per hour, the minimum for this release,
+   and the owner took the decisions under Open Questions in the design. Nothing
+   here has to be measured again: go on with step 2. This call reads the
+   allowance when it is needed later:
 
    ```sh
    # admin api allowance
@@ -1038,27 +1042,25 @@ The app does not change.
    }
    ```
 
-   The hourly limit must be at least 500. The limits of this change assume it:
-   100 calls for a cleanup run, 150 for failed copies, and the rest for signing
-   uploads and for the Admin app. With less, stop: the numbers need a reviewed
+   The limits of this change assume at least 500 calls per hour: 100 for a
+   cleanup run, 150 for failed copies, and the rest for signing uploads and for
+   the Admin app. If the limit is ever lower, stop: the numbers need a reviewed
    change first.
 
    **The limit is not what is available.** `prepare-cloudinary-upload` makes one
    call for each photo, before any limit of this change, and every new attempt
-   of a submission makes them again. So also:
-   - record the remaining calls and the time of the renewal, in the busiest hour
-     and shortly before 03:20 UTC, the time of the cleanup, on several days.
-     Fewer than 100 before the cleanup are not enough for the largest scan. 100
-     or more are not a guarantee: nothing reserves them, and uploads, new
-     attempts and any other user of the account can take them meanwhile;
-   - record what Supabase Auth allows in production: anonymous sign-ins per hour
-     and address, and whether a CAPTCHA is on. The repository does not say it:
-     `config.toml` describes the local stack only. These limits slow down new
-     accounts, not a user who is already signed in. Do not turn the CAPTCHA on:
-     the installed apps send no token and could not sign in. If it is already on,
-     stop and find out how guests sign in;
-   - with these numbers the owner takes the decisions of the Open Questions of the
-     design. Record them in the PR before step 2.
+   of a submission makes them again. The 499 calls left on 2026-12-29 were those
+   of that moment. Nothing reserves the 100 calls of the largest scan: uploads,
+   new attempts and any other user of the account can take them. The owner
+   accepted this risk. A shared limit on those calls is a separate change
+   ([#91](https://github.com/xmattjus/moliseis/issues/91)), and no step here
+   waits for it.
+
+   **Do not change Supabase Auth.** Production allows 30 anonymous sign-ins per
+   hour for each IP address, and the CAPTCHA is off, as the operator reported on
+   2026-12-29. These controls slow down new accounts, not a user who is already
+   signed in. Do not turn the CAPTCHA on: the installed apps send no token and
+   could not sign in.
 
    If the allowance is used up later: read the calls left and the time of the
    renewal with `admin_api_allowance`, and wait for the renewal. Uploads go on

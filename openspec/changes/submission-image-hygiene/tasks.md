@@ -217,11 +217,13 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 
   Reported by the operator on 2026-12-28, in the PR: zero ambiguous references, audit of 307 of 307 images clean, 277 repairs accepted and none open, the usage conditions reviewed, the hold released and the importer active with a limit of 5. The upload `late` was signed at 18:03:09 UTC and uploaded at 18:09:36 UTC of 2026-12-27, and the operator attests that all four deploys had answered success before it. The exact time of the last deploy was not recovered. This task asks for the order, not for that time, so the attestation is accepted; the window of about 18:07 UTC written in 1.9 agrees with it. The first run of the cron with the limit of 5 was not observed: it is checked in 5.4.
 - [ ] 5.4 Release the corrections of 2.5, 3.12 to 3.14, 3.16, 3.17 and 3.19 with the section of the runbook of that name, before 5.2. Verify by recording in the PR:
-  - the hourly allowance of the Admin API, at least 500, and the calls left in the busiest hour and before 03:20 UTC;
-  - the limits of anonymous sign-ins and the CAPTCHA of the production project, and the decisions of the owner on the open questions of the design;
+  - the hourly allowance of the Admin API, at least 500;
+  - the limits of anonymous sign-ins and the CAPTCHA of the production project, and the decisions of the owner under Open Questions in the design;
   - that the migration was applied with the importer suspended, and that the deployed functions are the ones of the checkout;
   - `recovery verified` from the runbook's query, for the run that the cron itself started at midnight in Rome after the release, never for one sent by hand: a valid report without failures and no open image in the database;
   - how many import images from before the record no row uses, and that the owner decided on each.
+
+  Not done. Only the first two points are recorded, as reported by the operator on 2026-12-29: a limit of 500 Admin API calls per hour, with 499 left at that moment; 30 anonymous sign-ins per hour for each IP address; the CAPTCHA off, and never on. The owner decided to keep the limits of 3.13 and the lookup of duplicates, to change nothing in Supabase Auth, and to accept that the allowance can be used up. The shared limit on the lookups is a separate change (#91), and no task here waits for it.
 - [ ] 5.2 Run `cleanup-submission-images` in dry-run mode, with its secret and the version of 5.4. Verify by recording in the PR the result of that request, the counts per prefix, the images that a run can list per prefix, `room_to_double` true (an empty answer is not verified), and that nothing was destroyed.
 
   Not done. The operator reported on 2026-12-28 that an earlier version of the function is deployed and that the cleanup is not enabled. A deploy is not a dry run.
@@ -231,7 +233,7 @@ The scripts these checks used, `verify_cloudinary_image_hygiene.ts` and `measure
 
 - **When a review finding blocks this plan.** Only if it shows one of these: a referenced image that is destroyed; personal metadata in a newly published image; a lost submission; an irreversible step without a safeguard. Any other valid finding becomes a task here or in the implementing PR, or is closed with a reason. The two properties of the design are proved by the database tests of section 2, not by more plan text, and the only irreversible step is 5.3.
 
-- #69 was updated on 2026-12-20 with the split into 2A (this change) and 2B (historical images), the exclusion of third-party images from invariant 19 and the promotion block. When this PR is approved, comment on #69 with the outcome.
+- #69 was updated on 2026-12-20 with the split into 2A (this change) and 2B (historical images), the exclusion of third-party images from invariant 19 and the promotion block, and on 2026-12-29 with the state of this change and the corrected stripping transformation. When this PR is approved, comment on #69 with the outcome.
 - The historical-images change (2B) carries the constraints listed in the design under "Contract with changes 3, 4 and the historical-images change", replaces historical references through the copy step, lifts the promotion block, and verifies with the audit tool, including `--retired`.
 - Change 4 carries the obligations listed in the same design section.
 - Archive the change after review and release.
