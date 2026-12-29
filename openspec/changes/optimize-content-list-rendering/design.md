@@ -14,6 +14,8 @@ See proposal.md for the motivation. Everything below was checked at `d40edd77` w
 
 `ContentSliverGrid` serves Explore, Category, Favourites, Events and full search. GeoMap and Post share the Nearby list.
 
+Two more places draw a favourite heart, both in `redAccent`: the saved state of `FavouriteButton.wide`, used only on the Post page, and the icon of the empty state in `FavouriteScreen`.
+
 ### Measured cost
 
 Physical Galaxy S25 Ultra, Android 17, Profile, Impeller/Vulkan, 120 Hz, warm cache, three runs per condition with equal image and widget counters. These are historical figures, recomputed from the saved frame timings and not measured again.
@@ -40,7 +42,7 @@ The small form becomes a single `IconButton` with `isSelected`, `tooltip` and a 
 
 - `FavouriteButton(...)` for ordinary surfaces.
 - `FavouriteButton.overlay(...)` for photographs. Its optional radius defaults to the one for standard cards, and only the carousel passes another. The `color` parameter goes away.
-- `FavouriteButton.wide(...)` is unchanged.
+- `FavouriteButton.wide(...)` keeps its `OutlinedButton`, and only its saved colours change.
 
 The caller states the context, so it is never inferred from a colour, a radius or a route. `_handlePressed`, Undo, haptics and the ViewModel are untouched.
 
@@ -63,16 +65,21 @@ Alternatives: separate list and card widgets (duplicates the interaction), a boo
 - The heart colour is set through the button style, not on the `Icon`. Otherwise the disabled state has no effect, as happens today on photographs.
 - The saved background does not dim while disabled, because every accepted tap goes through that state while it is stored.
 
-### Selected colours
+### Favourite colours
 
-`tertiaryContainer` and `onTertiaryContainer` come from the terracotta brand seed and are opaque. They are read from the `ColorScheme` in one place, so no theme property is needed. In the light theme the background (`#FFDBCF`) is close to today's red tint.
+Every favourite heart uses `tertiaryContainer` as background and `onTertiaryContainer` as foreground. The pair comes from the terracotta brand seed and is opaque. The `ColorScheme` roles are the single source, so no theme property is needed. In the light theme the background (`#FFDBCF`) is close to today's red tint.
 
 | Pair, heart on background | Light | Dark |
 | --- | ---: | ---: |
 | Today: `redAccent` on the red tint | 2.48:1 | 4.91:1 |
 | `tertiaryContainer` pair | 7.24:1 | 7.24:1 |
 
-Alternatives: an opaque version of today's red (fails 3:1 in the light theme), `errorContainer` (wrong meaning), `primaryContainer` (green, the app's general accent), `tertiary` (6 to 11:1 against the page, too heavy when repeated down a list).
+Alternatives: an opaque version of today's red (fails 3:1 in the light theme), `errorContainer` (wrong meaning), `primaryContainer` (green, the app's general accent), `tertiary` with `onTertiary` (6 to 11:1 against the page, too heavy when repeated down a list).
+
+Beyond the small button, the pair applies as follows:
+
+- **Post action, saved:** the background is added, and icon, label and the existing 2 dp outline take the foreground colour, at 38% while disabled. Pressing keeps these colours and still tightens the corners. Today a press briefly drops them, which would look like removal once there is a background. The unsaved state is not touched.
+- **Empty Favourites:** the outlined heart sits on a circle in the background colour, built in `FavouriteScreen` and passed as the icon. `EmptyView` does not change, because its other uses, including the red error icon, do not mean favourite.
 
 ### One scrim
 
@@ -112,7 +119,7 @@ Each row was checked on the running widgets in a throwaway copy of the repositor
 
 ### Tests
 
-Extend `favourite_button_test.dart`, `compact_content_accessibility_test.dart` and the theme tests with their existing harnesses. Three references in existing tests point to removed details and need an equivalent, with no assertion relaxed: the date container is found through its decorated box, the heart colour is read from the resolved icon theme, and the theme test drops the deleted property.
+Extend `favourite_button_test.dart`, `favourite_screen_test.dart`, `compact_content_accessibility_test.dart` and the theme tests with their existing harnesses. Three references in existing tests point to removed details and need an equivalent, with no assertion relaxed: the date container is found through its decorated box, the heart colour is read from the resolved icon theme, and the theme test drops the deleted property.
 
 One structural assertion is justified by the rendering constraint: no `BackdropFilter` on the affected surfaces.
 
@@ -135,7 +142,8 @@ A scenario that cannot be run on physical hardware is recorded as NOT VERIFIED. 
 
 ## Risks / Trade-offs
 
-- [The heart is no longer red on cards and lists, while the Post action and the Favourites header keep `redAccent`] → Accepted for contrast. Screenshots in both themes are reviewed before merge; another opaque pair is a change in one place.
+- [Favourite hearts are no longer red anywhere] → Decided by the owner, for one consistent look and for contrast. Screenshots in both themes are reviewed before merge.
+- [The saved Post action is heavier, because it gains a background] → Same review, next to the tonal category button.
 - [Without blur the scrim is more visible on dark, busy photographs] → Reviewed in the same screenshots. The value may rise, but not fall below 4.5:1 for the date.
 - [Selected state and a label that changes with it are announced together, "remove from favourites, selected"] → Both are correct, and the label is existing behavior. Checked once with TalkBack.
 - [A button that has keyboard focus loses it if storing lasts longer than a frame, because disabled buttons cannot hold focus] → Already the case today on every toggle. Changing it would alter the admission contract, so it is left out.

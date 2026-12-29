@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define how favourite controls and event dates are presented on content lists and photographic cards, so that they stay legible, consistent and accessible without filtering the content behind them.
+Define how favourite controls and event dates are presented on content lists, photographic cards and the Post page, so that they stay legible, consistent and accessible without filtering the content behind them.
 
 ## ADDED Requirements
 
@@ -50,17 +50,17 @@ On grid cards, Nearby cards and carousel items an unsaved favourite control SHAL
 
 ### Requirement: Saved content looks the same on every surface
 
-Within one theme, list and photographic favourite controls SHALL use the same opaque background and the same heart colour when content is saved. While the control is usable, the heart SHALL reach at least 3:1 contrast against that background in the light and dark themes. The colours SHALL NOT be the semantic error colours.
+Within one theme, list, photographic and Post favourite controls SHALL use the same opaque background and the same heart colour when content is saved. While the control is usable, the heart SHALL reach at least 3:1 contrast against that background in the light and dark themes. The colours SHALL NOT be the semantic error colours.
 
 #### Scenario: Same content on two surfaces
 
-- **WHEN** saved content is shown in a list row and on a photographic card in the same theme
-- **THEN** both controls have the same background and heart colour, and the photograph does not alter them
+- **WHEN** saved content is shown in a list row, on a photographic card and on its Post page in the same theme
+- **THEN** all three controls have the same background and heart colour, and the photograph does not alter them
 
 #### Scenario: Theme changes
 
 - **WHEN** the theme changes between light and dark
-- **THEN** both controls take the selected colours of the new theme
+- **THEN** every control takes the selected colours of the new theme
 
 ### Requirement: Selected appearance follows only the favourite state
 
@@ -147,11 +147,30 @@ Every favourite control SHALL offer a target of at least 48 × 48 dp, even where
 - **WHEN** assistive technology reaches the favourite control of saved content
 - **THEN** it exposes the remove-from-favourites label, the button role and the selected state
 
-### Requirement: Post favourite action keeps its presentation
+### Requirement: Post favourite action uses the saved colours
 
-The labelled favourite action on the Post page SHALL keep its outline, colours, shapes, labels and behavior.
+When content is saved, the labelled favourite action on the Post page SHALL show the shared saved background, with its icon, label and outline in the shared heart colour. The label SHALL reach at least 4.5:1 contrast while the action is usable. Its labels, icons, shapes, outline width, unsaved colours and behavior SHALL NOT change.
 
-#### Scenario: Post is saved and removed
+#### Scenario: Post is saved
 
-- **WHEN** the user saves and then removes a Post with its labelled favourite action
-- **THEN** the action shows the same labels, icons, outline and colours as before this change
+- **WHEN** the user saves a Post with its labelled favourite action
+- **THEN** the action shows the remove label and the filled heart in the saved colours, including while the save is being stored
+
+#### Scenario: Post is removed from favourites
+
+- **WHEN** the user removes a saved Post with the same action
+- **THEN** the action returns to the save label, the outlined heart and its unsaved colours
+
+#### Scenario: Saved action is pressed
+
+- **WHEN** the user presses the action of a saved Post
+- **THEN** its corners tighten as before and it keeps the saved colours until the favourite state changes
+
+### Requirement: Empty Favourites uses the favourite colours
+
+When there are no favourites, the heart on the Favourites screen SHALL use the shared saved background and heart colour. It SHALL stay an outlined, noninteractive illustration, and the message SHALL NOT change.
+
+#### Scenario: No favourites
+
+- **WHEN** Favourites is opened with nothing saved, in the light or dark theme
+- **THEN** an outlined heart is shown in the shared colours above the existing message, and it is not a control
