@@ -5,7 +5,7 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 ## 1. Baseline characterization (done in the planning PR)
 
 - [x] 1.1 Pin the behavior the labelled Post action keeps: labels, heart, cancelled press, optimistic change, disabled activation and a single write, for saved and unsaved content. Verified on the unmodified widgets.
-- [x] 1.2 Describe its legacy outline, corners and colours in a separate group, marked as replaced by this change. Verified on the unmodified widgets.
+- [x] 1.2 Describe its legacy look in a separate group, marked as replaced by this change: corners and outline width for saved and unsaved content, and colours for unsaved content only. Verified on the unmodified widgets.
 - [x] 1.3 Pin a cancelled press and a rejected removal of the small button. A rejected save, Undo and a failed Undo were already covered.
 - [x] 1.4 Pin the 48 × 48 dp target, its independence from opening the content, and the card geometry on list rows, grid cards, Nearby cards and the carousel.
 - [x] 1.5 Pin that a tap on a busy favourite target starts no second write and does not disturb the pending one on all four surfaces, and does not open the content on the three photographic ones. The list row does open it; that defect is documented in the test and fixed in 3.4.
@@ -54,9 +54,10 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 - [ ] 6.1 Implement the validity check, the acceptance rule and the gate of design.md in a script outside the repository, before measuring. Verify that it returns the outcomes of design.md for all its synthetic cases, including the UI p99 one, and rejects its invalid pairs.
 - [ ] 6.2 Choose and record the device, refresh rate and frame budget as design.md requires, before any acceptance run. Verify on discarded passes that the device holds that rate within the tolerance.
 - [ ] 6.3 Build Profile APKs of the merge base and of the final commit with the same temporary instrumentation, and record revisions, versions, device, renderer, content and favourites. Verify that they differ only by this change, and that both report every validity condition, the observed refresh rate, and raster and UI p50, p95 and p99.
-- [ ] 6.4 Measure the category list and full search. Verify that every pair used is valid, and that each scenario is PASSED or ALREADY WITHIN BUDGET — NO REGRESSION, with no confirmed regression on raster or UI, p99 included.
-- [ ] 6.5 Measure Home, the carousel, Nearby and the photographic grid in landscape at the same refresh rate. Verify that each is NO REGRESSION.
-- [ ] 6.6 Report in the PR the outcome of each scenario and of the gate with the figures required by design.md, and NOT VERIFIED for iOS and anything not measured. Verify that the gate is ACCEPTED. If it is OWNER DECISION, report that no material improvement was demonstrated and keep this task open until the owner accepts it explicitly. Verify that no collector, raw data or screenshot was committed.
+- [ ] 6.4 Try the gesture scripts of design.md for all six scenarios on discarded passes of the merge base, and record the final scripts, search query and Nearby place in the PR before any acceptance run. Verify that each gesture meets the conditions given there, including the landscape script, which has never been used.
+- [ ] 6.5 Measure the category list and full search. Verify that every pair used is valid, and that each scenario is PASSED or ALREADY WITHIN BUDGET — NO REGRESSION, with no confirmed regression on raster or UI, p99 included.
+- [ ] 6.6 Measure Home, the carousel, Nearby and the photographic grid in landscape at the same refresh rate. Verify that each is NO REGRESSION.
+- [ ] 6.7 Report in the PR the outcome of each scenario and of the gate with the figures required by design.md, and NOT VERIFIED for iOS and anything not measured. Verify that the gate is ACCEPTED. If it is OWNER DECISION, report that no material improvement was demonstrated and keep this task open until the owner accepts it explicitly. Verify that no collector, raw data or screenshot was committed.
 
 ## 7. Final review and OpenSpec lifecycle
 

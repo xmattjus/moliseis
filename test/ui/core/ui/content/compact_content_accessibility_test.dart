@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -520,8 +519,6 @@ void main() {
           );
 
           // Prove what is painted: a Media entry alone says nothing about it.
-          ui.Image? decoded() =>
-              tester.widget<RawImage>(find.byType(RawImage)).image;
           switch (image) {
             case 'loaded':
               final files = TestImageFiles.create();
@@ -540,10 +537,16 @@ void main() {
                 frame.dispose();
               });
               await tester.pumpAndSettle();
-              expect(decoded(), isNotNull);
+              expect(
+                tester.widget<RawImage>(find.byType(RawImage)).image,
+                isNotNull,
+              );
             case 'loading':
               expect(images.requests, hasLength(1));
-              expect(decoded(), isNull);
+              expect(
+                tester.widget<RawImage>(find.byType(RawImage)).image,
+                isNull,
+              );
             case 'failed':
               images.fail(0, Exception('unreachable'));
               await tester.pumpAndSettle();

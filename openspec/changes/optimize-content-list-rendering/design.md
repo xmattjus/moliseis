@@ -202,9 +202,31 @@ Two Profile APKs, never the historical no-blur build: the merge base and the fin
 - **Frame budget:** 1000 / selected rate in Hz, for example 16.67 ms at 60, 11.11 ms at 90 and 8.33 ms at 120. It does not follow the observed samples.
 - **Primary:** Storia category list, and full search with the same query.
 - **Secondary:** Home, carousel, Nearby, and Category in landscape for the photographic grid, where the window must be at least 600 dp wide.
-- **Gestures:** those recorded in the audit for each screen, with the same coordinates and pauses in both builds. For the primary scenarios: one 1.1 s upward drag, one 200 ms fast swipe and two 160 ms return flings. The interval runs from the first touch to 1.1 s after the last gesture.
+- **Gestures:** the scripts under *Gesture scripts*, identical for both builds. The interval runs from the first touch to 1.1 s after the last gesture.
 - **Pairs:** a pair is one run per build. Take five pairs and alternate which build goes first. After each in-place install, one discarded warm-up pass per scenario precedes its measured run.
 - **Cache:** compare with images still decoded in memory. A pass from disk only, after clearing the memory cache in both builds, is a separate descriptive result. Never mix the two.
+
+### Gesture scripts
+
+Each gesture is `adb shell input swipe x1 y1 x2 y2 ms`, in pixels of a 1080 × 2340 display held in portrait. `wait` is a pause in ms after the previous gesture ends. The refresh rate is read after the pause, just before the next gesture.
+
+| Scenario | State before the first touch | Script |
+| --- | --- | --- |
+| Storia category list | Storia opened from Home, list at the top | vertical script |
+| Full search | results page for the fixed query, at the top | vertical script |
+| Home | Home at the top | vertical script |
+| Suggestions carousel | Home at the top, carousel at its first item | `900 1000 240 1000 450`, wait 700, `240 1000 900 1000 450` |
+| Nearby | map sheet "Esplora i dintorni" at full height for a fixed place, list at its first item | `900 730 230 730 420`, wait 600, `230 730 900 730 420` |
+| Photographic grid | Storia in landscape, 2340 × 1080, grid at the top | landscape script |
+
+- **Vertical script:** `540 1860 540 650 1100`, wait 400, `540 1850 540 430 200`, wait 650, `540 460 540 1920 160`, wait 450, `540 460 540 1920 160`.
+- **Landscape script:** `1170 780 1170 200 1100`, wait 400, `1170 780 1170 200 200`, wait 650, `1170 420 1170 1000 160`, wait 450, `1170 420 1170 1000 160`.
+
+**Where they come from.** The first five gesture sequences are copied from the captures of the performance audit made at `d40edd77` on the SM-S938B. The audit did not measure the landscape grid, so that script is new. It is the vertical one shortened to start below the header and above the navigation bar. The audit also did not record the submitted query, nor which map sheet was open. This plan fixes the sheet to the one in the table and the query to `san`, which returned 19 results in the audit's search measurements. The audit read the refresh rate after every step, so its real pauses were slightly longer.
+
+**On another display size**, multiply x by width / 1080 and y by height / 2340, or by width / 2340 and height / 1080 for the landscape script, and round. For the two horizontal scripts, use the vertical centre of the list as y.
+
+**Before the first acceptance run**, try every script on discarded passes, on the merge base. Each gesture must start on the intended list, open nothing and start no pull-to-refresh, and the results must be long enough to scroll. If a gesture fails this, correct its coordinates, never its timing. If the query returns too few results, choose another. Record the final scripts, the query and the fixed place in the PR. From then on they do not change.
 
 ### Is the pair valid?
 
@@ -286,8 +308,9 @@ It was run on synthetic runs before being adopted. This checks the logic of the 
 | Baseline 1.9%, final 1.9% / exactly 2% | ALREADY WITHIN BUDGET — NO REGRESSION / nine pairs, INCONCLUSIVE |
 | Baseline exactly 2%, final 0% | PASSED |
 | Raster share improved, and in every run 20 of 1,000 UI frames go from 9 to 70 ms; UI p50, p95 and share do not change | nine pairs, FAILED on UI p99 |
-| The same slowdown in only 5 of 9 pairs | nine pairs, INCONCLUSIVE |
-| The same slowdown in 3 of the first 5 pairs and never again | nine pairs, PASSED |
+| The same slowdown in pairs 1, 2, 3, 6 and 7 only | four more pairs after the first five, then INCONCLUSIVE: worse in 5 of 9 |
+| The same slowdown in pairs 1 and 2 only | PASSED after five pairs, no more are taken |
+| The same slowdown in pairs 1, 2 and 3 only | nine pairs, PASSED |
 | Final within the baseline's variability | nine pairs, NOT PASSED |
 | Same slow frames but more cheap ones, so the share falls by 28% | nine pairs, NOT PASSED |
 | One run at 120 Hz and the other at 60 Hz, or a switch within a run | invalid pair |
