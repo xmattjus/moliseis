@@ -102,9 +102,12 @@ class FavouriteButton extends StatelessWidget {
         : isOverlay
         ? AppColorsThemeExtension.imageScrim
         : Colors.transparent;
+    // Material's focus indicator, 3 dp thick and 2 dp clear of the edge. On
+    // photographs it lies inside, where the button controls the background.
     final focusedSide = BorderSide(
-      color: foreground,
-      width: context.appSizes.borderSide.large,
+      color: isOverlay ? foreground : colorScheme.secondary,
+      width: 3,
+      strokeAlign: isOverlay ? -7 / 3 : 7 / 3,
     );
     final restingSide = _type == FavouriteButtonType.wide && !isSaved
         ? BorderSide(color: colorScheme.outlineVariant)

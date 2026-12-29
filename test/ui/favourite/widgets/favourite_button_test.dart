@@ -703,6 +703,8 @@ void main() {
             saved: saved,
             onWrite: () => write.future,
           );
+          // An unavailable button loses focus, and must not keep the ring.
+          await focusWithKeyboard(tester, button);
           unawaited(
             tester
                 .element(button)
@@ -740,12 +742,6 @@ void main() {
             {WidgetState.focused, WidgetState.hovered},
           ]) {
             testOwnerUI('${states.map((state) => state.name)}', (tester) async {
-              FocusManager.instance.highlightStrategy =
-                  FocusHighlightStrategy.alwaysTraditional;
-              addTearDown(
-                () => FocusManager.instance.highlightStrategy =
-                    FocusHighlightStrategy.automatic,
-              );
               final (button, _, repository) = await pumpFavouriteButton(
                 tester,
                 look.create,
@@ -754,12 +750,12 @@ void main() {
               );
               final colors = Theme.of(tester.element(button)).colorScheme;
               final content = look.contentColor(colors, saved: saved);
-              // Beside the heart and label, clear of the 2 dp focus outline.
+              // Beside the heart and label, clear of the focus ring.
               final beside =
                   tester
                       .getRect(find.byWidget(buttonMaterial(tester, button)))
                       .centerLeft +
-                  const Offset(5, 0);
+                  const Offset(7, 0);
               final resting = Color.alphaBlend(
                 look.containerColor(colors, saved: saved),
                 colors.surface,
@@ -767,9 +763,9 @@ void main() {
 
               final focused = states.contains(WidgetState.focused);
               final pressed = states.contains(WidgetState.pressed);
-              if (focused) {
-                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-              }
+              final area = focusRingArea(tester, button);
+              final unfocused = await paintedArea(tester, area);
+              if (focused) await focusWithKeyboard(tester, button);
               if (states.contains(WidgetState.hovered)) {
                 final mouse = await tester.createGesture(
                   kind: PointerDeviceKind.mouse,
@@ -790,6 +786,20 @@ void main() {
                 pressed: pressed,
                 focused: focused,
               );
+              expect(focusRingArea(tester, button), area);
+              if (focused) {
+                // On hover it covers the outermost pixels below the button.
+                Tooltip.dismissAllToolTips();
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 300));
+                await expectFocusRing(
+                  tester,
+                  button,
+                  look,
+                  unfocused,
+                  saved: saved,
+                );
+              }
 
               var expected = resting;
               for (final (state, opacity) in [
@@ -839,6 +849,12 @@ void main() {
                 focused: focused,
               );
               expect(repository.setFavouriteEventCalls, isEmpty);
+
+              if (focused) {
+                FocusManager.instance.primaryFocus!.unfocus();
+                await tester.pumpAndSettle();
+                expectFavouriteLook(tester, button, look, saved: saved);
+              }
             });
           }
 

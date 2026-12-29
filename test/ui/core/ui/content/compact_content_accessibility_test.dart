@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -468,6 +469,42 @@ void main() {
     }
   });
 
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('keyboard focus rings the favourite of a list row: '
+          '${brightness.name}, ${scale}x', (tester) async {
+        await pumpCompactContent(
+          tester,
+          _grid([_cardContents['long place']!]),
+          size: _portrait.first,
+          scale: scale,
+          brightness: brightness,
+        );
+        final button = find.bySubtype<IconButton>();
+        for (final saved in [false, true]) {
+          final unfocused = await paintedArea(
+            tester,
+            focusRingArea(tester, button),
+          );
+          await focusWithKeyboard(tester, button);
+          await expectFocusRing(
+            tester,
+            button,
+            FavouriteLook.list,
+            unfocused,
+            saved: saved,
+          );
+          FocusManager.instance.primaryFocus!.unfocus();
+          await tester.pump();
+          await tester.tap(button);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump(const Duration(seconds: 10));
+          await tester.pumpAndSettle();
+        }
+      });
+    }
+  }
+
   group('a busy favourite target stores nothing more', () {
     for (final surface in [
       'list row',
@@ -641,6 +678,42 @@ void main() {
               ratio: 4.5,
             );
           }
+
+          // Every state layer at once, which is lightest over a white image.
+          final area = focusRingArea(tester, button);
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          final unfocused = <Color Function(Offset)>[];
+          for (final focused in [false, true]) {
+            if (focused) {
+              await mouse.removePointer();
+              await focusWithKeyboard(tester, button);
+            }
+            for (final enter in [
+              () async {},
+              () => mouse.addPointer(location: area.center),
+              () => mouse.down(area.center),
+            ].indexed) {
+              await enter.$2();
+              await tester.pump(const Duration(milliseconds: 150));
+              await tester.pump(const Duration(milliseconds: 200));
+              if (focused) {
+                await expectFocusRing(
+                  tester,
+                  button,
+                  FavouriteLook.overlay,
+                  unfocused[enter.$1],
+                  saved: false,
+                );
+              } else {
+                unfocused.add(await paintedArea(tester, area));
+              }
+            }
+            await mouse.cancel();
+            await tester.pump(const Duration(milliseconds: 300));
+          }
+          await mouse.removePointer();
 
           await tester.tap(button);
           await tester.pump(const Duration(milliseconds: 300));

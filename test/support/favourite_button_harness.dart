@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:provider/provider.dart';
 
+import 'compact_content_harness.dart';
 import 'fake_repositories.dart';
 import 'fixtures.dart';
 
@@ -75,6 +77,91 @@ Color heartColor(WidgetTester tester, Finder button) {
   final heart = find.descendant(of: button, matching: find.byType(Icon));
   return tester.widget<Icon>(heart).color ??
       IconTheme.of(tester.element(heart)).color!;
+}
+
+/// Moves keyboard focus to [button] with the Tab key.
+///
+/// Focus stays visible after later touches, as with a mouse or a keyboard.
+Future<void> focusWithKeyboard(WidgetTester tester, Finder button) async {
+  FocusManager.instance.highlightStrategy =
+      FocusHighlightStrategy.alwaysTraditional;
+  addTearDown(
+    () => FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.automatic,
+  );
+  final heart = find.descendant(of: button, matching: find.byType(Icon));
+  for (var i = 0; i < 5 && !Focus.of(tester.element(heart)).hasFocus; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  expect(Focus.of(tester.element(heart)).hasFocus, isTrue);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// The area around [button] in which its focus ring can be painted.
+Rect focusRingArea(WidgetTester tester, Finder button) =>
+    tester.getRect(find.byWidget(buttonMaterial(tester, button))).inflate(8);
+
+/// Expects [button] to paint a whole 3 dp ring that follows its shape, 2 dp
+/// clear of its edge, inside or outside as [look] requires.
+///
+/// The ring must reach 3:1 against what is painted on both sides of it, and
+/// against [unfocused], the same pixels without focus.
+Future<void> expectFocusRing(
+  WidgetTester tester,
+  Finder button,
+  FavouriteLook look,
+  Color Function(Offset at) unfocused, {
+  required bool saved,
+}) async {
+  final colors = Theme.of(tester.element(button)).colorScheme;
+  final inside = look == FavouriteLook.overlay;
+  final color = inside
+      ? look.contentColor(colors, saved: saved)
+      : colors.secondary;
+  final edge = tester.getRect(find.byWidget(buttonMaterial(tester, button)));
+  final corner = paintedCornerRadius(tester, button);
+  final focused = await paintedArea(tester, focusRingArea(tester, button));
+
+  // The sides and corners of the button's shape, grown outwards by [by].
+  List<Offset> outline(double by) {
+    final rect = edge.inflate(by);
+    // On the diagonal a round corner starts at radius * (1 - 1 / sqrt(2)).
+    final round = rect.deflate(math.max(0, corner + by) * (1 - math.sqrt1_2));
+    return [
+      rect.centerLeft,
+      rect.topCenter,
+      rect.centerRight,
+      rect.bottomCenter,
+      round.topLeft,
+      round.topRight,
+      round.bottomLeft,
+      round.bottomRight,
+    ];
+  }
+
+  final sign = inside ? -1 : 1;
+  final besides = [...outline(sign * 1), ...outline(sign * 6)].map(focused);
+  for (final thickness in [2.5, 3.5, 4.5]) {
+    for (final at in outline(sign * thickness)) {
+      final ring = focused(at);
+      final reason = '$ring at $at of $edge';
+      // A state layer in another colour may lie over the ring.
+      expect(ring, isSameColorAs(color, threshold: 0.02), reason: reason);
+      expect(
+        contrastRatio(ring, unfocused(at)),
+        greaterThanOrEqualTo(3),
+        reason: '$reason, unfocused ${unfocused(at)}',
+      );
+      for (final beside in besides) {
+        expect(
+          contrastRatio(ring, beside),
+          greaterThanOrEqualTo(3),
+          reason: '$reason, beside $beside',
+        );
+      }
+    }
+  }
 }
 
 /// The three presentations of the favourite toggle.
@@ -147,7 +234,11 @@ void expectFavouriteLook(
   );
   final side = buttonShape(tester, button).side;
   if (focused) {
-    expect(side, BorderSide(color: content, width: 2));
+    // What it paints is checked by expectFocusRing.
+    expect(
+      side.color,
+      look == FavouriteLook.overlay ? content : colors.secondary,
+    );
   } else if (look == FavouriteLook.labelled && !saved) {
     expect(side, BorderSide(color: colors.outlineVariant));
   } else {

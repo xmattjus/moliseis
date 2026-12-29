@@ -35,6 +35,11 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
   - at least 4.5:1 for the usable label, and one line at 2× text.
 - [x] 3.7 Raise the targets in `HorizontalButtonList` as described in design.md. Verify that the labelled action on the real Post row is at least 48 × 48 dp at 1× and 2× text, that a tap at its top and bottom edge changes the favourite, and that the tests of 2.1 pass unchanged.
 - [x] 3.8 Show the heart of the empty Favourites state in the shared colours, without changing `EmptyView`. Verify in light and dark that it has the shared background and foreground, and that the test of 1.7 passes unchanged. Verify that `lib/ui/favourite` no longer contains `Colors.red` or `Colors.redAccent`.
+- [x] 3.9 Replace the first focus ring with the one of design.md, and raise the scrim to 65%. Verify from rendered pixels, in light and dark, that:
+  - the ring is whole, 3 dp thick, 2 dp from the edge inside or outside as designed, and follows the corners, for saved and unsaved list, Post and photographic buttons, also at 2× text;
+  - it reaches 3:1 against both of its sides and against the same pixels without focus, at rest, hovered, pressed, and hovered and pressed, on photographs with the image loaded, loading, failed and absent;
+  - it appears on keyboard focus, disappears on blur, and changes no size or position;
+  - these tests fail with the first ring and with the first scrim.
 
 ## 4. Cards and removal of the blur (after group 3)
 
@@ -46,7 +51,7 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 
 - [x] 5.1 Run `dart format` on the changed files, `flutter analyze` and the full autonomous suite as CI does. Verify that all pass, and that only the changes listed under Tests in design.md touched existing assertions.
 - [x] 5.2 Run `openspec validate optimize-content-list-rendering --strict` and compare the implementation with the delta spec. Verify that each scenario has a named test or a recorded manual check.
-- [ ] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
+- [ ] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the focus ring on every surface, the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
 - [ ] 5.4 On a physical Android phone, check press feedback and corner animation, the brief dimming while a favourite is stored, and one TalkBack pass over a list row, a card and the Post action. Record what was observed in the PR, and any missing check as NOT VERIFIED.
 
 ## 6. Performance acceptance on a physical device (after group 5, on the final commit)

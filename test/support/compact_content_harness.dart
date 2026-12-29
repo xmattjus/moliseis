@@ -175,17 +175,38 @@ double contrastRatio(Color a, Color b) {
 }
 
 /// The colour actually painted at the global position [at].
-Future<Color> paintedColor(WidgetTester tester, Offset at) async {
+Future<Color> paintedColor(WidgetTester tester, Offset at) async =>
+    (await paintedArea(tester, at & const Size.square(1)))(at);
+
+/// The colours actually painted in the global [area], by global position.
+///
+/// Three samples per logical pixel, whatever the pixel ratio of the view.
+Future<Color Function(Offset at)> paintedArea(
+  WidgetTester tester,
+  Rect area,
+) async {
+  const scale = 3.0;
   final view = tester.binding.renderViews.single;
-  final pixel = at * view.flutterView.devicePixelRatio;
-  final rgba = await tester.runAsync(() async {
+  final ratio = view.flutterView.devicePixelRatio;
+  final (rgba, width) = (await tester.runAsync(() async {
     final image = await (view.debugLayer! as OffsetLayer).toImage(
-      Offset(pixel.dx.floorToDouble(), pixel.dy.floorToDouble()) &
-          const Size.square(1),
+      Rect.fromPoints(area.topLeft * ratio, area.bottomRight * ratio),
+      pixelRatio: scale / ratio,
     );
     final data = await image.toByteData();
     image.dispose();
-    return data!.buffer.asUint8List();
-  });
-  return Color.fromARGB(255, rgba![0], rgba[1], rgba[2]);
+    return (data!.buffer.asUint8List(), image.width);
+  }))!;
+  Color colorAt(Offset at) {
+    final pixel = (at - area.topLeft) * scale;
+    final offset = (pixel.dy.floor() * width + pixel.dx.floor()) * 4;
+    return Color.fromARGB(
+      255,
+      rgba[offset],
+      rgba[offset + 1],
+      rgba[offset + 2],
+    );
+  }
+
+  return colorAt;
 }

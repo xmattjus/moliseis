@@ -84,6 +84,45 @@ void main() {
     });
   }
 
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('keyboard focus rings the action on the Post row: '
+          '${brightness.name}, ${scale}x', (tester) async {
+        await pumpCompactContent(
+          tester,
+          CustomScrollView(
+            slivers: [
+              PostSectionActionButtons(
+                content: makePlace(),
+                onCategoryPressed: () {},
+              ),
+            ],
+          ),
+          size: const Size(800, 600),
+          scale: scale,
+          brightness: brightness,
+        );
+        final button = find.descendant(
+          of: find.byType(FavouriteButton),
+          matching: find.bySubtype<OutlinedButton>(),
+        );
+        final row = tester.getRect(find.byType(HorizontalButtonList));
+        final area = focusRingArea(tester, button);
+        final unfocused = await paintedArea(tester, area);
+        await focusWithKeyboard(tester, button);
+        await expectFocusRing(
+          tester,
+          button,
+          FavouriteLook.labelled,
+          unfocused,
+          saved: false,
+        );
+        expect(focusRingArea(tester, button), area);
+        expect(tester.getRect(find.byType(HorizontalButtonList)), row);
+      });
+    }
+  }
+
   testWidgets('a row without padding is as high as its painted buttons', (
     tester,
   ) async {

@@ -62,8 +62,9 @@ class AppColorsThemeExtension extends ThemeExtension<AppColorsThemeExtension> {
 
   /// Background of white controls and text over photographs.
   ///
-  /// White on it reaches 4.5:1 even over a white image, in both themes.
-  static const Color imageScrim = Colors.black54;
+  /// White on it reaches 4.5:1 even over a white image, in both themes, and
+  /// 3:1 under the state layers of a focused, hovered and pressed control.
+  static const Color imageScrim = Color(0xA6000000);
 
   final Color modalBorderColor;
   final Color paneColor;
