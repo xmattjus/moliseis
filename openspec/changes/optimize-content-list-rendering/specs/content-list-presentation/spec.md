@@ -8,12 +8,12 @@ Define how favourite controls and event dates are presented on content lists, ph
 
 ### Requirement: Content overlays do not filter what is behind them
 
-Favourite controls and event dates SHALL be painted with ordinary colour composition. No application surface SHALL blur or otherwise filter the content behind a control, label or container.
+Favourite controls on content lists and photographic cards, and event dates on photographic cards, SHALL be painted with ordinary colour composition. They SHALL NOT blur or otherwise filter the content behind them. This requirement does not govern image filters used elsewhere.
 
 #### Scenario: Content surfaces are shown
 
 - **WHEN** a list row, grid card, Nearby card or carousel item is shown, with saved or unsaved content
-- **THEN** it is rendered without any backdrop filter
+- **THEN** its favourite control and its event date, if any, are rendered without a backdrop filter
 
 ### Requirement: List favourite controls have no resting background
 
@@ -64,7 +64,7 @@ Within one theme, list, photographic and Post favourite controls SHALL use the s
 
 ### Requirement: Selected appearance follows only the favourite state
 
-A favourite control SHALL look selected exactly when its content is a favourite, including an optimistic change that is still being stored. A press SHALL NOT make it look selected.
+Every favourite control, including the labelled Post action, SHALL look selected exactly when its content is a favourite, and SHALL expose the same selected state to assistive technology. A change SHALL be shown at once, before it is stored. Neither a press nor a pending write SHALL by itself make a control look selected.
 
 #### Scenario: Press is cancelled
 
@@ -74,17 +74,27 @@ A favourite control SHALL look selected exactly when its content is a favourite,
 #### Scenario: Save is being stored
 
 - **WHEN** the user saves content and storage has not finished
-- **THEN** the control already shows the opaque selected background and the filled heart
+- **THEN** the control already has the selected appearance and state, and cannot be activated
 
-#### Scenario: Storage fails
+#### Scenario: Removal is being stored
 
-- **WHEN** storing a save or a removal fails
-- **THEN** the control returns to its previous appearance and the existing error message is shown
+- **WHEN** the user removes content from favourites and storage has not finished
+- **THEN** the control already has the unsaved appearance and state, and cannot be activated
+
+#### Scenario: Save fails
+
+- **WHEN** storing a save fails
+- **THEN** the control returns to the unsaved appearance and state, can be activated again, and the existing error message is shown
+
+#### Scenario: Removal fails
+
+- **WHEN** storing a removal fails, including one requested through Undo
+- **THEN** the control returns to the selected appearance and state, can be activated again, and the existing error message is shown
 
 #### Scenario: Save is undone
 
 - **WHEN** the user chooses to undo a save
-- **THEN** the control returns to the unsaved appearance of its surface
+- **THEN** the control takes the unsaved appearance and state of its surface at once, and keeps them when the removal is stored
 
 ### Requirement: Interaction states are visible on every surface
 
@@ -103,7 +113,7 @@ Favourite controls SHALL show feedback when pressed, hovered and focused by keyb
 #### Scenario: Favourites are being updated
 
 - **WHEN** another favourite change or the initial load is in progress
-- **THEN** every favourite control has a dimmed heart, rejects activation, and keeps its selected or unsaved background
+- **THEN** every favourite control has a dimmed heart, and label if any, rejects activation, and keeps the background and corners of its own favourite state
 
 ### Requirement: Control shape follows its container
 
@@ -135,36 +145,65 @@ On photographic cards an event date SHALL be shown on the same scrim as the unsa
 
 ### Requirement: Favourite controls stay accessible
 
-Every favourite control SHALL offer a target of at least 48 × 48 dp, even where its visible background is smaller. It SHALL expose its label, its button role and whether it is selected, and SHALL be activated independently from opening the content.
+Every favourite control SHALL offer a target of at least 48 × 48 dp, even where its visible background is smaller. It SHALL expose its label, its button role and whether it is selected, and SHALL be activated independently from opening the content. While a control cannot be used, tapping it SHALL NOT open the content or start another change.
 
 #### Scenario: List control without a background
 
 - **WHEN** the user taps the edge of the 48 dp target outside the visible 40 dp background area
 - **THEN** the favourite changes and the content is not opened
 
+#### Scenario: Tap while favourites are being updated
+
+- **WHEN** the user taps the favourite control of a list row, card or carousel item while a favourite change is being stored
+- **THEN** the content is not opened, no other change starts, and the change in progress completes normally
+
+#### Scenario: Post action target
+
+- **WHEN** the labelled favourite action is shown on the Post page at 1× or 2× text
+- **THEN** its target is at least 48 × 48 dp, and the height of the action row does not change
+
 #### Scenario: Screen reader reads saved content
 
 - **WHEN** assistive technology reaches the favourite control of saved content
 - **THEN** it exposes the remove-from-favourites label, the button role and the selected state
 
-### Requirement: Post favourite action uses the saved colours
+### Requirement: Post favourite action is an Expressive toggle
 
-When content is saved, the labelled favourite action on the Post page SHALL show the shared saved background, with its icon, label and outline in the shared heart colour. The label SHALL reach at least 4.5:1 contrast while the action is usable. Its labels, icons, shapes, outline width, unsaved colours and behavior SHALL NOT change.
+The labelled favourite action on the Post page SHALL follow the Material 3 Expressive outlined toggle button, small size. Unsaved it SHALL have no background, a thin outline, an outlined heart and the save label. Saved it SHALL have the shared saved background, no outline, a filled heart and the remove label. While usable its label SHALL reach at least 4.5:1 contrast in both themes. Its label texts and position SHALL NOT change.
 
 #### Scenario: Post is saved
 
 - **WHEN** the user saves a Post with its labelled favourite action
-- **THEN** the action shows the remove label and the filled heart in the saved colours, including while the save is being stored
+- **THEN** the action takes the saved presentation, including while the save is being stored
 
 #### Scenario: Post is removed from favourites
 
 - **WHEN** the user removes a saved Post with the same action
-- **THEN** the action returns to the save label, the outlined heart and its unsaved colours
+- **THEN** the action takes the unsaved presentation, including while the removal is being stored
 
-#### Scenario: Saved action is pressed
+#### Scenario: Enlarged text
 
-- **WHEN** the user presses the action of a saved Post
-- **THEN** its corners tighten as before and it keeps the saved colours until the favourite state changes
+- **WHEN** the action is shown at 2× text
+- **THEN** its label stays readable on one line inside the button
+
+### Requirement: Post favourite action changes shape
+
+The labelled Post action SHALL have fully rounded ends when unsaved and 12 dp corners when saved. Pressed, it SHALL have 8 dp corners in both cases, without changing its colours, heart or label. Hovered, focused or unavailable, it SHALL keep the corners of its favourite state. The keyboard focus outline SHALL take precedence over the resting outline or its absence.
+
+#### Scenario: Action is pressed
+
+- **WHEN** the user presses the action of a saved or an unsaved Post
+- **THEN** its corners tighten to the shared pressed shape, and return to those of the current favourite state when the press is cancelled
+
+#### Scenario: Focused action is pressed
+
+- **WHEN** the action has keyboard focus and is pressed
+- **THEN** it shows both the focus outline and the pressed corners
+
+#### Scenario: Unavailable action
+
+- **WHEN** a save or a removal is being stored
+- **THEN** the action has the corners and outline of the new favourite state, not of a pressed button
 
 ### Requirement: Empty Favourites uses the favourite colours
 

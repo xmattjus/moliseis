@@ -16,9 +16,20 @@ See proposal.md for the motivation. Everything below was checked at `d40edd77` w
 
 Two more places draw a favourite heart, both in `redAccent`: the saved state of `FavouriteButton.wide`, used only on the Post page, and the icon of the empty state in `FavouriteScreen`.
 
+Two defects exist today and were reproduced with widget tests on the real compositions:
+
+- **List row:** the button sits inside the row's `InkWell`. While favourites are being updated the button is disabled and claims no taps, so a tap on it opens the content. No second write starts and the pending one is not disturbed. Cards and the carousel are not affected, because there the button is a sibling above the tap surface.
+- **Post page:** `HorizontalButtonList` gives its children a fixed height of `kButtonHeight`, 40 dp, so the target of the labelled action is 40 dp high instead of 48.
+
+The labelled action today has `redAccent` text and a 2 dp outline when saved. Unsaved it rests round and becomes 12 dp while pressed. Saved it rests at 12 dp and stays 12 dp while pressed, so a press does not tighten it. It does not expose whether it is selected.
+
 ### Measured cost
 
-Physical Galaxy S25 Ultra, Android 17, Profile, Impeller/Vulkan, 120 Hz, warm cache, three runs per condition with equal image and widget counters. These are historical figures, recomputed from the saved frame timings and not measured again.
+Physical Galaxy S25 Ultra, Android 17, Profile, Impeller/Vulkan, 120 Hz, three repeated runs per condition. These are two separate historical samples, recomputed from the saved frame timings and not measured again.
+
+**Production build, category list:** 146 of 1,037 frames (14.08%) over 8.33 ms on raster, none on UI.
+
+**Diagnostic build, blur on and off:** same list, warm cache, equal image and widget counters, route entry and return included.
 
 | Raster | Blur on | Blur off |
 | --- | ---: | ---: |
@@ -26,13 +37,13 @@ Physical Galaxy S25 Ultra, Android 17, Profile, Impeller/Vulkan, 120 Hz, warm ca
 | Frames over 8.33 ms | 155/1263, 12.27% | 63/1354, 4.65% |
 | Per run | 13.48, 11.69, 11.64% | 2.21, 9.21, 2.47% |
 
-The experiment turned off every blur on the route, so it does not isolate one instance, and it measures neither GPU time nor dropped display frames. Removing the image fade showed no consistent gain, so the fade stays.
+The two samples are not comparable with each other. The experiment turned off every blur on the route, so it does not isolate one instance, and frames over budget are neither dropped display frames nor GPU time. It motivates the change and does not accept it. The 9.21% run is a valid run far from its neighbours, which the acceptance rule must tolerate. Removing the image fade showed no consistent gain, so the fade stays.
 
 ## Goals / Non-Goals
 
-**Goals:** one implementation of the favourite interaction, styled by context; native button behavior instead of wrappers; less raster work without moving anything on cards.
+**Goals:** one implementation of the favourite interaction, styled by context; native button behavior instead of wrappers; less raster work without moving anything on cards; an Expressive labelled action that the native one can replace later.
 
-**Non-Goals:** switching the app to the expressive icon button theme, a shared overlay component, a new shape system, repaint boundaries or caches, and changes to who rebuilds. The button keeps its `Consumer`, because it needs both membership and the global busy state.
+**Non-Goals:** upgrading `material_ui`, switching the app to the Expressive button themes, a shared overlay component, a new shape system, repaint boundaries or caches, and changes to who rebuilds. The button keeps its `Consumer`, because it needs both membership and the global busy state.
 
 ## Decisions
 
@@ -42,13 +53,13 @@ The small form becomes a single `IconButton` with `isSelected`, `tooltip` and a 
 
 - `FavouriteButton(...)` for ordinary surfaces.
 - `FavouriteButton.overlay(...)` for photographs. Its optional radius defaults to the one for standard cards, and only the carousel passes another. The `color` parameter goes away.
-- `FavouriteButton.wide(...)` keeps its `OutlinedButton`, and only its saved colours change.
+- `FavouriteButton.wide(...)` keeps its `OutlinedButton` and becomes an Expressive toggle, described below.
 
 The caller states the context, so it is never inferred from a colour, a radius or a route. `_handlePressed`, Undo, haptics and the ViewModel are untouched.
 
 Alternatives: separate list and card widgets (duplicates the interaction), a boolean flag (less readable than the existing constructors), `IconButton.filledTonal` (gives unsaved list buttons a background).
 
-### State matrix
+### State matrix of the small button
 
 | State | List | Photograph |
 | --- | --- | --- |
@@ -59,11 +70,66 @@ Alternatives: separate list and card widgets (duplicates the interaction), a boo
 | Disabled | background of its saved state, heart at 38% | same rule |
 | Painted size / target | 40 / 48 dp | 48 / 48 dp |
 
-- Selection comes only from `isFavourite`, so it covers optimistic changes, rollback and Undo. Pressed, hovered and focused belong to the button.
+- Selection comes only from `isFavourite`; see the next section. Pressed, hovered and focused belong to the button.
 - State layers must be set explicitly. The defaults use `onSurfaceVariant`, which is dark in the light theme and would be invisible on the scrim.
 - The ring follows the focused shape that filled and outlined buttons already have in `BaseThemeData`. A 10% tint alone is too faint on a photograph.
 - The heart colour is set through the button style, not on the `Icon`. Otherwise the disabled state has no effect, as happens today on photographs.
 - The saved background does not dim while disabled, because every accepted tap goes through that state while it is stored.
+
+### Membership and interaction are separate
+
+`FavouriteViewModel` changes membership before it stores it, so the direction of the write decides what is shown. The global `isUpdating` only disables activation and dims the heart and label. Neither a press nor a pending write makes a control look selected. This holds for all three forms.
+
+| Moment | Shown as | Can be activated |
+| --- | --- | --- |
+| Save pending | saved | no |
+| Removal pending, including Undo of a save | unsaved | no |
+| Save or removal stored | as while pending | yes |
+| Save failed | unsaved again | yes |
+| Removal or Undo failed | saved again | yes |
+| Another write, or the initial load, is running | its own membership | no |
+
+A disabled small button must still claim its taps. While it is disabled it is wrapped in a `GestureDetector` with an empty `onTap`, kept out of semantics. The wrapper stays in the tree with a null callback when the button is usable, so the button is not recreated. This also fixed the list row in the prototype. Changing the row's layout or adding a callback to the row was rejected as larger.
+
+### Labelled action: Expressive toggle
+
+[Material](https://m3.material.io/components/buttons/specs) defines toggle buttons only for Expressive. The action uses the *Small* size, which is 40 dp high like today's button and is the default, and the *Round* shape. Values come from the labelled button specification and were compared with `_OutlinedButtonDefaultsM3E` in `material_ui` 1.13.0.
+
+| State | Corners | Container | Icon and label | Outline | State layer |
+| --- | --- | --- | --- | --- | --- |
+| Unsaved, at rest | full | transparent | `onSurfaceVariant`, outlined heart, "Salva" | 1 dp `outlineVariant` | none |
+| Saved, at rest | `cornerMedium`, 12 dp | `tertiaryContainer` | `onTertiaryContainer`, filled heart, "Rimuovi" | none | none |
+| Hovered | as at rest | as at rest | as at rest | as at rest | 8% of the label colour |
+| Focused by keyboard | as at rest | as at rest | as at rest | `borderSide.large`, 2 dp, label colour | 10% |
+| Pressed, saved or unsaved | `cornerSmall`, 8 dp | as at rest | as at rest | as at rest | 10% |
+| Disabled | as at rest | as at rest | at 38% | as at rest | none |
+
+"As at rest" always means the row of the current membership. Combined states resolve in this order:
+
+- **Corners:** pressed, then membership. Focus and hover never change them.
+- **Outline:** focused, then membership. A button that is focused and pressed has 8 dp corners and the 2 dp outline.
+- **State layers** add up. The framework paints one layer per active state, for the native Expressive button too.
+- **Disabled** excludes pressed and focused. The shape follows membership, so a pending removal is round and a pending save is square.
+
+What Material asks for and what the app chooses:
+
+| Material 3 Expressive | Chosen by the app |
+| --- | --- |
+| Round to square on selection, one pressed shape for both, state layers, unsaved colours and outline, no outline when saved | `tertiaryContainer` pair instead of `inverseSurface`. Material allows other roles with at least 3:1 |
+| Disabled content at 38% | Dimmed from the current label colour, and the saved container does not fade, as on the small button |
+| Focus shown by the state layer; 1.13.0 defines no ring | 2 dp outline, as on the small button |
+
+The specification does not state the outline of a focused or disabled toggle in its text. The disabled outline follows the 1.13.0 source and the focused one is the app's own.
+
+**On the pinned 1.5.0:** a `ButtonStyle` on the existing `OutlinedButton.icon` resolves the table from membership and the button's own states, with 16 dp horizontal padding and a 20 dp icon as in the Small size. Three details matter:
+
+- Unsaved corners use `StadiumBorder`. With `cornerFull` (1000 dp) the change of shape is invisible until the last instant of the animation.
+- The saved outline is `BorderSide.none`. A null value would fall back to the default outline.
+- `OutlinedButton` has no `isSelected` here. `Semantics(selected: ...)` around the label merges into the button's node, so one node carries label, button role, selected and enabled state.
+
+**Later, on 1.13.0 or newer:** `isSelected` and the Expressive variant replace the corners, unfocused outline, state layers, sizes and the `Semantics` wrapper. The saved colours, their disabled form and the focus outline remain as overrides. The app's `outlinedButtonTheme` sets its own shape, which hides the native selected and pressed shapes, so the upgrade must handle that. In a throwaway 1.13.0 package the native button gave the same corners, unfocused outlines, size and selected state as the prototype of this design. Tests check what is rendered, so they stay valid across the upgrade.
+
+**Target:** in `HorizontalButtonList`, 4 dp above and below move from the row's own padding to its children, which are centred. The Post row keeps its height and painted buttons, and their targets become 48 dp. The other user, the gallery, passes no padding and does not change.
 
 ### Favourite colours
 
@@ -76,10 +142,7 @@ Every favourite heart uses `tertiaryContainer` as background and `onTertiaryCont
 
 Alternatives: an opaque version of today's red (fails 3:1 in the light theme), `errorContainer` (wrong meaning), `primaryContainer` (green, the app's general accent), `tertiary` with `onTertiary` (6 to 11:1 against the page, too heavy when repeated down a list).
 
-Beyond the small button, the pair applies as follows:
-
-- **Post action, saved:** the background is added, and icon, label and the existing 2 dp outline take the foreground colour, at 38% while disabled. Pressing keeps these colours and still tightens the corners. Today a press briefly drops them, which would look like removal once there is a background. The unsaved state is not touched.
-- **Empty Favourites:** the outlined heart sits on a circle in the background colour, built in `FavouriteScreen` and passed as the icon. `EmptyView` does not change, because its other uses, including the red error icon, do not mean favourite.
+The labelled action uses the same pair, as described above. In the empty Favourites state the outlined heart sits on a circle in the background colour, built in `FavouriteScreen` and passed as the icon. `EmptyView` does not change, because its other uses, including the red error icon, do not mean favourite.
 
 ### One scrim
 
@@ -87,7 +150,7 @@ Beyond the small button, the pair applies as follows:
 
 ### Shapes
 
-[Material guidance](https://m3.material.io/styles/shape/corner-radius-scale) asks nested corners to follow outer radius minus padding. The painted button on cards stays 48 dp at an 8 dp inset, so the values are exact:
+[Material guidance](https://m3.material.io/styles/shape/corner-radius-scale) asks nested corners to follow outer radius minus padding. The painted small button on cards stays 48 dp at an 8 dp inset, so the values are exact:
 
 | Surface | Radius | Token |
 | --- | --- | --- |
@@ -119,33 +182,102 @@ Each row was checked on the running widgets in a throwaway copy of the repositor
 
 ### Tests
 
-Extend `favourite_button_test.dart`, `favourite_screen_test.dart`, `compact_content_accessibility_test.dart` and the theme tests with their existing harnesses. Three references in existing tests point to removed details and need an equivalent, with no assertion relaxed: the date container is found through its decorated box, the heart colour is read from the resolved icon theme, and the theme test drops the deleted property.
+Extend `favourite_button_test.dart`, `favourite_screen_test.dart`, `compact_content_accessibility_test.dart` and the theme tests with their existing harnesses.
 
-One structural assertion is justified by the rendering constraint: no `BackdropFilter` on the affected surfaces.
+- **Reference changes only**, with no assertion relaxed: the date container is found through its decorated box, the heart colour is read from the resolved icon theme, and the theme test drops the deleted property.
+- **Intentional contract change:** the group "legacy look of the labelled action" describes today's outline, corners and colours. It is replaced by tests of the table above. The behavior tests of the same action stay.
+- **Photographs:** a `Media` entry does not prove that a photograph is painted. Tests that depend on the image use the four states already covered by the characterization tests: loaded with a white image, loading, failed and absent.
+
+One structural assertion is justified by the rendering constraint: no `BackdropFilter` inside the affected favourite controls and event dates. It is scoped to them, so other uses of image filters stay possible.
 
 ## Performance validation
 
-Compare two Profile APKs, never the historical no-blur build: the merge base and the final change, with the same Flutter version, lockfile and signing. Use the SM-S938B, or measure both builds on the replacement device.
+The rule and the conditions below are fixed before the final measurements.
 
-- **Fixed for both builds:** renderer, sampled 120 Hz, portrait size, text scale, theme, content and its order, favourites, no CPU sampling or extra tracing, no heavy background work, similar battery temperature. Record any deviation.
-- **Primary scenarios:** Storia category list and full search with the same query. Gestures as in the audit: one 1.1 s upward drag, one 200 ms fast swipe, two 160 ms return flings, then 1.1 s to settle.
-- **Secondary scenarios:** Home, carousel, Nearby, and Category in landscape for the photographic grid. Confirm first that the window is at least 600 dp wide, which is where the grid replaces the list.
-- **Cache:** after one discarded warm-up pass, compare with images still decoded. Take a pass from warm disk only as a separate, descriptive result. Never mix the two.
-- **Runs:** at least three measured runs per build and scenario, in alternating blocks (before, after, before, after) through in-place installs, so that drift affects both.
-- **Report per run and pooled:** frames, UI and raster p50, p95 and p99, and frames over the budget of the sampled refresh rate as count and share.
+### Builds and scenarios
 
-A primary scenario passes when every run of the final build has a lower share of raster overruns than every baseline run, the gap between the two medians is larger than the spread of the baseline runs, and pooled raster p95 is lower. If the runs overlap, add three per build once and judge all of them. If they still overlap, the result is inconclusive and is not a pass. No percentage is fixed in advance, and the historical 62% is not a target.
+Two Profile APKs, never the historical no-blur build: the merge base and the final commit, with the same Flutter version, lockfile and signing. Both carry the same temporary instrumentation, which is never committed. Use the SM-S938B, or measure both builds on the replacement device.
 
-On secondary scenarios, and for UI time everywhere, a median worse than the worst baseline run is a possible regression. It must be repeated, then explained or fixed.
+- **Primary:** Storia category list, and full search with the same query.
+- **Secondary:** Home, carousel, Nearby, and Category in landscape for the photographic grid, where the window must be at least 600 dp wide.
+- **Gestures:** those recorded in the audit for each screen, with the same coordinates and pauses in both builds. For the primary scenarios: one 1.1 s upward drag, one 200 ms fast swipe and two 160 ms return flings. The interval runs from the first touch to 1.1 s after the last gesture.
+- **Pairs:** a pair is one run per build. Take five pairs and alternate which build goes first. After each in-place install, one discarded warm-up pass per scenario precedes its measured run.
+- **Cache:** compare with images still decoded in memory. A pass from disk only, after clearing the memory cache in both builds, is a separate descriptive result. Never mix the two.
 
-A scenario that cannot be run on physical hardware is recorded as NOT VERIFIED. Emulator results do not replace it, and Android results say nothing about iOS. Collectors and raw data stay outside the repository; the PR carries the summary.
+### Is the pair valid?
+
+Decide this from the recorded conditions before reading any frame timing. A pair is invalid when any of these fails:
+
+| Condition | Required |
+| --- | --- |
+| Route, ordered content ids, favourite membership, theme, text scale, gesture script | identical |
+| Renderer, Profile mode, instrumentation version | identical |
+| Start | fresh route, scroll offset 0, same number and bytes of images in memory |
+| Refresh rate | 120 ± 1 Hz in every sample, taken before each gesture and at the end |
+| Device | thermal status "none" and battery saver off before and after, same power source |
+| Scroll | furthest and final offsets within one row or card of each other |
+| Images during the interval | no network fetch in either run; loads decoded from disk differ by at most one |
+
+- An invalid pair is discarded whole and repeated. At most three pairs per scenario may be repeated; after that the scenario is NOT VERIFIED.
+- Every discarded pair is reported with its failed condition.
+- A surprising timing is never a reason to discard. If the conditions hold, the run is valid and stays.
+- **Outcomes, not conditions:** frame count, widget constructions and `saveLayer` count. They are recorded, and they may change because of the optimization. In the audit, runs without blur produced more frames.
+
+Example: the baseline run has 21 images from memory and 1 from disk at 120 Hz. The other run has 12 and 19 and reports 60 Hz in two samples. The pair is invalid because of images, start and refresh rate, whatever its frame times are.
+
+### Acceptance rule
+
+Per run, compute the share of frames over the raster budget, raster p50, p95 and p99, UI p95 and the share over the UI budget. Compare the medians of the runs, and count in how many pairs the final build is better or worse.
+
+**Regression limits.** The final median is worse than the baseline median by at least:
+
+| Metric | Limit, whichever is larger |
+| --- | --- |
+| Raster share over budget | 2 percentage points, or 25% of the baseline |
+| Raster p95 / p99 | 1 ms / 2 ms, or 10% of the baseline |
+| UI share over budget | 1 percentage point |
+| UI p95 | 1 ms, or 10% of the baseline |
+
+**Improvement.** The median raster share falls by at least the largest of 2 percentage points, 25% of the baseline median, and the median absolute deviation of either build. It is also lower in at least 4 of 5 pairs, or 7 of 9. The median number of frames over budget falls by at least 25% too: the interval is fixed, so extra cheap frames alone cannot pass.
+
+Apply in order, to each scenario:
+
+1. After five pairs, if a regression limit is reached, or a primary scenario has no improvement, add four pairs once and judge all nine. A primary baseline median under 2% is not extended for lack of improvement.
+2. **FAILED:** after nine pairs, a regression limit is reached and that metric is worse in at least 7 pairs. A better median raster time does not compensate.
+3. **INCONCLUSIVE:** a regression limit is reached without those 7 pairs, or a primary baseline median is under 2%, which leaves nothing to improve.
+4. Secondary scenarios that get here are **NO REGRESSION**.
+5. Primary scenarios are **PASSED** with an improvement, **NOT PASSED** when either fall is too small, and **INCONCLUSIVE** when the fall is large enough but not in enough pairs.
+
+The change is accepted when both primary scenarios are PASSED and every secondary one is NO REGRESSION. Anything else leaves the gate open and goes to the owner. The historical 62% reduction is not a target. Raster p50 is reported and decides nothing. The rule is a fixed decision procedure, not a test of statistical significance.
+
+It was run on synthetic runs before being adopted:
+
+| Case, raster share per run | Outcome |
+| --- | --- |
+| Baseline 11.7 to 17.4%, final 2.5 to 4% | PASSED |
+| Same, but one valid final run at 14.9% | PASSED; the previous rule could not pass |
+| Same as the first, but one baseline run at 0% | PASSED; the previous rule could not pass |
+| Baseline between 0 and 0.8% in every run | INCONCLUSIVE, nothing to improve |
+| Final within the baseline's variability | four more pairs, then NOT PASSED |
+| Same slow frames, but more cheap ones, so the share falls by 28% | four more pairs, then NOT PASSED |
+| Share halved, but p99 from 26 to 33 ms in every pair | four more pairs, then FAILED |
+| Share improved, but 2.1% of UI frames over budget instead of none | four more pairs, then FAILED |
+
+In 20,000 simulated campaigns with 15% noise between runs and one anomalous run in ten, two equal builds passed 0.9% of the time and a halved share always passed. With 30% noise the figures were 7.5% and 97%. An improvement of exactly 25% is borderline by construction.
+
+### Reporting
+
+Per run and per build: all the metrics above with counts, minimum, maximum and median absolute deviation, plus validity conditions, outcome counters and discarded pairs. A scenario that cannot be run on physical hardware is NOT VERIFIED. Emulator results do not replace it, and Android results say nothing about iOS. Collectors and raw data stay outside the repository; the PR carries the summary.
 
 ## Risks / Trade-offs
 
 - [Favourite hearts are no longer red anywhere] → Decided by the owner, for one consistent look and for contrast. Screenshots in both themes are reviewed before merge.
 - [The saved Post action is heavier, because it gains a background] → Same review, next to the tonal category button.
+- [The other buttons of the Post row stay non-Expressive next to an Expressive one] → Accepted: restyling them belongs to the future upgrade.
+- [`outlineVariant` is faint, 1.6:1 on the light surface] → It is Material's value. The label and icon identify the action, at 8.8:1 or more in both themes. Same review.
 - [Without blur the scrim is more visible on dark, busy photographs] → Reviewed in the same screenshots. The value may rise, but not fall below 4.5:1 for the date.
 - [Selected state and a label that changes with it are announced together, "remove from favourites, selected"] → Both are correct, and the label is existing behavior. Checked once with TalkBack.
+- [The saved container is close to the light surface, 1.2:1] → Selection is also shown by the filled heart, the label and the corners, and exposed to assistive technology.
 - [A button that has keyboard focus loses it if storing lasts longer than a frame, because disabled buttons cannot hold focus] → Already the case today on every toggle. Changing it would alter the admission contract, so it is left out.
 - [All hearts dim briefly while any favourite is stored] → New on photographs, where the disabled state had no visible effect. The colour change is animated, so a short write is barely visible. Checked on the device.
 - [Raster gains depend on the device, and long frames remain without blur] → Judged by the comparison above, not assumed.
