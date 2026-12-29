@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/use-cases/favourite_get_ids_use_case.dart';
 import 'package:moliseis/ui/favourite/view_models/favourite_view_model.dart';
 import 'package:moliseis/ui/favourite/widgets/favourite_button.dart';
@@ -552,7 +551,11 @@ void main() {
       tester,
     ) async {
       final pendingWrite = Completer<Result<void>>();
-      final (button, event, eventRepository) = await _pumpLabelledAction(
+      final (
+        button,
+        event,
+        eventRepository,
+      ) = await pumpLabelledFavouriteAction(
         tester,
         saved: saved,
         onWrite: () => pendingWrite.future,
@@ -593,7 +596,10 @@ void main() {
       (saved: true, outline: 2.0, radius: 12.0),
     ]) {
       testOwnerUI('saved=$saved', (tester) async {
-        final (button, _, _) = await _pumpLabelledAction(tester, saved: saved);
+        final (button, _, _) = await pumpLabelledFavouriteAction(
+          tester,
+          saved: saved,
+        );
         BorderRadiusGeometry corners() =>
             (buttonShape(tester, button) as RoundedRectangleBorder)
                 .borderRadius;
@@ -618,36 +624,4 @@ void main() {
       });
     }
   });
-}
-
-/// Pumps the labelled action of an event and returns its button.
-Future<(Finder, Event, FakeEventRepository)> _pumpLabelledAction(
-  WidgetTester tester, {
-  required bool saved,
-  Future<Result<void>> Function()? onWrite,
-}) async {
-  final event = makeEvent();
-  final eventRepository = FakeEventRepository(
-    getFavouriteEventIdsResult: Result.success([if (saved) event.remoteId]),
-    getByIdResults: {event.remoteId: Result.success(event)},
-    setFavouriteEventHandler: onWrite == null
-        ? null
-        : (_, {required save}) => onWrite(),
-  );
-  final viewModel = FavouriteViewModel(
-    favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
-      eventRepository: eventRepository,
-      placeRepository: FakePlaceRepository(),
-    ),
-  );
-  addTearDown(viewModel.dispose);
-  await tester.pumpWidget(
-    favouriteButtonHarness(
-      viewModel: viewModel,
-      ownsViewModel: true,
-      child: FavouriteButton.wide(content: event),
-    ),
-  );
-  await tester.pumpAndSettle();
-  return (find.bySubtype<OutlinedButton>(), event, eventRepository);
 }

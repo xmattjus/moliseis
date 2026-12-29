@@ -196,8 +196,10 @@ The rule and the conditions below are fixed before the final measurements.
 
 ### Builds and scenarios
 
-Two Profile APKs, never the historical no-blur build: the merge base and the final commit, with the same Flutter version, lockfile and signing. Both carry the same temporary instrumentation, which is never committed. Use the SM-S938B, or measure both builds on the replacement device.
+Two Profile APKs, never the historical no-blur build: the merge base and the final commit, with the same Flutter version, lockfile and signing. Both carry the same temporary instrumentation, which is never committed.
 
+- **Device and refresh rate:** one physical device and one refresh rate for the whole campaign, chosen and recorded before the first acceptance run. Prefer the SM-S938B at 120 Hz. If it cannot be used, record why and take another physical device, at the highest rate it holds steadily. Never change the rate because of a timing. If it must change for another reason, start again: runs at different rates are never compared or combined.
+- **Frame budget:** 1000 / selected rate in Hz, for example 16.67 ms at 60, 11.11 ms at 90 and 8.33 ms at 120. It does not follow the observed samples.
 - **Primary:** Storia category list, and full search with the same query.
 - **Secondary:** Home, carousel, Nearby, and Category in landscape for the photographic grid, where the window must be at least 600 dp wide.
 - **Gestures:** those recorded in the audit for each screen, with the same coordinates and pauses in both builds. For the primary scenarios: one 1.1 s upward drag, one 200 ms fast swipe and two 160 ms return flings. The interval runs from the first touch to 1.1 s after the last gesture.
@@ -213,7 +215,7 @@ Decide this from the recorded conditions before reading any frame timing. A pair
 | Route, ordered content ids, favourite membership, theme, text scale, gesture script | identical |
 | Renderer, Profile mode, instrumentation version | identical |
 | Start | fresh route, scroll offset 0, same number and bytes of images in memory |
-| Refresh rate | 120 ± 1 Hz in every sample, taken before each gesture and at the end |
+| Refresh rate | same device and selected rate; every sample within 1 Hz of it, taken before each gesture and at the end |
 | Device | thermal status "none" and battery saver off before and after, same power source |
 | Scroll | furthest and final offsets within one row or card of each other |
 | Images during the interval | no network fetch in either run; loads decoded from disk differ by at most one |
@@ -221,53 +223,88 @@ Decide this from the recorded conditions before reading any frame timing. A pair
 - An invalid pair is discarded whole and repeated. At most three pairs per scenario may be repeated; after that the scenario is NOT VERIFIED.
 - Every discarded pair is reported with its failed condition.
 - A surprising timing is never a reason to discard. If the conditions hold, the run is valid and stays.
+- The 1 Hz tolerance accepts reported rates such as 59.94, moves the budget by less than 2% at 60 Hz, and is far smaller than the distance between common display modes. A sample is the rate the display reports. It says nothing about how many frames the application produced or the display dropped, so a low frame count is not a refresh-rate failure.
 - **Outcomes, not conditions:** frame count, widget constructions and `saveLayer` count. They are recorded, and they may change because of the optimization. In the audit, runs without blur produced more frames.
 
-Example: the baseline run has 21 images from memory and 1 from disk at 120 Hz. The other run has 12 and 19 and reports 60 Hz in two samples. The pair is invalid because of images, start and refresh rate, whatever its frame times are.
+Example, with 120 Hz selected: the baseline run has 21 images from memory and 1 from disk at 120 Hz. The other run has 12 and 19 and reports 60 Hz in two samples. The pair is invalid because of images, start and refresh rate, whatever its frame times are.
 
 ### Acceptance rule
 
-Per run, compute the share of frames over the raster budget, raster p50, p95 and p99, UI p95 and the share over the UI budget. Compare the medians of the runs, and count in how many pairs the final build is better or worse.
+Per run, compute for raster and for UI: p50, p95, p99, and the count and share of frames that take longer than the frame budget. Percentiles use the nearest rank. Compare the medians of the runs, and count in how many pairs the final build is better or worse; equal is neither.
 
-**Regression limits.** The final median is worse than the baseline median by at least:
+**Regression limits.** A limit is reached when the final median is worse than the baseline median by at least:
 
 | Metric | Limit, whichever is larger |
 | --- | --- |
 | Raster share over budget | 2 percentage points, or 25% of the baseline |
-| Raster p95 / p99 | 1 ms / 2 ms, or 10% of the baseline |
+| Raster p95 and UI p95 | 1 ms, or 10% of the baseline |
+| Raster p99 and UI p99 | 2 ms, or 10% of the baseline |
 | UI share over budget | 1 percentage point |
-| UI p95 | 1 ms, or 10% of the baseline |
 
-**Improvement.** The median raster share falls by at least the largest of 2 percentage points, 25% of the baseline median, and the median absolute deviation of either build. It is also lower in at least 4 of 5 pairs, or 7 of 9. The median number of frames over budget falls by at least 25% too: the interval is fixed, so extra cheap frames alone cannot pass.
+**Improvement**, for a primary scenario. All three must hold:
 
-Apply in order, to each scenario:
+- The median raster share falls by at least the largest of 2 percentage points, 25% of the baseline median, and the median absolute deviation of either build.
+- The median number of frames over the raster budget falls by at least 25%. The interval is fixed, so extra cheap frames alone cannot pass.
+- The raster share is lower in at least 4 of 5 pairs, or 7 of 9.
 
-1. After five pairs, if a regression limit is reached, or a primary scenario has no improvement, add four pairs once and judge all nine. A primary baseline median under 2% is not extended for lack of improvement.
-2. **FAILED:** after nine pairs, a regression limit is reached and that metric is worse in at least 7 pairs. A better median raster time does not compensate.
-3. **INCONCLUSIVE:** a regression limit is reached without those 7 pairs, or a primary baseline median is under 2%, which leaves nothing to improve.
-4. Secondary scenarios that get here are **NO REGRESSION**.
-5. Primary scenarios are **PASSED** with an improvement, **NOT PASSED** when either fall is too small, and **INCONCLUSIVE** when the fall is large enough but not in enough pairs.
+**Outcome of a scenario.** Judge the five pairs. Where the table says "add pairs", add four once and judge all nine from the first row. The first row that applies decides:
 
-The change is accepted when both primary scenarios are PASSED and every secondary one is NO REGRESSION. Anything else leaves the gate open and goes to the owner. The historical 62% reduction is not a target. Raster p50 is reported and decides nothing. The rule is a fixed decision procedure, not a test of statistical significance.
+| Situation | After five pairs | After nine pairs |
+| --- | --- | --- |
+| 1. A regression limit is reached | add pairs | **FAILED** if one of those metrics is worse in at least 7 pairs, otherwise **INCONCLUSIVE** |
+| 2. Secondary scenario | **NO REGRESSION** | **NO REGRESSION** |
+| 3. Primary, both medians of the raster share under 2% | **ALREADY WITHIN BUDGET — NO REGRESSION** | same |
+| 4. Primary, only the baseline median under 2% | add pairs | **INCONCLUSIVE** |
+| 5. Primary, baseline median 2% or more, improvement holds | **PASSED** | **PASSED** |
+| 6. The same, a fall in share or count is too small | add pairs | **NOT PASSED** |
+| 7. The same, both falls are large enough but in too few pairs | add pairs | **INCONCLUSIVE** |
 
-It was run on synthetic runs before being adopted:
+Regressions come first, so neither a smooth baseline nor a raster improvement can hide one, on raster or on UI. A scenario without enough valid pairs, or that cannot be measured, is **NOT VERIFIED**.
 
-| Case, raster share per run | Outcome |
+**Outcome of the gate:**
+
+| Scenarios | Gate |
 | --- | --- |
-| Baseline 11.7 to 17.4%, final 2.5 to 4% | PASSED |
-| Same, but one valid final run at 14.9% | PASSED; the previous rule could not pass |
-| Same as the first, but one baseline run at 0% | PASSED; the previous rule could not pass |
-| Baseline between 0 and 0.8% in every run | INCONCLUSIVE, nothing to improve |
-| Final within the baseline's variability | four more pairs, then NOT PASSED |
-| Same slow frames, but more cheap ones, so the share falls by 28% | four more pairs, then NOT PASSED |
-| Share halved, but p99 from 26 to 33 ms in every pair | four more pairs, then FAILED |
-| Share improved, but 2.1% of UI frames over budget instead of none | four more pairs, then FAILED |
+| Every secondary is NO REGRESSION, every primary is PASSED or ALREADY WITHIN BUDGET, and at least one is PASSED | **ACCEPTED** |
+| The same, but both primaries are ALREADY WITHIN BUDGET | **OWNER DECISION**: report that no material improvement was demonstrated. The gate stays open until the owner accepts that explicitly |
+| Anything else | **NOT ACCEPTED**: reported, and the gate stays open |
 
-In 20,000 simulated campaigns with 15% noise between runs and one anomalous run in ten, two equal builds passed 0.9% of the time and a halved share always passed. With 30% noise the figures were 7.5% and 97%. An improvement of exactly 25% is borderline by construction.
+The absence of a regression is never reported as an improvement. The owner decision belongs to the final acceptance and does not hold back the implementation.
+
+Known limits: the historical 62% reduction is not a target. p50 and the slowest frame are reported and decide nothing, so a slowdown that touches fewer than 1% of the frames is visible but not judged. The 2% threshold is a sharp edge: a fall from 2.1% to 0.2% is NOT PASSED, because it is under 2 points. The rule is a fixed decision procedure, not a test of statistical significance.
+
+It was run on synthetic runs before being adopted. This checks the logic of the rule and says nothing about the application:
+
+| Case | Outcome |
+| --- | --- |
+| Raster share from 11.7–17.4% to 2.5–4% | PASSED |
+| Same, but one valid final run at 14.9%, or one baseline run at 0% | PASSED |
+| Same improvement, with both builds at a steady 60 Hz | valid pairs, PASSED |
+| Baseline 0.4, 0.8, 1.1, 0.7, 0.5%, final always 0% | ALREADY WITHIN BUDGET — NO REGRESSION |
+| Same kind of baseline, but UI p99 from 9 to 70 ms | nine pairs, FAILED |
+| Baseline 1.5%, final 2.4% in every run | nine pairs, INCONCLUSIVE |
+| Baseline 1.9%, final 1.9% / exactly 2% | ALREADY WITHIN BUDGET — NO REGRESSION / nine pairs, INCONCLUSIVE |
+| Baseline exactly 2%, final 0% | PASSED |
+| Raster share improved, and in every run 20 of 1,000 UI frames go from 9 to 70 ms; UI p50, p95 and share do not change | nine pairs, FAILED on UI p99 |
+| The same slowdown in only 5 of 9 pairs | nine pairs, INCONCLUSIVE |
+| The same slowdown in 3 of the first 5 pairs and never again | nine pairs, PASSED |
+| Final within the baseline's variability | nine pairs, NOT PASSED |
+| Same slow frames but more cheap ones, so the share falls by 28% | nine pairs, NOT PASSED |
+| One run at 120 Hz and the other at 60 Hz, or a switch within a run | invalid pair |
+| One primary PASSED, the other ALREADY WITHIN BUDGET | gate ACCEPTED |
+| Both primaries ALREADY WITHIN BUDGET | gate OWNER DECISION |
+| One scenario FAILED, INCONCLUSIVE, NOT PASSED or NOT VERIFIED, the others successful | gate NOT ACCEPTED |
+
+In 20,000 simulated campaigns with 15% noise between runs and one anomalous run in ten, two equal builds passed about 1% of the time and a halved share always passed. With 30% noise the figures were about 7% and 97%. An improvement of exactly 25% is borderline by construction.
 
 ### Reporting
 
-Per run and per build: all the metrics above with counts, minimum, maximum and median absolute deviation, plus validity conditions, outcome counters and discarded pairs. A scenario that cannot be run on physical hardware is NOT VERIFIED. Emulator results do not replace it, and Android results say nothing about iOS. Collectors and raw data stay outside the repository; the PR carries the summary.
+- **Campaign:** device, selected refresh rate, the reason if it is not the preferred one, and the frame budget.
+- **Per run:** raster and UI p50, p95, p99 and slowest frame, the count and share over budget on both, the observed refresh rates, the validity conditions and the outcome counters.
+- **Per build:** the median, minimum, maximum and median absolute deviation of each of those metrics.
+- **Discarded pairs**, with the failed condition.
+
+A scenario that cannot be run on physical hardware is NOT VERIFIED. Emulator results do not replace it, and Android results say nothing about iOS. Collectors and raw data stay outside the repository; the PR carries the summary.
 
 ## Risks / Trade-offs
 
