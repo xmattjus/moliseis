@@ -14,8 +14,8 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 
 ## 2. Remaining baseline characterization (before any production change)
 
-- [ ] 2.1 Add a test with the real `PostSectionActionButtons` for the height of its row and of the painted buttons, and one for the height of a `HorizontalButtonList` without padding. Verify that both pass on the unmodified code.
-- [ ] 2.2 Take the "before" screenshots listed in 5.3 on the merge base, and keep them outside the repository.
+- [x] 2.1 Add a test with the real `PostSectionActionButtons` for the height of its row and of the painted buttons, and one for the height of a `HorizontalButtonList` without padding. Verify that both pass on the unmodified code.
+- [x] 2.2 Take the "before" screenshots listed in 5.3 on the merge base, and keep them outside the repository.
 
 ## 3. Favourite controls (after group 2)
 
