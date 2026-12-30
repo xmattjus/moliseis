@@ -189,6 +189,7 @@ A destructive run sent with a sample SHALL decide about it after every reference
 
 ### Requirement: No image is skipped silently
 Every run SHALL evaluate both prefixes from their beginning, whatever the listing order. A run that does not list them to the end, or cannot check a reference, SHALL be recorded as incomplete. Destroys that keep failing SHALL NOT keep the same other images from being attempted on later runs.
+
 #### Scenario: A recent image is listed before an old one
 - **GIVEN** an image within its grace period is listed before an unreferenced image past it
 - **WHEN** the run completes

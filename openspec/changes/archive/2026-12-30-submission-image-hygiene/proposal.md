@@ -42,6 +42,7 @@ Today rows reference the uploaded object itself. Its name, `content_submissions/
 - `submission-image-upload`: association copies staged images server-side, uploads strip personal metadata, and association can fail with the recoverable `ASSET_UNAVAILABLE` or the retryable `ASSET_COPY_UNAVAILABLE`.
 - `admin-submission-save-idempotency`: staged association replay is identified by the staged receipt and returns the server copy. An unavailable receipt is uploaded again once.
 - `content-submission-server-idempotency`: replay of a committed Public submission, and an exhausted quota, are resolved before any copy.
+- `external-event-provenance-moderation`: the rule that an import with an uncertain association is not destroyed applies to the run that uploaded it. A later run recovers it, and an upload refused for its stored format is destroyed, as `published-image-metadata` defines.
 
 ## Impact
 

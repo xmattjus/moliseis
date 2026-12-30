@@ -1,15 +1,25 @@
 # Submission image hygiene runbook
 
 Release and operation of the
-[`submission-image-hygiene`](../../openspec/changes/submission-image-hygiene/tasks.md)
+[`submission-image-hygiene`](../../openspec/changes/archive/2026-12-30-submission-image-hygiene/tasks.md)
 change (tasks 5.1 to 5.4). Every step here changes production and needs its own
 explicit go-ahead. Run the steps in order; when one fails, stop there. Record
 the outcome and the time of each step privately as you finish it.
 
-The operator reported section 1 as finished on 2026-12-28, with the versions of
-that day. It stays here as its record: do not repeat it. Go on from
-[Release of the corrections](#release-of-the-corrections-task-54), then sections
-2 and 3.
+**The rollout is finished.** The operator reported section 1 on 2026-12-28, and
+the release of the corrections and sections 2 and 3 by 2026-12-30. They stay here
+as its record: do not repeat them. These parts are still in use:
+
+- the [status check](#status-check-at-least-weekly), at least weekly, with what
+  to do for each incident. It refers to queries and requests of the earlier
+  sections;
+- the query of step 5 of the
+  [release of the corrections](#release-of-the-corrections-task-54), for the
+  import images still open, and `admin_api_allowance` in its step 1;
+- the [rollback](#rollback), which is now forward-only.
+
+Section 3 is finished, so the private `evidence` folder has to be deleted, with
+the repair workspace and its original photos. That deletion is not recorded yet.
 
 Never commit or paste in a PR image URLs, submission identities, image files,
 the audit report, the repair workspace or a secret. Evidence recorded in a PR is
@@ -1718,6 +1728,9 @@ could, and the one that Cloudinary documents, by `asset_id`, failed on this
 account in task 1.2.
 
 ## Rollback
+
+**The first destructive run took place on 2026-12-29, so the release is
+forward-only.** The items about reverting before that run are only a record.
 
 - **The cleanup** can be stopped at any time and leaves nothing to reconcile:
 

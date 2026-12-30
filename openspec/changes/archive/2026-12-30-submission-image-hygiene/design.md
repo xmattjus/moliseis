@@ -357,6 +357,8 @@ This change only destroys images without references. Change 3 removes or withdra
 
 ## Migration Plan
 
+All the steps were completed between 2026-12-27 and 2026-12-30; section 5 of the tasks records the evidence. They stay here as the order that made the release safe.
+
 1. **Cloudinary gate.** Task 1, passed: stripping, destroy with invalidation, backup, copy latency, the end-to-end copy and the delivered URL forms after destroy.
 2. **First migration and functions.** Hold the promotion of imports from before the rollout until the end of the audit and its repairs. Suspend the importer's cron and wait for a run in progress to end. Deploy the identity function, `source_receipt`, the window check, the promotion block and the lookups, still accepting staging URLs in `add_submission_assets`. Add the stripping transformation and `allowed_formats` to the content preset. Deploy the updated `prepare-cloudinary-upload`, `submit-content`, `admin-content-submissions` and `import-external-events`, and the Admin app, together. Public needs no release. From this point new associations reference copies. An upload signed with the old contract is prepared before this deploy and made after it, within the hour of its signature. If that time is missed the check stays open: an upload made before the deploy is not equivalent, and the old contract is not reopened to sign another. The promotion refusal is checked before any repair. Resume the importer's cron. If the functions are corrected during the rollout, as in tasks 1.8 and 3.6, only those that changed are deployed again, and the importer stays suspended until its deployed source, the preset and the repair pilot are verified.
 3. **Second migration.** Once no invocation of the old functions can be running (400 seconds), it makes `add_submission_assets` refuse staging URLs, so no stale function version can create one. Check that no transaction started before it is still running. Then audit the images of pending submissions, replace those that are not clean and close every open repair.
@@ -364,7 +366,7 @@ This change only destroys images without references. Change 3 removes or withdra
 5. **Dry run.** Run `cleanup-submission-images` in dry-run mode, read the run of that request, and check that each prefix could double, from its own pages and times. No answer is not a yes.
 6. **Enable.** Send one destructive run, only when there is an eligible image to prove it on, still the instance that the test uploaded and a candidate of the dry run of the same day. That run destroys every candidate, not only the sample, or none if the sample is not a candidate of its own complete scan. A complete run proves the listing and the checks, not the destruction: confirm that the sample, present just before, is gone from Cloudinary and from the CDN. The run's own count does not tell a removed image from one that was not found. Only then configure the daily cron, and prove its first run. Without an eligible image, wait for one past its grace period, which is never lowered. Add the manual status check to the operator runbook.
 
-Rollback is forward-only:
+Rollback is forward-only. The first destructive run took place on 2026-12-29, so the second migration can no longer be reverted:
 
 - **The cleanup:** unschedule the cron. Nothing needs reconciling.
 - **Admin associations:** already before the first destructive run, a committed copy whose answer was lost is recovered only by its replay. The function from before this change demands the receipt's URL and dimensions in the answer and fails on a copy, and so does the earlier Admin app. So the minimum to keep is the first migration, `admin-content-submissions` with the copy step (3.3) and the Admin app with 4.1.
@@ -373,7 +375,7 @@ Rollback is forward-only:
 
 ## Open Questions
 
-None is left for the owner before task 5.4. The first two were decided on 2026-12-29, with values of production that the operator reported. The third is a condition of task 5.3 that the dry run answers.
+None is left. The first two were decided on 2026-12-29, with values of production that the operator reported. The third was a condition of task 5.3, and the dry runs of 2026-12-29 answered it.
 
 ### 1. The Admin API allowance
 
@@ -420,13 +422,11 @@ Both controls only make it slower to create new accounts, and so to use up the 1
 
 ### 3. Capacity of a cleanup run
 
-**Recommended:** keep `room_to_double` as it is, an estimate for each prefix, and a necessary condition for task 5.3. It does not hold back 5.4.
+**Kept:** `room_to_double` as it is, an estimate for each prefix, and a necessary condition for task 5.3. It did not hold back 5.4.
 
 It is not sufficient. It measures the listing of one scan: not whether 100 calls are left at that hour, nor the time of the reference checks, 20 seconds at most for each batch of 500, and of the destroys, which share the rest of the 120 seconds.
 
-*Missing evidence:* the dry run of task 5.2.
-
-*To proceed with 5.3:* `room_to_double` true in a complete dry run of the same day. False, empty or incoherent leaves 5.3 suspended.
+**Evidence.** It was true in the complete dry run of task 5.2, with an estimate of 4,000 uploads and 18,000 copies for each run against 438 and 324 listed, and true again in the dry run of the same day as the first destructive run. Each value describes its own scan, so the weekly status check stays necessary.
 
 ### Already closed
 
