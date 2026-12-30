@@ -89,6 +89,10 @@ const STRIP_METADATA = "fl_force_strip.awebp,f_webp";
 // when the WebP would be larger. The `format` parameter does not prevent it.
 const STRIP_AND_STORE_WEBP = `${STRIP_METADATA},q_80`;
 const VERIFIED_FORMATS = "jpg,png,webp,heic,gif";
+// Only for historical images, whose profiles nobody reviewed: it also converts
+// to sRGB and removes the ICC profile (replace-historical-images).
+const STRIP_PROFILE_AND_STORE_WEBP =
+  "fl_force_strip.awebp.strip_profile,f_webp,q_80";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -325,9 +329,12 @@ function unexpectedShape(): CloudinaryUploadError {
   );
 }
 
-/** Uploads by URL, storing only verified formats without personal metadata. */
-async function uploadImageByUrl(params: {
-  sourceUrl: string;
+/**
+ * Uploads a file, or an image by its URL, storing only verified formats without
+ * personal metadata.
+ */
+async function uploadImage(params: {
+  file: string | Blob;
   extraFields?: Record<string, string>;
   config: CloudinaryConfig;
   fetchImpl?: FetchLike;
@@ -346,7 +353,7 @@ async function uploadImageByUrl(params: {
   });
 
   const form = new FormData();
-  form.set("file", params.sourceUrl);
+  form.set("file", params.file);
   for (const [key, value] of Object.entries(fields)) {
     form.set(key, value);
   }
@@ -427,9 +434,10 @@ export async function uploadRemoteImage(params: {
   fetchImpl?: FetchLike;
   timeoutMs?: number;
 }): Promise<CloudinaryUploadResult> {
-  const { publicId, ...upload } = params;
-  const { result } = await uploadImageByUrl({
+  const { publicId, sourceUrl, ...upload } = params;
+  const { result } = await uploadImage({
     ...upload,
+    file: sourceUrl,
     extraFields: { public_id: publicId, overwrite: "false" },
   });
   if (result.publicId !== publicId) {
@@ -466,6 +474,75 @@ export type CloudinaryImageCopy = {
   createdAt: string;
 };
 
+const newCopyName = () => `submissions/${crypto.randomUUID()}`;
+
+/** The answer of an upload, only if it stored a WebP under this exact name. */
+function storedCopy(
+  { result, createdAt }: Awaited<ReturnType<typeof uploadImage>>,
+  publicId: string,
+  config: CloudinaryConfig,
+): CloudinaryImageCopy {
+  if (result.mimeType !== "image/webp") {
+    throw new CloudinaryUploadError(
+      `stored_format:${result.mimeType ?? "unknown"}`,
+      "Cloudinary did not store the copy as WebP",
+    );
+  }
+  const deliveryPrefix =
+    `https://res.cloudinary.com/${config.cloudName}/image/upload/v`;
+  // The database recognizes a copy by this exact URL form.
+  if (
+    result.publicId !== publicId ||
+    !result.url.startsWith(deliveryPrefix) ||
+    !/^[1-9][0-9]*\/$/.test(
+      result.url.slice(deliveryPrefix.length).replace(`${publicId}.webp`, ""),
+    )
+  ) {
+    throw new CloudinaryUploadError(
+      "stored_identity",
+      "Cloudinary stored the copy under another name",
+    );
+  }
+  if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) {
+    throw unexpectedShape();
+  }
+  return {
+    url: result.url,
+    width: result.width,
+    height: result.height,
+    mimeType: "image/webp",
+    createdAt,
+  };
+}
+
+/**
+ * Copies a historical image from its saved file, never from an address, into a
+ * unique, never-reused name. The caller proves first that the file is the stored
+ * original. After a lost answer nobody knows the name: call it again.
+ */
+export async function copyVerifiedOriginal(params: {
+  bytes: Uint8Array<ArrayBuffer>;
+  config: CloudinaryConfig;
+  fetchImpl?: FetchLike;
+  timeoutMs?: number;
+}): Promise<CloudinaryImageCopy> {
+  const { bytes, ...upload } = params;
+  const publicId = newCopyName();
+  return storedCopy(
+    await uploadImage({
+      ...upload,
+      file: new Blob([bytes]),
+      extraFields: {
+        public_id: publicId,
+        overwrite: "false",
+        transformation: STRIP_PROFILE_AND_STORE_WEBP,
+      },
+    }),
+    publicId,
+    params.config,
+  );
+}
+
 /**
  * Copies an app upload into a unique, never-reused, server-owned name without
  * personal metadata. Fails with `CloudinaryAssetUnavailableError` only when a
@@ -479,12 +556,11 @@ export async function copyCloudinaryUpload(params: {
   timeoutMs?: number;
 }): Promise<CloudinaryImageCopy> {
   const { source, config, fetchImpl, timeoutMs } = params;
-  const deliveryPrefix =
-    `https://res.cloudinary.com/${config.cloudName}/image/upload/v`;
-  const publicId = `submissions/${crypto.randomUUID()}`;
+  const publicId = newCopyName();
   try {
-    const { result, createdAt } = await uploadImageByUrl({
-      sourceUrl: `${deliveryPrefix}${source.version}/${source.publicId}`,
+    const uploaded = await uploadImage({
+      file:
+        `https://res.cloudinary.com/${config.cloudName}/image/upload/v${source.version}/${source.publicId}`,
       extraFields: {
         public_id: publicId,
         overwrite: "false",
@@ -494,35 +570,7 @@ export async function copyCloudinaryUpload(params: {
       fetchImpl,
       timeoutMs,
     });
-    if (result.mimeType !== "image/webp") {
-      throw new CloudinaryUploadError(
-        `stored_format:${result.mimeType ?? "unknown"}`,
-        "Cloudinary did not store the copy as WebP",
-      );
-    }
-    // The database recognizes a copy by this exact URL form.
-    if (
-      result.publicId !== publicId ||
-      !result.url.startsWith(deliveryPrefix) ||
-      !/^[1-9][0-9]*\/$/.test(
-        result.url.slice(deliveryPrefix.length).replace(`${publicId}.webp`, ""),
-      )
-    ) {
-      throw new CloudinaryUploadError(
-        "stored_identity",
-        "Cloudinary stored the copy under another name",
-      );
-    }
-    if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) {
-      throw unexpectedShape();
-    }
-    return {
-      url: result.url,
-      width: result.width,
-      height: result.height,
-      mimeType: "image/webp",
-      createdAt,
-    };
+    return storedCopy(uploaded, publicId, config);
   } catch (cause) {
     let upload;
     try {
@@ -689,4 +737,323 @@ export async function destroyCloudinaryImage(params: {
   if (await attemptCloudinaryDestroy(params) !== "ok") {
     throw new Error("Cloudinary destroy was not confirmed");
   }
+}
+
+// Read-only Admin calls of the operator's tools. Unlike those above, which a
+// deployed function can survive, an answer that is not complete is an error: a
+// shorter list would look like images that do not exist.
+
+/** The Admin API calls left in this hour, for everybody who uses the account. */
+export type CloudinaryAllowance = { remaining: number; renewsAt: string };
+
+export class CloudinaryAdminError extends Error {
+  constructor(
+    /** A bounded category, safe to print. */
+    readonly reason: string,
+    readonly allowance: CloudinaryAllowance | null = null,
+  ) {
+    super(`Cloudinary Admin API: ${reason}`);
+    this.name = "CloudinaryAdminError";
+  }
+}
+
+export type CloudinaryStoredImage = {
+  assetId: string;
+  publicId: string;
+  version: number;
+  format: string;
+  bytes: number;
+  width: number;
+  height: number;
+  createdAt: string;
+};
+
+export type CloudinaryImageDetails = CloudinaryStoredImage & {
+  /** The MD5 of the stored file. */
+  etag: string;
+  /** Every transformed URL that was delivered. */
+  derivedUrls: string[];
+  tags: string[];
+  context: Record<string, string>;
+};
+
+type AdminCall = {
+  config: CloudinaryConfig;
+  fetchImpl?: FetchLike;
+  timeoutMs?: number;
+};
+
+function allowanceOf(headers: Headers): CloudinaryAllowance | null {
+  const remaining = headers.get("x-featureratelimit-remaining") ?? "";
+  const reset = Date.parse(headers.get("x-featureratelimit-reset") ?? "");
+  return /^\d+$/.test(remaining) && !Number.isNaN(reset)
+    ? { remaining: Number(remaining), renewsAt: new Date(reset).toISOString() }
+    : null;
+}
+
+/** One call. Null is an authoritative 404. */
+async function readAdminApi(
+  { config, fetchImpl = fetch, timeoutMs }: AdminCall,
+  path: string,
+  query?: URLSearchParams,
+): Promise<
+  { body: Record<string, unknown> | null; allowance: CloudinaryAllowance }
+> {
+  let response: Response;
+  let body: unknown;
+  try {
+    ({ response, body } = await withCloudinaryTimeout(async (signal) => {
+      const response = await fetchImpl(
+        `https://api.cloudinary.com/v1_1/${
+          encodeURIComponent(config.cloudName)
+        }/${path}${query ? `?${query}` : ""}`,
+        {
+          headers: {
+            Authorization: `Basic ${
+              btoa(`${config.apiKey}:${config.apiSecret}`)
+            }`,
+          },
+          signal,
+        },
+      );
+      return {
+        response,
+        body: response.ok
+          ? await response.json() as unknown
+          : await response.body?.cancel(),
+      };
+    }, timeoutMs));
+  } catch {
+    throw new CloudinaryAdminError("no_usable_answer");
+  }
+  const allowance = allowanceOf(response.headers);
+  if (!response.ok && response.status !== 404) {
+    throw new CloudinaryAdminError(`http_${response.status}`, allowance);
+  }
+  if (allowance === null) throw new CloudinaryAdminError("allowance_missing");
+  if (response.status === 404) return { body: null, allowance };
+  if (!isRecord(body)) {
+    throw new CloudinaryAdminError("response_shape", allowance);
+  }
+  return { body, allowance };
+}
+
+const isPositiveInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function storedImage(
+  value: unknown,
+  allowance: CloudinaryAllowance,
+): CloudinaryStoredImage {
+  if (
+    !isRecord(value) || typeof value.asset_id !== "string" || !value.asset_id ||
+    typeof value.public_id !== "string" || !value.public_id ||
+    typeof value.format !== "string" || !value.format ||
+    !isPositiveInteger(value.version) || !isPositiveInteger(value.bytes) ||
+    !isPositiveInteger(value.width) || !isPositiveInteger(value.height) ||
+    typeof value.created_at !== "string" ||
+    Number.isNaN(Date.parse(value.created_at))
+  ) throw new CloudinaryAdminError("image_shape", allowance);
+  return {
+    assetId: value.asset_id,
+    publicId: value.public_id,
+    version: value.version,
+    format: value.format,
+    bytes: value.bytes,
+    width: value.width,
+    height: value.height,
+    createdAt: value.created_at,
+  };
+}
+
+/** The cursor of the next page, never one already used. Null is the end. */
+function nextCursor(
+  value: unknown,
+  used: Set<string>,
+  allowance: CloudinaryAllowance,
+): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !value || used.has(value)) {
+    throw new CloudinaryAdminError("cursor", allowance);
+  }
+  used.add(value);
+  return value;
+}
+
+/** Every uploaded image of the account, or an error. */
+export async function listAllCloudinaryImages(
+  call: AdminCall,
+): Promise<
+  { images: CloudinaryStoredImage[]; allowance: CloudinaryAllowance }
+> {
+  const images = new Map<string, CloudinaryStoredImage>();
+  const used = new Set<string>();
+  for (let cursor: string | null = null;;) {
+    const { body, allowance } = await readAdminApi(
+      call,
+      "resources/image/upload",
+      new URLSearchParams({
+        max_results: String(LISTING_PAGE_SIZE),
+        ...(cursor === null ? {} : { next_cursor: cursor }),
+      }),
+    );
+    if (!Array.isArray(body?.resources)) {
+      throw new CloudinaryAdminError("response_shape", allowance);
+    }
+    for (const resource of body.resources) {
+      const image = storedImage(resource, allowance);
+      // The account changed between two pages, so one can be missing too.
+      if (images.has(image.publicId)) {
+        throw new CloudinaryAdminError("image_listed_twice", allowance);
+      }
+      images.set(image.publicId, image);
+    }
+    cursor = nextCursor(body.next_cursor, used, allowance);
+    if (cursor === null) return { images: [...images.values()], allowance };
+  }
+}
+
+const LOOKUP_SIZE = 100;
+
+/** The images that these names hold now. A name that is not there holds none. */
+export async function lookupCloudinaryImages(
+  params: AdminCall & { publicIds: string[] },
+): Promise<
+  {
+    images: Map<string, CloudinaryStoredImage>;
+    allowance: CloudinaryAllowance;
+  }
+> {
+  const { publicIds, ...call } = params;
+  // Cloudinary does not find a name with a plus sign, which would look absent.
+  if (
+    publicIds.length === 0 || publicIds.length > LOOKUP_SIZE ||
+    publicIds.some((name) => name.includes("+"))
+  ) throw new CloudinaryAdminError("names_not_supported");
+  const { body, allowance } = await readAdminApi(
+    call,
+    "resources/image/upload",
+    new URLSearchParams([
+      ...publicIds.map((name) => ["public_ids[]", name]),
+      // The default is 10, and the others would look absent.
+      ["max_results", String(LOOKUP_SIZE)],
+    ]),
+  );
+  if (
+    !Array.isArray(body?.resources) ||
+    (body.next_cursor !== undefined && body.next_cursor !== null)
+  ) throw new CloudinaryAdminError("response_shape", allowance);
+  const images = new Map<string, CloudinaryStoredImage>();
+  for (const resource of body.resources) {
+    const image = storedImage(resource, allowance);
+    if (!publicIds.includes(image.publicId) || images.has(image.publicId)) {
+      throw new CloudinaryAdminError("image_shape", allowance);
+    }
+    images.set(image.publicId, image);
+  }
+  return { images, allowance };
+}
+
+const DERIVED_PAGE_SIZE = 100;
+
+/**
+ * One image with its `etag` and every derived URL; null when the name holds
+ * none. The answer also holds the personal metadata of the image, because
+ * Cloudinary gives the `etag` only with it: only the named fields leave here.
+ */
+export async function readCloudinaryImageDetails(
+  params: AdminCall & { publicId: string },
+): Promise<
+  { image: CloudinaryImageDetails | null; allowance: CloudinaryAllowance }
+> {
+  const { publicId, ...call } = params;
+  const path = `resources/image/upload/${
+    publicId.split("/").map(encodeURIComponent).join("/")
+  }`;
+  const used = new Set<string>();
+  const derivedUrls: string[] = [];
+  let first: CloudinaryImageDetails | undefined;
+  for (let cursor: string | null = null;;) {
+    const { body, allowance } = await readAdminApi(
+      call,
+      path,
+      new URLSearchParams({
+        media_metadata: "true",
+        max_results: String(DERIVED_PAGE_SIZE),
+        ...(cursor === null ? {} : { derived_next_cursor: cursor }),
+      }),
+    );
+    const refused = (reason: string) =>
+      new CloudinaryAdminError(reason, allowance);
+    if (body === null) {
+      if (first) throw refused("image_changed");
+      return { image: null, allowance };
+    }
+    const image = storedImage(body, allowance);
+    if (image.publicId !== publicId) throw refused("image_shape");
+    const { etag, derived, tags = [], context = {} } = body;
+    if (typeof etag !== "string" || !/^[0-9a-f]{32}$/.test(etag)) {
+      throw refused("etag_missing");
+    }
+    if (
+      !Array.isArray(derived) ||
+      !derived.every((item) =>
+        isRecord(item) && typeof item.secure_url === "string"
+      ) ||
+      !Array.isArray(tags) || !tags.every((tag) => typeof tag === "string") ||
+      !isRecord(context)
+    ) throw refused("response_shape");
+    const custom = isRecord(context.custom) ? context.custom : context;
+    if (!Object.values(custom).every((value) => typeof value === "string")) {
+      throw refused("response_shape");
+    }
+    first ??= {
+      ...image,
+      etag,
+      derivedUrls,
+      tags,
+      context: custom as Record<string, string>,
+    };
+    if (
+      first.assetId !== image.assetId || first.version !== image.version ||
+      first.etag !== etag
+    ) throw refused("image_changed");
+    derivedUrls.push(...derived.map(({ secure_url }) => secure_url as string));
+    cursor = nextCursor(body.derived_next_cursor, used, allowance);
+    if (cursor === null) {
+      // A full page that names a next one only in the field of the listing.
+      if (
+        derived.length >= DERIVED_PAGE_SIZE && body.next_cursor !== undefined &&
+        body.next_cursor !== null
+      ) throw refused("cursor");
+      return { image: first, allowance };
+    }
+  }
+}
+
+/** The size of the account and what is left of its plan. */
+export async function readCloudinaryUsage(call: AdminCall): Promise<
+  {
+    images: number;
+    /** Percent of the plan already used, when Cloudinary gives it. */
+    used: { bandwidth: number | null; transformations: number | null };
+    allowance: CloudinaryAllowance;
+  }
+> {
+  const { body, allowance } = await readAdminApi(call, "usage");
+  if (body === null || !isPositiveInteger(body.resources)) {
+    throw new CloudinaryAdminError("response_shape", allowance);
+  }
+  const percent = (value: unknown) =>
+    isRecord(value) && typeof value.used_percent === "number"
+      ? value.used_percent
+      : null;
+  return {
+    images: body.resources,
+    used: {
+      bandwidth: percent(body.bandwidth),
+      transformations: percent(body.transformations),
+    },
+    allowance,
+  };
 }
