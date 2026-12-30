@@ -1,6 +1,8 @@
 // Read-only audit of personal metadata in referenced images. It downloads each
 // URL from the public CDN and inspects it with ExifTool. It prints counts only;
 // the per-URL list for manual work goes to a local file that must stay private.
+import { createHash } from "node:crypto";
+
 type ExifToolRecord = Record<string, unknown>;
 
 type Category =
@@ -126,7 +128,7 @@ export type AuditEntry = {
  * that names Cloudinary in its host, or cloudinary.com anywhere and however
  * escaped, is not: its image can be ours even if the form is odd.
  */
-function isThirdParty(url: string): boolean {
+export function isThirdParty(url: string): boolean {
   const { href, hostname, protocol } = new URL(url);
   let text = href;
   for (let previous = ""; previous !== text;) {
@@ -274,6 +276,273 @@ export async function checkRetiredUrls(
     entries.push({ url, status, categories: [] });
   }
   return entries;
+}
+
+/**
+ * The networks that answer for res.cloudinary.com, each with a cache of its own:
+ * the host name of one alone, and how its answers name it in `server-timing`.
+ */
+export const DELIVERY_NETWORKS = [
+  { name: "akamai", host: "resa.cloudinary.com", metric: /^akam(ai)?$/ },
+  { name: "cloudflare", host: "resc.cloudinary.com", metric: /^cloudflare$/ },
+  { name: "fastly", host: "resf.cloudinary.com", metric: /^fastly$/ },
+];
+const DELIVERY_TIMEOUT_MS = 60_000;
+
+type DeliveryAnswer = {
+  /** Null without a complete answer. */
+  status: number | null;
+  /** The answer comes from the network that was asked, or from any for `res`. */
+  expectedNetwork: boolean;
+  bytes: Uint8Array | null;
+};
+
+/** How an answer names its delivery network, if it does. */
+const networkMetric = ({ headers }: Response) =>
+  /(?:^|,)\s*cld-([\w-]+)/i.exec(headers.get("server-timing") ?? "")?.[1]
+    .toLowerCase();
+
+const knownNetwork = (metric: string | undefined) =>
+  metric === undefined
+    ? undefined
+    : DELIVERY_NETWORKS.find((known) => known.metric.test(metric));
+
+/**
+ * The network that an answer names, when the list cannot ask it. While there is
+ * one, a cache that nobody asked can hold an old image.
+ */
+export function unknownNetwork(response: Response): string | null {
+  const metric = networkMetric(response);
+  return knownNetwork(metric) ? null : metric ?? null;
+}
+
+/** Requests one URL exactly as it is, then at the host name of each network. */
+async function requestEverywhere(
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<DeliveryAnswer[]> {
+  const answers: DeliveryAnswer[] = [];
+  for (const expected of [undefined, ...DELIVERY_NETWORKS]) {
+    try {
+      let target = url;
+      if (expected) {
+        const address = new URL(url);
+        // Another host has other caches, which nothing here can ask.
+        if (address.hostname !== "res.cloudinary.com") throw new Error("host");
+        address.hostname = expected.host;
+        target = address.href;
+      }
+      const response = await fetchImpl(target, {
+        cache: "no-store",
+        redirect: "manual",
+        signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+      });
+      const network = knownNetwork(networkMetric(response));
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      answers.push({
+        status: response.status,
+        expectedNetwork: network !== undefined &&
+          (expected === undefined || network === expected),
+        bytes: response.status === 200 ? bytes : null,
+      });
+    } catch {
+      answers.push({
+        status: null,
+        expectedNetwork: false,
+        bytes: null,
+      });
+    }
+  }
+  return answers;
+}
+
+export type RetiredUrlCheck = {
+  outcome: "unavailable" | "reused" | "unresolved";
+  /** Statuses only, safe to record and to count. */
+  statuses: (number | null)[];
+};
+
+const checked = (
+  outcome: RetiredUrlCheck["outcome"],
+  answers: DeliveryAnswer[],
+): RetiredUrlCheck => ({
+  outcome,
+  statuses: answers.map(({ status }) => status),
+});
+
+/**
+ * A retired URL is unavailable only when it answers 404 exactly as stored and on
+ * every delivery network. One answer proves nothing about the other caches.
+ */
+export async function checkRetiredUrlEverywhere(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RetiredUrlCheck> {
+  const answers = await requestEverywhere(url, fetchImpl);
+  return checked(
+    answers.every(({ status, expectedNetwork }) =>
+        status === 404 && expectedNetwork
+      )
+      ? "unavailable"
+      : "unresolved",
+    answers,
+  );
+}
+
+/** What a name holds now, from the Admin API. */
+export type CurrentImage = {
+  assetId: string;
+  version: number;
+  format: string;
+  etag: string;
+};
+
+/**
+ * A transformation whose result can depend on who asks, or that only the account
+ * can read: two equal requests of it do not have to give the same bytes.
+ */
+const DEPENDS_ON_REQUEST = /^(?:(?:f|q|dpr|w|h)_auto|t_|\$)/;
+
+/** A version that nobody asked for before, so no cache can hold its answer. */
+function unusedVersion(nowSeconds: number, used: string[]): string {
+  const first = 1_000_000_000;
+  for (;;) {
+    const [random] = crypto.getRandomValues(new BigUint64Array(1));
+    const version = `v${
+      BigInt(first) + random % BigInt(Math.floor(nowSeconds) - first + 1)
+    }`;
+    if (!used.includes(version)) return version;
+  }
+}
+
+const sameBytes = (a: Uint8Array | null, b: Uint8Array | null) =>
+  a !== null && b !== null && a.length === b.length &&
+  a.every((byte, index) => byte === b[index]);
+
+/**
+ * Whether retired URLs of one app upload serve a later upload of the same name,
+ * and nothing of the old one. The name is the hash of a file, so a user can bring
+ * it back; only a name under content_submissions/ has this exception. Every URL
+ * stays unresolved unless all of this holds:
+ * - the name holds another image than the retired one, which passed its gate;
+ * - the stored original of the new image has its `etag` and is clean;
+ * - the URL gives, on every network, the bytes of the new image: those audited,
+ *   or those of the same rendition under a version that no cache can know;
+ * - after the last answer the name still holds the same image.
+ */
+export async function checkReusedUploadUrls(
+  retired: {
+    publicId: string;
+    assetId: string;
+    /** Every point of its gate held, except that its name holds it. */
+    gateHeld: boolean;
+    urls: string[];
+  },
+  dependencies: {
+    readImage: () => Promise<CurrentImage | null>;
+    fetch: typeof fetch;
+    inspect: (bytes: Uint8Array) => Promise<Record<string, unknown>>;
+    now: () => number;
+  },
+): Promise<RetiredUrlCheck[]> {
+  const { readImage, inspect, now } = dependencies;
+  const unresolved = (): RetiredUrlCheck[] =>
+    retired.urls.map(() => checked("unresolved", []));
+  const originals = new Set(
+    retired.urls.map((url) => URL.canParse(url) ? originalUrl(url) : null)
+      .map((url) => url?.replace(/\/v\d+(?=\/)/, "")),
+  );
+  const [unversioned] = originals;
+  if (
+    !retired.gateHeld ||
+    !/^content_submissions\/[0-9a-f]{64}$/.test(retired.publicId) ||
+    originals.size !== 1 ||
+    !unversioned?.endsWith(`/image/upload/${retired.publicId}`)
+  ) return unresolved();
+
+  const image = await readImage();
+  if (image === null || image.assetId === retired.assetId) return unresolved();
+  let current: Uint8Array | null = null;
+  const [audit] = await auditUrls(
+    [
+      unversioned.replace(
+        `/${retired.publicId}`,
+        `/v${image.version}/${retired.publicId}`,
+      ),
+    ],
+    (input, init) =>
+      dependencies.fetch(input, {
+        ...init,
+        signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+      }),
+    (bytes) => {
+      current = bytes;
+      return inspect(bytes);
+    },
+  );
+  if (
+    audit.status !== "clean" || current === null ||
+    createHash("md5").update(current).digest("hex") !== image.etag
+  ) return unresolved();
+
+  const results: RetiredUrlCheck[] = [];
+  for (const url of retired.urls) {
+    const address = new URL(url);
+    // Resolved above: transformations, a version or none, then the two parts of
+    // the name.
+    const [, cloud, type, delivery, ...rest] = address.pathname.split("/");
+    const name = rest.splice(-2);
+    const version = /^v\d+$/.test(rest.at(-1) ?? "") ? rest.pop()! : "";
+    const transformations = rest;
+    const extension = /\.(\w+)$/.exec(address.pathname)?.[1].toLowerCase()
+      .replace("jpeg", "jpg");
+    const served = await requestEverywhere(url, dependencies.fetch);
+    let equivalent: (Uint8Array | null)[] = served.map(() => current);
+    if (
+      transformations.length > 0 ||
+      (extension !== undefined && extension !== image.format)
+    ) {
+      if (
+        transformations.flatMap((part) => decodeURIComponent(part).split(","))
+          .some((part) =>
+            DEPENDS_ON_REQUEST.test(part) || part.startsWith("s--")
+          )
+      ) {
+        results.push(checked("unresolved", served));
+        continue;
+      }
+      address.pathname = [
+        "",
+        cloud,
+        type,
+        delivery,
+        ...transformations,
+        unusedVersion(now() / 1000, [`v${image.version}`, version]),
+        ...name,
+      ].join("/");
+      const renditions = await requestEverywhere(
+        address.href,
+        dependencies.fetch,
+      );
+      equivalent = renditions.map(({ expectedNetwork, bytes }) =>
+        expectedNetwork ? bytes : null
+      );
+    }
+    results.push(checked(
+      served.every(({ expectedNetwork, bytes }, index) =>
+          expectedNetwork && sameBytes(bytes, equivalent[index])
+        )
+        ? "reused"
+        : "unresolved",
+      served,
+    ));
+  }
+  // An upload in between has the same bytes, but nobody audited that image.
+  const last = await readImage();
+  return last?.assetId === image.assetId && last.version === image.version &&
+      last.etag === image.etag
+    ? results
+    : results.map((result) => ({ ...result, outcome: "unresolved" }));
 }
 
 export function summarize(

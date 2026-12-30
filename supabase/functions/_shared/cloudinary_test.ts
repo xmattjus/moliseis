@@ -6,6 +6,7 @@ import {
 } from "jsr:@std/assert@1";
 import {
   attemptCloudinaryDestroy,
+  CloudinaryAdminError,
   CloudinaryAssetUnavailableError,
   CloudinaryCopyUnavailableError,
   CloudinaryLookupAuthenticationError,
@@ -13,12 +14,17 @@ import {
   cloudinarySignature,
   CloudinaryUploadError,
   copyCloudinaryUpload,
+  copyVerifiedOriginal,
   destroyCloudinaryImage,
+  listAllCloudinaryImages,
   listCloudinaryImages,
   lookupCloudinaryImage,
+  lookupCloudinaryImages,
   parseCloudinaryDeliveryUrl,
   parseCloudinaryUploadSource,
   prepareCloudinaryUploadFields,
+  readCloudinaryImageDetails,
+  readCloudinaryUsage,
   uploadRemoteImage,
 } from "./cloudinary.ts";
 import { assetCopyFailure } from "./submission_asset_copy.ts";
@@ -944,4 +950,392 @@ Deno.test("destroy outcomes separate refusals from unknown results", async (t) =
       );
     });
   }
+});
+
+Deno.test("a historical original is copied from its bytes, without its profile", async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const names = new Set<string>();
+  for (let n = 0; n < 2; n++) {
+    const copy = await copyVerifiedOriginal({
+      bytes,
+      config,
+      fetchImpl: async (input, init) => {
+        assertEquals(
+          input,
+          "https://api.cloudinary.com/v1_1/test-cloud/image/upload",
+        );
+        const form = init?.body as FormData;
+        const { file, api_key, signature, ...signed } = Object.fromEntries(
+          form.entries(),
+        ) as Record<string, string> & { file: File };
+        assertEquals(new Uint8Array(await file.arrayBuffer()), bytes);
+        assertEquals(api_key, config.apiKey);
+        assertMatch(
+          signed.public_id,
+          /^submissions\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+        );
+        names.add(signed.public_id);
+        assertEquals(signed, {
+          public_id: signed.public_id,
+          overwrite: "false",
+          transformation: "fl_force_strip.awebp.strip_profile,f_webp,q_80",
+          allowed_formats: "jpg,png,webp,heic,gif",
+          timestamp: signed.timestamp,
+        });
+        assertEquals(
+          signature,
+          await cloudinarySignature(signed, config.apiSecret),
+        );
+        return copyResponse(form);
+      },
+    });
+    assertEquals(copy.url.includes([...names][n]), true);
+    assertEquals([copy.mimeType, copy.createdAt], [
+      "image/webp",
+      "2026-12-27T10:00:00Z",
+    ]);
+  }
+  // A name is never used twice, also after a lost answer.
+  assertEquals(names.size, 2);
+});
+
+Deno.test("a stored historical copy with another format, name or URL is refused", async (t) => {
+  const other = "submissions/0f8fad5b-d9cb-469f-a165-70867728950e";
+  const at = "https://res.cloudinary.com/test-cloud/image/upload";
+  for (
+    const [reason, overrides] of [
+      ["stored_format:image/jpeg", { format: "jpg" }],
+      ["stored_identity", { public_id: other }],
+      ["stored_identity", { secure_url: `${at}/v1/${other}.webp` }],
+      ["stored_identity", { secure_url: deliveryUrl }],
+      ["response_shape", { created_at: "yesterday" }],
+      ["response_shape", { height: 0 }],
+    ] as const
+  ) {
+    await t.step(`${reason} ${Object.keys(overrides)}`, async () => {
+      const error = await assertRejects(
+        () =>
+          copyVerifiedOriginal({
+            bytes: new Uint8Array([1]),
+            config,
+            fetchImpl: (_input, init) =>
+              Promise.resolve(copyResponse(init?.body as FormData, overrides)),
+          }),
+        CloudinaryUploadError,
+      );
+      assertEquals(error.reason, reason);
+    });
+  }
+});
+
+const allowance = {
+  "x-featureratelimit-remaining": "321",
+  "x-featureratelimit-reset": "Wed, 30 Dec 2026 11:00:00 GMT",
+};
+const left = { remaining: 321, renewsAt: "2026-12-30T11:00:00.000Z" };
+
+const stored = (
+  public_id: string,
+  overrides: Record<string, unknown> = {},
+) => ({
+  asset_id: `asset of ${public_id}`,
+  public_id,
+  version: 1766000000,
+  format: "jpg",
+  bytes: 1000,
+  width: 640,
+  height: 480,
+  created_at: "2026-12-01T10:00:00Z",
+  ...overrides,
+});
+const image = (publicId: string) => ({
+  assetId: `asset of ${publicId}`,
+  publicId,
+  version: 1766000000,
+  format: "jpg",
+  bytes: 1000,
+  width: 640,
+  height: 480,
+  createdAt: "2026-12-01T10:00:00Z",
+});
+
+/** Answers the requests in order, and records their URLs. */
+function adminApi(...answers: (Record<string, unknown> | Response | Error)[]) {
+  const urls: URL[] = [];
+  return {
+    urls,
+    config,
+    fetchImpl: (input: string | URL | Request, init?: RequestInit) => {
+      urls.push(new URL(String(input)));
+      assertEquals(init?.method, undefined);
+      assertEquals(
+        new Headers(init?.headers).get("authorization"),
+        `Basic ${btoa("test-key:test-secret")}`,
+      );
+      const answer = answers.shift();
+      if (answer === undefined) throw new Error("Unexpected request");
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(
+        answer instanceof Response
+          ? answer
+          : Response.json(answer, { headers: allowance }),
+      );
+    },
+  };
+}
+
+async function adminFailure(action: () => Promise<unknown>) {
+  const { reason, allowance } = await assertRejects(
+    action,
+    CloudinaryAdminError,
+  );
+  return { reason, allowance };
+}
+
+const status = (code: number, headers: HeadersInit = allowance) =>
+  new Response(null, { status: code, headers });
+const badImages = [
+  { asset_id: undefined },
+  { public_id: "" },
+  { version: "1766000000" },
+  { format: null },
+  { bytes: 0 },
+  { width: -1 },
+  { height: 1.5 },
+  { created_at: "yesterday" },
+];
+
+Deno.test("the listing of the account has every page and the calls left", async () => {
+  const api = adminApi(
+    { resources: [stored("one"), stored("two")], next_cursor: "next&page" },
+    { resources: [stored("content_submissions/three")] },
+  );
+  assertEquals(await listAllCloudinaryImages(api), {
+    images: [image("one"), image("two"), image("content_submissions/three")],
+    allowance: left,
+  });
+  assertEquals(
+    api.urls.map(({ pathname, searchParams }) => [
+      pathname,
+      Object.fromEntries(searchParams),
+    ]),
+    [
+      ["/v1_1/test-cloud/resources/image/upload", { max_results: "500" }],
+      ["/v1_1/test-cloud/resources/image/upload", {
+        max_results: "500",
+        next_cursor: "next&page",
+      }],
+    ],
+  );
+});
+
+Deno.test("an incomplete listing is an error, never a shorter list", async (t) => {
+  const first = { resources: [stored("one")], next_cursor: "a" };
+  const cases: [string, Parameters<typeof adminApi>][] = [
+    ["no_usable_answer", [first, new TypeError("test-secret")]],
+    ["no_usable_answer", [first, new Response("{", { headers: allowance })]],
+    ["http_500", [first, status(500)]],
+    ["http_420", [first, status(420)]],
+    ["response_shape", [first, status(404)]],
+    ["response_shape", [first, {}]],
+    ["allowance_missing", [Response.json({ resources: [] })]],
+    // Cloudinary would go round without an end.
+    ["cursor", [first, { resources: [stored("two")], next_cursor: "a" }]],
+    ["cursor", [{ resources: [], next_cursor: 3 }]],
+    ["image_listed_twice", [first, { resources: [stored("one")] }]],
+    ...badImages.map((bad): [string, Parameters<typeof adminApi>] => [
+      "image_shape",
+      [first, { resources: [stored("two", bad)] }],
+    ]),
+  ];
+  for (const [reason, answers] of cases) {
+    await t.step(reason, async () => {
+      const failure = await adminFailure(() =>
+        listAllCloudinaryImages(adminApi(...answers))
+      );
+      assertEquals(failure.reason, reason);
+      if (reason === "http_420") assertEquals(failure.allowance, left);
+    });
+  }
+});
+
+Deno.test("a lookup asks for encoded names and says which are there", async () => {
+  const names = ["Città & borgo", "content_submissions/two", "gone"];
+  const api = adminApi({ resources: [stored(names[1]), stored(names[0])] });
+  const { images, allowance } = await lookupCloudinaryImages({
+    ...api,
+    publicIds: names,
+  });
+  assertEquals([...images.keys()].sort(), names.slice(0, 2));
+  assertEquals(images.get(names[0]), image(names[0]));
+  assertEquals(allowance, left);
+  assertEquals(
+    api.urls[0].search,
+    "?public_ids%5B%5D=Citt%C3%A0+%26+borgo&" +
+      "public_ids%5B%5D=content_submissions%2Ftwo&public_ids%5B%5D=gone&" +
+      "max_results=100",
+  );
+});
+
+Deno.test("a lookup never makes an image look absent", async (t) => {
+  const lookup = (
+    publicIds: string[],
+    ...answers: Parameters<typeof adminApi>
+  ) =>
+    adminFailure(() =>
+      lookupCloudinaryImages({ ...adminApi(...answers), publicIds })
+    );
+  for (
+    const [reason, answer] of [
+      ["http_500", status(500)],
+      ["response_shape", status(404)],
+      ["response_shape", { resources: [], next_cursor: "more" }],
+      ["image_shape", { resources: [stored("other")] }],
+      ["image_shape", { resources: [stored("one"), stored("one")] }],
+      ...badImages.map((bad) =>
+        ["image_shape", { resources: [stored("one", bad)] }] as const
+      ),
+    ] as const
+  ) {
+    await t.step(reason, async () => {
+      assertEquals((await lookup(["one"], answer)).reason, reason);
+    });
+  }
+  // Cloudinary cannot find a name with a plus sign, and answers without it.
+  for (
+    const names of [[], ["a+b"], Array.from({ length: 101 }, (_, n) => `${n}`)]
+  ) assertEquals((await lookup(names)).reason, "names_not_supported");
+});
+
+const etag = "0123456789abcdef0123456789abcdef";
+const derived = (...names: string[]) =>
+  names.map((name) => ({
+    secure_url: `https://res.cloudinary.com/test-cloud/image/upload/${name}`,
+  }));
+
+Deno.test("the details hold the etag and every derived URL, and no other metadata", async () => {
+  const name = "folder/Città?";
+  const personal = {
+    media_metadata: { GPSLatitude: "41.5" },
+    url: "http://res.cloudinary.com/private",
+  };
+  const api = adminApi(
+    stored(name, {
+      etag,
+      derived: derived("a", "b"),
+      derived_next_cursor: "next&page",
+      tags: ["tag"],
+      context: { custom: { credit: "somebody" } },
+      ...personal,
+    }),
+    stored(name, { etag, derived: derived("c"), ...personal }),
+  );
+  assertEquals(await readCloudinaryImageDetails({ ...api, publicId: name }), {
+    image: {
+      ...image(name),
+      etag,
+      derivedUrls: derived("a", "b", "c").map(({ secure_url }) => secure_url),
+      tags: ["tag"],
+      context: { credit: "somebody" },
+    },
+    allowance: left,
+  });
+  assertEquals(
+    api.urls.map(({ pathname, searchParams }) => [
+      pathname,
+      Object.fromEntries(searchParams),
+    ]),
+    [
+      [
+        "/v1_1/test-cloud/resources/image/upload/folder/Citt%C3%A0%3F",
+        { media_metadata: "true", max_results: "100" },
+      ],
+      [
+        "/v1_1/test-cloud/resources/image/upload/folder/Citt%C3%A0%3F",
+        {
+          media_metadata: "true",
+          max_results: "100",
+          derived_next_cursor: "next&page",
+        },
+      ],
+    ],
+  );
+  assertEquals(
+    await readCloudinaryImageDetails({
+      ...adminApi(status(404)),
+      publicId: "gone",
+    }),
+    { image: null, allowance: left },
+  );
+});
+
+Deno.test("another page of the details never goes below the reserve", async () => {
+  const pages = [
+    stored("one", { etag, derived: derived("a"), derived_next_cursor: "b" }),
+    stored("one", { etag, derived: derived("c") }),
+  ];
+  for (const reserve of [left.remaining, left.remaining - 1]) {
+    const api = adminApi(...pages);
+    const read = () =>
+      readCloudinaryImageDetails({ ...api, publicId: "one", reserve });
+    if (reserve < left.remaining) {
+      assertEquals((await read()).image?.derivedUrls.length, 2);
+    } else {
+      assertEquals((await adminFailure(read)).reason, "allowance_low");
+      assertEquals(api.urls.length, 1);
+    }
+  }
+});
+
+Deno.test("details without an etag or a page of derived URLs are an error", async (t) => {
+  const whole = { etag, derived: [] };
+  const first = stored("one", { ...whole, derived_next_cursor: "a" });
+  const full = derived(...Array.from({ length: 100 }, (_, n) => `${n}`));
+  const cases: [string, Parameters<typeof adminApi>][] = [
+    ["etag_missing", [stored("one", { derived: [] })]],
+    ["etag_missing", [stored("one", { ...whole, etag: "W/1" })]],
+    ["response_shape", [stored("one", { etag })]],
+    ["response_shape", [stored("one", { etag, derived: [{}] })]],
+    ["response_shape", [stored("one", { ...whole, tags: [1] })]],
+    ["response_shape", [stored("one", { ...whole, context: { a: {} } })]],
+    ["image_shape", [stored("other", whole)]],
+    ["http_500", [first, status(500)]],
+    ["http_420", [first, status(420)]],
+    ["cursor", [first, first]],
+    // The next page only in the field of the listing.
+    ["cursor", [stored("one", { etag, derived: full, next_cursor: "b" })]],
+    // The image changed between two pages.
+    ["image_changed", [first, status(404)]],
+    ["image_changed", [first, stored("one", { ...whole, version: 2 })]],
+    ["image_changed", [first, stored("one", { ...whole, asset_id: "x" })]],
+    ...badImages.map((bad): [string, Parameters<typeof adminApi>] => [
+      "image_shape",
+      [stored("one", { ...whole, ...bad })],
+    ]),
+  ];
+  for (const [reason, answers] of cases) {
+    await t.step(reason, async () => {
+      const failure = await adminFailure(() =>
+        readCloudinaryImageDetails({ ...adminApi(...answers), publicId: "one" })
+      );
+      assertEquals(failure.reason, reason);
+    });
+  }
+});
+
+Deno.test("the usage gives the size of the account and the calls left", async () => {
+  const api = adminApi({
+    resources: 1189,
+    bandwidth: { used_percent: 12.5 },
+    transformations: {},
+  });
+  assertEquals(await readCloudinaryUsage(api), {
+    images: 1189,
+    used: { bandwidth: 12.5, transformations: null },
+    allowance: left,
+  });
+  assertEquals(api.urls[0].pathname, "/v1_1/test-cloud/usage");
+  assertEquals(
+    (await adminFailure(() => readCloudinaryUsage(adminApi({})))).reason,
+    "response_shape",
+  );
 });

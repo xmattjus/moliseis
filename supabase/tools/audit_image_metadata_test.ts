@@ -1,8 +1,12 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 
+import { readCloudinaryImageDetails } from "../functions/_shared/cloudinary.ts";
 import {
   auditUrls,
+  checkRetiredUrlEverywhere,
   checkRetiredUrls,
+  checkReusedUploadUrls,
+  type CurrentImage,
   exifTool,
   isVerifiedIccProfile,
   isVerifiedXmp,
@@ -10,6 +14,7 @@ import {
   parseUrlList,
   personalMetadataCategories,
   summarize,
+  unknownNetwork,
 } from "./audit_image_metadata.ts";
 import {
   canvasWebp,
@@ -22,6 +27,15 @@ import {
   withProfileText,
   xmpPacket,
 } from "./audit_image_metadata_fixtures.ts";
+import {
+  config,
+  delivery,
+  encodeImage,
+  FakeCloudinary,
+  type FakeImage,
+  gps,
+  inspectFake,
+} from "./replace_historical_images_fixtures.ts";
 
 // CI runs every tool test without ExifTool; this one runs only when granted.
 const ignore = Deno.permissions.querySync({ name: "run", command: "exiftool" })
@@ -1004,3 +1018,355 @@ Deno.test(
     ]);
   },
 );
+
+const reusedName = `content_submissions/${"a".repeat(64)}`;
+
+/**
+ * An upload that was served in three forms on every network, destroyed, and
+ * uploaded again by a user. `stale` networks still hold the old images.
+ */
+async function reusedUpload(
+  options: {
+    stale?: ("akamai" | "cloudflare" | "fastly")[];
+    /** The new image; by default the same photo, now clean. */
+    image?: FakeImage | null;
+    name?: string;
+    transformation?: string;
+  } = {},
+) {
+  const { name = reusedName, transformation = "w_400,c_fill" } = options;
+  const cloudinary = new FakeCloudinary();
+  const old = cloudinary.add(name, { label: "photo", tags: gps });
+  const urls = [
+    cloudinary.url(name),
+    cloudinary.url(name, "jpg"),
+    cloudinary.url(name, "webp"),
+    cloudinary.url(name, "", transformation),
+    `${delivery}/${name}`,
+  ];
+  for (const host of ["resa", "resc", "resf"]) {
+    for (const url of urls) {
+      await (await cloudinary.fetch(url.replace("/res.", `/${host}.`), {
+        redirect: "manual",
+      })).body?.cancel();
+    }
+  }
+  options.stale?.forEach((network) => cloudinary.stale.add(network));
+  cloudinary.destroy(name);
+  cloudinary.stale.clear();
+  if (options.image !== null) {
+    cloudinary.add(name, options.image ?? { label: "photo" });
+  }
+  cloudinary.requests = [];
+  const check = (
+    changes: {
+      urls?: string[];
+      assetId?: string;
+      gateHeld?: boolean;
+      readImage?: () => Promise<CurrentImage | null>;
+    } = {},
+  ) =>
+    checkReusedUploadUrls(
+      {
+        publicId: name,
+        assetId: old.assetId,
+        gateHeld: true,
+        urls,
+        ...changes,
+      },
+      {
+        readImage: async () =>
+          (await readCloudinaryImageDetails({
+            config,
+            publicId: name,
+            fetchImpl: cloudinary.fetch,
+          })).image,
+        fetch: cloudinary.fetch,
+        inspect: inspectFake,
+        now: Date.now,
+        ...changes,
+      },
+    ).then((checks) => checks.map(({ outcome }) => outcome));
+  return { cloudinary, old, urls, check };
+}
+
+Deno.test("a retired URL is unavailable only when every network answers 404", async () => {
+  const cloudinary = new FakeCloudinary();
+  cloudinary.add("root", { label: "photo" });
+  const url = cloudinary.url("root", "jpg");
+  for (const host of ["resa", "resc", "resf"]) {
+    await (await cloudinary.fetch(url.replace("/res.", `/${host}.`), {
+      redirect: "manual",
+    })).body?.cancel();
+  }
+  cloudinary.stale.add("akamai");
+  cloudinary.destroy("root");
+  cloudinary.requests = [];
+  assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
+    outcome: "unresolved",
+    statuses: [404, 200, 404, 404],
+  });
+  assertEquals(cloudinary.requests.map(({ target }) => target), [
+    url,
+    ...["resa", "resc", "resf"].map((host) =>
+      url.replace("/res.", `/${host}.`)
+    ),
+  ]);
+
+  cloudinary.caches.akamai.clear();
+  assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
+    outcome: "unavailable",
+    statuses: [404, 404, 404, 404],
+  });
+
+  // One answer at a time is missing, or does not name the network asked.
+  const named = (metric: string) =>
+    new Response(null, { status: 404, headers: { "server-timing": metric } });
+  for (
+    const [fault, statuses, unknown] of [
+      ["lost_request", [404, null, 404, 404], null],
+      [new Response(null, { status: 404 }), [404, 404, 404, 404], null],
+      [named("cld-fastly;dur=3"), [404, 404, 404, 404], null],
+      [named("rtt;dur=1,cld-other;dur=3"), [404, 404, 404, 404], "other"],
+      [
+        new Response(null, {
+          status: 302,
+          headers: { "server-timing": "cld-akam", location: "/gone" },
+        }),
+        [404, 302, 404, 404],
+        null,
+      ],
+    ] as const
+  ) {
+    cloudinary.fault = ({ target }) =>
+      target.includes("/resa.") ? fault : undefined;
+    assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
+      outcome: "unresolved",
+      statuses: [...statuses],
+    });
+    if (fault instanceof Response) assertEquals(unknownNetwork(fault), unknown);
+  }
+  // The networks answer only for this host.
+  cloudinary.fault = () => undefined;
+  assertEquals(
+    (await checkRetiredUrlEverywhere(
+      "https://res.cloudinary.example/gone",
+      () => Promise.resolve(named("cld-fastly")),
+    )).outcome,
+    "unresolved",
+  );
+});
+
+Deno.test("a reused upload name closes its URLs in every form", async () => {
+  const { cloudinary, urls, check } = await reusedUpload();
+  assertEquals(await check(), urls.map(() => "reused"));
+  // A rendition is compared under a version that is neither of the two known.
+  const asked = cloudinary.requests.filter(({ kind, target }) =>
+    kind === "delivery" && target.includes("/w_400,c_fill/")
+  );
+  const versions = new Set(
+    asked.map(({ target }) => /\/v(\d+)\//.exec(target)![1]),
+  );
+  assertEquals([asked.length, versions.size], [8, 2]);
+  const known = [urls[0], cloudinary.url(reusedName)].map((url) =>
+    /\/v(\d+)\//.exec(url)![1]
+  );
+  const random = Number([...versions].find((value) => !known.includes(value)));
+  assert(random >= 1e9 && random <= Date.now() / 1000);
+
+  // The same after the scheduled cleanup destroyed the old upload: who did it
+  // is not asked, only that every other point of the gate holds.
+  assertEquals(await check({ gateHeld: true }), urls.map(() => "reused"));
+});
+
+Deno.test("a retired URL of a reused name stays open without the whole proof", async () => {
+  const all = (outcome: string) => Array(5).fill(outcome);
+
+  // Old bytes on every network, and then on one only.
+  for (
+    const stale of [["akamai", "cloudflare", "fastly"], ["fastly"]] as const
+  ) {
+    const { check } = await reusedUpload({ stale: [...stale] });
+    assertEquals(await check(), all("unresolved"), stale.join());
+  }
+  // The control: the network of the operator alone would have closed them.
+  {
+    const { cloudinary, urls, check } = await reusedUpload({
+      stale: ["fastly"],
+    });
+    cloudinary.caches.fastly.clear();
+    assertEquals(await check(), urls.map(() => "reused"));
+  }
+
+  // The old image, clean or not, also under the real new version.
+  for (const tags of [undefined, gps]) {
+    const { cloudinary, urls, check } = await reusedUpload({
+      stale: ["akamai", "cloudflare", "fastly"],
+      image: { label: "another photo" },
+    });
+    for (const cache of Object.values(cloudinary.caches)) {
+      for (const url of urls) {
+        const current = url.replace(
+          /\/v\d+\//,
+          /\/v\d+\//.exec(cloudinary.url(reusedName))![0],
+        );
+        cache.set(
+          new URL(current).pathname,
+          encodeImage({ label: "photo", tags }),
+        );
+      }
+    }
+    assertEquals(await check(), all("unresolved"));
+    // Also when only the renditions are old under that version: the stored
+    // original passes, and the public version would have proved nothing.
+    for (const cache of Object.values(cloudinary.caches)) {
+      for (const url of [urls[0], urls[1], urls[4]]) {
+        cache.delete(new URL(url).pathname);
+      }
+      cache.delete(new URL(cloudinary.url(reusedName)).pathname);
+      cache.delete(new URL(cloudinary.url(reusedName, "jpg")).pathname);
+    }
+    assertEquals(await check(), [
+      "reused",
+      "reused",
+      "unresolved",
+      "unresolved",
+      "reused",
+    ]);
+  }
+
+  // The right rendition, but from another network than the one that was asked.
+  {
+    const { cloudinary, old, urls, check } = await reusedUpload();
+    const rendition = new Uint8Array(
+      await (await cloudinary.fetch(urls[3].replace("//res.", "//resf."), {
+        redirect: "manual",
+      })).arrayBuffer(),
+    );
+    cloudinary.fault = ({ target }) =>
+      target.includes("//resc.") && target.includes("/w_400,c_fill/") &&
+        !target.includes(`/v${old.version}/`)
+        ? new Response(rendition, { headers: { "server-timing": "akam" } })
+        : undefined;
+    assertEquals(await check(), [
+      "reused",
+      "reused",
+      "reused",
+      "unresolved",
+      "reused",
+    ]);
+  }
+
+  // Another upload takes the name after the first lookup and its audit.
+  {
+    const { cloudinary, check } = await reusedUpload();
+    cloudinary.before = ({ target }) => {
+      if (!target.includes("w_400")) return;
+      cloudinary.before = () => {};
+      const { bytes, version } = cloudinary.images.get(reusedName)!;
+      cloudinary.add(reusedName, bytes, { version });
+    };
+    assertEquals(await check(), all("unresolved"));
+    assertEquals(await check(), all("reused"));
+  }
+
+  const { cloudinary, old, urls, check } = await reusedUpload();
+  assertEquals(await check(), all("reused"));
+  const image = (await readCloudinaryImageDetails({
+    config,
+    publicId: reusedName,
+    fetchImpl: cloudinary.fetch,
+  })).image!;
+  const refused: [string, Parameters<typeof check>[0]][] = [
+    ["the same image", { assetId: image.assetId }],
+    ["its gate never held", { gateHeld: false }],
+    ["nothing under the name", { readImage: () => Promise.resolve(null) }],
+    [
+      "another digest",
+      {
+        readImage: () => Promise.resolve({ ...image, etag: "0".repeat(32) }),
+      },
+    ],
+    ["another name", { urls: [...urls, `${delivery}/v1/root`] }],
+  ];
+  for (const [label, changes] of refused) {
+    const outcomes = await check(changes);
+    assert(outcomes.every((outcome) => outcome === "unresolved"), label);
+  }
+  assert(old.assetId !== image.assetId);
+
+  // The new original is not clean, or is gone again.
+  assertEquals(
+    await (await reusedUpload({ image: { label: "photo", tags: gps } }))
+      .check(),
+    all("unresolved"),
+  );
+  assertEquals(
+    await (await reusedUpload({ image: null })).check(),
+    all("unresolved"),
+  );
+
+  // Other names never have the exception, not even with the same proof.
+  for (
+    const name of ["a1b2", "submissions/a1b2", "content_submissions/photo"]
+  ) {
+    assertEquals(
+      await (await reusedUpload({ name })).check(),
+      all("unresolved"),
+    );
+  }
+
+  // The format or the quality depends on who asks.
+  for (
+    const transformation of [
+      "f_auto",
+      "q_auto",
+      "q_auto:good",
+      "w_400,dpr_auto",
+      "c_fill/w_auto",
+      "t_named",
+    ]
+  ) {
+    assertEquals(
+      await (await reusedUpload({ transformation })).check(),
+      ["reused", "reused", "reused", "unresolved", "reused"],
+      transformation,
+    );
+  }
+
+  // One answer of one network is a redirect, is lost, or names nobody.
+  for (
+    const fault of [
+      new Response(null, {
+        status: 302,
+        headers: { "server-timing": "cld-akam", location: "/new" },
+      }),
+      "lost_answer",
+      new Response(cloudinary.images.get(reusedName)!.bytes),
+    ] as const
+  ) {
+    cloudinary.fault = ({ target }) =>
+      target === urls[0].replace("/res.", "/resa.") ? fault : undefined;
+    assertEquals(await check(), [
+      "unresolved",
+      ...Array(4).fill("reused"),
+    ]);
+  }
+  // A body that stops half way is no answer either.
+  cloudinary.fault = ({ target }) =>
+    target === urls[3].replace("/res.", "/resf.")
+      ? new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("cut")),
+        }),
+        { headers: { "server-timing": "cld-fastly" } },
+      )
+      : undefined;
+  assertEquals(await check(), [
+    "reused",
+    "reused",
+    "reused",
+    "unresolved",
+    "reused",
+  ]);
+});

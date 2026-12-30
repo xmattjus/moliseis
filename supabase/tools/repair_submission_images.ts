@@ -120,14 +120,17 @@ const EXTENSIONS: Record<string, string> = {
 
 // Private workspace ----------------------------------------------------------
 
-async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Atomic and flushed: after a crash the file is the old or the new one. */
-async function writeDurably(path: string, bytes: Uint8Array): Promise<void> {
+export async function writeDurably(
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
   const temporary = `${path}.tmp`;
   await Deno.writeFile(temporary, bytes, { mode: 0o600 });
   using file = await Deno.open(temporary, { write: true });
@@ -323,7 +326,10 @@ const hasReplacement = (submission: Submission, entry: Entry) =>
   );
 
 /** The audit of one stored original, with the bytes that it inspected. */
-async function auditStored(dependencies: Dependencies, url: string) {
+export async function auditStored(
+  dependencies: Pick<Dependencies, "fetch" | "inspect">,
+  url: string,
+) {
   let bytes: Uint8Array | undefined;
   let record: Record<string, unknown> | undefined;
   const [audit] = await auditUrls(
@@ -341,7 +347,9 @@ async function auditStored(dependencies: Dependencies, url: string) {
   return { ...audit, bytes, record };
 }
 
-function imageSize(record: Record<string, unknown>): [number, number] | null {
+export function imageSize(
+  record: Record<string, unknown>,
+): [number, number] | null {
   const match = /^(\d+) (\d+)$/.exec(String(record["Composite:ImageSize"]));
   return match ? [Number(match[1]), Number(match[2])] : null;
 }
@@ -418,8 +426,13 @@ async function readOriginal(
 const isSaved = (workspace: string, entry: Entry) =>
   readOriginal(workspace, entry).then(() => true, () => false);
 
-function sameSize(
-  entry: Entry,
+export function sameSize(
+  entry: {
+    original?: Pick<
+      NonNullable<Entry["original"]>,
+      "file" | "width" | "height"
+    >;
+  },
   width: unknown,
   height: unknown,
 ): boolean {
