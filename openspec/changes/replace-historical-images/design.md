@@ -33,7 +33,7 @@ From the operator, 30 December 2026. They size the work and are never targets: t
 | The Admin API allows 500 calls per hour on the free plan and answers 420 above it. Every request counts as one. Headers give the calls left and the renewal | [Usage limits](https://cloudinary.com/documentation/admin_api#usage_limits). The account showed 500 on 2026-12-29 |
 | The Upload API, destroy included, is not rate limited | [Upload API reference](https://cloudinary.com/documentation/image_upload_api_reference) |
 | Listing returns up to 500 images per page with `next_cursor`; `public_ids` returns up to 100 named images in one call. Both give `asset_id`, version, format, size in bytes and dimensions | [List resources](https://cloudinary.com/documentation/admin_api#get_resources) |
-| The details of one image add its derived images, up to 100 per page, and its `etag` | [Get details by public ID](https://cloudinary.com/documentation/admin_api#get_details_of_a_single_resource_by_public_id) |
+| The details of one image add its derived images, up to 100 per page, and its `etag`, but the `etag` only with `media_metadata=true` | [Get details by public ID](https://cloudinary.com/documentation/admin_api#get_details_of_a_single_resource_by_public_id) |
 | Free plan: 10 MB and 25 megapixels per image, 50 megapixels over all frames | [Plans](https://cloudinary.com/pricing/compare-plans) |
 | `fl_strip_profile` converts to sRGB, then removes the ICC profile. `fl_force_strip` removes EXIF, IPTC and XMP except `DigitalSourceType` | [strip_profile](https://cloudinary.com/documentation/transformation_reference#fl_strip_profile), [force_strip](https://cloudinary.com/documentation/transformation_reference#fl_force_strip) |
 | `invalidate` on destroy covers the image and its transformed versions, usually within seconds to minutes. Otherwise a copy can stay on the CDN for up to 30 days | [destroy](https://cloudinary.com/documentation/image_upload_api_reference#destroy), [Invalidate](https://cloudinary.com/documentation/invalidate_cached_media_assets_on_the_cdn) |
@@ -43,8 +43,8 @@ From the operator, 30 December 2026. They size the work and are never targets: t
 
 **Assumed:**
 
-- A check from the operator's machine stands for the whole CDN. It sees one location, and nothing here can see the others.
-- `etag` is the MD5 of the **stored** file. The documentation gives the field without a definition. Its own [upload example](https://cloudinary.com/documentation/image_upload_api_reference#upload) agrees: on 30 December 2026 the MD5 of that public image was the `etag` of the sample answer. For this account, and for an image that an incoming transformation changed, the operator confirms it with read-only calls before the tool is written (task 1.1). An original for which it does not hold is blocked, not guessed.
+- A check from the operator's machine stands for every location of each delivery network. It sees one, and nothing here can see the others. It must see every **network**, though: on 30 December 2026 the same URL of the production account was answered now from one network and now from another, each with its own cache, and the `server-timing` header named it.
+- `etag` is the MD5 of the **stored** file. The documentation gives the field without a definition. Verified on the production account on 30 December 2026, with read-only calls: it was the MD5 of the delivered original for two root images, two uploads and two `submissions/` copies. The details hold it **only when they are requested with `media_metadata=true`**; without it the field is absent. That answer also holds the personal metadata of the image, so the tool takes from it only the fields it names, and never writes or prints the rest. An original for which the equality does not hold is blocked, not guessed.
 
 ## Goals / Non-Goals
 
@@ -148,19 +148,20 @@ Nothing else is written, so IDs, order, parents, status, credits, licence and `d
 
 A holder is never half replaced. An original can be, between two holders, and that is a valid state: the untouched holder still uses an original that exists.
 
-**New rows are found by reading, not by listening.** A refresh of the plan can add rows, holders and originals, and never drops an original. It also finds rows that hold a recorded copy, such as the media of a promotion made after the replacement, so that a correction reaches them. After 2A no writer can add a reference to an upload name. For a root name the only one is a promotion, which the lock covers.
+**New rows are found by reading, not by listening.** A refresh of the plan keeps the plan ID, can add rows, holders and originals, and never drops an original. It also finds rows that hold a recorded copy, such as the media of a promotion made after the replacement, so that a correction reaches them. After 2A no writer can add a reference to an upload name. For a root name the only one is a promotion, which the lock covers.
 
 **The promotion block clears itself** once no asset of the submission has an upload name. The refusals in `promote_content_submission` and `add_submission_assets` do not change.
 
 **Restoration.** A deleted `media` row holds the new URL too. Clearing `deleted_at` publishes the copy, never the retired URL. A restore of the **database** from a backup taken before the session is different: it brings back URLs of destroyed images, and leaves the copies without a reference, so the next cleanup would destroy them too. `plan` cannot help, because the old names no longer exist. The runbook has a step for it:
 
-1. **Isolate.** Repair a copy of the database that serves nobody, and switch to it only after step 4. If only a restore in place is possible, first take the read permission on `media` from the client roles, and keep Admin work and the importer suspended until step 4. In both cases unschedule the cleanup, as 2A allows at any time, wait 400 seconds and verify that no run is open;
-2. **Find.** List every row that names a retired original, and look up its copy in the mapping of the provenance extract. After the closure every upload name is retired, mapped or not. Compare rows by their old URL as well, since a restore can give the same row ID to another photo;
-3. **Repair**, in one transaction. If the copy exists, write what the replacement wrote: URL, dimensions and type from the lookup, and the receipt from the old row. **If it does not exist or is not in the mapping**, take the old URL out of the row, because a reused upload name could show there the photo of another person, and would count as a reference for the cleanup. The row gets `https://image-removed.invalid/`, a name that can never exist, names no Cloudinary image and passes every constraint. A `media` row is also hidden with `deleted_at`, so that Sync removes it. The asset row of a pending submission is deleted instead, like a photo that an Admin removes: **the submission stays promotable, without that photo**, as any submission without photos. The asset row of a final submission stays, with the safe URL;
-4. **Verify** that no `media` or `submissions_assets` URL names a retired original, then open the database again. The private report keeps the row, the old URL and the reason of each photo not recovered;
-5. **Resume the cleanup** only when no photo is missing from the mapping, or when the owner has decided on each one, because its copy could still exist without a reference.
+1. **Stop the cleanup at its function**, before any restore: change its secret `CLEANUP_SUBMISSION_IMAGES_CRON_SECRET`, wait 400 seconds and verify that no run is open. To unschedule the job is not enough, because a restore brings the job back, and [a restore to a new project starts it there at once](https://supabase.com/docs/guides/platform/clone-project), with the address and the old secret of production. Stop the importer in the same way;
+2. **Isolate.** Restore to a separate database, repair the rows there, and bring only repaired rows to production. The separate database never replaces production, because the installed apps have the address of production built in. If production itself has to be restored in place, take the read permission on `media` from the client roles as the first action, and do no Admin work until step 5;
+3. **Find** every row that names an image that is gone: any upload name, which after the closure is always retired, and any other name of this account that a complete listing does not hold. The second rule finds root originals that the mapping lacks. Before the closure, originals that the manifest still has open are left out. Look up the copy of each row in the mapping of the provenance extract, by row ID and by old URL, since a restore can give the same row ID to another photo;
+4. **Repair**, in one transaction under the locks of a replacement. If the copy exists, write what the replacement wrote: URL, dimensions and type from the lookup, and the receipt from the old row. **If it does not exist or is not in the mapping**, take the old URL out of the row, because a reused upload name could show there the photo of another person, and would count as a reference for the cleanup. The row gets `https://image-removed.invalid/`, a name that can never exist, names no Cloudinary image and passes every constraint. A `media` row is also hidden with `deleted_at`, so that Sync removes it. The asset row of a pending submission is deleted instead, like a photo that an Admin removes: **the submission stays promotable, without that photo**, as any submission without photos. The asset row of a final submission stays, with the safe URL;
+5. **Verify** with the rule of step 3 that no `media` or `submissions_assets` URL is left, then open the database again. The private report keeps the row, the old URL and the reason of each photo not recovered;
+6. **Resume the cleanup**, with the new secret in Vault, after the jobs of the separate database are removed, and only when no photo is missing from the mapping, or when the owner has decided on each one, because its copy could still exist without a reference.
 
-Clearing `deleted_at` on such a row later shows a missing image, never the retired URL or another photo. The runbook forbids it: a photo comes back only as a new one. In a restore in place, rows with old URLs can be read between the start of the database and step 1. That gap is reported, not denied, and is why the isolated copy comes first. This is the only exception to the one-hour rule for a copy, and it is safe only because no cleanup can run during it. No photo is kept longer to make a restore complete.
+Clearing `deleted_at` on such a row later shows a missing image, never the retired URL or another photo. The runbook forbids it: a photo comes back only as a new one. In a restore in place, rows with old URLs can be read between the start of the database and step 2. That gap is reported, not denied, and is why the separate database comes first. This is the only exception to the one-hour rule for a copy, and it is safe only because no cleanup can run during it. No photo is kept longer to make a restore complete.
 
 ### Retirement of one original
 
@@ -197,6 +198,8 @@ A second destroy of an upload name keeps the risk that 2A accepted: it can remov
 ### Retired URLs and reused upload names
 
 The rule for each URL is HTTP 404 on the exact URL. `checkRetiredUrls` and `--retired` do not change, so 2A keeps its strict check.
+
+**One answer is not enough**, because another network can still hold the old image. `plan` records the networks that its downloads meet. A URL closes only when each of them has given the closing answer, and no answer of that pass was another one. The tool repeats the request on new connections, up to 20 times. If a network does not answer in that number, or an answer does not name its network, the URL stays open for the next pass. This holds for the 404 and for the exception below.
 
 An upload name is the hash of a file, so a user can bring it back after the destroy, and the old versioned URL then answers 200 with the new image. Only for a `content_submissions/` name, a new function of the audit tool can answer `reused`, when all of this holds:
 
@@ -235,7 +238,7 @@ A restart trusts the server first. The state of a holder is what its rows say, a
 Stripping removes credits and conditions of use from the file. Database credits are never touched, but the evidence inside the file would be lost. Before the first mutation of an original, the tool saves the file and writes a **provenance extract**: affected row IDs, old name, holder, author, credit, copyright and usage fields, Cloudinary context and tags, and whether an `FBMD` string was present. It contains no picture, position, device or capture time. After each replacement it also gets the new URL of each row, which is what a restore of the database needs. An extract without fields is not a permission.
 
 - **The originals, copies and manifest** are deleted from both folders when the closure is accepted, on the same day. If entries stay open, only their files are kept.
-- **The extract** is for change 3. The owner keeps it privately and deletes it when change 3 has decided on those rows and no database backup from before the closure is left, and by 30 June 2027 at the latest, unless a recorded review sets a new date. Until then a deletion request covers it too (invariants 14 and 15).
+- **The extract** is for change 3. The owner keeps it privately and deletes it when change 3 has decided on those rows and no database backup from before the closure is left, and by 31 March 2027 at the latest, unless a recorded review sets a new date. Until then a deletion request covers it too (invariants 14 and 15).
 
 ### The session
 
@@ -254,7 +257,7 @@ If a session runs into the cleanup anyway, nothing is lost. The cleanup can only
 | Rechecks, reused names, one refresh of the plan | about 30 |
 | **Total** | **about 120** |
 
-The Upload API takes at most 117 copies and 71 destroys, plus retries. The CDN serves about 1,600 requests: originals, copies, URLs before and after, and the final audit of about 460 images. Those two do not use the Admin allowance, but they use the plan's bandwidth and transformations, which `plan` reads from the usage call.
+The Upload API takes at most 117 copies and 71 destroys, plus retries. The CDN serves about 1,600 requests, and a few thousand small ones more to see every network: originals, copies, URLs before and after, and the final audit of about 460 images. Those two do not use the Admin allowance, but they use the plan's bandwidth and transformations, which `plan` reads from the usage call.
 
 **Pause rule.** The allowance is shared with uploads of the app, failed copies and any other caller, and #91 does not limit them yet. Before each phase the tool reads the calls left and goes on only with what that phase needs plus 200 for the others. Otherwise, or after a 420, it stops at the last checkpoint and prints the renewal time, at most an hour away. Every retry counts as a call. Running the command again resumes. No copy is made just before a pause, because its window would run out.
 
@@ -282,7 +285,7 @@ An exception is listed with its reason, and keeps the change open. A merged plan
 - **[A late destroy removes a new upload with the same name]** → Accepted in 2A. It costs a new upload, never a reference.
 - **[Copies are lossy and in sRGB]** → Accepted by the owner. Checked on every pair, and by a person where it matters.
 - **[The tool writes with a privileged connection]** → One reviewed transaction, a named project, a dry run by default, and tests on a real database.
-- **[The CDN is seen from one place]** → Every form is checked and the pilot comes first. An unexplained answer stays open.
+- **[The CDN is seen from one place]** → Every form is checked on every network, and the pilot comes first. An unexplained answer stays open.
 - **[Private files hold personal data during the session]** → Two private folders, deleted at the closure.
 
 ## Migration Plan

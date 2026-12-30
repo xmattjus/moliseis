@@ -110,6 +110,11 @@ The operator's tool SHALL destroy an original only when, in a fresh check, all i
 - **WHEN** the operator starts to retire originals
 - **THEN** one original at the root of the account and one upload are proved removed at every recorded URL before the tool destroys any other
 
+#### Scenario: Old image left on one delivery network
+- **GIVEN** the CDN answers through more than one network
+- **WHEN** a retired URL answers 404 on one of them, and another still serves the image or has not answered
+- **THEN** that URL is not closed
+
 #### Scenario: Private record lost
 - **WHEN** the record of an original, its saved file or its list of retired URLs is missing after a restart
 - **THEN** that original is not destroyed
@@ -165,7 +170,7 @@ The replacement SHALL be complete only when every planned reference, original an
 - **THEN** the change stays open for that URL only, and nothing else is repeated
 
 ### Requirement: Private evidence of historical images has an end
-Before it changes the references of an original, the replacement SHALL save privately the file and the evidence of its author, credit and conditions of use, which SHALL NOT be read as a permission. Files and manifest SHALL be deleted when the closure is accepted. Only that evidence MAY remain, with the new URL of each row, while change 3 or a restore of the database needs it, and until 30 June 2027 at most unless a recorded review sets a new date.
+Before it changes the references of an original, the replacement SHALL save privately the file and the evidence of its author, credit and conditions of use, which SHALL NOT be read as a permission. Files and manifest SHALL be deleted when the closure is accepted. Only that evidence MAY remain, with the new URL of each row, while change 3 or a restore of the database needs it, and until 31 March 2027 at most unless a recorded review sets a new date.
 
 #### Scenario: Rights field in a stripped photo
 - **GIVEN** an original has a rights field that its copy loses
@@ -177,7 +182,7 @@ Before it changes the references of an original, the replacement SHALL save priv
 - **THEN** the saved originals, copies and manifest are deleted, and only the extract remains, without picture, position, device or capture time
 
 #### Scenario: Database restored from an old backup
-- **GIVEN** the database returns to a backup from before the replacement, and the originals no longer exist
+- **GIVEN** the database returns to a backup from before the replacement, with its cleanup schedule, and the originals no longer exist
 - **WHEN** the operator follows the recovery step
 - **THEN** no copy is destroyed in the meantime, every row that still names its old image and whose copy exists holds it again with its receipt, and unrelated rows do not change
 
@@ -193,7 +198,7 @@ Before it changes the references of an original, the replacement SHALL save priv
 - **THEN** neither the retired URL nor the other image is delivered, and the name does not count as a reference for the cleanup
 
 #### Scenario: Incomplete mapping after a restore
-- **WHEN** a restored row names a retired original that the private mapping does not hold
+- **WHEN** a restored row names a retired original, under an upload name or at the root, that the private mapping does not hold
 - **THEN** its URL is taken out of the live rows, the recovery is reported as incomplete, and the cleanup does not resume until the owner has decided on that photo
 
 #### Scenario: Outcome published
