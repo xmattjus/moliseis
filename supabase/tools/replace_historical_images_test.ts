@@ -3516,3 +3516,100 @@ Deno.test("review: a recovery that stops can be repeated", async () => {
     assertEquals([again.refreshed, again.blocked], [true, { saved_file: 1 }]);
   });
 });
+
+Deno.test("review: a network named inside the proof of a reuse outlives a stop", async () => {
+  for (const command of ["check", "retire"]) {
+    for (const folderLost of [false, true]) {
+      const label = `${command}, folder lost: ${folderLost}`;
+      await withWorld(async (world) => {
+        const { cloudinary, folders } = world;
+        await replaced(world);
+        const reuse = () => {
+          cloudinary.destroy(upload("a"));
+          cloudinary.add(upload("a"), { label: "again" });
+        };
+        if (command === "check") {
+          await world.run("retire", "--execute");
+          reuse();
+        } else {
+          cloudinary.before = ({ kind }) => {
+            if (kind !== "lookup" || cloudinary.count("destroy") < 2) return;
+            cloudinary.before = () => {};
+            reuse();
+          };
+        }
+        const id = await planId(world);
+        // Only the audit of the new image names it, then the last lookup fails.
+        let named = false;
+        const manifest = `${folders[1]}/manifest.json`;
+        cloudinary.fault = ({ kind }) => {
+          const { bytes } = cloudinary.images.get(upload("a")) ?? {};
+          const proof = cloudinary.count("destroy") > 1 &&
+            cloudinary.requests.at(-2)?.kind === "details";
+          if (kind === "delivery" && proof && !named && bytes) {
+            named = true;
+            return new Response(bytes as BodyInit, {
+              headers: { "server-timing": "cld-newcdn" },
+            });
+          }
+          if (kind !== "details" || !named) return;
+          if (folderLost) {
+            Deno.renameSync(manifest, `${manifest}.kept`);
+            Deno.mkdirSync(manifest);
+          }
+          return "lost_request";
+        };
+        const args = command === "check" ? ["--plan-id", id] : ["--execute"];
+        assertEquals(
+          await world.run(command, ...args),
+          `cloudinary_no_usable_answer${
+            folderLost ? " network_not_saved" : ""
+          }`,
+          label,
+        );
+        if (folderLost) return;
+        for (const folder of [0, 1] as const) {
+          assertEquals(
+            (await world.manifest(folder)).unknown_networks,
+            ["newcdn"],
+            label,
+          );
+        }
+        cloudinary.fault = () => undefined;
+        const { accepted, exceptions } = await world.run(
+          "check",
+          "--plan-id",
+          id,
+        );
+        assertEquals([accepted, exceptions.network_unknown], [false, 1], label);
+      });
+    }
+  }
+});
+
+Deno.test("review: a network that a stopped plan saw stays known", async () => {
+  for (const first of [true, false]) {
+    await withWorld(async (world) => {
+      const { cloudinary, database, folders } = world;
+      if (first) smallWorld(world);
+      else await replaced(world);
+      cloudinary.add("SENTINELnew", photo("new"));
+      database.add("media", "place:9", cloudinary.url("SENTINELnew", "jpg"));
+      cloudinary.fault = ({ target }) =>
+        target.includes("SENTINELnew")
+          ? new Response(null, {
+            status: 500,
+            headers: { "server-timing": "cld-newcdn" },
+          })
+          : undefined;
+      assertEquals(await world.run("plan"), "original_not_read");
+      if (first) {
+        // Nothing is planned yet, so the next plan has to start anew.
+        const names = [...Deno.readDirSync(folders[0])].map(({ name }) => name);
+        assertEquals(names.includes("manifest.json"), false);
+      } else {
+        assertEquals((await world.manifest()).unknown_networks, ["newcdn"]);
+      }
+    });
+  }
+});

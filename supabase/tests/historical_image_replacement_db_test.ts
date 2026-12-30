@@ -1017,34 +1017,98 @@ Deno.test("a lock or an error of the database never changes a row", async () => 
   });
 });
 
-Deno.test("a restore before a wrong copy is retired moves its rows on", async () => {
-  await withSession(async ({ sql, submission, world, upload }) => {
+Deno.test("a restore never settles on a copy that was refused", async () => {
+  await withSession(async ({ sql, submission, world, store, upload }) => {
     const asset = await insertAsset(
       sql,
       submission.id,
       upload("root-wrong", "photo"),
     );
+    const key = `submissions_assets ${asset}`;
+    const shown = async () => (await row(sql, "submissions_assets", asset)).url;
+    const original = await backupOf(sql, "submissions_assets");
     await world.run("plan");
     await world.run("replace", "--execute");
     const backup = await backupOf(sql, "submissions_assets");
-    const { url: wrong } = await row(sql, "submissions_assets", asset);
-    const key = `submissions_assets ${asset}`;
+    const wrong = await shown();
+    world.time += 61 * 60_000;
+    await world.run("retire", "--execute");
+    assertEquals(world.cloudinary.images.has("root-wrong"), false);
+    realTime(world);
     await world.run("replace", "--correct", 1, "--execute");
-    // Until another copy is in the rows, the wrong one is all that they have.
-    const early = await recover(sql, world);
-    assertEquals([early.states, early.may_open], [{ [key]: "kept" }, true]);
-    assertEquals((await row(sql, "submissions_assets", asset)).url, wrong);
-
     await world.acceptAll();
-    await world.run("replace", "--correct", 1, "--execute");
-    const { url } = await row(sql, "submissions_assets", asset);
-    await restore(sql, "submissions_assets", backup);
-    const { states, results, may_open } = await recover(sql, world);
+
+    // The process ends right after the commit of the correction.
+    let ended = false;
+    world.overrides = {
+      store: {
+        ...store,
+        snapshot: () =>
+          ended ? Promise.reject(new Error("interrupted")) : store.snapshot(),
+        replace: async (request) => {
+          const outcome = await store.replace(request);
+          ended = true;
+          return outcome;
+        },
+      },
+    };
     assertEquals(
-      [states, results, may_open],
-      [{ [key]: "gone" }, { [key]: "recovered" }, true],
+      await world.run("replace", "--correct", 1, "--execute"),
+      "unexpected Error",
     );
-    assertEquals((await row(sql, "submissions_assets", asset)).url, url);
+    world.overrides = { store };
+    const right = await shown();
+    assert(right !== wrong);
+    const committed = await backupOf(sql, "submissions_assets");
+    const extract = async () =>
+      JSON.parse(
+        await Deno.readTextFile(`${world.folders[1]}/provenance.json`),
+      );
+    const stale = await extract();
+    const newUrls = ({ originals }: typeof stale) =>
+      // deno-lint-ignore no-explicit-any
+      originals.flatMap(({ holders }: any) => holders)
+        // deno-lint-ignore no-explicit-any
+        .flatMap(({ rows }: any) => rows);
+    assertEquals(newUrls(stale)[0].new_url, wrong);
+
+    // Neither the wrong copy nor the original is repaired to the wrong copy.
+    for (const old of [backup, original]) {
+      await restore(sql, "submissions_assets", old);
+      const before = await shown();
+      const { message } = await assertRejects(
+        () => recover(sql, world, stale),
+        Error,
+      );
+      assertEquals(message, "not_reconciled");
+      assertEquals(await shown(), before);
+    }
+
+    // Reconciled by the plan, from the rows that production really has.
+    await restore(sql, "submissions_assets", committed);
+    await world.run("plan");
+    for (const old of [backup, original]) {
+      await restore(sql, "submissions_assets", old);
+      const { states, results, may_open } = await recover(sql, world);
+      assertEquals(
+        [states, results, may_open],
+        [{ [key]: "gone" }, { [key]: "recovered" }, true],
+      );
+      assertEquals(await shown(), right);
+    }
+
+    // Reconciled by hand, without an accepted copy: the photo is removed.
+    await restore(sql, "submissions_assets", backup);
+    newUrls(stale)[0].new_url = null;
+    const { results, may_open, cleanup_may_resume } = await recover(
+      sql,
+      world,
+      stale,
+    );
+    assertEquals(
+      [results, may_open, cleanup_may_resume],
+      [{ [key]: "not in the mapping" }, true, false],
+    );
   });
 });
 

@@ -1061,9 +1061,28 @@ class Session {
 
   /** A network stays known, also when it answers no more. */
   async saveNetworks(): Promise<void> {
-    if (this.manifest.unknown_networks.length > this.savedNetworks) {
-      await this.save();
+    if (
+      // The first plan leaves no manifest when it stops.
+      this.manifest.counter > 0 &&
+      this.manifest.unknown_networks.length > this.savedNetworks
+    ) await this.save();
+  }
+
+  /** Also when the requests stop the command: no later answer may name it. */
+  async withNetworksSaved<T>(requests: () => Promise<T>): Promise<T> {
+    let result: T;
+    try {
+      result = await requests();
+    } catch (error) {
+      try {
+        await this.saveNetworks();
+      } catch {
+        throw new Stop(`${safeCode(error)} network_not_saved`);
+      }
+      throw error;
     }
+    await this.saveNetworks();
+    return result;
   }
 
   /** The rows as they are now, by ID. */
@@ -1423,24 +1442,26 @@ export async function plan(
   const audits: string[] = [];
   let uncleanCopies = 0;
   type Audited = Awaited<ReturnType<typeof auditStored>>;
-  await inParallel(
-    [...names].filter((name) => !known.has(name)),
-    async (name) => {
-      const image = listed.get(name)!;
-      const audit = await auditStored(
-        session.dependencies,
-        deliveryUrl(cloud, name, image.version),
-      );
-      if (!audit.bytes) throw new Stop("original_not_read");
-      audits.push(audit.status);
-      const clean = audit.status === "clean";
-      if (/^submissions\//.test(name)) {
-        if (clean) return;
-        // A copy that passed before is corrected, never planned as an original.
-        if (!copies.has(name)) throw new Stop("copy_not_clean");
-        uncleanCopies++;
-      } else if (isUpload(name) || !clean) added.push({ image, audit });
-    },
+  await session.withNetworksSaved(() =>
+    inParallel(
+      [...names].filter((name) => !known.has(name)),
+      async (name) => {
+        const image = listed.get(name)!;
+        const audit = await auditStored(
+          session.dependencies,
+          deliveryUrl(cloud, name, image.version),
+        );
+        if (!audit.bytes) throw new Stop("original_not_read");
+        audits.push(audit.status);
+        const clean = audit.status === "clean";
+        if (/^submissions\//.test(name)) {
+          if (clean) return;
+          // A copy that passed before is corrected, never planned as an original.
+          if (!copies.has(name)) throw new Stop("copy_not_clean");
+          uncleanCopies++;
+        } else if (isUpload(name) || !clean) added.push({ image, audit });
+      },
+    )
   );
   added.sort((a, b) => a.image.publicId < b.image.publicId ? -1 : 1);
 
@@ -2214,7 +2235,7 @@ async function checkUrls(
     urls,
     ({ url }) => checkRetiredUrlEverywhere(url, fetch),
   );
-  // Before the proof of a reuse, which can stop.
+  // Before the proof of a reuse, where an operator can interrupt the command.
   await session.saveNetworks();
   // An unusual form cannot be compared with the new image: it waits for a 404.
   const served = urls.filter(({ url }, index) =>
@@ -2224,17 +2245,19 @@ async function checkUrls(
   if (!reuse || !UPLOAD_NAME.test(original.public_id) || served.length === 0) {
     return checks;
   }
-  const reused = await checkReusedUploadUrls({
-    publicId: original.public_id,
-    assetId: original.asset_id,
-    gateHeld: original.gate_held,
-    urls: served.map(({ url }) => url),
-  }, {
-    readImage: () => session.details(original.public_id),
-    fetch,
-    inspect,
-    now,
-  });
+  const reused = await session.withNetworksSaved(() =>
+    checkReusedUploadUrls({
+      publicId: original.public_id,
+      assetId: original.asset_id,
+      gateHeld: original.gate_held,
+      urls: served.map(({ url }) => url),
+    }, {
+      readImage: () => session.details(original.public_id),
+      fetch,
+      inspect,
+      now,
+    })
+  );
   return checks.map((check, index) => {
     const at = served.indexOf(urls[index]);
     return at < 0 || reused[at].outcome !== "reused" ? check : reused[at];

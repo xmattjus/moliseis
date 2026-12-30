@@ -361,6 +361,7 @@ lost: go on another day, after its run. Keep both folders.
 | `entry_missing`, `entry_not_replaced` | The number is not an entry, or it has no copy to correct |
 | `copy_missing` | The copy to correct is not on Cloudinary any more: stop, a row names it |
 | `list_missing`, `list_not_recognized`, `count_mismatch`, `pairs_mismatch` | Nothing was accepted. `replace` without options does not write the list: run `replace --execute` for a new one, and compare again |
+| `… network_not_saved` | After the reason of the stop: an answer also named a delivery network that the tool does not know, and that could not be recorded. Repair the folders, and accept no closure before the networks are verified again |
 | `unexpected …` | Not foreseen, and nothing private is printed. After `PostgresError` comes the code of the database: `42501` is a missing permission, and nothing was written. The same command can run again, but understand it before a second attempt with `--execute` |
 
 Among the `outcomes` of `replace` and `retire`:
@@ -540,7 +541,9 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    create temporary table mapping as
    select planned."table", planned.id, planned.new_url,
      jsonb_build_array(planned.url) || (holder -> 'wrong_copies') as old_urls,
-     holder -> 'wrong_copies' as wrong_copies
+     holder -> 'wrong_copies' as wrong_copies,
+     -- The end of its correction was never recorded.
+     coalesce(holder -> 'wrong_copies' ? planned.new_url, false) as refused
    from restore_input, jsonb_array_elements(input -> 'extract' -> 'originals') as original,
      jsonb_array_elements(original -> 'holders') as holder,
      jsonb_to_recordset(holder -> 'rows') as planned("table" text, id bigint, url text, new_url text);
@@ -578,11 +581,11 @@ Follow these steps in order, with `provenance.json`, also long after the closure
          case when upload or public.is_ambiguous_managed_image_url(url) or url ~* 'cloudinary\.com'
            then 'not recognized' else 'other site' end
        when image.name is null then 'gone'
-       -- A wrong copy that another one replaced, also if it still exists.
+       -- Also if it still exists.
        when exists (
          select 1 from mapping
          where mapping."table" = named."table" and mapping.id = named.id
-           and mapping.wrong_copies ? named.url and mapping.new_url <> named.url
+           and mapping.wrong_copies ? named.url
        ) then 'gone'
        when original.name is not null then
          case when original.asset_id = image.asset_id and not original.destroy_requested
@@ -604,18 +607,42 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    ) as image on true
    left join planned as original on original.name = image.name;
 
+   -- The rows whose only new image is one that a person refused.
+   create temporary view not_reconciled as
+   select restored."table", restored.id, restored.url
+   from restored_rows as restored
+   join mapping on mapping."table" = restored."table" and mapping.id = restored.id
+     and mapping.old_urls ? restored.url
+   where restored.state = 'gone'
+   group by 1, 2, 3
+   having bool_or(mapping.refused) and not bool_or(mapping.new_url is not null and not mapping.refused);
+
    -- restored database: find
    select state, "table", count(*) from restored_rows group by 1, 2 order by 1, 2;
+   select * from not_reconciled;
    ```
 
    `kept` are images that still exist. Before the closure these include an
    original that was never sent a destroy: the session goes on from it. `gone` are
-   images that no longer exist and wrong copies that were corrected. They
+   images that no longer exist and wrong copies. They
    are repaired in the next step. They must be about as many as the rows of the
    extract: many more means that the listing is not the one of this account, and
    that the repair would take good photos out of the rows. With a
    `not recognized`, stop and read those rows privately: no step below touches
    them.
+
+   The second list must be empty, or the repair refuses with `not_reconciled` and
+   changes nothing. It has the photos whose correction did not end, or whose end
+   nobody recorded: the extract still names the refused copy. Keep the database
+   isolated and reconcile them:
+
+   - if production still has its rows, run `historical plan`, which records the copy
+     that they really have, and start again from step 3;
+   - if production was restored in place, or its rows still have the refused copy,
+     look in `manifest.json` for the last entry of `copies` of that
+     holder. If it has `state` `checked` and `accepted` `true`, write its `url` in
+     `restore.json`, as `new_url` of the rows of that holder. If not, write
+     `null`: the photo is removed, as in step 4. Then start again from `psql`.
 4. **Repair**, in one transaction that keeps every other writer out:
 
    ```sql
@@ -623,6 +650,9 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    begin;
    set local lock_timeout = '10s';
    lock table public.content_submissions, public.submissions_assets, public.media in exclusive mode;
+   do $$ begin
+     if exists (select 1 from not_reconciled) then raise exception 'not_reconciled'; end if;
+   end $$;
    create temporary table image_repair as
    select restored."table", restored.id, restored.url as old_url, restored.pending,
      found.new_url, found.width, found.height,
@@ -639,6 +669,7 @@ Follow these steps in order, with `provenance.json`, also long after the closure
      left join stored on stored.name = public.managed_image_public_id(mapping.new_url)
      where mapping."table" = restored."table" and mapping.id = restored.id
        and mapping.old_urls ? restored.url and mapping.new_url is not null
+       and not mapping.refused
      order by stored.width is null limit 1
    ) as found on true
    where restored.state = 'gone';
