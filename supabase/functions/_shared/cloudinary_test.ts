@@ -1268,6 +1268,24 @@ Deno.test("the details hold the etag and every derived URL, and no other metadat
   );
 });
 
+Deno.test("another page of the details never goes below the reserve", async () => {
+  const pages = [
+    stored("one", { etag, derived: derived("a"), derived_next_cursor: "b" }),
+    stored("one", { etag, derived: derived("c") }),
+  ];
+  for (const reserve of [left.remaining, left.remaining - 1]) {
+    const api = adminApi(...pages);
+    const read = () =>
+      readCloudinaryImageDetails({ ...api, publicId: "one", reserve });
+    if (reserve < left.remaining) {
+      assertEquals((await read()).image?.derivedUrls.length, 2);
+    } else {
+      assertEquals((await adminFailure(read)).reason, "allowance_low");
+      assertEquals(api.urls.length, 1);
+    }
+  }
+});
+
 Deno.test("details without an etag or a page of derived URLs are an error", async (t) => {
   const whole = { etag, derived: [] };
   const first = stored("one", { ...whole, derived_next_cursor: "a" });

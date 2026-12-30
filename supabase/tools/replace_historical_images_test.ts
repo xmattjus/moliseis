@@ -3391,3 +3391,128 @@ Deno.test("review: an unusual URL of a reused name waits alone", async () => {
     );
   });
 });
+
+Deno.test("review: a network that any answer names stays known", async () => {
+  const named = (body: BodyInit | null, status: number) =>
+    new Response(body, { status, headers: { "server-timing": "cld-newcdn" } });
+  type Answer = (world: World, target: string) => Response | undefined;
+  const cases: [string, "retire" | "check", Answer][] = [
+    // Served, so the proof of a reuse decides, and it never sees the name.
+    [
+      "the first request of a reused URL",
+      "retire",
+      ({ cloudinary }, target) =>
+        target.includes(upload("a")) && cloudinary.count("destroy") > 1
+          ? named("old", 200)
+          : undefined,
+    ],
+    [
+      "the same, right before a stop: reused",
+      "retire",
+      ({ cloudinary }, target) => {
+        if (!target.includes(upload("a")) || cloudinary.count("destroy") < 2) {
+          return;
+        }
+        cloudinary.remaining = 201;
+        return named("old", 200);
+      },
+    ],
+    [
+      "an answer that breaks off",
+      "retire",
+      ({ cloudinary }, target) =>
+        target.includes("//resa.") && cloudinary.count("destroy") > 0
+          ? named(
+            new ReadableStream({
+              pull: (controller) => controller.error(new Error("cut")),
+            }),
+            404,
+          )
+          : undefined,
+    ],
+    [
+      "a request before the destroy",
+      "retire",
+      ({ cloudinary }, target) =>
+        target.includes(root) && cloudinary.count("destroy") === 0
+          ? named(null, 200)
+          : undefined,
+    ],
+    ["the audit of a copy", "check", ({ cloudinary }, target) => {
+      const name = /submissions\/[0-9a-f-]{36}/.exec(target)?.[0];
+      return name
+        ? named(cloudinary.images.get(name)!.bytes as BodyInit, 200)
+        : undefined;
+    }],
+  ];
+  for (const [label, command, answer] of cases) {
+    await withWorld(async (world) => {
+      const { cloudinary } = world;
+      await replaced(world);
+      if (command === "check") await world.run("retire", "--execute");
+      const id = await planId(world);
+      const args = command === "check" ? ["--plan-id", id] : ["--execute"];
+      let once = true;
+      cloudinary.fault = ({ kind, target }) => {
+        const response = once && kind === "delivery"
+          ? answer(world, target)
+          : undefined;
+        if (response) once = false;
+        return response;
+      };
+      if (label.includes("reused")) {
+        cloudinary.before = ({ kind }) => {
+          if (kind === "lookup" && cloudinary.count("destroy") === 2) {
+            cloudinary.before = () => {};
+            cloudinary.destroy(upload("a"));
+            cloudinary.add(upload("a"), { label: "again" });
+          }
+        };
+      }
+      await world.run(command, ...args);
+      assert(!once, label);
+      cloudinary.fault = () => undefined;
+      cloudinary.remaining = 500;
+      assertEquals(
+        (await world.manifest()).unknown_networks,
+        ["newcdn"],
+        label,
+      );
+      const { exceptions } = await world.run("check", "--plan-id", id);
+      assertEquals(exceptions.network_unknown, 1, label);
+    });
+  }
+});
+
+Deno.test("review: every request of the details leaves the reserve", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary } = world;
+    smallWorld(world);
+    // The app uses the others in the meantime.
+    cloudinary.before = ({ kind }) => {
+      if (kind === "details") cloudinary.remaining = 201;
+    };
+    assertEquals(
+      await world.run("plan"),
+      "allowance_low renews_at=2026-12-30T15:00:00.000Z",
+    );
+    assertEquals([cloudinary.count("details"), cloudinary.remaining], [1, 200]);
+  });
+});
+
+Deno.test("review: a recovery that stops can be repeated", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary, folders } = world;
+    smallWorld(world);
+    await world.run("plan");
+    const { file } = (await original(world, root)).original;
+    for (const folder of folders) await Deno.remove(`${folder}/${file}`);
+    await Deno.remove(`${folders[1]}/manifest.json`);
+    cloudinary.fault = ({ kind }) =>
+      kind === "usage" ? "lost_request" : undefined;
+    assert(typeof await world.run("plan") === "string");
+    cloudinary.fault = () => undefined;
+    const again = await world.run("plan");
+    assertEquals([again.refreshed, again.blocked], [true, { saved_file: 1 }]);
+  });
+});

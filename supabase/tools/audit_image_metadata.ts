@@ -294,10 +294,27 @@ type DeliveryAnswer = {
   status: number | null;
   /** The answer comes from the network that was asked, or from any for `res`. */
   expectedNetwork: boolean;
-  /** The network that it names, when the list cannot ask it. */
-  unknownNetwork: string | null;
   bytes: Uint8Array | null;
 };
+
+/** How an answer names its delivery network, if it does. */
+const networkMetric = ({ headers }: Response) =>
+  /(?:^|,)\s*cld-([\w-]+)/i.exec(headers.get("server-timing") ?? "")?.[1]
+    .toLowerCase();
+
+const knownNetwork = (metric: string | undefined) =>
+  metric === undefined
+    ? undefined
+    : DELIVERY_NETWORKS.find((known) => known.metric.test(metric));
+
+/**
+ * The network that an answer names, when the list cannot ask it. While there is
+ * one, a cache that nobody asked can hold an old image.
+ */
+export function unknownNetwork(response: Response): string | null {
+  const metric = networkMetric(response);
+  return knownNetwork(metric) ? null : metric ?? null;
+}
 
 /** Requests one URL exactly as it is, then at the host name of each network. */
 async function requestEverywhere(
@@ -320,24 +337,18 @@ async function requestEverywhere(
         redirect: "manual",
         signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
       });
-      const metric = /(?:^|,)\s*cld-([\w-]+)/i
-        .exec(response.headers.get("server-timing") ?? "")?.[1].toLowerCase();
-      const network = metric === undefined
-        ? undefined
-        : DELIVERY_NETWORKS.find((known) => known.metric.test(metric));
+      const network = knownNetwork(networkMetric(response));
       const bytes = new Uint8Array(await response.arrayBuffer());
       answers.push({
         status: response.status,
         expectedNetwork: network !== undefined &&
           (expected === undefined || network === expected),
-        unknownNetwork: network === undefined ? metric ?? null : null,
         bytes: response.status === 200 ? bytes : null,
       });
     } catch {
       answers.push({
         status: null,
         expectedNetwork: false,
-        unknownNetwork: null,
         bytes: null,
       });
     }
@@ -349,24 +360,14 @@ export type RetiredUrlCheck = {
   outcome: "unavailable" | "reused" | "unresolved";
   /** Statuses only, safe to record and to count. */
   statuses: (number | null)[];
-  /** While there is one, a cache that nobody asked can hold the old image. */
-  unknownNetworks: string[];
 };
 
 const checked = (
   outcome: RetiredUrlCheck["outcome"],
   answers: DeliveryAnswer[],
-  others: DeliveryAnswer[] = [],
 ): RetiredUrlCheck => ({
   outcome,
   statuses: answers.map(({ status }) => status),
-  unknownNetworks: [
-    ...new Set(
-      [...answers, ...others].flatMap(({ unknownNetwork }) =>
-        unknownNetwork ?? []
-      ),
-    ),
-  ],
 });
 
 /**
@@ -496,7 +497,6 @@ export async function checkReusedUploadUrls(
     const extension = /\.(\w+)$/.exec(address.pathname)?.[1].toLowerCase()
       .replace("jpeg", "jpg");
     const served = await requestEverywhere(url, dependencies.fetch);
-    let renditions: DeliveryAnswer[] = [];
     let equivalent: (Uint8Array | null)[] = served.map(() => current);
     if (
       transformations.length > 0 ||
@@ -520,7 +520,10 @@ export async function checkReusedUploadUrls(
         unusedVersion(now() / 1000, [`v${image.version}`, version]),
         ...name,
       ].join("/");
-      renditions = await requestEverywhere(address.href, dependencies.fetch);
+      const renditions = await requestEverywhere(
+        address.href,
+        dependencies.fetch,
+      );
       equivalent = renditions.map(({ expectedNetwork, bytes }) =>
         expectedNetwork ? bytes : null
       );
@@ -532,7 +535,6 @@ export async function checkReusedUploadUrls(
         ? "reused"
         : "unresolved",
       served,
-      renditions,
     ));
   }
   // An upload in between has the same bytes, but nobody audited that image.

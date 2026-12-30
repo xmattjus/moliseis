@@ -539,7 +539,8 @@ Follow these steps in order, with `provenance.json`, also long after the closure
      as original(name text, asset_id text, destroy_requested boolean);
    create temporary table mapping as
    select planned."table", planned.id, planned.new_url,
-     jsonb_build_array(planned.url) || (holder -> 'wrong_copies') as old_urls
+     jsonb_build_array(planned.url) || (holder -> 'wrong_copies') as old_urls,
+     holder -> 'wrong_copies' as wrong_copies
    from restore_input, jsonb_array_elements(input -> 'extract' -> 'originals') as original,
      jsonb_array_elements(original -> 'holders') as holder,
      jsonb_to_recordset(holder -> 'rows') as planned("table" text, id bigint, url text, new_url text);
@@ -577,6 +578,12 @@ Follow these steps in order, with `provenance.json`, also long after the closure
          case when upload or public.is_ambiguous_managed_image_url(url) or url ~* 'cloudinary\.com'
            then 'not recognized' else 'other site' end
        when image.name is null then 'gone'
+       -- A wrong copy that another one replaced, also if it still exists.
+       when exists (
+         select 1 from mapping
+         where mapping."table" = named."table" and mapping.id = named.id
+           and mapping.wrong_copies ? named.url and mapping.new_url <> named.url
+       ) then 'gone'
        when original.name is not null then
          case when original.asset_id = image.asset_id and not original.destroy_requested
            then 'kept' else 'gone' end
@@ -602,7 +609,8 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    ```
 
    `kept` are images that still exist. Before the closure these include an
-   original that was never sent a destroy: the session goes on from it. `gone`
+   original that was never sent a destroy: the session goes on from it. `gone` are
+   images that no longer exist and wrong copies that were corrected. They
    are repaired in the next step. They must be about as many as the rows of the
    extract: many more means that the listing is not the one of this account, and
    that the repair would take good photos out of the rows. With a

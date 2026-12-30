@@ -14,6 +14,7 @@ import {
   parseUrlList,
   personalMetadataCategories,
   summarize,
+  unknownNetwork,
 } from "./audit_image_metadata.ts";
 import {
   canvasWebp,
@@ -1104,7 +1105,6 @@ Deno.test("a retired URL is unavailable only when every network answers 404", as
   assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
     outcome: "unresolved",
     statuses: [404, 200, 404, 404],
-    unknownNetworks: [],
   });
   assertEquals(cloudinary.requests.map(({ target }) => target), [
     url,
@@ -1117,25 +1117,24 @@ Deno.test("a retired URL is unavailable only when every network answers 404", as
   assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
     outcome: "unavailable",
     statuses: [404, 404, 404, 404],
-    unknownNetworks: [],
   });
 
   // One answer at a time is missing, or does not name the network asked.
   const named = (metric: string) =>
     new Response(null, { status: 404, headers: { "server-timing": metric } });
   for (
-    const [fault, statuses, unknownNetworks] of [
-      ["lost_request", [404, null, 404, 404], []],
-      [new Response(null, { status: 404 }), [404, 404, 404, 404], []],
-      [named("cld-fastly;dur=3"), [404, 404, 404, 404], []],
-      [named("rtt;dur=1,cld-other;dur=3"), [404, 404, 404, 404], ["other"]],
+    const [fault, statuses, unknown] of [
+      ["lost_request", [404, null, 404, 404], null],
+      [new Response(null, { status: 404 }), [404, 404, 404, 404], null],
+      [named("cld-fastly;dur=3"), [404, 404, 404, 404], null],
+      [named("rtt;dur=1,cld-other;dur=3"), [404, 404, 404, 404], "other"],
       [
         new Response(null, {
           status: 302,
           headers: { "server-timing": "cld-akam", location: "/gone" },
         }),
         [404, 302, 404, 404],
-        [],
+        null,
       ],
     ] as const
   ) {
@@ -1144,8 +1143,8 @@ Deno.test("a retired URL is unavailable only when every network answers 404", as
     assertEquals(await checkRetiredUrlEverywhere(url, cloudinary.fetch), {
       outcome: "unresolved",
       statuses: [...statuses],
-      unknownNetworks: [...unknownNetworks],
     });
+    if (fault instanceof Response) assertEquals(unknownNetwork(fault), unknown);
   }
   // The networks answer only for this host.
   cloudinary.fault = () => undefined;

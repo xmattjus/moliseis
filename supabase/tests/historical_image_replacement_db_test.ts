@@ -1017,6 +1017,37 @@ Deno.test("a lock or an error of the database never changes a row", async () => 
   });
 });
 
+Deno.test("a restore before a wrong copy is retired moves its rows on", async () => {
+  await withSession(async ({ sql, submission, world, upload }) => {
+    const asset = await insertAsset(
+      sql,
+      submission.id,
+      upload("root-wrong", "photo"),
+    );
+    await world.run("plan");
+    await world.run("replace", "--execute");
+    const backup = await backupOf(sql, "submissions_assets");
+    const { url: wrong } = await row(sql, "submissions_assets", asset);
+    const key = `submissions_assets ${asset}`;
+    await world.run("replace", "--correct", 1, "--execute");
+    // Until another copy is in the rows, the wrong one is all that they have.
+    const early = await recover(sql, world);
+    assertEquals([early.states, early.may_open], [{ [key]: "kept" }, true]);
+    assertEquals((await row(sql, "submissions_assets", asset)).url, wrong);
+
+    await world.acceptAll();
+    await world.run("replace", "--correct", 1, "--execute");
+    const { url } = await row(sql, "submissions_assets", asset);
+    await restore(sql, "submissions_assets", backup);
+    const { states, results, may_open } = await recover(sql, world);
+    assertEquals(
+      [states, results, may_open],
+      [{ [key]: "gone" }, { [key]: "recovered" }, true],
+    );
+    assertEquals((await row(sql, "submissions_assets", asset)).url, url);
+  });
+});
+
 Deno.test("a restore after an interrupted correction finds the accepted copy", async () => {
   await withSession(async ({ sql, submission, world, upload, shown }) => {
     const asset = await insertAsset(

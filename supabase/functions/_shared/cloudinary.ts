@@ -962,11 +962,12 @@ const DERIVED_PAGE_SIZE = 100;
  * Cloudinary gives the `etag` only with it: only the named fields leave here.
  */
 export async function readCloudinaryImageDetails(
-  params: AdminCall & { publicId: string },
+  /** `reserve` is the number of calls that another page must leave. */
+  params: AdminCall & { publicId: string; reserve?: number },
 ): Promise<
   { image: CloudinaryImageDetails | null; allowance: CloudinaryAllowance }
 > {
-  const { publicId, ...call } = params;
+  const { publicId, reserve = 0, ...call } = params;
   const path = `resources/image/upload/${
     publicId.split("/").map(encodeURIComponent).join("/")
   }`;
@@ -1028,6 +1029,7 @@ export async function readCloudinaryImageDetails(
       ) throw refused("cursor");
       return { image: first, allowance };
     }
+    if (allowance.remaining <= reserve) throw refused("allowance_low");
   }
 }
 

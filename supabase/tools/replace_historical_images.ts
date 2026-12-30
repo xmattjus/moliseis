@@ -12,6 +12,7 @@ import {
   type CloudinaryConfig,
   type CloudinaryDestroyOutcome,
   type CloudinaryImageCopy,
+  type CloudinaryImageDetails,
   type CloudinaryStoredImage,
   CloudinaryUploadError,
   copyVerifiedOriginal,
@@ -30,6 +31,7 @@ import {
   originalUrl,
   type RetiredUrlCheck,
   summarize,
+  unknownNetwork,
 } from "./audit_image_metadata.ts";
 import { compactProfile } from "./audit_image_metadata_fixtures.ts";
 import {
@@ -455,16 +457,16 @@ async function openManifest(
       }
     }
   }
+  const lost = new Set<Original>();
   if (restore) {
-    for (const { original, blocked } of manifest.originals) {
+    for (const each of manifest.originals) {
+      const { original } = each;
       const copies = [
         await readSaved(folders[0], original),
         await readSaved(folders[1], original),
       ];
       const intact = copies[0] ?? copies[1];
-      const known = blocked.indexOf("saved_file");
-      if (known >= 0) blocked.splice(known, 1);
-      if (!intact) blocked.push("saved_file");
+      if (!intact) lost.add(each);
       else if (copies.includes(null)) {
         await writeBoth(folders, original.file, intact);
       }
@@ -475,6 +477,13 @@ async function openManifest(
       await writeManifest(folder, manifest);
     }
     await writeProvenance(folder, manifest);
+  }
+  if (restore) {
+    // Only now: the folders have the same content until the next whole save.
+    for (const each of manifest.originals) {
+      each.blocked = each.blocked.filter((reason) => reason !== "saved_file");
+      if (lost.has(each)) each.blocked.push("saved_file");
+    }
   }
   manifest.unknown_networks = manifest.unknown_networks.filter((name) =>
     !DELIVERY_NETWORKS.some(({ metric }) => metric.test(name))
@@ -1002,12 +1011,35 @@ type Options = { project: string };
 class Session {
   allowance: CloudinaryAllowance | null = null;
   askedAt = 0;
+  savedNetworks: number;
+
+  readonly dependencies: Dependencies;
 
   constructor(
-    readonly dependencies: Dependencies,
+    dependencies: Dependencies,
     readonly folders: Folders,
     readonly manifest: Manifest,
-  ) {}
+  ) {
+    this.savedNetworks = manifest.unknown_networks.length;
+    this.dependencies = {
+      ...dependencies,
+      // Here, because any answer can be the only one that names a network.
+      fetch: async (input, init) => {
+        const response = await dependencies.fetch(input, init);
+        const { hostname } = new URL(
+          input instanceof Request ? input.url : input,
+        );
+        const network = hostname === "api.cloudinary.com"
+          ? null
+          : unknownNetwork(response);
+        const { unknown_networks } = manifest;
+        if (network && !unknown_networks.includes(network)) {
+          unknown_networks.push(network);
+        }
+        return response;
+      },
+    };
+  }
 
   static async open(
     dependencies: Dependencies,
@@ -1022,7 +1054,17 @@ class Session {
     return new Session(dependencies, folders, manifest!);
   }
 
-  save = () => save(this.folders, this.manifest);
+  save = async () => {
+    await save(this.folders, this.manifest);
+    this.savedNetworks = this.manifest.unknown_networks.length;
+  };
+
+  /** A network stays known, also when it answers no more. */
+  async saveNetworks(): Promise<void> {
+    if (this.manifest.unknown_networks.length > this.savedNetworks) {
+      await this.save();
+    }
+  }
 
   /** The rows as they are now, by ID. */
   async read(): Promise<Current> {
@@ -1050,6 +1092,8 @@ class Session {
       throw new Stop(
         error.reason === "http_420"
           ? `allowance_used renews_at=${error.allowance?.renewsAt ?? "unknown"}`
+          : error.reason === "allowance_low"
+          ? `allowance_low renews_at=${error.allowance?.renewsAt ?? "unknown"}`
           : `cloudinary_${error.reason}`,
       );
     }
@@ -1068,6 +1112,18 @@ class Session {
     if (remaining < calls + RESERVE) {
       throw new Stop(`allowance_low renews_at=${renewsAt}`);
     }
+  }
+
+  /** The details of one image, whose pages nobody can count before. */
+  async details(publicId: string): Promise<CloudinaryImageDetails | null> {
+    const { remaining, renewsAt } = this.allowance!;
+    if (remaining <= RESERVE) {
+      throw new Stop(`allowance_low renews_at=${renewsAt}`);
+    }
+    const { image } = await this.ask((common) =>
+      readCloudinaryImageDetails({ ...common, publicId, reserve: RESERVE })
+    );
+    return image;
   }
 
   async lookup(
@@ -1372,7 +1428,7 @@ export async function plan(
     async (name) => {
       const image = listed.get(name)!;
       const audit = await auditStored(
-        dependencies,
+        session.dependencies,
         deliveryUrl(cloud, name, image.version),
       );
       if (!audit.bytes) throw new Stop("original_not_read");
@@ -1393,9 +1449,7 @@ export async function plan(
   const files: { file: string; bytes: Uint8Array }[] = [];
   for (const { image, audit } of added) {
     const { publicId, assetId, version } = image;
-    const { image: details } = await session.ask((common) =>
-      readCloudinaryImageDetails({ ...common, publicId })
-    );
+    const details = await session.details(publicId);
     if (
       details?.assetId !== assetId || details.version !== version
     ) throw new Stop("identity_changed");
@@ -1898,9 +1952,7 @@ async function correct(
     // Before anything else, so that it is retired whatever happens to its rows.
     const name = nameOfCopy(wrong.url);
     if (!manifest.originals.some(({ public_id }) => public_id === name)) {
-      const { image } = await session.ask((common) =>
-        readCloudinaryImageDetails({ ...common, publicId: name })
-      );
+      const image = await session.details(name);
       if (image === null) throw new Stop("copy_missing");
       const delivered = [...new Set([wrong.url, ...image.derivedUrls])];
       manifest.originals.push({
@@ -2162,6 +2214,8 @@ async function checkUrls(
     urls,
     ({ url }) => checkRetiredUrlEverywhere(url, fetch),
   );
+  // Before the proof of a reuse, which can stop.
+  await session.saveNetworks();
   // An unusual form cannot be compared with the new image: it waits for a 404.
   const served = urls.filter(({ url }, index) =>
     checks[index].outcome === "unresolved" &&
@@ -2176,10 +2230,7 @@ async function checkUrls(
     gateHeld: original.gate_held,
     urls: served.map(({ url }) => url),
   }, {
-    readImage: async () =>
-      (await session.ask((common) =>
-        readCloudinaryImageDetails({ ...common, publicId: original.public_id })
-      )).image,
+    readImage: () => session.details(original.public_id),
     fetch,
     inspect,
     now,
@@ -2211,12 +2262,6 @@ async function closeUrls(
         urls,
         attempt === 0 || attempt === waits.length,
       );
-      manifest.unknown_networks = [
-        ...new Set([
-          ...manifest.unknown_networks,
-          ...checks.flatMap(({ unknownNetworks }) => unknownNetworks),
-        ]),
-      ];
       for (const [index, url] of urls.entries()) {
         const { outcome, statuses } = checks[index];
         url.statuses = statuses;
@@ -2241,9 +2286,7 @@ async function addDeliveredUrls(
   original: Original,
 ): Promise<boolean> {
   const { public_id, urls, blocked } = original;
-  const { image } = await session.ask((common) =>
-    readCloudinaryImageDetails({ ...common, publicId: public_id })
-  );
+  const image = await session.details(public_id);
   if (!image || image.assetId !== original.asset_id) return false;
   const added = image.derivedUrls.filter((url) =>
     !urls.some((known) => known.url === url)
@@ -2541,7 +2584,6 @@ export async function check(
     }
   }
 
-  const known = manifest.unknown_networks.length;
   for (const original of manifest.originals) {
     const about = original.public_id;
     for (const reason of original.blocked) add(`blocked_${reason}`, about);
@@ -2568,17 +2610,10 @@ export async function check(
       continue;
     }
     const checks = await checkUrls(session, original, original.urls, true);
-    for (const [index, { outcome, unknownNetworks }] of checks.entries()) {
+    for (const [index, { outcome }] of checks.entries()) {
       if (outcome === "unresolved") add("url_open", original.urls[index].url);
-      manifest.unknown_networks.push(...unknownNetworks);
     }
   }
-  manifest.unknown_networks = [...new Set(manifest.unknown_networks)];
-  for (const network of manifest.unknown_networks) {
-    add("network_unknown", network);
-  }
-  // Nothing closes until the tool can ask it, also when it answers no more.
-  if (manifest.unknown_networks.length > known) await session.save();
   const extract = new TextDecoder().decode(pretty(provenance(manifest)));
   for (const folder of folders) {
     const saved = await Deno.readTextFile(`${folder}/provenance.json`)
@@ -2593,13 +2628,18 @@ export async function check(
       auditUrls(
         [url],
         (input, init) =>
-          dependencies.fetch(input, {
+          session.dependencies.fetch(input, {
             ...init,
             signal: AbortSignal.timeout(2 * MINUTE),
           }),
         dependencies.inspect,
       ),
   )).flat();
+  // After the last request, because any answer counts.
+  for (const network of manifest.unknown_networks) {
+    add("network_unknown", network);
+  }
+  await session.saveNetworks();
   const audit = summarize(entries);
   for (const { url, status } of entries) {
     if (status !== "clean" && status !== "out_of_scope") {
