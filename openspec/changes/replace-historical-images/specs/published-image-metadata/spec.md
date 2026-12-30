@@ -29,6 +29,10 @@ The replacement SHALL cover every referenced image under a reusable upload name,
 - **WHEN** the audit of a referenced original ends with a warning
 - **THEN** it is replaced like a flagged one
 
+#### Scenario: Image also used in other text
+- **WHEN** the text of a place, an event, a city or a submission holds the URL of a planned original
+- **THEN** its references are not replaced, so that the scheduled cleanup keeps it, and it stays open as an exception
+
 #### Scenario: Original used only by a rejected submission
 - **WHEN** a flagged original is referenced only by a rejected submission
 - **THEN** its reference is replaced and its original is retired, and the submission stays rejected
@@ -111,7 +115,7 @@ An original SHALL be destroyed only when, in a fresh check, all its planned refe
 - **THEN** that original is not destroyed
 
 ### Requirement: A reused upload name can close a retired URL
-A retired URL of an upload name that answers 200 SHALL be accepted only on proof that the name was used again after its original lost its last reference: another `asset_id`, a clean stored original of the new image, and, at the retired URL, exactly the bytes of the equivalent rendition of the new image. If any proof is missing or cannot be exact, the URL SHALL stay unresolved. No other name SHALL have this exception.
+A retired URL of an upload name that answers 200 SHALL be accepted only on proof that the name was used again after its original lost its last reference: another `asset_id`, a clean stored original of the new image, and, at the retired URL, exactly the bytes of the equivalent rendition of the new image, themselves clean. If any proof is missing or cannot be exact, the URL SHALL stay unresolved. No other name SHALL have this exception.
 
 #### Scenario: Same photo uploaded again
 - **GIVEN** an upload was destroyed and the same file was uploaded again through the current preset
@@ -127,7 +131,7 @@ A retired URL of an upload name that answers 200 SHALL be accepted only on proof
 - **THEN** the URL is unresolved
 
 #### Scenario: Incomplete evidence
-- **WHEN** there is only a 200, a new version, a timeout, a redirect, or a new image that is not clean
+- **WHEN** there is only a 200, a new version, a timeout, a redirect, a new image that is not clean, or matching bytes that are not clean
 - **THEN** the URL is unresolved
 
 #### Scenario: Root image still served

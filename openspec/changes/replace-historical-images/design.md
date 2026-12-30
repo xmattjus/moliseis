@@ -82,7 +82,7 @@ Commands: `plan`, `replace`, `accept`, `retire`, `check`. All but `plan`, `accep
 3. **Identity.** Each URL is resolved with `originalUrl` of the audit tool, not with a new parser. It must name this cloud and a listed image, and its version must be the listed one. A hotlink is out of scope, counted and listed privately. Any other unresolved form, `is_ambiguous_managed_image_url`, or another version stops the plan.
 4. **Classification.** Each original is downloaded once and audited as in 2A. The working set is every referenced upload under `content_submissions/`, clean or not, and every other original that is not `clean`. A `submissions/` copy that is not clean stops the plan: that is a 2A defect, not a historical image.
 5. **Counts.** References, distinct URLs, originals and rows add up, and the hotlinks are the difference.
-6. **Limits.** A format outside the verified list, more than the size or pixel limits, a signed URL, or a row in `external_event_image_uploads` for a planned root name marks that original as blocked before anything changes. The last one would let the importer handle the same image.
+6. **Limits.** A format outside the verified list, more than the size or pixel limits, a signed URL, a row in `external_event_image_uploads` for a planned root name, or a Cloudinary URL inside other text (see the gate) that names it marks that original as blocked before anything changes. The importer could handle the same image, and the scheduled cleanup does not see a reference in other text: it is the row that protects such an upload, so the row must not change.
 
 For each planned original the tool then asks for its details, one call each. The listing does not give the two facts that only this answer has: the derived URLs that were really delivered, and the `etag`. The MD5 of the saved file must equal the `etag`, so the saved file is the stored original and not something from a cache.
 
@@ -131,7 +131,7 @@ One transaction, with short lock and statement timeouts:
 
 1. For a submission, lock its `content_submissions` row `for update`, the lock of promotion and of every asset RPC. For the catalogue there is no parent that promotion locks, so lock the `media` rows.
 2. In a new statement, read and lock the current rows of the holder that name the expected image, by its name and not by the planned URL. The expected image is the original or, for a correction, the copy that the manifest records. The place or event comes from the promotion link read under the lock.
-3. Compare them with the plan: same IDs, URLs and parents. Any difference ends the transaction without a write, as `references_changed`.
+3. Compare them with the plan: same IDs, URLs and parents. Any difference, or a new reference in other text, ends the transaction without a write, as `references_changed`.
 4. Check that the copy has a `submissions/` name that no row uses, and check its window.
 5. Update `url`, `width` and `height` everywhere, and `mime_type` on assets. Where the old asset URL is an upload name and `source_receipt` is null, store there the old URL, dimensions, MIME and duration.
 
@@ -199,9 +199,10 @@ An upload name is the hash of a file, so a user can bring it back after the dest
 
 1. the Admin API returns, for the name, an `asset_id` other than the recorded one, and every other point of the gate held for the original. The new image is then a later upload, whether the tool or the scheduled cleanup destroyed the old one;
 2. the stored original of the new image, requested with the **new** version, has the MD5 of its `etag` and is `clean`;
-3. the retired URL returns exactly the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and only the version replaced by the new one, or added where there was none.
+3. the retired URL returns exactly the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and only the version replaced by the new one, or added where there was none;
+4. those bytes are `clean` in the audit.
 
-The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. The equivalent URL has a version that no CDN held before the reuse, so its bytes come from the new, clean image. If the retired URL returns the same bytes, it exposes nothing else.
+The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. Point 4 covers an equivalent URL that the CDN holds from before the reuse, because somebody guessed the new version: two equal stale answers would pass point 3. The app names a file by its hash, so the old and the new image are normally the same photo, and metadata is what this change has to remove.
 
 An unresolved reuse usually ends by itself: nothing can reference the new upload, so the scheduled cleanup removes it after its own 48 hours, and the URL answers 404. That is an open entry, not a reason to wait or to shorten a grace period.
 
@@ -235,7 +236,7 @@ Stripping removes credits and conditions of use from the file. Database credits 
 
 **Window.** The session starts after the cleanup of the day has ended, and sends no replacement or destroy in the 30 minutes before its next start. That leaves about 22 hours. The tool reads from the database that the job is active, that its last scheduled run is complete and ended, that no other run started in the last 10 minutes, and when the job starts next. The cron is neither suspended nor changed, and nobody sends a manual cleanup.
 
-If a session runs into the cleanup anyway, nothing is lost. The cleanup can only destroy an upload whose holders are all replaced, and each of those was saved, copied and checked first. Its lookup then finds it gone, and its URLs are checked as usual.
+If a session runs into the cleanup anyway, nothing is lost. The cleanup can only destroy an upload whose holders are all replaced, and each of those was saved, copied and checked first. Its lookup then finds it gone, and its URLs are checked as usual. This also holds while the pilot is open or after an interruption, and no protection from the cleanup is needed: the pilot measures root names, which the cleanup never touches, and 2A already measured upload names. So the authorization to replace the last reference of an upload is also the consent to its destruction, and the runbook says so.
 
 **Budget**, for the census of 30 December:
 
