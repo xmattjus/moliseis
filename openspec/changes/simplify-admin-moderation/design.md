@@ -1,0 +1,139 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. The facts that shape the approach:
+
+- `AdminSubmissionEditorViewModel` mixes six responsibilities: the opening and its authority, the admission of operations, field editing, Save with its recovery, photos, and moderation. 5 of its 12 operations belong to the removed functions. They account for about 450 of its 3,081 lines, so the removal alone does not solve the size.
+- One fact, "may the editor write to the remote submission, and if not why", is held in many places: `AdminEditorRecoveryState` (8 values), `remoteUnavailable`, `requiresFieldDecision`, `recoveryObservation`, `retryableUpdateAttempt`, `correctableCreateAttempt`, five of the ten values of `AdminSavePhase`, and `hydrationError` and `fieldWriteIntent` in the session. They are written separately and can disagree. After a photo is refused with `NOT_FOUND`, `remoteUnavailable` is true while `recoveryState` stays `none`: Save is blocked, but the editor body shows no message.
+- The remote status, version token and photos are copied from the session baseline into the ViewModel. The photos are there twice (`assets` and `completeAssetObservation`), and their count once more in the session.
+- `simplify-admin-editor-ownership` (archived 2026-12-23) listed the split as a non-goal and kept the editor application-owned. This change replaces the non-goal. It keeps that ownership and its reasons.
+- Production on 2026-12-30, read-only: 331 source records and 313 imported submissions, at most one per record. No ignored record, no link target, no pending submission with a linked record. No snapshot differs from its record, and no watermark from the current state. 17 records link to an event that no submission links to, so `event_id` cannot be derived.
+- Every imported submission has the source URL in its notes. 18 records have no source URL. They are the ones without a submission.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Each fact has one owner, and what the operator sees is derived from it.
+- Each file of the editor can be read and changed on its own.
+- The number of production lines falls. Moving code is not a result by itself.
+
+**Non-Goals:**
+
+- A different lifetime for the editor, a new state management library, or a shared framework for other features. The parts serve this editor only.
+- Changing the Save protocol: the version token, the idempotent Create, the read-back after an unknown outcome, and the choice between local and remote fields stay.
+- Splitting `admin_submission_editor_screen.dart` beyond what the removal and the new calls need.
+- Editing the archived changes and the migrations already applied.
+
+## Decisions
+
+### 1. Two pull requests: first remove, then split
+
+The first removes the functions from the app, the server and the database. The second changes only the app: it consolidates the state and splits the ViewModel. AGENTS.md normally asks for one pull request per change. Here deleted lines and moved lines in one diff could not be reviewed, and the second pull request must not need new server behavior.
+
+The split comes second, so that no removed code has to be moved first.
+
+### 2. The importer proposes once, and the database enforces it
+
+`ingest_external_event` receives the identity, the source URL, the event values, the notes and the technical user. It inserts the record with `on conflict do nothing`:
+
+- new record: it checks the technical user and inserts the submission, in the same transaction;
+- existing record: it returns the ID of the pending submission, if there is one, and writes nothing.
+
+It returns `submission_id` and `created`. The importer still needs the pending ID for a known event, because a later observation can bring the first image. The image claim does not change.
+
+A full unique index on `content_submissions.external_event_record_id` replaces the one limited to pending rows. The existing checks on dates stay the authority. The function keeps the refusal of a missing start, which a general check cannot express.
+
+*Alternative:* update a pending submission that nobody has edited. Refused: it needs the snapshot to know whether someone edited it, and the source never changed an imported event in three months.
+
+### 3. Remove the snapshots, not only the functions
+
+The migration drops, from `external_event_records`: `normalized`, `normalization_version`, `moderation_hash`, the three `proposed_*` columns, `metadata`, `metadata_version` and `ignored_at`. From `content_submissions`: `external_normalized`, `external_normalization_version`, `external_moderation_hash` and `target_event_id`. What stays is the identity, `source_url`, `event_id`, the timestamps, the origin of the submission and the image claim.
+
+Nothing reads these columns after the removal. Categories, organizers and warnings are already in the submission notes. Without hashes, `external_event_normalization.ts` has no use: `import_logic.ts` keeps the limits and trimming of name and city, normalizes them to NFC itself, and uses `validateSubmissionDates` as today.
+
+What is lost: the original values of a submission that the operator edited afterwards. The operator exports the columns before the migration.
+
+*Alternative:* keep the columns without writing them. Refused: columns that nobody writes are the next thing that nobody understands.
+
+### 4. Imported submissions are rejected like the others
+
+`reject_external_event_submission` and the guard on `app.external_resolution` existed to advance the watermark. Both go away, and `changeStatus` uses its pending-only update for every submission. A trigger still keeps `external_event_record_id` immutable.
+
+`promote_content_submission` keeps its three business parameters. For an imported submission it links the record with `event_id is null` as a condition, and raises an error if no row matches. The new function is written from the latest definition, in `20261227100000_add_submission_image_copies.sql`.
+
+### 5. One migration and a short window
+
+One migration replaces the functions and drops the old functions and columns. Between the migration and the deploy of the two Edge Functions, the Admin and the importer fail. Only the operator uses the Admin, the importer runs at 22:00 and 23:00 UTC, and a missed run is recovered by the next one. The public submission does not use these objects.
+
+*Alternative:* a compatible migration, then a second one that drops. It avoids a window of minutes that no user can see, and costs a third pull request and temporary overloads.
+
+The migration stops, changing nothing, if a record is ignored, a submission has a link target, a record has two submissions, or a pending submission has a linked record.
+
+### 6. The editor: one ViewModel, five parts
+
+`AdminSubmissionEditorViewModel` stays the only `ChangeNotifier` and the only entry in `dependencies.dart`. It exposes the parts, and the widgets call them directly, for example `editor.photos.requestAdd(...)`. There are no forwarding methods.
+
+| File in `view_models/` | Class | Owns |
+| --- | --- | --- |
+| `admin_submission_editor_view_model.dart` | `AdminSubmissionEditorViewModel` | Opening, authority, leaving, reading the detail, choosing between local and remote fields |
+| `admin_editor_operations.dart` | `AdminEditorOperations` | The seven operations: admission, reservation, last result, release, stop after an assertion |
+| `admin_editor_fields.dart` | `AdminEditorFields` | Field changes, event time rules, coordinates, validation, conversion to the request |
+| `admin_editor_save.dart` | `AdminEditorSave` | Save, its continuation, the read-back and the progress |
+| `admin_editor_photos.dart` | `AdminEditorPhotos` | Picking, adding and removing photos, capacity |
+| `admin_editor_moderation.dart` | `AdminEditorModeration` | Publish and Reject |
+
+The parts are plain classes. They share the session, the operations and one notification callback. A part does not call another part, with one exception: Save asks the fields for the captured request. Only the operations class knows about reservations. Only the ViewModel knows how authority begins and ends, and it gives the parts one check, "is this work still current".
+
+*Alternative:* several ViewModels, each with its own listeners. It is the usual answer, and it would be right if the parts were independent. Here Save, photos and moderation exclude each other, lose authority together, and the decision area needs all of them in the same frame. Separate notifiers would need a fourth object to keep them consistent. The parts give the same division of the code with one notification.
+
+*Alternative:* Dart `part` files or mixins. Refused: they divide the file and leave one class with all the private state.
+
+### 7. One owner for each fact
+
+The session (`AdminEditorSession`) already owns the account, the fields, the baseline and the write in progress. It becomes the only owner of what is known about the remote submission:
+
+| Fact | Today | After |
+| --- | --- | --- |
+| Why remote changes are blocked | The places listed in Context | One sealed value, `AdminEditorBlock`, or nothing |
+| Status, version token and dates | Session baseline and ViewModel | The last detail read, in the session |
+| Remote photos | Two lists and one count | One list in the session, absent when it is not verified |
+| Progress of Save | `AdminSavePhase`, 10 values | Not started, running at a step, or ended as completed, partial or failed |
+| Whether the submission is imported | `AdminExternalEvent`, 8 fields | One boolean of `AdminSubmission` |
+
+`AdminEditorBlock` has these cases: reading or read failed; comparison required, with the comparison when it is current; remote submission final; missing; access denied; detail not usable; outcome of a write unknown, with whether a retry is allowed. Each case carries its own data, so a retry permission without an unknown write cannot exist.
+
+Two facts stay separate on purpose. A comparison that was required must survive a failed read, so the session keeps "a choice is still due" until the operator chooses. The write in progress stays as it is, because the read-back needs its exact fields and token.
+
+The message of the Save progress comes from the block first and from the progress second. "Conflict" and "unknown outcome" are therefore no longer stored twice.
+
+`confirmedFields` covers a remote confirmation that the session refuses to record. It is removed if the tests of task 5.3 show that no supported path reaches it. Otherwise it becomes a case of the unknown write.
+
+### 8. The tests move with their part
+
+The behavior does not change, so the assertions do not change, except for the wording of block messages where the spec adds one. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
+
+### 9. Remove the cut-over tools
+
+`supabase/tools/external_event_*`, `audit_external_events.ts`, `backfill_external_events.ts`, `migrate_external_events*`, `normalization_version_migration*` and `export_external_event_history.sql` use the dropped columns and served a cut-over that ended in October 2026. They go away with their tests, their part of `supabase/tools/README.md`, and the runbook that CI may read. Two parts of the runbook are still useful, the activation and the stop of the daily import. They move to the README.
+
+## Risks / Trade-offs
+
+- [EventiMolise corrects an event that was already imported, and nobody notices] → Accepted by the owner. It never happened in three months. The notes keep the source address.
+- [An event rejected by mistake is never proposed again] → The operator can create it by hand from the source address in the rejected submission.
+- [The dropped columns cannot be recovered from the database] → Export them first, and check the counts in the migration.
+- [A race or a recovery path breaks during the split] → The split starts from green tests, moves one part per commit, and leaves the assertions unchanged. The admission matrix, reopening, authority and recovery suites run after each part. The native test runs at the end.
+- [The parts become a second layer of indirection] → No interfaces, no forwarding and no base class. If a part does not make the code simpler, it stays in the ViewModel and this file says why.
+- [`replace-historical-images` is still in progress and its tool reads the source records] → It reads whole rows, so it keeps working. Do not deploy the migration between the plan and the final verification of one of its runs.
+- [PR #97 mentions the link target] → It is on hold and will be rewritten after this change.
+
+## Migration Plan
+
+1. The operator installs an app build with the first pull request. It works with the old server, because it reads less and sends no removed option.
+2. Choose a moment outside 22:00–23:59 UTC. Export the columns of decision 3, with the row IDs, to a private file. Exclude all other columns of the submissions.
+3. Apply the migration, then deploy `admin-content-submissions` and `import-external-events`.
+4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run.
+5. Release the second pull request with any later app build. It needs no server step.
+
+Rollback: before step 3, install the earlier app. After step 3, fix forward. The old server code needs columns that no longer exist, so a return means a new migration that adds them and fills them from the export.
