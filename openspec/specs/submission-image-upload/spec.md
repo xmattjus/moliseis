@@ -95,7 +95,15 @@ When the uploaded image of a new association no longer exists, the server SHALL 
 - **THEN** the server responds with `ASSET_COPY_UNAVAILABLE`, writes nothing, and does not treat the timeout as proof of absence
 
 ### Requirement: Copies of submissions that are not created are limited
-Before copying the images of a new Public submission, the server SHALL reserve them against two hourly limits, per user and shared by all users, enforced by the database also for concurrent requests. Creating the submission SHALL release its reservation. The shared limit and a cleanup run SHALL fit together in the hourly limit of the Cloudinary Admin API, which other callers also use. A replay SHALL reserve nothing, and a refusal SHALL copy nothing and consume no quota.
+Before copying the images of a new Public submission, the server SHALL reserve them against two hourly limits, per user and shared by all users, enforced by the database also for concurrent requests. Creating the submission SHALL release its reservation. The shared limit and a cleanup run SHALL fit together in the hourly limit of the Cloudinary Admin API, which other callers also use. No replay or refusal SHALL consume daily quota. Those decided before copying SHALL reserve and copy nothing.
+
+#### Scenario: Outcome known from the initial lookup
+- **WHEN** the initial lookup finds a replay or an exhausted daily quota
+- **THEN** the server answers without reserving or copying any image
+
+#### Scenario: Outcome decided after the reservation
+- **WHEN** a concurrent replay, a late refusal for the daily quota or a failure is decided after the images were reserved or copied
+- **THEN** the reservation counts against the hourly limits until it expires, one hour after it was made, and any unreferenced copy is left to the cleanup of `submission-image-retention`
 
 #### Scenario: Batch with a missing photo sent again and again
 - **WHEN** a user keeps sending a submission with valid photos and one that no longer exists
@@ -115,4 +123,4 @@ Before copying the images of a new Public submission, the server SHALL reserve t
 
 #### Scenario: Release fails
 - **WHEN** the submission was created but its reservation cannot be released
-- **THEN** the server still answers that it was created
+- **THEN** the server still answers that it was created, and the reservation expires by itself

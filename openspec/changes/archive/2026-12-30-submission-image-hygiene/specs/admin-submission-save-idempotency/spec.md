@@ -3,17 +3,22 @@
 ## MODIFIED Requirements
 
 ### Requirement: Staged association replay uses an exact uploaded receipt
-For Admin staged Save, one parent plus the canonical upload identity of the receipt SHALL identify one association, which references the server copy of the receipt's image. A match with other dimensions, MIME or duration is a conflict. Under parent serialization, matching replay SHALL return the existing lowest-ID match before pending/capacity rejection and without a new copy. It SHALL NOT impose global URL uniqueness or alter Public batch behavior.
+For Admin staged Save, one parent plus the canonical upload identity of the receipt SHALL identify one association. New ones reference a server copy; legacy ones keep their stored asset. A match with other dimensions, MIME or duration is a conflict. A replay found before copying SHALL make no copy. Under parent serialization, matching replay SHALL return the existing lowest-ID match before pending/capacity rejection. It SHALL NOT impose global URL uniqueness or alter Public batch behavior.
 
 #### Scenario: Association response lost then parent moderated
 - **GIVEN** the exact receipt was associated before its response was lost
 - **WHEN** the same receipt replays after the parent became final
-- **THEN** the existing association and its copy are returned without changing the final submission
+- **THEN** the existing association and its stored asset, a server copy or the upload of a legacy association, are returned without a new copy and without changing the final submission
 
 #### Scenario: Concurrent same receipt at capacity
 - **GIVEN** four associations exist and two requests carry the same new receipt
 - **WHEN** they run concurrently
 - **THEN** exactly one additional association is created and replay returns it rather than consuming a sixth slot
+
+#### Scenario: Replay found after copying
+- **GIVEN** two requests with the same new receipt both found no association and copied the image
+- **WHEN** the second reaches the serialized operation after the first committed
+- **THEN** replay returns the first association, and the second copy stays unreferenced for the cleanup of `submission-image-retention`
 
 #### Scenario: Re-upload after a concurrent commit
 - **GIVEN** request A committed the association while request B, with the same receipt, was refused as unavailable
