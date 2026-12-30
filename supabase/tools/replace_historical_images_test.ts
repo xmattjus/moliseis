@@ -2852,6 +2852,7 @@ Deno.test("review: a saved file lost in both folders holds back only its origina
     smallWorld(world);
     await world.run("plan");
     const { file } = (await original(world, root)).original;
+    const saved = await Deno.readFile(`${folders[0]}/${file}`);
     for (const folder of folders) await Deno.remove(`${folder}/${file}`);
     cloudinary.add("SENTINELnew", photo("new"));
     database.add("media", "place:9", cloudinary.url("SENTINELnew", "jpg"));
@@ -2862,6 +2863,9 @@ Deno.test("review: a saved file lost in both folders holds back only its origina
     await world.run("retire", "--execute");
     assert(cloudinary.images.has(root));
     assertEquals(cloudinary.count("destroy"), 2);
+    // It comes back from a copy of the disk.
+    await Deno.writeFile(`${folders[0]}/${file}`, saved);
+    assertEquals((await world.run("plan")).blocked, {});
   });
 });
 
@@ -2920,10 +2924,15 @@ Deno.test("review: the extract keeps every field about an author", async () => {
     "XMP-iptcCore:CreatorWorkTelephone": "e",
     "IPTC:Contact": "f",
   };
+  // Neither a program nor an address of the author is evidence of a right.
+  const others = {
+    "XMP-xmp:CreatorTool": "g",
+    "XMP-iptcCore:CreatorCity": "h",
+  };
   await withWorld(async (world) => {
     world.cloudinary.add(
       root,
-      photo("root", { ...gps, ...author, "XMP-xmp:CreatorTool": "g" }),
+      photo("root", { ...gps, ...author, ...others }),
     );
     world.database.add("media", "place:1", world.cloudinary.url(root, "jpg"));
     await world.run("plan");
@@ -3204,4 +3213,134 @@ Deno.test("review: each phase counts all of its calls", async () => {
   assertEquals(await least(replaced, "retire"), 16);
   assertEquals(await least(replaced, "check"), 5);
   assertEquals(await least(replaced, "replace", "--correct", 1), 4);
+});
+
+Deno.test("review: nobody can hold an original back with an unusual request", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary } = world;
+    await replaced(world);
+    const odd = `${cloudinary.url(root)}.jxl`;
+    cloudinary.images.get(root)!.derived.add(odd);
+    assertEquals((await world.run("retire", "--execute")).originals, {
+      retired: 2,
+    });
+    const { urls } = await original(world, root);
+    assertEquals(
+      urls.find(({ url }) => url === odd)?.closed?.as,
+      "unavailable",
+    );
+  });
+});
+
+Deno.test("review: only an error of the statement decides about its holder", async () => {
+  const cases: [string, unknown, Record<string, number>][] = [
+    // The row itself: the others go on, and a plain run does not try it again.
+    ["23514", { database_23514: 1, replaced: 1 }, {}],
+    // Somebody has a lock: it is tried again.
+    ["55P03", { outcome_unknown: 1, replaced: 1 }, { replaced: 1 }],
+  ];
+  for (const [code, expected, later] of cases) {
+    await withWorld(async (world) => {
+      const { database } = world;
+      smallWorld(world);
+      await world.run("plan");
+      world.overrides = {
+        store: {
+          cleanupWindow: database.cleanupWindow,
+          snapshot: database.snapshot,
+          replace: (request) =>
+            request.expected === root
+              ? Promise.reject(
+                Object.assign(new Error("SENTINEL"), {
+                  name: "PostgresError",
+                  code,
+                }),
+              )
+              : database.replace(request),
+        },
+      };
+      assertEquals(
+        (await world.run("replace", "--execute")).outcomes,
+        expected,
+      );
+      world.overrides = {};
+      assertEquals((await world.run("replace", "--execute")).outcomes, later);
+    });
+  }
+});
+
+Deno.test("review: a folder of another plan is not written over", async () => {
+  await withWorld(async (world) => {
+    const { folders } = world;
+    smallWorld(world);
+    await world.run("plan");
+    const path = `${folders[1]}/provenance.json`;
+    const other = JSON.stringify({ plan_id: "another", originals: [] });
+    await Deno.writeTextFile(path, other);
+    await Deno.remove(`${folders[1]}/manifest.json`);
+    assertEquals(await world.run("plan"), "folders_differ");
+    assertEquals(await Deno.readTextFile(path), other);
+  });
+});
+
+Deno.test("review: a URL that nobody could ask before the destroy is not counted", async () => {
+  await withWorld(async (world) => {
+    await replaced(world);
+    world.cloudinary.destroy(upload("a"));
+    assertEquals((await world.run("retire", "--execute")).never_served, 0);
+  });
+});
+
+Deno.test("review: the gate needs the exact URL of every row", async () => {
+  await withWorld(async (world) => {
+    await replaced(world);
+    await editManifest(world, ({ originals }) => {
+      const { holders, urls } = originals.find(({ public_id }) =>
+        public_id === root
+      )!;
+      // A text that is none of the four forms, as an escaped letter.
+      const { url } = holders[0].rows[0];
+      holders[0].rows[0].url = url.replace("root1", "roo%741");
+      assert(!urls.some(({ url }) => url === holders[0].rows[0].url));
+    });
+    assertEquals((await world.run("retire")).outcomes, {
+      ready: 1,
+      urls_missing: 1,
+    });
+  });
+});
+
+Deno.test("review: the URLs of a reused name are not retired", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary } = world;
+    await replaced(world);
+    cloudinary.destroy(upload("a"));
+    cloudinary.add(upload("a"), { label: "again" });
+    const url = cloudinary.url(upload("a"), "jpg", "w_300");
+    cloudinary.images.get(upload("a"))!.derived.add(url);
+    await world.run("retire", "--execute");
+    const { urls } = await original(world, upload("a"));
+    assert(!urls.some((known) => known.url === url));
+  });
+});
+
+Deno.test("review: an original that is found again loses its old proofs", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary } = world;
+    await replaced(world);
+    await world.run("retire", "--execute");
+    cloudinary.add(root, photo("root"), {
+      assetId: (await original(world, root)).asset_id,
+    });
+    cloudinary.fault = ({ kind }) =>
+      kind === "destroy"
+        ? Response.json({ error: {} }, { status: 500 })
+        : undefined;
+    await world.run("retire", "--execute");
+    const { gone_at, urls } = await original(world, root);
+    assertEquals([gone_at, urls.every(({ closed }) => closed === null)], [
+      null,
+      true,
+    ]);
+  });
 });

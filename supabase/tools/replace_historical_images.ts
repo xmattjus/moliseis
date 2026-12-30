@@ -439,6 +439,15 @@ async function openManifest(
   if (manifest.project !== target.project || manifest.cloud !== target.cloud) {
     throw new Stop("wrong_target");
   }
+  for (const [index, folder] of folders.entries()) {
+    if (found[index]) continue;
+    // The wrong folder: its files can be the only ones of another plan.
+    const extract = await Deno.readTextFile(`${folder}/provenance.json`)
+      .catch(() => null);
+    if (extract !== null && !extract.includes(manifest.plan_id)) {
+      throw new Stop("folders_differ");
+    }
+  }
   if (restore) {
     for (const { original, blocked } of manifest.originals) {
       const copies = [
@@ -1174,17 +1183,22 @@ function blockingUrl(
     deliveryUrl(cloud, name, version)
   );
   for (const url of urls) {
-    if (SIGNED.test(url)) reasons.add("signed_url");
-    else if (
-      !URL.canParse(url) ||
-      !forms.includes((originalUrl(url) ?? "").replace(/\/v\d+\//, "/v1/"))
+    if (SIGNED.test(url)) {
+      reasons.add("signed_url");
+      continue;
+    }
+    const { hostname } = URL.canParse(url) ? new URL(url) : { hostname: "" };
+    const image = hostname === "res.cloudinary.com" ? originalUrl(url) : "";
+    // Null is an unusual form, that anybody can request: it has its own 404.
+    if (
+      image !== null && !forms.includes(image.replace(/\/v\d+\//, "/v1/"))
     ) reasons.add("derived_url");
   }
   return [...reasons];
 }
 
 const RIGHTS =
-  /:(Artist|Author|XPAuthor|By-line|By-lineTitle|Contact|Contributor|Creator(?!Tool)\w*|Credit|CreditLine|Copyright|CopyrightFlag|CopyrightInfoURL|CopyrightNotice|CopyrightOwner\w*|CopyrightStatus|ImageCreator\w*|ImageSupplier\w*|Instructions|License|Licensor\w*|Marked|Owner|OwnerName|CameraOwnerName|Rights|Source|SpecialInstructions|UsageTerms|WebStatement|AttributionName|AttributionURL)$/;
+  /:(Artist|Author|XPAuthor|By-line|By-lineTitle|Contact|Contributor|Creator(?:Work\w+)?|Credit|CreditLine|Copyright|CopyrightFlag|CopyrightInfoURL|CopyrightNotice|CopyrightOwner\w*|CopyrightStatus|ImageCreator\w*|ImageSupplier\w*|Instructions|License|Licensor\w*|Marked|Owner|OwnerName|CameraOwnerName|Rights|Source|SpecialInstructions|UsageTerms|WebStatement|AttributionName|AttributionURL)$/;
 
 function evidenceOf(
   record: Record<string, unknown>,
@@ -1604,10 +1618,12 @@ const sourceOf = (manifest: Manifest, original: Original): Original =>
       holder.entry === original.superseded
     )!.original;
 
-/** An error of the statement itself, not of the connection, a lock or a timeout. */
-function isDefinite(error: unknown): boolean {
+/** The code of an error of a statement, empty for one of the connection. */
+function databaseCode(error: unknown): string {
   const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
-  return name === "PostgresError" && !/^(40|53|55|57)/.test(String(code));
+  return name === "PostgresError" && /^\w{5}$/.test(String(code))
+    ? String(code)
+    : "";
 }
 
 /** One transaction, then the rows: an answer alone proves nothing. */
@@ -1660,8 +1676,15 @@ async function commit(
       : state.kind === "original";
     if (failure !== null && unchanged) {
       if (again) continue;
+      const code = databaseCode(failure);
       // For example a missing permission: the next holder would fail like it.
-      if (isDefinite(failure)) throw failure;
+      if (/^(25|28|42)/.test(code)) throw failure;
+      // A value or a rule of these rows: the next holder can still pass.
+      if (/^(22|23|P0)/.test(code)) {
+        holder.problem = `database_${code}`;
+        await session.save();
+        return holder.problem;
+      }
     }
     if (outcome === "replaced") {
       // An Admin deleted the photo right after: the extract still needs its URL.
@@ -2203,23 +2226,24 @@ async function closeUrls(
   }
 }
 
-/** Adds the renditions that somebody requested after the plan. */
+/** Adds what somebody requested after the plan. False if it is gone already. */
 async function addDeliveredUrls(
   session: Session,
   original: Original,
-): Promise<void> {
+): Promise<boolean> {
   const { public_id, urls, blocked } = original;
   const { image } = await session.ask((common) =>
     readCloudinaryImageDetails({ ...common, publicId: public_id })
   );
-  if (!image || image.assetId !== original.asset_id) return;
+  if (!image || image.assetId !== original.asset_id) return false;
   const added = image.derivedUrls.filter((url) =>
     !urls.some((known) => known.url === url)
   );
-  if (added.length === 0) return;
+  if (added.length === 0) return true;
   urls.push(...added.map((url) => retiredUrl(url, true)));
   blocked.push(...blockingUrl(session.manifest.cloud, public_id, added));
   await session.save();
+  return true;
 }
 
 /** Records which URLs worked: a 404 of one that never did proves little. */
@@ -2313,8 +2337,8 @@ async function retireBatch(
     2 * (LOOKUP_WAITS_MS.length + 1) + 1 + 4 * uploads + stored.length,
   );
   for (const original of stored) {
-    await addDeliveredUrls(session, original);
-    if (original.destroys.length === 0) {
+    const served = await addDeliveredUrls(session, original);
+    if (served && original.destroys.length === 0) {
       await recordServedBefore(session, original);
     }
   }

@@ -176,6 +176,8 @@ once, and saves the originals. It changes nothing remote.
 2. Read `blocked`. Those originals and their rows stay as they are, and keep the
    change open: find the cause now. `text` and `import` can be solved in the
    database, and a new `plan` clears them; the others need a decision of the owner.
+   `new_hotlinks` are URLs of other sites that no earlier `plan` had. Read them in
+   `hotlinks` of `manifest.json`, privately: `check` accepts them after this plan.
 3. Read `plan_used_percent`: the session needs the bandwidth of a few thousand
    requests and up to one transformation for each copy.
 4. **Record `plan_id` and the counts in #69, before any `--execute`.** `check`
@@ -345,7 +347,7 @@ lost: go on another day, after its run. Keep both folders.
 | `folder_incomplete`, `manifest_missing` | One folder lost its files: check that the right volumes are mounted, then `plan` restores it from the other. If neither has them, see [Loss of both folders](#loss-of-both-folders) |
 | `saved_file_missing`, `saved_file_damaged` | A saved original is lost in one folder: `plan` restores it from the other. If it is lost in both, `plan` blocks that original as `saved_file`: it must not be destroyed |
 | `folders_not_empty` | No manifest is left, but other files are: they can be the only copies. Never delete them for a new plan. See [Loss of both folders](#loss-of-both-folders), and use two new folders. Only if no `plan_id` was ever recorded in #69, they are of a first `plan` that did not end: nothing was changed, so delete them and repeat |
-| `folders_differ` | The folders differ by more than one write: one is an old copy. Find out which has the later `counter` and why; move the other away as a whole, then `plan`. Never mix their files |
+| `folders_differ` | The folders differ by more than one write: one is an old copy. Find out which has the later `counter` and why; move the other away as a whole, then `plan`. The same if a folder is of another plan. Never mix their files |
 | `manifest_corrupt`, `manifest_incompatible`, `manifest_unreadable` | Move that manifest away, never edit it, then `plan` restores it from the other folder |
 | `counts_differ` | The rows and their counts do not agree. Repeat; if it stays, stop |
 | `reference_ambiguous`, `reference_to_another_account` | A row has a URL that does not tell its image. Find it with the preflight of step 1.4 of the 2A runbook, and solve it before anything else |
@@ -374,6 +376,9 @@ Among the `outcomes` of `replace` and `retire`:
 | `copy_too_recent` | A superseded copy: repeat one hour after it was made |
 | `identity` | Its name holds another image or version: it is never destroyed. Find out who changed it |
 | `destroy_refused`, `still_stored` | The original still exists. Find the cause, then repeat |
+
+`database_…` is a rule of the database that refused the new values of that entry:
+it stays open, and `--entry` tries again after the cause is known.
 
 `never_served` of `retire` counts the URLs that already did not answer with the
 image before the destroy: for them a 404 proves less. Record it with the counts.
@@ -411,7 +416,11 @@ one is open:
 ## A wrong copy after its replacement
 
 Never write an old URL back. Before the first destroy the original still exists,
-and after it the saved file is the only source, but the way is the same:
+and after it the saved file is the only source, but the way is the same.
+
+**If you did not see the end of a second run of `--correct`, look at the entry in
+`manifest.json` before any of these commands**: when its rows already have the new
+copy as `new_url`, it is done, and another `--correct` would refuse the good copy.
 
 ```sh
 historical plan
@@ -422,9 +431,8 @@ historical replace --correct <entry> --execute
 
 The first run makes a new copy from the saved file and changes no row. The second
 one moves every row of the wrong copy, also the media of a later promotion, which
-`plan` finds. If you did not see the end of the second run, look at the entry in
-`manifest.json` before you repeat it: when its rows already have the new copy as
-`new_url`, it is done, and another run would refuse the good copy. The wrong copy was already delivered, so `retire --execute` destroys
+`plan` finds. The wrong copy was
+already delivered, so `retire --execute` destroys
 it like an original, one hour after it was made, and `check` stays open until its
 URLs are closed. `manifest.json` has the entry of a row: search it by its URL.
 
@@ -497,6 +505,7 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    if (extract.cloud !== env("CLOUD_NAME")) throw new Error("another account");
    console.log(JSON.stringify({ images, extract }));
    TS
+   : "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}" "${PGPASSWORD:?}"
    cd "$first" && psql
    ```
 
