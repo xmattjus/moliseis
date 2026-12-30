@@ -67,7 +67,9 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 
 - [x] 5.1 Run `dart format` on the changed files, `flutter analyze` and the full autonomous suite as CI does. Verify that all pass, and that only the changes listed under Tests in design.md touched existing assertions. Repeated after 3.11.
 - [x] 5.2 Run `openspec validate optimize-content-list-rendering --strict` and compare the implementation with the delta spec. Verify that each scenario has a named test or a recorded manual check. Repeated after 3.11.
-- [ ] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the focus ring on every surface, the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
+- [x] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the focus ring on every surface, the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
+
+  The owner approved them on 30 December 2026, at `bdfe6ba`. They are in a review page linked from the PR, because images could not be uploaded to it.
 - [ ] 5.4 On a physical Android phone, check press feedback and corner animation, the brief dimming while a favourite is stored, and one TalkBack pass over a list row, a card and the Post action. Record what was observed in the PR, and any missing check as NOT VERIFIED.
 
 ## 6. Performance acceptance on a physical device (after group 5, on the final commit)
