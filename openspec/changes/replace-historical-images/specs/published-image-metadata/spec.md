@@ -184,11 +184,17 @@ Before it changes the references of an original, the replacement SHALL save priv
 #### Scenario: Copy missing after a restore
 - **GIVEN** a photo was removed after its replacement, the cleanup destroyed its copy, and a restore brings its old row back
 - **WHEN** the operator follows the recovery step
-- **THEN** the row is reported as not recovered, and is neither published nor open to promotion with a missing image
+- **THEN** the photo is reported privately as not recovered, and no live row holds its old URL before clients can read the database
+- **AND** a pending submission can be promoted only without that photo
+
+#### Scenario: Old name used again before the restore
+- **GIVEN** such a photo had an upload name, and another person has uploaded an image under it
+- **WHEN** a client reads the media, or its deletion is cleared later
+- **THEN** neither the retired URL nor the other image is delivered, and the name does not count as a reference for the cleanup
 
 #### Scenario: Incomplete mapping after a restore
 - **WHEN** a restored row names a retired original that the private mapping does not hold
-- **THEN** the recovery is reported as failed, and the cleanup does not resume
+- **THEN** its URL is taken out of the live rows, the recovery is reported as incomplete, and the cleanup does not resume until the owner has decided on that photo
 
 #### Scenario: Outcome published
 - **WHEN** an outcome is written to the repository, an issue or a pull request
