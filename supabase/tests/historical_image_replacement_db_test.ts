@@ -978,6 +978,92 @@ Deno.test("a wrong copy is corrected after a promotion published it", async () =
   });
 });
 
+Deno.test("a lock or an error of the database never changes a row", async () => {
+  await withSession(async ({ sql, submission, world, store, upload }) => {
+    const asset = await insertAsset(sql, submission.id, upload("root", "a"));
+    await world.run("plan");
+    const { url } = await row(sql, "submissions_assets", asset);
+    await withConnections(async (holder, replacer) => {
+      world.overrides = {
+        store: {
+          ...createStore(replacer),
+          cleanupWindow: store.cleanupWindow,
+        },
+      };
+      // Somebody keeps the lock: it gives up after ten seconds, then tries again.
+      const started = Date.now();
+      await holder.begin(async (tx) => {
+        await tx`select 1 from public.content_submissions where id = ${submission.id} for update`;
+        const pending = createStore(replacer).replace({
+          key: `submission:${submission.id}`,
+          expected: "root",
+          correction: false,
+          rows: [],
+          copy: { url, width: 1, height: 1, created_at: "" },
+          cloud,
+        });
+        const error = await assertRejects(() => pending, Error);
+        assertEquals((error as { code?: string }).code, "55P03");
+      });
+      assert(Date.now() - started < 20_000);
+      // A definite error is no reason to go on with the next holder.
+      await replacer`set default_transaction_read_only = on`;
+      assertEquals(
+        await world.run("replace", "--execute"),
+        "unexpected PostgresError 25006",
+      );
+    });
+    assertEquals((await row(sql, "submissions_assets", asset)).url, url);
+  });
+});
+
+Deno.test("a restore after an interrupted correction finds the accepted copy", async () => {
+  await withSession(async ({ sql, submission, world, upload, shown }) => {
+    const asset = await insertAsset(
+      sql,
+      submission.id,
+      upload(newUploadId(), "photo"),
+    );
+    const backup = await backupOf(sql, "submissions_assets");
+    await world.run("plan");
+    await world.run("replace", "--execute");
+    await world.run("replace", "--correct", 1, "--execute");
+    await world.acceptAll();
+    // The promotion commits between the two runs of the correction.
+    assertEquals((await promote(sql, submission.id)).outcome, "created");
+    realTime(world);
+    assertEquals(
+      (await world.run("replace", "--correct", 1, "--execute")).outcomes,
+      { references_changed: 1 },
+    );
+    await world.run("plan");
+    const { url: wrong } = await row(sql, "submissions_assets", asset);
+    await world.run("replace", "--execute");
+    assertEquals((await row(sql, "submissions_assets", asset)).url, wrong);
+    assertEquals(
+      (await world.run("replace", "--correct", 1, "--execute")).outcomes,
+      { replaced: 1 },
+    );
+    const { url } = await row(sql, "submissions_assets", asset);
+    world.time += 61 * 60_000;
+    await world.run("retire", "--execute");
+    await world.run("retire", "--execute");
+    assertEquals(
+      (await world.run("check", "--plan-id", await planId(world))).exceptions,
+      {},
+    );
+
+    await restore(sql, "submissions_assets", backup);
+    const { results } = await recover(sql, world);
+    assertEquals(results, { [`submissions_assets ${asset}`]: "recovered" });
+    assertEquals((await row(sql, "submissions_assets", asset)).url, url);
+    assertEquals(
+      new Set(Object.values(await shown())),
+      new Set(["copy of photo"]),
+    );
+  });
+});
+
 /** Steps 3 to 5 of the runbook, in one connection as in one session of psql. */
 async function recover(sql: Sql, world: World, extract?: unknown) {
   const { images } = await listAllCloudinaryImages({

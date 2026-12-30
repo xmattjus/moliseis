@@ -414,8 +414,14 @@ async function openManifest(
   ];
   const [first, second] = found;
   if (!first && !second) {
-    if (restore) return null;
-    throw new Stop("manifest_missing");
+    if (!restore) throw new Stop("manifest_missing");
+    // Files of another plan can be the only ones left: never write over them.
+    for (const folder of folders) {
+      for await (const { name } of Deno.readDir(folder)) {
+        if (name !== "lock") throw new Stop("folders_not_empty");
+      }
+    }
+    return null;
   }
   if ((!first || !second) && !restore) throw new Stop("folder_incomplete");
   if (first && second) {
@@ -432,14 +438,16 @@ async function openManifest(
     throw new Stop("wrong_target");
   }
   if (restore) {
-    for (const { original } of manifest.originals) {
+    for (const { original, blocked } of manifest.originals) {
       const copies = [
         await readSaved(folders[0], original),
         await readSaved(folders[1], original),
       ];
       const intact = copies[0] ?? copies[1];
-      if (!intact) throw new Stop("saved_file_missing");
-      if (copies.includes(null)) {
+      const known = blocked.indexOf("saved_file");
+      if (known >= 0) blocked.splice(known, 1);
+      if (!intact) blocked.push("saved_file");
+      else if (copies.includes(null)) {
         await writeBoth(folders, original.file, intact);
       }
     }
@@ -975,6 +983,7 @@ type Options = { project: string };
 /** One command: its manifest, and the Admin API calls that are left. */
 class Session {
   allowance: CloudinaryAllowance | null = null;
+  askedAt = 0;
 
   constructor(
     readonly dependencies: Dependencies,
@@ -1016,6 +1025,7 @@ class Session {
     try {
       const answer = await call({ config, fetchImpl: fetch });
       this.allowance = answer.allowance;
+      this.askedAt = this.dependencies.now();
       return answer;
     } catch (error) {
       if (!(error instanceof CloudinaryAdminError)) throw error;
@@ -1032,7 +1042,10 @@ class Session {
    * that the app and the others can need in the same hour.
    */
   async phase(calls: number): Promise<void> {
-    if (this.allowance === null) await this.ask(readCloudinaryUsage);
+    // Others use the calls too, for example while this tool waits.
+    if (this.dependencies.now() - this.askedAt > MINUTE) {
+      await this.ask(readCloudinaryUsage);
+    }
     const { remaining, renewsAt } = this.allowance!;
     if (remaining < calls + RESERVE) {
       throw new Stop(`allowance_low renews_at=${renewsAt}`);
@@ -1119,6 +1132,15 @@ const isAccepted = (copy: Copy) =>
 
 // plan -----------------------------------------------------------------------
 
+const retiredUrl = (url: string, delivered: boolean): RetiredUrl => ({
+  url,
+  delivered,
+  served_before: null,
+  asked_before: false,
+  closed: null,
+  statuses: [],
+});
+
 function retiredUrls(
   cloud: string,
   { publicId, version, format }: CloudinaryStoredImage,
@@ -1131,14 +1153,7 @@ function retiredUrls(
       if (!urls.has(url)) urls.set(url, false);
     }
   }
-  return [...urls].map(([url, delivered]) => ({
-    url,
-    delivered,
-    served_before: null,
-    asked_before: false,
-    closed: null,
-    statuses: [],
-  }));
+  return [...urls].map(([url, delivered]) => retiredUrl(url, delivered));
 }
 
 /** A URL whose removal nobody can prove, among those that were delivered. */
@@ -1162,7 +1177,7 @@ function blockingUrl(
 }
 
 const RIGHTS =
-  /:(Artist|Author|By-line|By-lineTitle|Creator|CreatorWorkEmail|CreatorWorkURL|Credit|CreditLine|Copyright|CopyrightFlag|CopyrightInfoURL|CopyrightNotice|CopyrightOwner\w*|CopyrightStatus|ImageCreator\w*|ImageSupplier\w*|Instructions|License|Licensor\w*|Marked|Owner|Rights|Source|SpecialInstructions|UsageTerms|WebStatement|AttributionName|AttributionURL)$/;
+  /:(Artist|Author|XPAuthor|By-line|By-lineTitle|Contact|Contributor|Creator(?!Tool)\w*|Credit|CreditLine|Copyright|CopyrightFlag|CopyrightInfoURL|CopyrightNotice|CopyrightOwner\w*|CopyrightStatus|ImageCreator\w*|ImageSupplier\w*|Instructions|License|Licensor\w*|Marked|Owner|OwnerName|CameraOwnerName|Rights|Source|SpecialInstructions|UsageTerms|WebStatement|AttributionName|AttributionURL)$/;
 
 function evidenceOf(
   record: Record<string, unknown>,
@@ -1207,6 +1222,8 @@ function assignRows(manifest: Manifest, current: Current): void {
     removed: false,
   });
   for (const original of manifest.originals) {
+    // The rows of a wrong copy belong to the holder that corrects it.
+    if (original.superseded !== null) continue;
     const groups = Map.groupBy(
       byName.get(original.public_id) ?? [],
       ({ holder }) => holder,
@@ -1216,6 +1233,9 @@ function assignRows(manifest: Manifest, current: Current): void {
       const state = stateOf(original, holder, current);
       if (state.kind === "replaced") {
         settle(holder, state, current);
+        for (const row of holder.rows) {
+          row.parent = byKey.get(rowKey(row))?.parent ?? row.parent;
+        }
         // For example the media of a promotion after the replacement.
         for (const row of byName.get(nameOfCopy(state.copy.url)) ?? []) {
           if (!holder.rows.some((each) => rowKey(each) === rowKey(row))) {
@@ -1255,16 +1275,7 @@ function assignRows(manifest: Manifest, current: Current): void {
     for (const { url } of byName.get(original.public_id) ?? []) {
       const known = original.urls.find((each) => each.url === url);
       if (known) known.delivered = true;
-      else {
-        original.urls.push({
-          url,
-          delivered: true,
-          served_before: null,
-          asked_before: false,
-          closed: null,
-          statuses: [],
-        });
-      }
+      else original.urls.push(retiredUrl(url, true));
     }
   }
 }
@@ -1415,7 +1426,10 @@ export async function plan(
   }
 
   assignRows(manifest, current);
-  manifest.hotlinks = [...new Set(current.hotlinks)];
+  const hotlinks = [...new Set(current.hotlinks)];
+  const newHotlinks =
+    hotlinks.filter((url) => !manifest.hotlinks.includes(url)).length;
+  manifest.hotlinks = hotlinks;
   for (const original of manifest.originals) {
     original.blocked = original.blocked.filter((reason) =>
       reason !== "text" && reason !== "import"
@@ -1441,6 +1455,7 @@ export async function plan(
     references: snapshot.rows.length,
     distinct_urls: snapshot.totals.urls,
     hotlinks: current.hotlinks.length,
+    new_hotlinks: newHotlinks,
     in_scope: current.references.length,
     referenced_images: names.size,
     stored_images: listing.images.length,
@@ -1514,6 +1529,8 @@ async function checkCopy(
     }
   }
   await session.save();
+  // Now, or after a crash a person would accept an older list.
+  await writeList(session);
 }
 
 /** A new copy, from the saved file only, recorded before any check. */
@@ -1577,6 +1594,12 @@ const sourceOf = (manifest: Manifest, original: Original): Original =>
       holder.entry === original.superseded
     )!.original;
 
+/** An error of the statement itself, not of the connection, a lock or a timeout. */
+function isDefinite(error: unknown): boolean {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  return name === "PostgresError" && !/^(40|53|55|57)/.test(String(code));
+}
+
 /** One transaction, then the rows: an answer alone proves nothing. */
 async function commit(
   session: Session,
@@ -1588,15 +1611,20 @@ async function commit(
   const { store } = session.dependencies;
   for (let again = true;; again = false) {
     await session.requireWindow();
+    const written = holder.rows.filter(({ removed }) => !removed);
     let outcome: string;
+    let failure: unknown = null;
     try {
       outcome = await store.replace({
         key: holder.key,
         expected: wrong ? nameOfCopy(wrong.url) : original.public_id,
         correction: wrong !== null,
-        rows: holder.rows.filter(({ removed }) => !removed).map((
-          { table, id, parent, url },
-        ) => ({ table, id, parent, url: wrong?.url ?? url })),
+        rows: written.map(({ table, id, parent, url }) => ({
+          table,
+          id,
+          parent,
+          url: wrong?.url ?? url,
+        })),
         copy: {
           url: copy.url,
           width: copy.width,
@@ -1605,8 +1633,9 @@ async function commit(
         },
         cloud: session.manifest.cloud,
       });
-    } catch {
+    } catch (error) {
       outcome = "outcome_unknown";
+      failure = error;
     }
     const current = await session.read();
     const state = stateOf(original, holder, current);
@@ -1618,8 +1647,18 @@ async function commit(
     const unchanged = wrong
       ? state.kind === "replaced" && state.copy === wrong
       : state.kind === "original";
-    if (outcome === "outcome_unknown" && unchanged && again) continue;
-    if (outcome === "replaced") return "references_changed";
+    if (failure !== null && unchanged) {
+      if (again) continue;
+      // For example a missing permission: the next holder would fail like it.
+      if (isDefinite(failure)) throw failure;
+    }
+    if (outcome === "replaced") {
+      // An Admin deleted the photo right after: the extract still needs its URL.
+      settle(holder, state, current);
+      for (const row of written) row.new_url = copy.url;
+      await session.save();
+      return state.kind === "removed" ? "replaced" : "references_changed";
+    }
     if (outcome === "copy_too_old") {
       copy.state = "abandoned";
       await session.save();
@@ -1704,6 +1743,15 @@ export async function replace(
     return { executed: false, ...replacementCounts(session, current) };
   }
 
+  // A correction that committed, but whose answer and rows nobody read.
+  const committed = options.correct !== undefined &&
+    holdersOf(manifest).some(({ original, holder }) => {
+      const state = stateOf(original, holder, current);
+      return holder.entry === options.correct && state.kind === "replaced" &&
+        holder.rows.some(({ removed, new_url }) =>
+          !removed && new_url !== state.copy.url
+        );
+    });
   // The rows are read again after any interruption, so that the extract has the
   // new URL of a replacement whose answer nobody recorded.
   for (const { original, holder } of holdersOf(manifest)) {
@@ -1725,7 +1773,9 @@ export async function replace(
   };
 
   if (options.correct !== undefined) {
-    outcomes.push(await correct(session, current, options.correct));
+    outcomes.push(
+      committed ? "replaced" : await correct(session, current, options.correct),
+    );
     return await report();
   }
 
@@ -1806,6 +1856,35 @@ async function correct(
     copy !== wrong && (copy.state === "made" || copy.state === "checked")
   );
   if (!candidate) {
+    // Before anything else, so that it is retired whatever happens to its rows.
+    const name = nameOfCopy(wrong.url);
+    if (!manifest.originals.some(({ public_id }) => public_id === name)) {
+      const { image } = await session.ask((common) =>
+        readCloudinaryImageDetails({ ...common, publicId: name })
+      );
+      if (image === null) throw new Stop("copy_missing");
+      const delivered = [...new Set([wrong.url, ...image.derivedUrls])];
+      manifest.originals.push({
+        asset_id: image.assetId,
+        public_id: name,
+        version: image.version,
+        format: image.format,
+        etag: image.etag,
+        created_at: image.createdAt,
+        original: original.original,
+        audit: "copy",
+        look_at: [],
+        blocked: blockingUrl(manifest.cloud, name, delivered),
+        evidence: null,
+        holders: [],
+        urls: retiredUrls(manifest.cloud, image, delivered),
+        pilot: false,
+        gate_held: false,
+        destroys: [],
+        gone_at: null,
+        superseded: entry,
+      });
+    }
     wrong.state = "refused";
     await session.save();
     const copy = await makeCopy(session, original, holder, ["correction"]);
@@ -1817,35 +1896,6 @@ async function correct(
   if (candidate.state !== "checked") return holder.problem!;
   if (!isAccepted(candidate)) return "needs_person";
 
-  const name = nameOfCopy(wrong.url);
-  if (!manifest.originals.some(({ public_id }) => public_id === name)) {
-    const { image } = await session.ask((common) =>
-      readCloudinaryImageDetails({ ...common, publicId: name })
-    );
-    if (image === null) throw new Stop("copy_missing");
-    const delivered = [...new Set([wrong.url, ...image.derivedUrls])];
-    manifest.originals.push({
-      asset_id: image.assetId,
-      public_id: name,
-      version: image.version,
-      format: image.format,
-      etag: image.etag,
-      created_at: image.createdAt,
-      original: original.original,
-      audit: "copy",
-      look_at: [],
-      blocked: blockingUrl(manifest.cloud, name, delivered),
-      evidence: null,
-      holders: [],
-      urls: retiredUrls(manifest.cloud, image, delivered),
-      pilot: false,
-      gate_held: false,
-      destroys: [],
-      gone_at: null,
-      superseded: entry,
-    });
-    await session.save();
-  }
   return await commit(session, original, holder, candidate, wrong);
 }
 
@@ -1956,8 +2006,11 @@ async function gate(
     deliveryUrl(cloud, public_id, undefined, format),
     deliveryUrl(cloud, public_id, version),
     deliveryUrl(cloud, public_id, version, format),
-    ...original.holders.flatMap(({ rows }) =>
-      rows.filter(({ url, new_url }) => url !== new_url).map(({ url }) => url)
+    // A row that was found later can have come with a copy, not the original.
+    ...original.holders.flatMap(({ rows, copies }) =>
+      rows.map(({ url }) => url).filter((url) =>
+        !copies.some((copy) => copy.url === url)
+      )
     ),
   ];
   if (!needed.every((url) => recorded.has(url))) failures.push("urls_missing");
@@ -2144,6 +2197,25 @@ async function closeUrls(
   }
 }
 
+/** Adds the renditions that somebody requested after the plan. */
+async function addDeliveredUrls(
+  session: Session,
+  original: Original,
+): Promise<void> {
+  const { public_id, urls, blocked } = original;
+  const { image } = await session.ask((common) =>
+    readCloudinaryImageDetails({ ...common, publicId: public_id })
+  );
+  if (!image || image.assetId !== original.asset_id) return;
+  const added = image.derivedUrls.filter((url) =>
+    !urls.some((known) => known.url === url)
+  );
+  if (added.length === 0) return;
+  urls.push(...added.map((url) => retiredUrl(url, true)));
+  blocked.push(...blockingUrl(session.manifest.cloud, public_id, added));
+  await session.save();
+}
+
 /** Records which URLs worked: a 404 of one that never did proves little. */
 async function recordServedBefore(
   session: Session,
@@ -2230,9 +2302,12 @@ async function retireBatch(
 ): Promise<void> {
   const { now } = session.dependencies;
   const uploads = batch.filter(KINDS[1]).length;
-  await session.phase(2 * (LOOKUP_WAITS_MS.length + 1) + 1 + 4 * uploads);
   const stored = batch.filter(({ gone_at }) => gone_at === null);
+  await session.phase(
+    2 * (LOOKUP_WAITS_MS.length + 1) + 1 + 4 * uploads + stored.length,
+  );
   for (const original of stored) {
+    await addDeliveredUrls(session, original);
     if (original.destroys.length === 0) {
       await recordServedBefore(session, original);
     }
@@ -2291,6 +2366,10 @@ export async function retire(
         { urls },
       ) => urls.map(({ closed }) => closed?.as ?? "open")),
     ),
+    // A 404 now proves little for a URL that was already not served before.
+    never_served: manifest.originals.flatMap(({ urls }) => urls).filter((
+      { asked_before, served_before },
+    ) => asked_before && served_before !== 200).length,
     unknown_networks: manifest.unknown_networks.length,
   });
   if (!options.execute) {
@@ -2305,8 +2384,17 @@ export async function retire(
   for (const { original, holder } of holdersOf(manifest)) {
     settle(holder, stateOf(original, holder, current), current);
   }
-  await session.save();
   await session.requireWindow();
+  // A lookup that was wrong once must not end the retirement of an image.
+  const gone = manifest.originals.filter(({ gone_at }) => gone_at !== null);
+  await session.phase(1);
+  const images = await session.lookup(gone);
+  for (const original of gone) {
+    if (!isPlanned(original, images.get(original.public_id))) continue;
+    original.gone_at = null;
+    for (const url of original.urls) url.closed = null;
+  }
+  await session.save();
   if (manifest.pilot_closed_at === null) {
     const batch = await pilotBatch(session, outcomes);
     if (batch.length > 0) await retireBatch(session, batch, outcomes);
@@ -2335,6 +2423,11 @@ export async function retire(
     );
   }
   // The last pass, also over what an earlier run left open.
+  const openUploads =
+    manifest.originals.filter((original) =>
+      original.gone_at !== null && !isRetired(original) && KINDS[1](original)
+    ).length;
+  if (openUploads > 0) await session.phase(2 * openUploads);
   await closeUrls(
     session,
     manifest.originals.filter(({ gone_at }) => gone_at !== null),
@@ -2409,6 +2502,7 @@ export async function check(
     }
   }
 
+  const known = manifest.unknown_networks.length;
   for (const original of manifest.originals) {
     const about = original.public_id;
     for (const reason of original.blocked) add(`blocked_${reason}`, about);
@@ -2440,9 +2534,12 @@ export async function check(
       manifest.unknown_networks.push(...unknownNetworks);
     }
   }
-  for (const network of new Set(manifest.unknown_networks)) {
+  manifest.unknown_networks = [...new Set(manifest.unknown_networks)];
+  for (const network of manifest.unknown_networks) {
     add("network_unknown", network);
   }
+  // Nothing closes until the tool can ask it, also when it answers no more.
+  if (manifest.unknown_networks.length > known) await session.save();
   const extract = new TextDecoder().decode(pretty(provenance(manifest)));
   for (const folder of folders) {
     const saved = await Deno.readTextFile(`${folder}/provenance.json`)

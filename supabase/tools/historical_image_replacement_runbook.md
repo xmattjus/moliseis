@@ -185,7 +185,8 @@ once, and saves the originals. It changes nothing remote.
    original:
 
    ```sh
-   digests() { (cd "${1:?}" && find . -type f ! -name lock -exec sha256sum {} + | sort -k2); }
+   digests() { (cd "${1:?}" && find . -type f ! -name lock ! -name compare.tsv ! -name exceptions.json \
+     -exec sha256sum {} + | sort -k2); }
    diff <(digests "$first") <(digests "$second") && echo "same files" &&
      jq '.originals | length' "$second/provenance.json"
    ```
@@ -342,7 +343,8 @@ lost: go on another day, after its run. Keep both folders.
 | `workspace_missing`, `workspace_not_private`, `folders_not_separate` | Both folders must exist with mode 700, and neither can be in the other |
 | `workspace_in_use` | Another command is running on these folders. A crash frees them |
 | `folder_incomplete`, `manifest_missing` | One folder lost its files: check that the right volumes are mounted, then `plan` restores it from the other. If neither has them, see [Loss of both folders](#loss-of-both-folders) |
-| `saved_file_missing`, `saved_file_damaged` | A saved original is lost in one folder: `plan` restores it from the other. If it is lost in both, the original must not be destroyed |
+| `saved_file_missing`, `saved_file_damaged` | A saved original is lost in one folder: `plan` restores it from the other. If it is lost in both, `plan` blocks that original as `saved_file`: it must not be destroyed |
+| `folders_not_empty` | No manifest is left, but other files are: they can be the only copies. Never delete them for a new plan. See [Loss of both folders](#loss-of-both-folders), and use two new folders |
 | `folders_differ` | The folders differ by more than one write: one is an old copy. Find out which has the later `counter` and why; move the other away as a whole, then `plan`. Never mix their files |
 | `manifest_corrupt`, `manifest_incompatible`, `manifest_unreadable` | Move that manifest away, never edit it, then `plan` restores it from the other folder |
 | `counts_differ` | The rows and their counts do not agree. Repeat; if it stays, stop |
@@ -357,21 +359,40 @@ lost: go on another day, after its run. Keep both folders.
 | `entry_missing`, `entry_not_replaced` | The number is not an entry, or it has no copy to correct |
 | `copy_missing` | The copy to correct is not on Cloudinary any more: stop, a row names it |
 | `list_missing`, `list_not_recognized`, `count_mismatch`, `pairs_mismatch` | Nothing was accepted. `replace` without options does not write the list: run `replace --execute` for a new one, and compare again |
-| `unexpected …` | Not foreseen, and nothing private is printed. The same command can run again, but understand it before a second attempt with `--execute` |
+| `unexpected …` | Not foreseen, and nothing private is printed. After `PostgresError` comes the code of the database: `42501` is a missing permission, and nothing was written. The same command can run again, but understand it before a second attempt with `--execute` |
 
 Among the `outcomes` of `replace` and `retire`:
 
 | Code | What to do |
 |---|---|
-| `references_changed` | A promotion, an Admin or another text changed the references. Nothing was written: `plan`, then `replace` |
+| `references_changed` | A promotion, an Admin or another text changed the references. Nothing was written: `plan`, then `replace`. In a correction `plan`, then the same `--correct` again: a plain `replace` never moves its rows |
 | `copy_too_old`, `copy_already_used`, `copy_name_refused` | The copy was not used. Repeat for a new one |
 | `copy_not_clean`, `size_changed`, `frames_changed`, `refused_by_person` | The copy is not the same photo. Its entry stays open: `--entry` makes another |
-| `outcome_unknown` | Nobody knows whether the rows changed: the next run reads them |
+| `outcome_unknown` | No answer, or a lock held for too long: the next run reads the rows |
 | `needs_person` | It goes with the next group |
-| `holders_open`, `referenced`, `named_in_text`, `blocked`, `urls_missing` | The original is not ready, and is not destroyed |
+| `holders_open`, `referenced`, `named_in_text`, `blocked`, `urls_missing`, `saved_file`, `cleanup_window` | The original is not ready, and is not destroyed |
 | `copy_too_recent` | A superseded copy: repeat one hour after it was made |
 | `identity` | Its name holds another image or version: it is never destroyed. Find out who changed it |
 | `destroy_refused`, `still_stored` | The original still exists. Find the cause, then repeat |
+
+`never_served` of `retire` counts the URLs that already did not answer with the
+image before the destroy: for them a 404 proves less. Record it with the counts.
+
+Among the `exceptions` of `check`:
+
+| Code | What to do |
+|---|---|
+| `plan_id_differs` | Not the plan of #69. Stop: see [Loss of both folders](#loss-of-both-folders) |
+| `inventory_…`, `audit_total` | The rows cannot be read as a whole: the code is the one of the first table. Repeat if it can be a change in between |
+| `rows_not_replaced`, `extract_url_missing` | A row has another image than the recorded one: `plan`, then `replace` |
+| `copy_refused`, `copy_not_accepted` | A row has a copy that is wrong or that nobody accepted: [A wrong copy](#a-wrong-copy-after-its-replacement) |
+| `upload_referenced`, `reference_not_stored` | A new row has the name of an upload, or of no image. Find out who wrote it |
+| `original_stored`, `original_referenced`, `original_named_in_text`, `url_open` | Not retired yet: `retire`, and [An open URL](#an-open-url) |
+| `blocked_…` | The reason of section 2, step 2 |
+| `network_unknown` | See `unknown_networks` in [An open URL](#an-open-url) |
+| `saved_file_missing`, `extract_missing` | A folder lost a file: `plan` restores it from the other |
+| `audit_…` | A referenced image is not clean or could not be read. Repeat. If a copy stays not clean, it is [wrong](#a-wrong-copy-after-its-replacement); another image is new, and `plan` finds it |
+| `hotlink_not_reviewed` | A new URL of another site: `plan`, then look at it as in section 2 |
 
 ## An open URL
 
@@ -401,7 +422,9 @@ historical replace --correct <entry> --execute
 
 The first run makes a new copy from the saved file and changes no row. The second
 one moves every row of the wrong copy, also the media of a later promotion, which
-`plan` finds. The wrong copy was already delivered, so `retire --execute` destroys
+`plan` finds. If you did not see the end of the second run, look at the entry in
+`manifest.json` before you repeat it: when its rows already have the new copy as
+`new_url`, it is done, and another run would refuse the good copy. The wrong copy was already delivered, so `retire --execute` destroys
 it like an original, one hour after it was made, and `check` stays open until its
 URLs are closed. `manifest.json` has the entry of a row: search it by its URL.
 
@@ -416,7 +439,7 @@ other images of the account. `check` refuses the new ID.
 3. Otherwise rebuild the list of the lost entries from an independent source, such
    as a database backup from before the session: old URLs, row IDs and names.
    Compare it with the counts recorded in #69.
-4. A new `plan` can still replace the references that are left. For each rebuilt
+4. A new `plan`, in two new folders, can still replace the references that are left. For each rebuilt
    entry, every old URL must answer 404 on each network, and its name must be
    absent from a complete listing.
 5. Record as lost the rights evidence and the derived URLs that nobody can
@@ -442,6 +465,9 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    from public.submission_image_cleanup_runs
    where started_at > now() - interval '400 seconds';
    ```
+
+   The importer has no such table: with its secret changed no run can start, and
+   400 seconds are the longest that a function runs.
 
 2. **Isolate.** Restore to a **separate** database, repair it there, and bring only
    repaired rows to production. The separate one never replaces production,
@@ -471,8 +497,12 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    if (extract.cloud !== env("CLOUD_NAME")) throw new Error("another account");
    console.log(JSON.stringify({ images, extract }));
    TS
-   cd "$first" && psql "${RESTORED_DB_URL:?set the connection of the restored database}"
+   cd "$first" && psql
    ```
+
+   Before it, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` of the
+   restored database like the other credentials: a password in the command is
+   visible to the other processes.
 
    Do steps 3 to 5 in that one `psql` session. If the extract is lost, use
    `{"cloud": "<cloud>", "originals": []}`: every photo is then reported as not

@@ -1236,6 +1236,28 @@ Deno.test("a retired URL of a reused name stays open without the whole proof", a
     ]);
   }
 
+  // The right rendition, but from another network than the one that was asked.
+  {
+    const { cloudinary, old, urls, check } = await reusedUpload();
+    const rendition = new Uint8Array(
+      await (await cloudinary.fetch(urls[3].replace("//res.", "//resf."), {
+        redirect: "manual",
+      })).arrayBuffer(),
+    );
+    cloudinary.fault = ({ target }) =>
+      target.includes("//resc.") && target.includes("/w_400,c_fill/") &&
+        !target.includes(`/v${old.version}/`)
+        ? new Response(rendition, { headers: { "server-timing": "akam" } })
+        : undefined;
+    assertEquals(await check(), [
+      "reused",
+      "reused",
+      "reused",
+      "unresolved",
+      "reused",
+    ]);
+  }
+
   // Another upload takes the name after the first lookup and its audit.
   {
     const { cloudinary, check } = await reusedUpload();
