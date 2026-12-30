@@ -765,6 +765,13 @@ Deno.test({
       assertEquals(await verdict("corner.png", "kept.webp"), "same");
       await make("lost.webp", "@corner.png", "-alpha", "off", ...lossy);
       assertEquals(await verdict("corner.png", "lost.webp"), "transparency");
+      // A comment of the file is no difference, and stops no comparison.
+      const comment = ["-set", "comment", "A comment\nENDHDR"];
+      await make("commented.png", "@corner.png", ...comment);
+      assertEquals(await verdict("commented.png", "kept.webp"), "same");
+      await make("frames.gif", "xc:red", "xc:blue", ...comment);
+      await make("frames.webp", "@frames.gif", "-strip", ...lossy);
+      assertEquals(await verdict("frames.gif", "frames.webp"), "same");
       await make("added.webp", "@corner.png", ...lossy);
       assertEquals(await verdict("photo.png", "added.webp"), "transparency");
     }),
@@ -1354,6 +1361,37 @@ Deno.test("only --correct replaces a copy, with a new pair for a person", async 
   });
 });
 
+Deno.test("after a person refused a copy, only a person can accept another", async () => {
+  await withWorld(async (world) => {
+    smallWorld(world);
+    await world.run("plan");
+    world.comparison = new Error("could not run");
+    await world.run("replace", "--execute", "--entry", 1);
+    const list = `${world.folders[0]}/compare.tsv`;
+    const [header] = (await Deno.readTextFile(list)).split("\n");
+    await Deno.writeTextFile(list, `${header}\n`);
+    await world.run("accept", "--compared", list, "--count", 0);
+    // Now the comparison runs, and finds nothing.
+    world.comparison = {
+      frames: [1, 1],
+      same_size: true,
+      difference: 0,
+      same_transparency: true,
+    };
+    for (let copies = 0; copies < 2; copies++) {
+      const result = await world.run("replace", "--execute", "--entry", 1);
+      assertEquals([result.outcomes, result.to_compare], [{}, 1]);
+      // Also after that copy got too old.
+      world.time += 56 * 60_000;
+    }
+    assertEquals(world.database.replacements, []);
+    await world.run("replace", "--execute", "--entry", 1);
+    await world.acceptAll();
+    await world.run("replace", "--execute", "--entry", 1);
+    assertEquals(world.database.replacements.length, 1);
+  });
+});
+
 // retire ---------------------------------------------------------------------
 
 /** Every holder replaced, and nothing destroyed. */
@@ -1608,6 +1646,7 @@ Deno.test("an original shared with a holder that is not replaced stays", async (
       await world.run("replace", "--execute", "--entry", entry);
     }
     assertEquals(world.labels(), ["root", "upload", "root", "second"]);
+    await world.run("retire", "--execute");
     const result = await world.run("retire", "--execute");
     // It does not hold back the others, not even as the pilot.
     assertEquals(result.originals, { retired: 2, stored: 1 });
@@ -1929,8 +1968,15 @@ Deno.test("no other destroy is sent before the pilot closes", async () => {
     await world.run("retire", "--execute");
     assertEquals(destroyed(world).length, 2);
     served = false;
+    // Even then: the others need an authorization of their own.
+    const pilot = await world.run("retire", "--execute");
+    assertEquals([pilot.pilot_closed, pilot.originals], [true, {
+      retired: 2,
+      stored: 3,
+    }]);
+    assertEquals(destroyed(world).length, 2);
     const last = await world.run("retire", "--execute");
-    assertEquals([last.pilot_closed, last.originals], [true, { retired: 5 }]);
+    assertEquals(last.originals, { retired: 5 });
     assertEquals(new Set(destroyed(world)).size, 5);
   });
   // Without an upload that is ready, the root image alone is not the pilot.

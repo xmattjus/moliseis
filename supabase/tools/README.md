@@ -321,3 +321,20 @@ with the real database functions of a local Supabase.
 deno test --allow-env --allow-read --allow-write --allow-run=exiftool \
   supabase/tools/repair_submission_images_test.ts
 ```
+
+## Replacement of the historical images
+
+`replace_historical_images.ts` copies every historical photo without its
+metadata, moves the rows to the copy, then destroys the original. An operator
+runs it once, against production, and a destroyed original cannot be recovered:
+follow [its runbook](historical_image_replacement_runbook.md) step by step, which
+also says how to recover a database that was restored from an older backup.
+
+Its tests need no service. Those that use ExifTool and ImageMagick run only when
+both are granted. `supabase/tests/run_historical_image_replacement_db_test.sh`
+runs its transaction and the recovery on a local Supabase.
+
+```sh
+deno test --allow-env --allow-read --allow-write --allow-run=exiftool,convert \
+  supabase/tools/replace_historical_images_test.ts
+```

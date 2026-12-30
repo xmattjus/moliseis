@@ -330,15 +330,19 @@ export function provenance(manifest: Manifest) {
   return {
     plan_id: manifest.plan_id,
     cloud: manifest.cloud,
-    originals: manifest.originals.filter(({ superseded }) =>
-      superseded === null
-    ).map((original) => ({
+    originals: manifest.originals.map((original) => ({
       name: original.public_id,
       asset_id: original.asset_id,
+      // Before the closure, an image that still exists keeps its rows.
       destroy_requested: original.destroys.length > 0,
-      gone: original.gone_at !== null,
       ...original.evidence,
-      holders: original.holders.map(({ key, rows }) => ({ holder: key, rows })),
+      holders: original.holders.map(({ key, rows, copies }) => ({
+        holder: key,
+        rows,
+        // A backup can also bring back a copy that was corrected.
+        wrong_copies: copies.filter(({ state }) => state === "refused")
+          .map(({ url }) => url),
+      })),
     })),
   };
 }
@@ -857,6 +861,9 @@ async function render(
       `${format}:${path}`,
       // Only these can hold several frames, each only a part of the picture.
       ...(["gif", "webp"].includes(format) ? ["-coalesce"] : []),
+      // The header of the output would hold the comment of the file.
+      "+set",
+      "comment",
       "-auto-orient",
       "-profile",
       `icc:${profile}`,
@@ -1546,7 +1553,13 @@ async function makeCopy(
     state: "made",
     file: null,
     sha256: null,
-    look_at,
+    // A person refused one: only a person can say that this one is right.
+    look_at:
+      holder.copies.some(({ state, look_at }) =>
+          state === "refused" && look_at.length > 0
+        )
+        ? [...look_at, "refused_before"]
+        : look_at,
     accepted: false,
   };
   holder.copies.push(copy);
@@ -2299,10 +2312,12 @@ export async function retire(
     if (batch.length > 0) await retireBatch(session, batch, outcomes);
     if (batch.length === 0 || !batch.every(isRetired)) {
       outcomes.push("pilot_open");
-      return report();
+    } else {
+      manifest.pilot_closed_at = new Date(dependencies.now()).toISOString();
+      await session.save();
     }
-    manifest.pilot_closed_at = new Date(dependencies.now()).toISOString();
-    await session.save();
+    // The others need an authorization of their own, given after this result.
+    return report();
   }
 
   const ready: Original[] = [];

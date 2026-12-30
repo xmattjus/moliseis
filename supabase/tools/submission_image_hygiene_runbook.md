@@ -18,6 +18,10 @@ as its record: do not repeat them. These parts are still in use:
   import images still open, and `admin_api_allowance` in its step 1;
 - the [rollback](#rollback), which is now forward-only.
 
+The photos from before this change have
+[a runbook of their own](historical_image_replacement_runbook.md). Follow its
+last section also **before any restore of the database** from a backup.
+
 Section 3 is finished, so the private `evidence` folder has to be deleted, with
 the repair workspace and its original photos. That deletion is not recorded yet.
 
