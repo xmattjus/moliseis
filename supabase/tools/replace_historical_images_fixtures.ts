@@ -2,6 +2,21 @@
 // with its delivery networks, and a database in memory. Nothing is sent.
 import { createHash } from "node:crypto";
 
+import {
+  type CleanupWindow,
+  type Comparison,
+  type CurrentRow,
+  type Dependencies,
+  main,
+  type Manifest,
+  type Replacement,
+  replacementRefusal,
+  resolveReferences,
+  safeCode,
+  type Snapshot,
+  type Store,
+} from "./replace_historical_images.ts";
+
 export const cloud = "test";
 export const config = { cloudName: cloud, apiKey: "key", apiSecret: "secret" };
 export const delivery = `https://res.cloudinary.com/${cloud}/image/upload`;
@@ -351,4 +366,231 @@ export class FakeCloudinary {
     if (fault === "lost_answer") throw new TypeError(`lost ${url}`);
     return response;
   };
+}
+
+export const project = "abcdefghijklmnopqrst";
+
+/** The rows that the tool reads and writes. Its SQL has tests of its own. */
+export class FakeDatabase implements Store {
+  rows: CurrentRow[] = [];
+  submissions: Snapshot["submissions"] = [];
+  imports: string[] = [];
+  texts: string[] = [];
+  /** Added to a count of the database, to make it differ from the rows. */
+  hiddenRows = 0;
+  window: CleanupWindow = {
+    open: true,
+    reason: "open",
+    next_start: "2026-12-31T03:20:00.000Z",
+  };
+  replacements: Replacement[] = [];
+  /** What happens to an answer, or right before the transaction. */
+  fault: () => "lost_request" | "lost_answer" | undefined = () => undefined;
+  before: () => void = () => {};
+  now: () => number = Date.now;
+  // Easy to find in an output that must not have them.
+  #id = 987_000;
+
+  add(
+    table: CurrentRow["table"],
+    parent: string,
+    url: string,
+    values: Partial<CurrentRow> = {},
+  ): CurrentRow {
+    const row: CurrentRow = {
+      table,
+      id: ++this.#id,
+      parent,
+      url,
+      width: 640,
+      height: 480,
+      mime_type: table === "media" ? null : "image/jpeg",
+      deleted: false,
+      managed: null,
+      ambiguous: false,
+      ...values,
+    };
+    this.rows.push(row);
+    return row;
+  }
+
+  submission(id: number, status = "pending", target: string | null = null) {
+    this.submissions.push({ id, status, target });
+    return `submission:${id}`;
+  }
+
+  remove(row: CurrentRow): void {
+    this.rows.splice(this.rows.indexOf(row), 1);
+  }
+
+  snapshot = (): Promise<Snapshot> =>
+    Promise.resolve({
+      totals: {
+        media: this.rows.filter(({ table }) => table === "media").length +
+          this.hiddenRows,
+        submissions_assets: this.rows.filter(({ table }) =>
+          table !== "media"
+        ).length,
+        urls: new Set(this.rows.map(({ url }) => url)).size,
+      },
+      rows: this.rows.map((row) => ({
+        ...row,
+        managed:
+          /(content_submissions\/[0-9a-f]{64}|submissions\/[0-9a-f-]{36})/
+            .exec(row.url)?.[1] ?? null,
+      })),
+      submissions: structuredClone(this.submissions),
+      imports: [...this.imports],
+      texts: [...this.texts],
+    });
+
+  cleanupWindow = () => Promise.resolve(this.window);
+
+  replace = async (request: Replacement): Promise<string> => {
+    const fault = this.fault();
+    if (fault === "lost_request") throw new Error("lost SENTINEL connection");
+    this.before();
+    const refusal = replacementRefusal(request, await this.snapshot());
+    if (refusal) return refusal;
+    const age = this.now() - Date.parse(request.copy.created_at);
+    if (age >= 3_600_000 || age < -300_000) return "copy_too_old";
+    for (const { table, id } of request.rows) {
+      const row = this.rows.find((each) =>
+        each.table === table && each.id === id
+      )!;
+      const { url, width, height } = request.copy;
+      Object.assign(row, { url, width, height });
+      if (table !== "media") row.mime_type = "image/webp";
+    }
+    this.replacements.push(request);
+    if (fault === "lost_answer") throw new Error("lost SENTINEL connection");
+    return "replaced";
+  };
+}
+
+/** One session of an operator: two folders, a clock and every output. */
+export class World {
+  cloudinary = new FakeCloudinary();
+  database = new FakeDatabase();
+  time = Date.parse("2026-12-30T08:00:00Z");
+  sleeps: number[] = [];
+  comparison: Comparison | Error = {
+    frames: [1, 1],
+    same_size: true,
+    difference: 1.5,
+    same_transparency: true,
+  };
+  outputs: string[] = [];
+  /** Changes of the dependencies, for a real file or a real database. */
+  overrides: Partial<Dependencies> = {};
+
+  constructor(readonly folders: [string, string]) {
+    this.cloudinary.now = () => this.time;
+    this.database.now = () => this.time;
+  }
+
+  get dependencies(): Dependencies {
+    return {
+      config,
+      store: this.database,
+      fetch: this.cloudinary.fetch,
+      inspect: inspectFake,
+      compare: () =>
+        this.comparison instanceof Error
+          ? Promise.reject(this.comparison)
+          : Promise.resolve(this.comparison),
+      now: () => this.time,
+      sleep: (milliseconds) => {
+        this.time += milliseconds;
+        this.sleeps.push(milliseconds);
+        return Promise.resolve();
+      },
+      ...this.overrides,
+    };
+  }
+
+  /** The object that a command prints, or the code with which it stops. */
+  // deno-lint-ignore no-explicit-any
+  async run(command: string, ...options: (string | number)[]): Promise<any> {
+    try {
+      const result = await main(
+        [
+          command,
+          ...this.folders,
+          "--project",
+          project,
+          ...options.map(String),
+        ],
+        this.dependencies,
+      );
+      this.outputs.push(JSON.stringify(result));
+      return result;
+    } catch (error) {
+      const code = safeCode(error);
+      this.outputs.push(code);
+      return code;
+    }
+  }
+
+  async manifest(folder: 0 | 1 = 0): Promise<Manifest> {
+    return JSON.parse(
+      await Deno.readTextFile(`${this.folders[folder]}/manifest.json`),
+    ).body;
+  }
+
+  /** The label of the image that a row shows now. */
+  labels(): string[] {
+    return this.database.rows.map(({ url }) => {
+      const { references } = resolveReferences({
+        totals: { media: 1, submissions_assets: 0, urls: 1 },
+        rows: [{
+          ...this.database.rows[0],
+          table: "media",
+          url,
+        }],
+        submissions: [],
+        imports: [],
+        texts: [],
+      }, cloud);
+      const image = this.cloudinary.images.get(references[0]?.name);
+      return image ? decodeImage(image.bytes).label : "missing";
+    });
+  }
+
+  /** Accepts every waiting pair, as a person who found them all right. */
+  async acceptAll(): Promise<unknown> {
+    const compared = `${this.folders[0]}/compare.tsv`;
+    const lines = (await Deno.readTextFile(compared)).trim().split("\n");
+    return await this.run(
+      "accept",
+      "--compared",
+      compared,
+      "--count",
+      lines.length - 1,
+    );
+  }
+}
+
+/** Nothing that a command prints can name a photo, a row or a credential. */
+export const PRIVATE =
+  /SENTINEL|https?:|cloudinary\.com|submissions\/|[0-9a-f]{64}|\b987\d{3}\b|secret|\/tmp/;
+
+export async function withWorld(
+  test: (world: World) => Promise<void>,
+): Promise<void> {
+  const folders: [string, string] = [
+    await Deno.makeTempDir({ prefix: "historical-a-" }),
+    await Deno.makeTempDir({ prefix: "historical-b-" }),
+  ];
+  try {
+    const world = new World(folders);
+    await test(world);
+    for (const output of world.outputs) {
+      if (PRIVATE.test(output)) throw new Error(`Private output: ${output}`);
+    }
+  } finally {
+    for (const folder of folders) {
+      await Deno.remove(folder, { recursive: true }).catch(() => {});
+    }
+  }
 }

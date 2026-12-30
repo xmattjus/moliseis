@@ -427,7 +427,12 @@ const isSaved = (workspace: string, entry: Entry) =>
   readOriginal(workspace, entry).then(() => true, () => false);
 
 export function sameSize(
-  entry: Pick<Entry, "original">,
+  entry: {
+    original?: Pick<
+      NonNullable<Entry["original"]>,
+      "file" | "width" | "height"
+    >;
+  },
   width: unknown,
   height: unknown,
 ): boolean {
