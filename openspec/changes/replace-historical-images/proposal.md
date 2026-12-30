@@ -8,7 +8,7 @@ Photos referenced before change 2A of [#69](https://github.com/xmattjus/moliseis
 
 - A private, operator-run tool replaces every historical Cloudinary reference that is not proven clean, and every reference to a reusable upload name, with a sanitized copy. It covers hidden parents, deleted media and submissions of any status.
 - Each replacement is atomic, checks the values it expects under the lock that promotion takes, and keeps row identity, parents, status, credits, deletion state and Admin replay.
-- Each old original is destroyed only behind its own gate. Its removal is proved for storage and for every recorded delivery URL.
+- The tool destroys each old original only behind its own gate. Its removal is proved for storage and for every recorded delivery URL.
 - The retired-URL check gains one narrow alternative to HTTP 404, for an upload name that was used again by a different, clean image. The default stays 404 only.
 - A runbook covers one operator session, its interruption and its recovery. A fresh audit of every reference closes the change.
 

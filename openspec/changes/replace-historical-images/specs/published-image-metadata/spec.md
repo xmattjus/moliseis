@@ -86,8 +86,8 @@ The rows of one submission that use an original, with the media it was promoted 
 - **WHEN** a client that holds the old row synchronizes, and the media is later restored
 - **THEN** it stays hidden until then, and it returns with the copy and never with the retired URL
 
-### Requirement: A historical original is destroyed only behind its own gate
-An original SHALL be destroyed only when, in a fresh check, all its planned references hold accepted clean copies, no row or stored text names it, its saved file is intact, its retired URLs are recorded, and its name still holds the planned image. The destroy SHALL ask for CDN invalidation. Its removal SHALL be proved by a lookup and by every recorded URL, never by the answer alone. An original that fails SHALL stay open without holding back the others.
+### Requirement: The operator destroys a historical original only behind its own gate
+The operator's tool SHALL destroy an original only when, in a fresh check, all its planned references hold accepted clean copies, no row or stored text names it, its saved file is intact, its retired URLs are recorded, and its name still holds the planned image. It SHALL ask for CDN invalidation, and prove the removal by a lookup and by every recorded URL. An original that fails SHALL stay open without holding back the others. The cleanup keeps its own rules.
 
 #### Scenario: Remaining reference
 - **WHEN** any row, hidden or not, still names an original
@@ -108,7 +108,7 @@ An original SHALL be destroyed only when, in a fresh check, all its planned refe
 
 #### Scenario: First originals
 - **WHEN** the operator starts to retire originals
-- **THEN** one original at the root of the account and one upload are proved removed at every recorded URL before any other is destroyed
+- **THEN** one original at the root of the account and one upload are proved removed at every recorded URL before the tool destroys any other
 
 #### Scenario: Private record lost
 - **WHEN** the record of an original, its saved file or its list of retired URLs is missing after a restart
