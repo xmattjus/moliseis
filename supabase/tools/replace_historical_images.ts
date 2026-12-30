@@ -269,13 +269,21 @@ async function inParallel<T, R>(
   action: (item: T) => Promise<R>,
 ): Promise<R[]> {
   const results: R[] = new Array(items.length);
+  const failures: unknown[] = [];
   let next = 0;
   const worker = async () => {
-    for (let index = next++; index < items.length; index = next++) {
-      results[index] = await action(items[index]);
+    while (next < items.length && failures.length === 0) {
+      const index = next++;
+      try {
+        results[index] = await action(items[index]);
+      } catch (error) {
+        failures.push(error);
+      }
     }
   };
+  // Those that started end first: their answers can still name a network.
   await Promise.all(Array.from({ length: PARALLEL_DOWNLOADS }, worker));
+  if (failures.length > 0) throw failures[0];
   return results;
 }
 
@@ -1392,8 +1400,7 @@ export async function plan(
   folders: Folders,
   { project }: Options,
 ) {
-  const { config, store } = dependencies;
-  const cloud = config.cloudName;
+  const cloud = dependencies.config.cloudName;
   const old = await openManifest(folders, { project, cloud }, true);
   const manifest: Manifest = old ?? {
     plan_id: crypto.randomUUID(),
@@ -1407,7 +1414,19 @@ export async function plan(
     pilot_closed_at: null,
   };
   const session = new Session(dependencies, folders, manifest);
-  const snapshot = await store.snapshot();
+  try {
+    return await refresh(session, old !== null);
+  } catch (error) {
+    if (old || manifest.unknown_networks.length === 0) throw error;
+    // The first plan leaves no manifest when it stops, so nothing keeps it.
+    throw new Stop(`${safeCode(error)} network_not_saved`);
+  }
+}
+
+async function refresh(session: Session, refreshed: boolean) {
+  const { dependencies, folders, manifest } = session;
+  const { cloud } = manifest;
+  const snapshot = await dependencies.store.snapshot();
   const current: Current = {
     snapshot,
     ...resolveReferences(snapshot, cloud),
@@ -1448,7 +1467,7 @@ export async function plan(
       async (name) => {
         const image = listed.get(name)!;
         const audit = await auditStored(
-          session.dependencies,
+          dependencies,
           deliveryUrl(cloud, name, image.version),
         );
         if (!audit.bytes) throw new Stop("original_not_read");
@@ -1554,7 +1573,7 @@ export async function plan(
     .filter(({ removed }) => !removed);
   return {
     plan_id: manifest.plan_id,
-    refreshed: old !== null,
+    refreshed,
     references: snapshot.rows.length,
     distinct_urls: snapshot.totals.urls,
     hotlinks: current.hotlinks.length,

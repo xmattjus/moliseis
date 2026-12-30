@@ -3588,28 +3588,79 @@ Deno.test("review: a network named inside the proof of a reuse outlives a stop",
 });
 
 Deno.test("review: a network that a stopped plan saw stays known", async () => {
+  const cases = [
+    ["original_not_read", "the answer that stops it"],
+    ["original_not_read", "an answer that comes after the stop"],
+    ["identity_changed", "an answer before a later stop"],
+  ];
   for (const first of [true, false]) {
-    await withWorld(async (world) => {
-      const { cloudinary, database, folders } = world;
-      if (first) smallWorld(world);
-      else await replaced(world);
-      cloudinary.add("SENTINELnew", photo("new"));
-      database.add("media", "place:9", cloudinary.url("SENTINELnew", "jpg"));
-      cloudinary.fault = ({ target }) =>
-        target.includes("SENTINELnew")
-          ? new Response(null, {
-            status: 500,
+    for (const [reason, label] of cases) {
+      await withWorld(async (world) => {
+        const { cloudinary, database, folders } = world;
+        if (first) smallWorld(world);
+        else await replaced(world);
+        for (const name of ["SENTINELnew", "SENTINELslow"]) {
+          cloudinary.add(name, photo(name));
+          database.add("media", "place:9", cloudinary.url(name, "jpg"));
+        }
+        const named = (body: BodyInit | null, status: number) =>
+          new Response(body, {
+            status,
             headers: { "server-timing": "cld-newcdn" },
-          })
-          : undefined;
-      assertEquals(await world.run("plan"), "original_not_read");
-      if (first) {
-        // Nothing is planned yet, so the next plan has to start anew.
-        const names = [...Deno.readDirSync(folders[0])].map(({ name }) => name);
-        assertEquals(names.includes("manifest.json"), false);
-      } else {
-        assertEquals((await world.manifest()).unknown_networks, ["newcdn"]);
-      }
-    });
+          });
+        const late = label.includes("after the stop");
+        cloudinary.fault = ({ kind, target }) => {
+          if (reason === "identity_changed") {
+            if (kind === "details") cloudinary.images.delete(target);
+            return target.includes("SENTINELnew") && kind === "delivery"
+              ? named(
+                cloudinary.images.get("SENTINELnew")!.bytes as BodyInit,
+                200,
+              )
+              : undefined;
+          }
+          if (target.includes("SENTINELnew")) {
+            return late ? "lost_request" : named(null, 500);
+          }
+        };
+        if (late) {
+          const { fetch } = cloudinary;
+          world.overrides = {
+            fetch: async (input, init) => {
+              if (!String(input).includes("SENTINELslow")) {
+                return await fetch(input, init);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              return named(null, 500);
+            },
+          };
+        }
+        const result = await world.run("plan");
+        if (first) {
+          // Nothing is planned yet, so no manifest can keep it.
+          assertEquals(result, `${reason} network_not_saved`, label);
+          const names = [...Deno.readDirSync(folders[0])].map(({ name }) =>
+            name
+          );
+          assertEquals(names.includes("manifest.json"), false, label);
+        } else {
+          assertEquals(result, reason, label);
+          assertEquals(
+            (await world.manifest()).unknown_networks,
+            ["newcdn"],
+            label,
+          );
+        }
+      });
+    }
   }
+});
+
+Deno.test("review: a first plan that stops without a new network says only why", async () => {
+  await withWorld(async (world) => {
+    smallWorld(world);
+    world.cloudinary.fault = ({ kind }) =>
+      kind === "delivery" ? "lost_request" : undefined;
+    assertEquals(await world.run("plan"), "original_not_read");
+  });
 });

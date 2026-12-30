@@ -918,6 +918,78 @@ const realTime = (world: World) => {
 };
 const planId = async (world: World) => (await world.manifest()).plan_id;
 
+Deno.test("a restore never keeps a refused copy in a row that no plan saw", async () => {
+  await withSession(async ({ sql, submission, world, upload }) => {
+    const asset = await insertAsset(
+      sql,
+      submission.id,
+      upload("root-wrong", "photo"),
+    );
+    await world.run("plan");
+    await world.run("replace", "--execute");
+    const { url: wrong } = await row(sql, "submissions_assets", asset);
+    // Published, saved in a backup and deleted, all before the next plan.
+    assertEquals((await promote(sql, submission.id)).outcome, "created");
+    const backup = await backupOf(sql, "media");
+    const { id, url: published } = backup[0].json;
+    assertEquals([backup.length, published], [1, wrong]);
+    await sql`delete from public.media where id = ${String(id)}`;
+    realTime(world);
+    await world.run("replace", "--correct", 1, "--execute");
+    await world.acceptAll();
+    assertEquals(
+      (await world.run("replace", "--correct", 1, "--execute")).outcomes,
+      { replaced: 1 },
+    );
+    const { url: right } = await row(sql, "submissions_assets", asset);
+    assert(right !== wrong);
+    const readExtract = async () =>
+      JSON.parse(
+        await Deno.readTextFile(`${world.folders[1]}/provenance.json`),
+      );
+
+    await restore(sql, "media", backup);
+    const { message } = await assertRejects(() => recover(sql, world), Error);
+    assertEquals(message, "not_reconciled");
+    assertEquals((await row(sql, "media", String(id))).url, wrong);
+
+    // Added by hand to the holder of that copy, with and without its photo.
+    const key = `media ${id}`;
+    for (
+      const [new_url, result, shown] of [
+        [right, "recovered", right],
+        [null, "not in the mapping", "https://image-removed.invalid/"],
+      ]
+    ) {
+      await restore(sql, "media", backup);
+      const extract = await readExtract();
+      const holder = extract.originals
+        // deno-lint-ignore no-explicit-any
+        .flatMap(({ holders }: any) => holders)
+        // deno-lint-ignore no-explicit-any
+        .find(({ wrong_copies }: any) => wrong_copies.includes(wrong));
+      holder.rows.push({ table: "media", id, url: wrong, new_url });
+      const { results, may_open } = await recover(sql, world, extract);
+      assertEquals([results, may_open], [{ [key]: result }, true]);
+      assertEquals((await row(sql, "media", String(id))).url, shown);
+    }
+
+    // Once the copy is destroyed no image is shown: the row is only cleared.
+    world.time += 61 * 60_000;
+    await world.run("retire", "--execute");
+    await world.run("retire", "--execute");
+    assert(
+      !world.cloudinary.images.has(/submissions\/[0-9a-f-]+/.exec(wrong)![0]),
+    );
+    await restore(sql, "media", backup);
+    const last = await recover(sql, world);
+    assertEquals(
+      [last.results, last.may_open, last.cleanup_may_resume],
+      [{ [key]: "not in the mapping" }, true, false],
+    );
+  });
+});
+
 Deno.test("a wrong copy is corrected after a promotion published it", async () => {
   await withSession(async (session) => {
     const { sql, submission, world, store, upload, shown } = session;

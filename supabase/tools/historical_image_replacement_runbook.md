@@ -361,7 +361,7 @@ lost: go on another day, after its run. Keep both folders.
 | `entry_missing`, `entry_not_replaced` | The number is not an entry, or it has no copy to correct |
 | `copy_missing` | The copy to correct is not on Cloudinary any more: stop, a row names it |
 | `list_missing`, `list_not_recognized`, `count_mismatch`, `pairs_mismatch` | Nothing was accepted. `replace` without options does not write the list: run `replace --execute` for a new one, and compare again |
-| `… network_not_saved` | After the reason of the stop: an answer also named a delivery network that the tool does not know, and that could not be recorded. Repair the folders, and accept no closure before the networks are verified again |
+| `… network_not_saved` | After the reason of the stop: an answer also named a delivery network that the tool does not know, and that could not be recorded. Before you repeat the command, repair the folders if they are damaged, and do the check of the delivery networks of [section 1](#1-preflight-task-51) again: a network that is not `resa`, `resc` or `resf` stops the session until the tool knows it |
 | `unexpected …` | Not foreseen, and nothing private is printed. After `PostgresError` comes the code of the database: `42501` is a missing permission, and nothing was written. The same command can run again, but understand it before a second attempt with `--execute` |
 
 Among the `outcomes` of `replace` and `retire`:
@@ -615,7 +615,13 @@ Follow these steps in order, with `provenance.json`, also long after the closure
      and mapping.old_urls ? restored.url
    where restored.state = 'gone'
    group by 1, 2, 3
-   having bool_or(mapping.refused) and not bool_or(mapping.new_url is not null and not mapping.refused);
+   having bool_or(mapping.refused) and not bool_or(mapping.new_url is not null and not mapping.refused)
+   union
+   -- A row that no plan saw, for example of a promotion, with a refused copy that still exists.
+   select restored."table", restored.id, restored.url
+   from restored_rows as restored
+   where restored.state = 'kept'
+     and exists (select 1 from mapping where mapping.wrong_copies ? restored.url);
 
    -- restored database: find
    select state, "table", count(*) from restored_rows group by 1, 2 order by 1, 2;
@@ -633,8 +639,9 @@ Follow these steps in order, with `provenance.json`, also long after the closure
 
    The second list must be empty, or the repair refuses with `not_reconciled` and
    changes nothing. It has the photos whose correction did not end, or whose end
-   nobody recorded: the extract still names the refused copy. Keep the database
-   isolated and reconcile them:
+   nobody recorded: the extract still names the refused copy. It also has the rows
+   with a refused copy that no `plan` saw. Keep the database isolated and reconcile
+   them:
 
    - if production still has its rows, run `historical plan`, which records the copy
      that they really have, and start again from step 3;
@@ -642,7 +649,11 @@ Follow these steps in order, with `provenance.json`, also long after the closure
      look in `manifest.json` for the last entry of `copies` of that
      holder. If it has `state` `checked` and `accepted` `true`, write its `url` in
      `restore.json`, as `new_url` of the rows of that holder. If not, write
-     `null`: the photo is removed, as in step 4. Then start again from `psql`.
+     `null`: the photo is removed, as in step 4. Then start again from `psql`;
+   - if a row is still in the list, the extract does not have it. In `restore.json`
+     add it to the `rows` of the holder whose `wrong_copies` has its URL, with its
+     `table`, `id` and `url`, and the `new_url` of the other rows of that holder, or
+     `null` to remove the photo. Then start again from `psql`.
 4. **Repair**, in one transaction that keeps every other writer out:
 
    ```sql
