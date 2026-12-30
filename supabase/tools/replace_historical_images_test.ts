@@ -3287,6 +3287,16 @@ Deno.test("review: a folder of another plan is not written over", async () => {
     await Deno.remove(`${folders[1]}/manifest.json`);
     assertEquals(await world.run("plan"), "folders_differ");
     assertEquals(await Deno.readTextFile(path), other);
+    // Also when only its photos are left.
+    await Deno.remove(path);
+    const file = `${folders[1]}/originals/1.jpg`;
+    const right = await Deno.readTextFile(file);
+    await Deno.writeTextFile(file, other);
+    assertEquals(await world.run("plan"), "folders_differ");
+    assertEquals(await Deno.readTextFile(file), other);
+    // The right photos without a manifest are a first plan that was interrupted.
+    await Deno.writeTextFile(file, right);
+    assertEquals((await world.run("plan")).refreshed, true);
   });
 });
 

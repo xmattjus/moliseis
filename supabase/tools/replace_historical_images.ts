@@ -447,6 +447,13 @@ async function openManifest(
     if (extract !== null && !extract.includes(manifest.plan_id)) {
       throw new Stop("folders_differ");
     }
+    for (const { original } of manifest.originals) {
+      const exists = await Deno.stat(`${folder}/${original.file}`)
+        .then(() => true, () => false);
+      if (exists && !await readSaved(folder, original)) {
+        throw new Stop("folders_differ");
+      }
+    }
   }
   if (restore) {
     for (const { original, blocked } of manifest.originals) {
