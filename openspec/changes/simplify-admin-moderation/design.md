@@ -34,6 +34,13 @@ The first removes the functions from the app, the server and the database. The s
 
 The split comes second, so that no removed code has to be moved first.
 
+The order is:
+
+1. This plan is reviewed and merged in its own pull request, without code.
+2. The first pull request is reviewed and merged. No workflow of the repository deploys to the server, so the merge changes nothing in production.
+3. The owner follows the Migration Plan.
+4. When production has been checked, the second pull request starts from the updated `main`. A problem in production can then only come from the removal.
+
 ### 2. The importer proposes once, and the database enforces it
 
 `ingest_external_event` receives the identity, the source URL, the event values, the notes and the technical user. It inserts the record with `on conflict do nothing`:
@@ -130,7 +137,7 @@ The behavior does not change, so the assertions do not change, except for the wo
 
 ## Migration Plan
 
-1. The operator installs an app build with the first pull request. It works with the old server, because it reads less and sends no removed option.
+1. After the merge of the first pull request, the operator installs an app build that contains it. It works with the old server, because it reads less and sends no removed option.
 2. Choose a moment outside 22:00–23:59 UTC. Export the columns of decision 3, with the row IDs, to a private file. Exclude all other columns of the submissions.
 3. Apply the migration, then deploy `admin-content-submissions` and `import-external-events`.
 4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run.

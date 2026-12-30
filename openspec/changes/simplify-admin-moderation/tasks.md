@@ -1,6 +1,6 @@
 # Tasks
 
-Groups 1 to 4 are the first pull request, groups 5 to 7 the second. Run the Flutter tests with `TZ=Europe/Rome`, as CI does. The migration runs only on a local database until group 4.
+This plan is merged first, in its own pull request. Groups 1 to 4 are the first implementation pull request, groups 5 to 7 the second. Tasks 4.3 and 4.4 run after the merge of the first one, and the second starts when they are done. Run the Flutter tests with `TZ=Europe/Rome`, as CI does. The migration runs only on a local database until group 4.
 
 ## 1. Server: propose once
 
@@ -28,6 +28,7 @@ Groups 1 to 4 are the first pull request, groups 5 to 7 the second. Run the Flut
 - [ ] 4.1 Run `flutter analyze`, the full Flutter suite, all Deno tests and all database runners as CI does. Verify that all pass, and that a search for the removed names finds only applied migrations and archived changes.
 - [ ] 4.2 Write the export query and the deploy steps of the Migration Plan in `supabase/tools/README.md`. Verify the export and the checks on a local database with one imported submission for each status.
 - [ ] 4.3 With the owner, follow the Migration Plan in production. Verify step 4 of the plan and the first scheduled import after it, and that the number of submissions did not change. This task needs the owner's authorization.
+- [ ] 4.4 Tick task 4.3 and record its outcome as the first commit of the second pull request. Verify that this file has no open task in groups 1 to 4.
 
 ## 5. App: one owner for each fact
 
