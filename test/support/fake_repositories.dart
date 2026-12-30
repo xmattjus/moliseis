@@ -195,6 +195,9 @@ final class FakeAdminContentSubmissionRepository
   Result<void> rejectResult;
   final List<Result<AdminSubmissionPromotion>> promoteResults;
   Result<AdminSubmissionAsset> addAssetResult;
+
+  /// Consumed in order before [addAssetResult].
+  final addAssetResults = <Result<AdminSubmissionAsset>>[];
   Result<void> deleteAssetResult;
 
   int listCallCount = 0;
@@ -519,7 +522,9 @@ final class FakeAdminContentSubmissionRepository
     addAssetCalls.add((submissionId, asset));
     final pending = pendingAddAsset;
     if (pending != null) return await pending.future;
-    return addAssetResult;
+    return addAssetResults.isEmpty
+        ? addAssetResult
+        : addAssetResults.removeAt(0);
   }
 
   @override

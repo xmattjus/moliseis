@@ -32,6 +32,9 @@ import '../../support/mock_gotrue_client.dart';
 import '../../support/mock_logger.dart';
 import '../../support/recording_supabase_functions_http_client.dart';
 
+const _copyUrl =
+    'https://res.cloudinary.com/demo/image/upload/v2/submissions/copy.webp';
+
 void main() {
   const clientSubmissionId = '12345678-1234-4234-8234-123456789abc';
   const exactToken = '2026-08-22T11:00:00.123456+00:00';
@@ -421,12 +424,7 @@ void main() {
           );
           httpClient.queueJson({
             'outcome': replayed ? 'replayed' : 'created',
-            'asset': {
-              'id': 9,
-              'url': asset.secureUrl,
-              'width': 100,
-              'height': 90,
-            },
+            'asset': {'id': 9, 'url': _copyUrl, 'width': 80, 'height': 72},
           });
           logger.onLogRecorded = (event) {
             if (event is AdminStagedAssetAssociated) {
@@ -438,7 +436,7 @@ void main() {
           final receipt = (result as Success<AdminSubmissionAsset>).value;
           expect(
             (receipt.id, receipt.url, receipt.width, receipt.height),
-            (9, asset.secureUrl, 100, 90),
+            (9, _copyUrl, 80, 72),
           );
           expect(httpClient.requests, hasLength(1));
           expect(logger.eventsOfType<AdminBackendRequestFailed>(), isEmpty);
@@ -960,31 +958,30 @@ void main() {
       },
     );
 
-    test('staged association validates exact receipt metadata', () async {
+    test('staged association accepts the stored server copy', () async {
       const asset = SubmissionAsset(
         secureUrl: 'https://example.com/a.jpg',
         width: 100,
         height: 90,
       );
-      httpClient.queueJson({
-        'outcome': 'replayed',
-        'asset': {'id': 9, 'url': asset.secureUrl, 'width': 100, 'height': 90},
-      });
+      for (final outcome in ['created', 'replayed']) {
+        httpClient.queueJson({
+          'outcome': outcome,
+          'asset': {'id': 9, 'url': _copyUrl, 'width': 80, 'height': 72},
+        });
+        expect(
+          (await repository.associateStagedAsset(7, asset)).getOrNull(),
+          const AdminSubmissionAsset(
+            id: 9,
+            url: _copyUrl,
+            width: 80,
+            height: 72,
+          ),
+        );
+      }
       expect(
-        (await repository.associateStagedAsset(7, asset)).getOrNull()!.id,
-        9,
-      );
-      expect(
-        (httpClient.requests.single.body! as Map)['operation'],
+        (httpClient.requests.first.body! as Map)['operation'],
         'associateStagedAsset',
-      );
-      httpClient.queueJson({
-        'outcome': 'created',
-        'asset': {'id': 9, 'url': asset.secureUrl, 'width': 101, 'height': 90},
-      });
-      expect(
-        await repository.associateStagedAsset(7, asset),
-        isA<Error<AdminSubmissionAsset>>(),
       );
     });
 
@@ -999,12 +996,7 @@ void main() {
           );
           httpClient.queueJson({
             'outcome': replayed ? 'replayed' : 'created',
-            'asset': {
-              'id': 9,
-              'url': asset.secureUrl,
-              'width': 100,
-              'height': 90,
-            },
+            'asset': {'id': 9, 'url': _copyUrl, 'width': 80, 'height': 72},
           });
           final result = await repository.associateStagedAsset(7, asset);
           expect(result.getOrNull()!.id, 9);
@@ -1029,7 +1021,9 @@ void main() {
       (409, 'INVALID_STATUS_TRANSITION', AssociationOutcome.rejected),
       (409, 'ASSET_LIMIT_REACHED', AssociationOutcome.rejected),
       (409, 'ASSET_METADATA_CONFLICT', AssociationOutcome.rejected),
+      (409, 'ASSET_UNAVAILABLE', AssociationOutcome.rejected),
       (409, 'UNKNOWN_FAILURE', AssociationOutcome.unconfirmed),
+      (503, 'ASSET_COPY_UNAVAILABLE', AssociationOutcome.unconfirmed),
       (500, 'ASSET_LIMIT_REACHED', AssociationOutcome.unconfirmed),
       (500, 'INTERNAL_ERROR', AssociationOutcome.unconfirmed),
     ]) {
@@ -1077,22 +1071,26 @@ void main() {
       {'outcome': 'created'},
       {
         'outcome': 'unknown',
-        'asset': {
-          'id': 9,
-          'url': 'https://example.com/a.jpg',
-          'width': 100,
-          'height': 90,
-        },
+        'asset': {'id': 9, 'url': _copyUrl, 'width': 80, 'height': 72},
       },
-      {
-        'outcome': 'created',
-        'asset': {
-          'id': 9,
-          'url': 'https://example.com/a.jpg',
-          'width': 101,
-          'height': 90,
+      for (final invalid in <Map<String, Object>>[
+        {'id': 0},
+        {'width': 0},
+        {'height': -1},
+        {'url': 'https://example.com/a.jpg'},
+        {'url': _copyUrl.replaceFirst('https', 'http')},
+        {'url': _copyUrl.replaceFirst('image/upload', 'raw/upload')},
+      ])
+        {
+          'outcome': 'created',
+          'asset': {
+            'id': 9,
+            'url': _copyUrl,
+            'width': 80,
+            'height': 72,
+            ...invalid,
+          },
         },
-      },
     ]) {
       test(
         'staged malformed acknowledgement remains unconfirmed: $malformed',
@@ -1149,7 +1147,7 @@ void main() {
                 'asset': {
                   'id': 9,
                   'url': 'https://example.com/a.jpg',
-                  'width': 101,
+                  'width': 100,
                   'height': 90,
                 },
               });

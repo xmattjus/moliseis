@@ -452,10 +452,10 @@ const cloudinary = {
   apiSecret: "dummy",
 };
 const uploaded = {
-  url: "https://res.cloudinary.com/fixture/image/upload/v1/legacy.png",
+  url: "https://res.cloudinary.com/fixture/image/upload/v1/legacy.webp",
   width: 100,
   height: 100,
-  mimeType: "image/png",
+  mimeType: "image/webp",
   publicId: "fixture/legacy",
 };
 function localClient() {
@@ -487,6 +487,7 @@ for (const priorAttempt of ["removed", "failed", "unknown"] as const) {
         await uploadAndPersistImportedAsset(localClient(), {
           submissionId: pending.id,
           sourceUrl: sourceImage,
+          publicId: crypto.randomUUID(),
           cloudinary,
         }, {
           uploadRemoteImage: () => {
@@ -509,6 +510,7 @@ for (const priorAttempt of ["removed", "failed", "unknown"] as const) {
             uploadAndPersistImportedAsset(localClient(), {
               submissionId: pending.id,
               sourceUrl: sourceImage,
+              publicId: crypto.randomUUID(),
               cloudinary,
             }, {
               uploadRemoteImage: () => {

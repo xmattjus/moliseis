@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
@@ -406,6 +407,19 @@ void main() {
         session.saveAssetProgress(one, progress, activation: activation);
         expect(session.state!.assets.single.progress, progress);
         expect(session.state!.assets.single.progress!.associationId, isNull);
+        final stale = (AdminEditorSession()..activate(_owner()))
+            .captureActivation()!;
+        expect(
+          session.clearAssetProgress(one, activation: stale),
+          isA<Error<void>>(),
+        );
+        expect(session.state!.assets.single.progress, progress);
+        expect(
+          session.clearAssetProgress(one, activation: activation),
+          isA<Success<void>>(),
+        );
+        expect(session.state!.assets, [one]);
+        expect(session.resolveAssetFile(one).getOrNull(), first);
         expect(session.remove(one), isA<Success<void>>());
         expect(session.state!.assets, isEmpty);
         expect(session.resolveAssetFile(one), isA<Error<File>>());
@@ -475,10 +489,21 @@ void main() {
               width: 10,
               height: 20,
             ),
-            associationId: 101,
+            association: const AdminSubmissionAsset(
+              id: 101,
+              url: 'https://cdn.example/copy',
+              width: 9,
+              height: 18,
+            ),
           ),
           activation: activation,
         );
+        // A confirmed association is never discarded with its receipt.
+        expect(
+          session.clearAssetProgress(existing, activation: activation),
+          isA<Error<void>>(),
+        );
+        expect(session.state!.assets.single.progress!.associationId, 101);
 
         final next = session.acquire(
           File('${directory.path}/next')..writeAsBytesSync([2]),

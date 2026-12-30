@@ -2,9 +2,9 @@ import { assertEquals, assertRejects } from "jsr:@std/assert@1";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 
 import type { Database } from "../_shared/database.types.ts";
-import type { ValidatedContentSubmission } from "./submission_validation.ts";
 import {
   createSubmissionStore,
+  type PersistedContentSubmission,
   SubmissionStoreError,
 } from "./submission_store.ts";
 
@@ -26,7 +26,7 @@ class FakeSubmissionClient {
   }
 }
 
-function submission(): ValidatedContentSubmission {
+function submission(): PersistedContentSubmission {
   return {
     client_submission_id: "00000000-0000-4000-8000-000000000001",
     city: "Campobasso",
@@ -43,23 +43,21 @@ function submission(): ValidatedContentSubmission {
     assets: [
       {
         url:
-          `https://res.cloudinary.com/test-cloud/image/upload/v1/content_submissions/${
-            "a".repeat(64)
-          }.jpg`,
+          "https://res.cloudinary.com/test-cloud/image/upload/v1/submissions/11111111-1111-4111-8111-111111111111.webp",
         width: 1600,
         height: 1200,
-        mime_type: "image/jpeg",
+        mime_type: "image/webp",
         duration_seconds: null,
+        copy_created_at: "2026-12-27T10:00:00Z",
       },
       {
         url:
-          `https://res.cloudinary.com/test-cloud/image/upload/v2/content_submissions/${
-            "b".repeat(64)
-          }.webp`,
+          "https://res.cloudinary.com/test-cloud/image/upload/v2/submissions/22222222-2222-4222-8222-222222222222.webp",
         width: 800,
         height: 600,
-        mime_type: null,
-        duration_seconds: 12,
+        mime_type: "image/webp",
+        duration_seconds: null,
+        copy_created_at: "2026-12-27T10:00:01Z",
       },
     ],
   };
@@ -226,4 +224,38 @@ Deno.test("submission store sends normalized all-day mode and bounds together", 
   assertEquals(args.p_start_date, "2026-10-24T22:00:00.000Z");
   assertEquals(args.p_end_date, "2026-10-25T22:59:59.999999Z");
   assertEquals(Object.hasOwn(args, "p_start_calendar_date"), false);
+});
+
+Deno.test("replay lookup distinguishes a new submission from a known outcome", async () => {
+  const lookup = async (response: RpcResponse) => {
+    const client = new FakeSubmissionClient();
+    client.queue(response);
+    const result = await createSubmissionStore(
+      client as unknown as SupabaseClient<Database>,
+    ).findReplay({ userId: "user", clientSubmissionId: "identity" });
+    assertEquals(client.calls, [{
+      functionName: "find_content_submission_replay",
+      args: { p_user_id: "user", p_client_submission_id: "identity" },
+    }]);
+    return result;
+  };
+  assertEquals(await lookup({ data: [], error: null }), null);
+  assertEquals(await lookup({ data: [row("replayed", 7)], error: null }), {
+    outcome: "replayed",
+    submissionId: 7,
+  });
+  assertEquals(
+    await lookup({ data: [row("rate_limited", null)], error: null }),
+    { outcome: "rate_limited" },
+  );
+  for (
+    const response of [
+      { data: null, error: { message: "database unavailable" } },
+      { data: null, error: null },
+      { data: [row("created", 7)], error: null },
+      { data: [row("replayed", null)], error: null },
+    ]
+  ) {
+    await assertRejects(() => lookup(response), SubmissionStoreError);
+  }
 });

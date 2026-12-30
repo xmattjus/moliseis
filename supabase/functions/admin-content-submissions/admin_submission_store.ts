@@ -10,6 +10,7 @@ import type { EventMergeGroup } from "../_shared/external_event_merge.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 
 import type { Database, Json } from "../_shared/database.types.ts";
+import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
 import type {
   FinalSubmissionStatusWire,
   PromotionTargetWire,
@@ -78,6 +79,10 @@ export type AssociateStagedAssetStoreResult =
   | AddAssetStoreResult
   | { outcome: "replayed"; asset: SubmissionAssetRecord }
   | { outcome: "metadata_conflict" };
+export type FindStagedAssociationStoreResult = Extract<
+  AssociateStagedAssetStoreResult,
+  { outcome: "replayed" | "metadata_conflict" }
+>;
 
 export type ChangeStatusStoreResult =
   | "updated"
@@ -124,6 +129,7 @@ export type PromoteStoreResult =
   | { outcome: "start_date_required" }
   | { outcome: "invalid_date_range" }
   | { outcome: "invalid_asset" }
+  | { outcome: "asset_not_sanitized" }
   | { outcome: "category_required" }
   | { outcome: "source_already_linked" }
   | { outcome: "source_changed" };
@@ -237,11 +243,17 @@ export interface AdminSubmissionStore {
   }): Promise<PromoteStoreResult>;
   addAsset(
     submissionId: number,
-    asset: ValidatedSubmissionAsset,
+    copy: CopiedSubmissionAsset,
   ): Promise<AddAssetStoreResult>;
+  /** Null when the receipt has no association yet. Writes nothing. */
+  findStagedAssociation(
+    submissionId: number,
+    receipt: ValidatedSubmissionAsset,
+  ): Promise<FindStagedAssociationStoreResult | null>;
   associateStagedAsset(
     submissionId: number,
-    asset: ValidatedSubmissionAsset,
+    receipt: ValidatedSubmissionAsset,
+    copy: CopiedSubmissionAsset,
   ): Promise<AssociateStagedAssetStoreResult>;
   deleteAsset(
     submissionId: number,
@@ -262,6 +274,54 @@ export const ASSET_SELECT = "id,url,width,height";
 
 function throwOnError(error: unknown): void {
   if (error) throw new AdminSubmissionStoreError(error);
+}
+
+function parseAssociationResult(
+  data: unknown,
+): AssociateStagedAssetStoreResult {
+  if (
+    !Array.isArray(data) || data.length !== 1 || data[0] === null ||
+    typeof data[0] !== "object"
+  ) {
+    throw new AdminSubmissionStoreError(
+      new Error("Association returned no singleton outcome"),
+    );
+  }
+  const { outcome, id, url, width, height } = data[0] as Record<
+    string,
+    unknown
+  >;
+  switch (outcome) {
+    case "not_found":
+    case "not_pending":
+    case "limit_reached":
+    case "metadata_conflict":
+      if (id !== null || url !== null || width !== null || height !== null) {
+        throw new AdminSubmissionStoreError(
+          new Error("Association failure carried a payload"),
+        );
+      }
+      return { outcome };
+    case "created":
+    case "replayed":
+      if (
+        !isPositiveSafeInteger(id) || typeof url !== "string" || url === "" ||
+        !isPositiveSafeInteger(width) || !isPositiveSafeInteger(height)
+      ) {
+        throw new AdminSubmissionStoreError(
+          new Error("Association returned incomplete row"),
+        );
+      }
+      return { outcome, asset: { id, url, width, height } };
+    default:
+      throw new AdminSubmissionStoreError(
+        new Error("Association returned unknown outcome"),
+      );
+  }
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
 function parseEventResolutionResult(
@@ -850,6 +910,7 @@ export function createAdminSubmissionStore(
         case "start_date_required":
         case "invalid_date_range":
         case "invalid_asset":
+        case "asset_not_sanitized":
         case "category_required":
         case "source_already_linked":
         case "source_changed":
@@ -870,10 +931,10 @@ export function createAdminSubmissionStore(
       }
     },
 
-    async addAsset(submissionId, asset): Promise<AddAssetStoreResult> {
+    async addAsset(submissionId, copy): Promise<AddAssetStoreResult> {
       const { data, error } = await client.rpc("add_submission_assets", {
         p_submission_id: submissionId,
-        p_assets: [asset] as Json,
+        p_assets: [copy] as Json,
       });
       throwOnError(error);
       const result = data?.[0];
@@ -917,67 +978,51 @@ export function createAdminSubmissionStore(
       }
     },
 
+    async findStagedAssociation(
+      submissionId,
+      receipt,
+    ): Promise<FindStagedAssociationStoreResult | null> {
+      const { data, error } = await client.rpc("find_admin_submission_asset", {
+        p_submission_id: submissionId,
+        p_receipt: receipt as Json,
+      });
+      throwOnError(error);
+      if (Array.isArray(data) && data.length === 0) return null;
+      const result = parseAssociationResult(data);
+      if (
+        result.outcome !== "replayed" && result.outcome !== "metadata_conflict"
+      ) {
+        throw new AdminSubmissionStoreError(
+          new Error("Association lookup returned an unexpected outcome"),
+        );
+      }
+      return result;
+    },
+
     async associateStagedAsset(
       submissionId,
-      asset,
+      receipt,
+      copy,
     ): Promise<AssociateStagedAssetStoreResult> {
       const { data, error } = await client.rpc(
         "add_admin_submission_asset_once",
         {
           p_submission_id: submissionId,
-          p_asset: asset as Json,
+          p_asset: { ...copy, source_receipt: receipt } as Json,
         },
       );
       throwOnError(error);
-      const result = data?.[0];
-      if (data?.length !== 1 || !result) {
+      const result = parseAssociationResult(data);
+      if (
+        result.outcome === "created" &&
+        (result.asset.url !== copy.url || result.asset.width !== copy.width ||
+          result.asset.height !== copy.height)
+      ) {
         throw new AdminSubmissionStoreError(
-          new Error("Association returned no singleton outcome"),
+          new Error("Association created a row that differs from its copy"),
         );
       }
-      switch (result.outcome) {
-        case "not_found":
-        case "not_pending":
-        case "limit_reached":
-        case "metadata_conflict":
-          if (
-            result.id !== null || result.url !== null ||
-            result.width !== null || result.height !== null
-          ) {
-            throw new AdminSubmissionStoreError(
-              new Error("Association failure carried a payload"),
-            );
-          }
-          return { outcome: result.outcome };
-        case "created":
-        case "replayed":
-          if (
-            !Number.isSafeInteger(result.id) || result.id === null ||
-            result.id <= 0 ||
-            typeof result.url !== "string" || result.url !== asset.url ||
-            !Number.isInteger(result.width) || result.width === null ||
-            result.width !== asset.width ||
-            !Number.isInteger(result.height) || result.height === null ||
-            result.height !== asset.height
-          ) {
-            throw new AdminSubmissionStoreError(
-              new Error("Association returned incomplete row"),
-            );
-          }
-          return {
-            outcome: result.outcome,
-            asset: {
-              id: result.id,
-              url: result.url,
-              width: result.width,
-              height: result.height,
-            },
-          };
-        default:
-          throw new AdminSubmissionStoreError(
-            new Error("Association returned unknown outcome"),
-          );
-      }
+      return result;
     },
 
     async deleteAsset(submissionId, assetId): Promise<DeleteAssetStoreResult> {

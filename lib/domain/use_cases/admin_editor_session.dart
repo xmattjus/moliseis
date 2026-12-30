@@ -383,7 +383,21 @@ final class AdminEditorSession {
     AdminSelectedAsset asset,
     AdminSelectedAssetProgress progress, {
     required AdminEditorActivation activation,
-  }) {
+  }) => _setAssetProgress(asset, progress, activation);
+
+  /// Discards the upload receipt of a selected image without association.
+  ///
+  /// The file and the selection stay, so the image can be uploaded again.
+  Result<void> clearAssetProgress(
+    AdminSelectedAsset asset, {
+    required AdminEditorActivation activation,
+  }) => _setAssetProgress(asset, null, activation);
+
+  Result<void> _setAssetProgress(
+    AdminSelectedAsset asset,
+    AdminSelectedAssetProgress? progress,
+    AdminEditorActivation activation,
+  ) {
     if (!_validActivation(activation) || activation.owner != asset.owner) {
       return _unavailable();
     }
@@ -391,6 +405,10 @@ final class AdminEditorSession {
       (item) => item.digest == asset.digest,
     );
     if (index < 0) return _unavailable('Selected file is unavailable.');
+    if (progress == null &&
+        _state!.assets[index].progress?.association != null) {
+      return _unavailable('Selected file is already associated.');
+    }
     final updated = [..._state!.assets];
     updated[index] = _selectedAsset(asset.owner, asset.digest, progress);
     _state = _state!._copy(assets: updated);

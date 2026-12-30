@@ -1153,6 +1153,8 @@ Deno.test("M4 committed real Link handler/store and Apply RPC recover lost respo
             } as User,
           ),
         createStore: () => createAdminSubmissionStore(client),
+        cloudName: "test",
+        copyAsset: () => Promise.reject(new Error("No copy expected")),
         nowIso: () => new Date().toISOString(),
       });
       const [beforeSave] =
@@ -1493,6 +1495,8 @@ Deno.test("M5 source snapshot→enqueue→actual Admin load→no-op Save yields 
           } as User,
         ),
       createStore: () => createAdminSubmissionStore(client),
+      cloudName: "test",
+      copyAsset: () => Promise.reject(new Error("No copy expected")),
       nowIso: () => new Date().toISOString(),
     });
     const send = (body: unknown) =>
@@ -1601,6 +1605,8 @@ Deno.test("M5 actual Admin candidates separate active canonical targets from pen
           } as User,
         ),
       createStore: () => createAdminSubmissionStore(client),
+      cloudName: "test",
+      copyAsset: () => Promise.reject(new Error("No copy expected")),
       nowIso: () => "unused",
     });
     const send = (extra: object = {}) =>

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/data/repositories/content_submission_api_exception.dart';
 import 'package:moliseis/data/repositories/content_submission_repository_impl.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/content_category.dart';
@@ -33,6 +34,7 @@ import '../../../support/mock_logger.dart';
 import '../../../support/mock_supabase.dart';
 import '../../../support/ordinary_view_model_lifecycle_support.dart';
 import '../../../support/recording_supabase_functions_http_client.dart';
+import '../../../support/submission_image_fixtures.dart';
 
 void main() {
   late MockLogger commandLogger;
@@ -809,6 +811,85 @@ void main() {
           );
           expect(f.vm.assets, hasLength(3));
           expect(commandLogger.eventsOfType<CommandExecutionFailed>(), isEmpty);
+        },
+      );
+
+      for (final (status, code) in [
+        (409, 'ASSET_UNAVAILABLE'),
+        (503, 'ASSET_COPY_UNAVAILABLE'),
+      ]) {
+        test('$code keeps the form and the retry uploads again', () async {
+          final failure = ContentSubmissionApiException(
+            statusCode: status,
+            code: code,
+            message: 'Controlled endpoint response',
+          );
+          final repository = FakeContentSubmissionRepository(
+            submitResult: Result.error(failure),
+            uploadImageTaskResults: [
+              for (final index in [1, 2])
+                FakeImageUploadTask.completed(
+                  Result.success(submissionUpload(index)),
+                ),
+            ],
+          );
+          final vm = buildViewModel(
+            imagePicker: FakeImagePicker(
+              onPickMultipleMedia: () async => [_photo(1)],
+            ),
+            contentSubmissionRepository: repository,
+          );
+          addTearDown(vm.dispose);
+          vm
+            ..setCity('Campobasso')
+            ..setName('Teatro');
+          await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
+          final identity = vm.state.clientSubmissionId;
+
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+          expect(vm.submitSnapshot.domainError, same(failure));
+          expect(vm.state.clientSubmissionId, identity);
+          expect((vm.state.city, vm.state.name), ('Campobasso', 'Teatro'));
+          expect(vm.assets, hasLength(1));
+
+          repository.submitResult = const Result.success(null);
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+          expect(vm.submitSnapshot.domainError, isNull);
+          expect(repository.submittedClientSubmissionIds, [identity, identity]);
+          expect(repository.uploadedImages, hasLength(2));
+          expect(repository.submittedSubmissionAssets, [
+            [submissionUpload(1)],
+            [submissionUpload(2)],
+          ]);
+        });
+      }
+
+      test(
+        'a refused upload format keeps the form and submits nothing',
+        () async {
+          final failure = Exception('UploadHttpException(400)');
+          final repository = FakeContentSubmissionRepository(
+            uploadImageTaskResult: FakeImageUploadTask.completed(
+              Result.error(failure),
+            ),
+          );
+          final vm = buildViewModel(
+            imagePicker: FakeImagePicker(
+              onPickMultipleMedia: () async => [_photo(1)],
+            ),
+            contentSubmissionRepository: repository,
+          );
+          addTearDown(vm.dispose);
+          vm
+            ..setCity('Campobasso')
+            ..setName('Teatro');
+          await requestAndWait(vm.requestAddAsset, () => vm.isAddingAsset);
+          final identity = vm.state.clientSubmissionId;
+          await requestAndWait(vm.requestSubmit, () => vm.isSubmitting);
+          expect(vm.submitSnapshot.domainError, same(failure));
+          expect(repository.submitCallCount, 0);
+          expect(vm.state.clientSubmissionId, identity);
+          expect(vm.assets, hasLength(1));
         },
       );
 

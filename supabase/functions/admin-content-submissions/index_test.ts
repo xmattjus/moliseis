@@ -2,6 +2,12 @@ import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import type { User } from "npm:@supabase/supabase-js@2.112.3";
 
 import {
+  CloudinaryAssetUnavailableError,
+  CloudinaryCopyUnavailableError,
+  CloudinaryUploadError,
+} from "../_shared/cloudinary.ts";
+import type { CopiedSubmissionAsset } from "../_shared/submission_asset_copy.ts";
+import {
   type AddAssetStoreResult,
   type AdminSubmissionStore,
   AdminSubmissionStoreError,
@@ -9,7 +15,9 @@ import {
   type ChangeStatusStoreResult,
   type CreateStoreResult,
   type DeleteAssetStoreResult,
+  type FindStagedAssociationStoreResult,
   type PromoteStoreResult,
+  type SubmissionAssetRecord,
   type SubmissionRecord,
   type UpdateStoreResult,
 } from "./admin_submission_store.ts";
@@ -19,6 +27,27 @@ import {
   type HandlerDependencies,
   resolveNamedOrLegacyKey,
 } from "./index.ts";
+
+const uploadReceipt = (version = 1) => ({
+  url:
+    `https://res.cloudinary.com/demo/image/upload/v${version}/content_submissions/${
+      "a".repeat(64)
+    }.jpg`,
+  width: 1600,
+  height: 1200,
+  mime_type: "image/jpeg",
+  duration_seconds: null,
+});
+
+const copy: CopiedSubmissionAsset = {
+  url:
+    "https://res.cloudinary.com/demo/image/upload/v2/submissions/11111111-1111-4111-8111-111111111111.webp",
+  width: 640,
+  height: 480,
+  mime_type: "image/webp",
+  duration_seconds: null,
+  copy_created_at: "2026-12-27T10:00:00Z",
+};
 
 const record: SubmissionRecord = {
   id: 7,
@@ -147,12 +176,7 @@ class FakeStore implements AdminSubmissionStore {
   promoteCalls: Array<Parameters<AdminSubmissionStore["promote"]>[0]> = [];
   addAssetResults: AddAssetStoreResult[] = [{
     outcome: "created",
-    asset: {
-      id: 3,
-      url: "https://res.cloudinary.com/demo/image/upload/v1/new.jpg",
-      width: 1600,
-      height: 1200,
-    },
+    asset: { id: 3, url: copy.url, width: 640, height: 480 },
   }];
   deleteAssetResults: DeleteAssetStoreResult[] = ["deleted"];
   error: Error | null = null;
@@ -237,6 +261,15 @@ class FakeStore implements AdminSubmissionStore {
     return this.addAssetResults.shift() ?? { outcome: "not_pending" };
   }
 
+  knownAssociation: FindStagedAssociationStoreResult | null = null;
+  async findStagedAssociation(
+    ..._args: Parameters<AdminSubmissionStore["findStagedAssociation"]>
+  ): Promise<FindStagedAssociationStoreResult | null> {
+    this.calls.push("findStagedAssociation");
+    if (this.error) throw this.error;
+    return this.knownAssociation;
+  }
+
   async associateStagedAsset(
     ...args: Parameters<AdminSubmissionStore["associateStagedAsset"]>
   ): Promise<AssociateStagedAssetStoreResult> {
@@ -246,13 +279,8 @@ class FakeStore implements AdminSubmissionStore {
     return this.stagedAssetResult;
   }
   stagedAssetResult: AssociateStagedAssetStoreResult = {
-    outcome: "replayed",
-    asset: {
-      id: 3,
-      url: "https://res.cloudinary.com/demo/image/upload/v1/new.jpg",
-      width: 1600,
-      height: 1200,
-    },
+    outcome: "created",
+    asset: { id: 3, url: copy.url, width: 640, height: 480 },
   };
 
   async deleteAsset(
@@ -265,17 +293,27 @@ class FakeStore implements AdminSubmissionStore {
   }
 }
 
+const assetCopying = { cloudName: "demo", copyAsset: async () => copy };
+
 function testHandler(
   user: User | null = adminUser(),
   store = new FakeStore(),
+  copyAsset: HandlerDependencies["copyAsset"] = async () => copy,
 ): {
   handler: (request: Request) => Promise<Response>;
   store: FakeStore;
   created: () => number;
+  copies: string[];
 } {
   let storeCreations = 0;
+  const copies: string[] = [];
   const dependencies: HandlerDependencies = {
     authenticate: async () => user,
+    cloudName: "demo",
+    copyAsset: (uploadUrl) => {
+      copies.push(uploadUrl);
+      return copyAsset(uploadUrl);
+    },
     createStore: () => {
       storeCreations += 1;
       return store;
@@ -286,6 +324,7 @@ function testHandler(
     handler: createHandler(dependencies),
     store,
     created: () => storeCreations,
+    copies,
   };
 }
 
@@ -821,6 +860,11 @@ Deno.test("maps every promotion readiness outcome to a stable error", async () =
     [{ outcome: "invalid_date_range" }, 422, "PROMOTION_INVALID_DATE_RANGE"],
     [{ outcome: "invalid_asset" }, 422, "PROMOTION_INVALID_ASSET"],
     [
+      { outcome: "asset_not_sanitized" },
+      422,
+      "PROMOTION_ASSET_NOT_SANITIZED",
+    ],
+    [
       { outcome: "category_required" },
       422,
       "PROMOTION_CATEGORY_REQUIRED",
@@ -846,26 +890,16 @@ Deno.test("maps every promotion readiness outcome to a stable error", async () =
 
 Deno.test("adds assets and maps expected asset-add outcomes", async () => {
   const success = testHandler();
-  const asset = {
-    url: "https://res.cloudinary.com/demo/image/upload/v1/new.jpg",
-    width: 1600,
-    height: 1200,
-    mime_type: "image/jpeg",
-    duration_seconds: null,
-  };
+  const asset = uploadReceipt();
   const response = await success.handler(
     request({ operation: "addAsset", submission_id: 7, asset }),
   );
   assertEquals(response.status, 200);
   assertEquals(await responseJson(response), {
-    asset: {
-      id: 3,
-      url: asset.url,
-      width: asset.width,
-      height: asset.height,
-    },
+    asset: { id: 3, url: copy.url, width: 640, height: 480 },
   });
-  assertEquals(success.store.addAssetValues, [7, asset]);
+  assertEquals(success.copies, [asset.url]);
+  assertEquals(success.store.addAssetValues, [7, copy]);
 
   for (
     const [result, status, code] of [
@@ -953,6 +987,7 @@ Deno.test("sanitizes database and unexpected errors", async () => {
       throw new Error("unexpected");
     },
     createStore: () => new FakeStore(),
+    ...assetCopying,
     nowIso: () => "2026-08-21T11:00:00.000Z",
   };
   const internalResponse = await createHandler(dependencies)(
@@ -1072,6 +1107,7 @@ Deno.test("Reject ignore reaches store with verified actor and returns follow-up
   const handler = createHandler({
     authenticate: () => Promise.resolve(adminUser()),
     createStore: () => store,
+    ...assetCopying,
     nowIso: () => "observed-now",
   });
   const response = await handler(
@@ -1117,6 +1153,7 @@ Deno.test("Ignored source list and un-ignore are Admin-only, reachable without p
         constructed = true;
         return new FakeStore();
       },
+      ...assetCopying,
       nowIso: () => "now",
     });
     assertEquals(
@@ -1141,6 +1178,7 @@ Deno.test("Ignored source list and un-ignore are Admin-only, reachable without p
   const handler = createHandler({
     authenticate: () => Promise.resolve(adminUser()),
     createStore: () => store,
+    ...assetCopying,
     nowIso: () => "now",
   });
   const listed = await handler(request({ operation: "listIgnoredSources" }));
@@ -1177,6 +1215,7 @@ Deno.test("Stale detail and Reject acknowledgement preserve displayed hash and m
   const handler = createHandler({
     authenticate: () => Promise.resolve(adminUser()),
     createStore: () => store,
+    ...assetCopying,
     nowIso: () => "now",
   });
   const req = (body: unknown) =>
@@ -1752,18 +1791,20 @@ Deno.test("Admin staged replay dispatch and stale Update return explicit outcome
   const body = {
     operation: "associateStagedAsset",
     submission_id: 7,
-    asset: {
-      url: "https://res.cloudinary.com/demo/image/upload/v1/new.jpg",
-      width: 1600,
-      height: 1200,
-      mime_type: "image/jpeg",
-      duration_seconds: null,
-    },
+    asset: uploadReceipt(),
   };
   const associated = await staged.handler(request(body));
   assertEquals(associated.status, 200);
-  assertEquals((await responseJson(associated)).outcome, "replayed");
-  assertEquals(staged.store.calls, ["associateStagedAsset"]);
+  assertEquals(await responseJson(associated), {
+    outcome: "created",
+    asset: { id: 3, url: copy.url, width: 640, height: 480 },
+  });
+  assertEquals(staged.copies, [body.asset.url]);
+  assertEquals(staged.store.calls, [
+    "findStagedAssociation",
+    "associateStagedAsset",
+  ]);
+  assertEquals(staged.store.addAssetValues, [7, body.asset, copy]);
   staged.store.stagedAssetResult = { outcome: "metadata_conflict" };
   const conflict = await staged.handler(request(body));
   assertEquals(conflict.status, 409);
@@ -1785,4 +1826,198 @@ Deno.test("legacy Save envelopes fail closed before constructing the privileged 
     assertEquals((await test.handler(request(body))).status, 400);
     assertEquals(test.created(), 0);
   }
+});
+
+Deno.test("a known staged association answers without copying, even when the upload is gone", async () => {
+  // A legacy association still references the upload itself.
+  for (const url of [copy.url, uploadReceipt().url]) {
+    const known = testHandler(adminUser(), new FakeStore(), async () => {
+      throw new CloudinaryAssetUnavailableError();
+    });
+    known.store.knownAssociation = {
+      outcome: "replayed",
+      asset: { id: 3, url, width: 640, height: 480 },
+    };
+    const response = await known.handler(request({
+      operation: "associateStagedAsset",
+      submission_id: 7,
+      asset: uploadReceipt(2),
+    }));
+    assertEquals(response.status, 200);
+    assertEquals(await responseJson(response), {
+      outcome: "replayed",
+      asset: { id: 3, url, width: 640, height: 480 },
+    });
+    assertEquals(known.copies, []);
+    assertEquals(known.store.calls, ["findStagedAssociation"]);
+  }
+
+  const conflict = testHandler();
+  conflict.store.knownAssociation = { outcome: "metadata_conflict" };
+  const response = await conflict.handler(request({
+    operation: "associateStagedAsset",
+    submission_id: 7,
+    asset: uploadReceipt(),
+  }));
+  assertEquals(response.status, 409);
+  assertEquals((await responseJson(response)).code, "ASSET_METADATA_CONFLICT");
+  assertEquals(conflict.copies, []);
+});
+
+Deno.test("a failed association lookup copies nothing", async () => {
+  const test = testHandler();
+  test.store.error = new AdminSubmissionStoreError({ message: "details" });
+  const response = await test.handler(request({
+    operation: "associateStagedAsset",
+    submission_id: 7,
+    asset: uploadReceipt(),
+  }));
+  assertEquals(response.status, 500);
+  assertEquals((await responseJson(response)).code, "DATABASE_ERROR");
+  assertEquals(test.copies, []);
+});
+
+Deno.test("both asset writes refuse a failed copy without writing", async () => {
+  for (const operation of ["addAsset", "associateStagedAsset"]) {
+    for (
+      const [failure, status, code, reason] of [
+        [
+          new CloudinaryAssetUnavailableError(
+            new CloudinaryUploadError(
+              "stored_format:image/jpeg",
+              "private details",
+            ),
+          ),
+          409,
+          "ASSET_UNAVAILABLE",
+          "stored_format:image/jpeg+source_missing",
+        ],
+        [
+          new CloudinaryCopyUnavailableError(
+            new CloudinaryUploadError(
+              "stored_format:image/jpeg",
+              "private details",
+            ),
+          ),
+          503,
+          "ASSET_COPY_UNAVAILABLE",
+          "stored_format:image/jpeg",
+        ],
+      ] as const
+    ) {
+      const test = testHandler(
+        adminUser(),
+        new FakeStore(),
+        () => Promise.reject(failure),
+      );
+      const logs: unknown[][] = [];
+      const consoleError = console.error;
+      console.error = (...details) => logs.push(details);
+      let response: Response;
+      try {
+        response = await test.handler(
+          request({ operation, submission_id: 7, asset: uploadReceipt() }),
+        );
+      } finally {
+        console.error = consoleError;
+      }
+      assertEquals(logs, [
+        ["admin-content-submissions copy failed", code, reason],
+      ]);
+      assertEquals(response.status, status);
+      assertEquals((await responseJson(response)).code, code);
+      assertEquals(
+        test.store.calls,
+        operation === "addAsset" ? [] : ["findStagedAssociation"],
+      );
+    }
+  }
+});
+
+Deno.test("both asset writes refuse a URL that is not an upload of this account", async () => {
+  const upload = uploadReceipt().url;
+  for (const operation of ["addAsset", "associateStagedAsset"]) {
+    for (
+      const url of [
+        copy.url,
+        upload.replace("/demo/", "/other/"),
+        upload.replace("/v1/", "/"),
+        upload.replace("/v1/", "/w_100/v1/"),
+        "https://res.cloudinary.com/demo/image/upload/v1/new.jpg",
+      ]
+    ) {
+      const test = testHandler();
+      const response = await test.handler(
+        request({
+          operation,
+          submission_id: 7,
+          asset: { ...uploadReceipt(), url },
+        }),
+      );
+      assertEquals(response.status, 400);
+      assertEquals((await responseJson(response)).code, "VALIDATION_ERROR");
+      assertEquals(test.created(), 0);
+      assertEquals(test.copies, []);
+    }
+  }
+});
+
+Deno.test("R04: a re-upload after a concurrent commit and a destroyed upload replays one association", async () => {
+  /** Keeps one association per upload identity, as the database does. */
+  class AssociationStore extends FakeStore {
+    rows = new Map<string, SubmissionAssetRecord>();
+    #key = (url: string) => url.replace(/^.*\/v[0-9]+\//, "");
+    override async findStagedAssociation(
+      ...args: Parameters<AdminSubmissionStore["findStagedAssociation"]>
+    ): Promise<FindStagedAssociationStoreResult | null> {
+      const asset = this.rows.get(this.#key(args[1].url));
+      return asset ? { outcome: "replayed", asset } : null;
+    }
+    override async associateStagedAsset(
+      ...args: Parameters<AdminSubmissionStore["associateStagedAsset"]>
+    ): Promise<AssociateStagedAssetStoreResult> {
+      const known = await this.findStagedAssociation(args[0], args[1]);
+      if (known) return known;
+      const { url, width, height } = args[2];
+      const asset = { id: this.rows.size + 3, url, width, height };
+      this.rows.set(this.#key(args[1].url), asset);
+      return { outcome: "created", asset };
+    }
+  }
+  const store = new AssociationStore();
+  // Both requests miss the lookup and reach the copy before either commits.
+  const bothCopying = Promise.withResolvers<void>();
+  const firstCommitted = Promise.withResolvers<void>();
+  let copies = 0;
+  const { handler } = testHandler(adminUser(), store, async () => {
+    copies += 1;
+    if (copies === 1) {
+      await bothCopying.promise;
+      return copy;
+    }
+    bothCopying.resolve();
+    await firstCommitted.promise;
+    throw new CloudinaryAssetUnavailableError();
+  });
+  const associate = (version: number) =>
+    handler(request({
+      operation: "associateStagedAsset",
+      submission_id: 7,
+      asset: uploadReceipt(version),
+    }));
+
+  const first = associate(1);
+  const second = associate(1);
+  assertEquals((await responseJson(await first)).outcome, "created");
+  firstCommitted.resolve();
+  const refused = await second;
+  assertEquals(refused.status, 409);
+  assertEquals((await responseJson(refused)).code, "ASSET_UNAVAILABLE");
+
+  assertEquals(await responseJson(await associate(2)), {
+    outcome: "replayed",
+    asset: { id: 3, url: copy.url, width: 640, height: 480 },
+  });
+  assertEquals(copies, 2);
+  assertEquals(store.rows.size, 1);
 });

@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:typed_data';
 import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
@@ -16,11 +20,13 @@ import 'package:moliseis/utils/result_command.dart';
 
 import '../../../../support/admin_editor_opener.dart';
 import '../../../../support/admin_editor_session_harness.dart';
+import '../../../../support/admin_server_copy_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
+import '../../../../support/submission_image_fixtures.dart';
 import '../../../../support/test_image_files.dart';
 
 const String _account = AdminEditorSessionHarness.accountA;
@@ -31,6 +37,7 @@ const _v3 = '2026-10-27T12:30:02.123456+00:00';
 void main() {
   late FakeAdminContentSubmissionRepository remote;
   late AdminSubmissionEditorViewModel editor;
+  late AdminEditorSession session;
   late ControllableAdminAuth auth;
   late FakeContentSubmissionRepository content;
   late FakeImagePicker picker;
@@ -41,7 +48,7 @@ void main() {
   setUp(() async {
     addTearDown(installCommandTestReporting(MockLogger()));
     remote = FakeAdminContentSubmissionRepository();
-    final session = AdminEditorSessionHarness().session;
+    session = AdminEditorSessionHarness().session;
     auth = startAdminEditorAuth();
     content = FakeContentSubmissionRepository();
     selections = [];
@@ -668,6 +675,278 @@ void main() {
     expect(editor.selectedAssets, isEmpty);
     expect(remote.updateIds, [1]);
     expect(remote.addAssetCalls, isEmpty);
+  });
+
+  group('server copies', () {
+    late AdminServerCopyHarness copies;
+
+    setUp(
+      () => copies = AdminServerCopyHarness(
+        editor: editor,
+        remote: remote,
+        content: content,
+        pick: pick,
+        accountId: _account,
+        modifiedAtToken: _v1,
+      ),
+    );
+
+    test('a confirmed copy is not uploaded or associated again', () async {
+      await copies.openCreateWithPhotos([files.createPng()]);
+      copies.queueUploads([submissionUpload(1)]);
+      remote.addAssetResult = Result.success(submissionCopy(1));
+      remote.getByIdResults[1] = Result.error(Exception('offline'));
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.assets, [submissionCopy(1)]);
+
+      copies.readBack([submissionCopy(1)]);
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      await copies.save();
+      expect(content.uploadedImages, hasLength(1));
+      expect(remote.addAssetCalls, [(1, submissionUpload(1))]);
+      expect(editor.assets, [submissionCopy(1)]);
+      expect(editor.selectedAssets, isEmpty);
+    });
+
+    for (final observed in [true, false]) {
+      test('a kept association follows later lists ($observed)', () async {
+        editor.activate(accountId: _account, submissionId: 1);
+        remote.getByIdResults[1] = Result.success(
+          sampleAdminSubmission(
+            modifiedAtToken: _v1,
+            assets: [if (observed) submissionCopy(1) else submissionCopy(2)],
+          ),
+        );
+        await settleEditorRequest(
+          admitted: editor.requestLoad(activation: editor.activation),
+        );
+        final activation = session.captureActivation()!;
+        final asset = session
+            .acquire(
+              File(files.createPng().path),
+              capacity: session.capacityContext,
+              activation: activation,
+              digest: 'a' * 40,
+            )
+            .getOrNull()!;
+        session.saveAssetProgress(
+          asset,
+          AdminSelectedAssetProgress(
+            upload: submissionUpload(1),
+            association: submissionCopy(1),
+          ),
+          activation: activation,
+        );
+        expect(
+          editor.isSelectedAssociationUnavailable(editor.selectedAssets.single),
+          !observed,
+        );
+        remote.updateResult = remote.getByIdResults[1]!;
+        await copies.save();
+        expect(
+          editor.savePhase,
+          observed ? AdminSavePhase.completed : AdminSavePhase.conflict,
+        );
+        expect(content.uploadedImages, isEmpty);
+        expect(remote.addAssetCalls, isEmpty);
+      });
+    }
+
+    test('an unavailable upload is uploaded again, alone and once', () async {
+      final photos = [for (var i = 0; i < 3; i++) files.createPng()];
+      await copies.openCreateWithPhotos(photos);
+      copies.queueUploads([
+        submissionUpload(1),
+        submissionUpload(2),
+        submissionUpload(22),
+        submissionUpload(3),
+      ]);
+      remote.addAssetResults.addAll([
+        Result.success(submissionCopy(1)),
+        refusedAssociation(409, 'ASSET_UNAVAILABLE'),
+        Result.success(submissionCopy(2)),
+        Result.success(submissionCopy(3)),
+      ]);
+      copies.readBack([
+        submissionCopy(1),
+        submissionCopy(2),
+        submissionCopy(3),
+      ]);
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(content.uploadedImages.map((file) => file.path), [
+        photos[0].path,
+        photos[1].path,
+        photos[1].path,
+        photos[2].path,
+      ]);
+      expect(remote.addAssetCalls, [
+        (1, submissionUpload(1)),
+        (1, submissionUpload(2)),
+        (1, submissionUpload(22)),
+        (1, submissionUpload(3)),
+      ]);
+      expect(editor.assets, [
+        submissionCopy(1),
+        submissionCopy(2),
+        submissionCopy(3),
+      ]);
+      expect(remote.createInputs, hasLength(1));
+    });
+
+    test('a second refusal stops the Save and keeps the file', () async {
+      final photos = [files.createPng()];
+      await copies.openCreateWithPhotos(photos);
+      copies.queueUploads([submissionUpload(1), submissionUpload(2)]);
+      remote.addAssetResults.addAll([
+        refusedAssociation(409, 'ASSET_UNAVAILABLE'),
+        refusedAssociation(409, 'ASSET_UNAVAILABLE'),
+      ]);
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.saveSnapshot.hasFailure, isTrue);
+      expect(content.uploadedImages, hasLength(2));
+      expect(remote.addAssetCalls, hasLength(2));
+      final kept = await editor.selectedAssetFile(editor.selectedAssets.single);
+      expect(kept.getOrNull()!.path, photos.single.path);
+
+      // The next Save has its own single re-upload.
+      copies.queueUploads([submissionUpload(3)]);
+      remote.addAssetResults.addAll([
+        refusedAssociation(409, 'ASSET_UNAVAILABLE'),
+        Result.success(submissionCopy(1)),
+      ]);
+      copies.readBack([submissionCopy(1)]);
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(content.uploadedImages, hasLength(3));
+      expect(remote.addAssetCalls.last, (1, submissionUpload(3)));
+      expect(editor.assets, [submissionCopy(1)]);
+    });
+
+    test('an uncertain copy keeps the receipt for the next Save', () async {
+      await copies.openCreateWithPhotos([files.createPng()]);
+      copies.queueUploads([submissionUpload(1)]);
+      remote.addAssetResults.add(
+        refusedAssociation(503, 'ASSET_COPY_UNAVAILABLE'),
+      );
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(
+        editor.selectedAssets.single.progress?.upload,
+        submissionUpload(1),
+      );
+      expect(content.uploadedImages, hasLength(1));
+
+      remote.addAssetResults.add(Result.success(submissionCopy(1)));
+      copies.readBack([submissionCopy(1)]);
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(content.uploadedImages, hasLength(1));
+      expect(remote.addAssetCalls, [
+        (1, submissionUpload(1)),
+        (1, submissionUpload(1)),
+      ]);
+    });
+
+    for (final duringUpload in [false, true]) {
+      for (final revokedBy in ['logout', 'disposal']) {
+        test(
+          '$revokedBy ends the recovery (during upload: $duringUpload)',
+          () async {
+            await copies.openCreateWithPhotos([files.createPng()]);
+            copies.queueUploads([submissionUpload(1)]);
+            final again = FakeImageUploadTask.pending();
+            content.uploadImageTaskResults.add(again);
+            final refusal = Completer<Result<AdminSubmissionAsset>>();
+            remote.pendingAddAsset = refusal;
+            final activation = editor.activation;
+            expect(editor.requestSave(activation: activation), isTrue);
+            await _until(() => remote.addAssetCalls.length == 1);
+            Future<void> retire() async {
+              if (revokedBy == 'logout') {
+                expect(auth.viewModel.requestLogout(), isTrue);
+                await _until(() => editor.activation == null);
+              } else {
+                editor.dispose();
+              }
+            }
+
+            if (!duringUpload) await retire();
+            refusal.complete(refusedAssociation(409, 'ASSET_UNAVAILABLE'));
+            if (duringUpload) {
+              await _until(() => content.uploadedImages.length == 2);
+              await retire();
+              again.complete(Result.success(submissionUpload(2)));
+            }
+            await pumpEventQueue();
+            expect(content.uploadedImages, hasLength(duringUpload ? 2 : 1));
+            expect(remote.addAssetCalls, hasLength(1));
+            expect(session.state, isNull);
+          },
+        );
+      }
+    }
+
+    test('a refused upload format associates nothing in either flow', () async {
+      final refused = FakeImageUploadTask.completed(
+        Result.error(Exception('UploadHttpException(400)')),
+      );
+      await copies.openCreateWithPhotos([files.createPng()]);
+      content.uploadImageTaskResult = refused;
+      await copies.save();
+      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.selectedAssets.single.progress, isNull);
+      expect(remote.addAssetCalls, isEmpty);
+
+      await settleEditorRequest(
+        admitted: editor.requestRemoveSelectedAsset(
+          editor.selectedAssets.single,
+          activation: editor.activation,
+        ),
+      );
+      copies.readBack([]);
+      await settleEditorRequest(
+        admitted: editor.requestLoad(activation: editor.activation),
+      );
+      await pick(files.createPng());
+      expect(editor.addAssetSnapshot.hasFailure, isTrue);
+      expect(content.uploadedImages, hasLength(2));
+      expect(remote.addAssetCalls, isEmpty);
+      expect(editor.assets, isEmpty);
+    });
+
+    for (final (status, code) in [
+      (409, 'ASSET_UNAVAILABLE'),
+      (503, 'ASSET_COPY_UNAVAILABLE'),
+    ]) {
+      test('addAsset reports $code without uploading again', () async {
+        await openExisting();
+        copies.queueUploads([submissionUpload(1), submissionUpload(2)]);
+        remote.addAssetResults.addAll([
+          refusedAssociation(status, code),
+          Result.success(submissionCopy(1)),
+        ]);
+        await pick(files.createPng());
+        expect(
+          (editor.addAssetSnapshot.data! as Error<void>).error,
+          isA<AdminContentSubmissionApiException>().having(
+            (error) => error.code,
+            'code',
+            code,
+          ),
+        );
+        expect(content.uploadedImages, hasLength(1));
+        expect(remote.addAssetCalls, hasLength(1));
+        expect(editor.assets, isEmpty);
+
+        await pick(files.createPng());
+        expect(editor.assets, [submissionCopy(1)]);
+      });
+    }
   });
 }
 

@@ -517,18 +517,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Qualifies a known association against the current complete asset list.
   bool isSelectedAssociationUnavailable(AdminSelectedAsset asset) {
-    final progress = asset.progress;
-    final id = progress?.associationId;
-    final complete = _context.completeAssetObservation;
-    if (id == null) return false;
-    return complete == null ||
-        !complete.any(
-          (remote) =>
-              remote.id == id &&
-              remote.url == progress!.upload.secureUrl &&
-              remote.width == progress.upload.width &&
-              remote.height == progress.upload.height,
-        );
+    final association = asset.progress?.association;
+    if (association == null) return false;
+    return _context.completeAssetObservation?.contains(association) != true;
   }
 
   AdminSavePhase _savePhase = AdminSavePhase.idle;
@@ -2172,57 +2163,58 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         );
       }
       var progress = asset.progress;
-      if (progress == null) {
-        _phase(AdminSavePhase.upload);
-        if (_obsolete(ownerGeneration) || !_authority(token)) {
-          return _unavailable();
-        }
-        final file = session.resolveAssetFile(asset);
-        if (_obsolete(ownerGeneration) || !_authority(token)) {
-          return _unavailable();
-        }
-        if (file case Error<File>(:final error)) {
-          _phase(AdminSavePhase.partialFailure);
-          return Result.error(error);
-        }
-        // Admin uploads use the current Admin session, never a guest.
-        final task = _contentSubmissionRepository.uploadImageTask(
-          (file as Success<File>).value,
-          identity: null,
-        );
-        _activeImageUploadTask = task;
-        late final Result<SubmissionAsset> uploaded;
-        try {
-          uploaded = await task.result;
-        } finally {
-          if (identical(_activeImageUploadTask, task)) {
-            _activeImageUploadTask = null;
+      var uploadedAgain = false;
+      while (progress?.association == null) {
+        if (progress == null) {
+          _phase(AdminSavePhase.upload);
+          if (_obsolete(ownerGeneration) || !_authority(token)) {
+            return _unavailable();
+          }
+          final file = session.resolveAssetFile(asset);
+          if (_obsolete(ownerGeneration) || !_authority(token)) {
+            return _unavailable();
+          }
+          if (file case Error<File>(:final error)) {
+            _phase(AdminSavePhase.partialFailure);
+            return Result.error(error);
+          }
+          // Admin uploads use the current Admin session, never a guest.
+          final task = _contentSubmissionRepository.uploadImageTask(
+            (file as Success<File>).value,
+            identity: null,
+          );
+          _activeImageUploadTask = task;
+          late final Result<SubmissionAsset> uploaded;
+          try {
+            uploaded = await task.result;
+          } finally {
+            if (identical(_activeImageUploadTask, task)) {
+              _activeImageUploadTask = null;
+            }
+          }
+          if (_obsolete(ownerGeneration) || !_authority(token)) {
+            return _unavailable();
+          }
+          if (uploaded case Error(:final error)) {
+            _phase(AdminSavePhase.partialFailure);
+            return Result.error(error);
+          }
+          progress = AdminSelectedAssetProgress(
+            upload: (uploaded as Success<SubmissionAsset>).value,
+          );
+          final recorded = session.saveAssetProgress(
+            asset,
+            progress,
+            activation: token,
+          );
+          if (_obsolete(ownerGeneration) || !_authority(token)) {
+            return _unavailable();
+          }
+          if (recorded is Error<void>) {
+            _phase(AdminSavePhase.partialFailure);
+            return recorded;
           }
         }
-        if (_obsolete(ownerGeneration) || !_authority(token)) {
-          return _unavailable();
-        }
-        if (uploaded case Error(:final error)) {
-          _phase(AdminSavePhase.partialFailure);
-          return Result.error(error);
-        }
-        progress = AdminSelectedAssetProgress(
-          upload: (uploaded as Success<SubmissionAsset>).value,
-        );
-        final recorded = session.saveAssetProgress(
-          asset,
-          progress,
-          activation: token,
-        );
-        if (_obsolete(ownerGeneration) || !_authority(token)) {
-          return _unavailable();
-        }
-        if (recorded is Error<void>) {
-          _phase(AdminSavePhase.partialFailure);
-          return recorded;
-        }
-      }
-      if (progress.associationId == null) {
         _phase(AdminSavePhase.association);
         if (_obsolete(ownerGeneration) || !_authority(token)) {
           return _unavailable();
@@ -2235,6 +2227,22 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           return _unavailable();
         }
         if (associated case Error<AdminSubmissionAsset>(:final error)) {
+          if (error is AdminContentSubmissionApiException &&
+              error.code == 'ASSET_UNAVAILABLE' &&
+              !uploadedAgain) {
+            // The server found the upload gone: only this image starts again.
+            uploadedAgain = true;
+            final cleared = session.clearAssetProgress(
+              asset,
+              activation: token,
+            );
+            if (cleared is Error<void>) {
+              _phase(AdminSavePhase.partialFailure);
+              return cleared;
+            }
+            progress = null;
+            continue;
+          }
           final terminal =
               error is AdminContentSubmissionApiException &&
               const {
@@ -2257,7 +2265,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             .toList(growable: false);
         progress = AdminSelectedAssetProgress(
           upload: progress.upload,
-          associationId: remote.id,
+          association: remote,
         );
         final recorded = session.saveAssetProgress(
           asset,
@@ -2672,6 +2680,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     }
     return associatedIds.length + unconfirmedCount;
   }
+
+  /// Whether another photo fits, or null while the remote count is unverified.
+  bool? get hasPhotoCapacity =>
+      _context.remoteUnavailable || _editorSession.capacityContext == null
+      ? null
+      : imageCount < kMaximumSubmissionAssetCount;
 
   Exception? _assetGuard({required bool add}) {
     if (submissionId == null) {

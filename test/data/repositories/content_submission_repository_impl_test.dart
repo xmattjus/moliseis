@@ -369,6 +369,24 @@ void main() {
       in <({String name, int status, Object? details, String? code})>[
         (name: 'missing details', status: 500, details: null, code: null),
         (
+          name: 'destroyed upload',
+          status: 409,
+          details: <String, Object?>{
+            'code': 'ASSET_UNAVAILABLE',
+            'message': 'An uploaded image is no longer available',
+          },
+          code: 'ASSET_UNAVAILABLE',
+        ),
+        (
+          name: 'failed server copy',
+          status: 503,
+          details: <String, Object?>{
+            'code': 'ASSET_COPY_UNAVAILABLE',
+            'message': 'Unable to store an uploaded image, try again',
+          },
+          code: 'ASSET_COPY_UNAVAILABLE',
+        ),
+        (
           name: 'unknown code',
           status: 418,
           details: <String, Object?>{

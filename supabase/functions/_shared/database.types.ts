@@ -39,6 +39,7 @@ export type Database = {
           modified_at: string;
           name: string;
         };
+        ComputedFields: never;
         Insert: {
           created_at?: string;
           deleted_at?: string | null;
@@ -89,6 +90,7 @@ export type Database = {
           target_event_id: number | null;
           user_id: string;
         };
+        ComputedFields: never;
         Insert: {
           address?: string | null;
           all_day?: boolean;
@@ -199,6 +201,7 @@ export type Database = {
           name: string;
           start_date: string;
         };
+        ComputedFields: never;
         Insert: {
           all_day?: boolean;
           category?: Database["public"]["Enums"]["content_category"];
@@ -241,6 +244,37 @@ export type Database = {
           },
         ];
       };
+      external_event_image_uploads: {
+        Row: {
+          claimed_at: string;
+          content_submission_id: number | null;
+          public_id: string;
+          state: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          claimed_at?: string;
+          content_submission_id?: number | null;
+          public_id?: string;
+          state?: string;
+        };
+        Update: {
+          claimed_at?: string;
+          content_submission_id?: number | null;
+          public_id?: string;
+          state?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName:
+              "external_event_image_uploads_content_submission_id_fkey";
+            columns: ["content_submission_id"];
+            isOneToOne: false;
+            referencedRelation: "content_submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       external_event_records: {
         Row: {
           created_at: string;
@@ -261,6 +295,7 @@ export type Database = {
           provider: string;
           source_url: string | null;
         };
+        ComputedFields: never;
         Insert: {
           created_at?: string;
           event_id?: number | null;
@@ -325,6 +360,7 @@ export type Database = {
           url: string;
           width: number;
         };
+        ComputedFields: never;
         Insert: {
           author?: string | null;
           created_at?: string;
@@ -386,6 +422,7 @@ export type Database = {
           modified_at: string;
           name: string;
         };
+        ComputedFields: never;
         Insert: {
           category?: Database["public"]["Enums"]["content_category"];
           city_id?: number | null;
@@ -422,12 +459,93 @@ export type Database = {
           },
         ];
       };
+      submission_copy_reservations: {
+        Row: {
+          id: number;
+          images: number;
+          reserved_at: string;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          id?: never;
+          images: number;
+          reserved_at?: string;
+          user_id?: string | null;
+        };
+        Update: {
+          id?: never;
+          images?: number;
+          reserved_at?: string;
+          user_id?: string | null;
+        };
+        Relationships: [];
+      };
+      submission_image_cleanup_runs: {
+        Row: {
+          blocked: boolean;
+          complete: boolean;
+          copies_destroyed: number;
+          copies_kept: number;
+          copies_listed: number;
+          copies_undestroyed: number;
+          dry_run: boolean;
+          ended_at: string | null;
+          id: number;
+          listing_capacity: number;
+          mode: string;
+          started_at: string;
+          uploads_destroyed: number;
+          uploads_kept: number;
+          uploads_listed: number;
+          uploads_undestroyed: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          blocked?: boolean;
+          complete?: boolean;
+          copies_destroyed?: number;
+          copies_kept?: number;
+          copies_listed?: number;
+          copies_undestroyed?: number;
+          dry_run: boolean;
+          ended_at?: string | null;
+          id?: never;
+          listing_capacity: number;
+          mode?: string;
+          started_at?: string;
+          uploads_destroyed?: number;
+          uploads_kept?: number;
+          uploads_listed?: number;
+          uploads_undestroyed?: number;
+        };
+        Update: {
+          blocked?: boolean;
+          complete?: boolean;
+          copies_destroyed?: number;
+          copies_kept?: number;
+          copies_listed?: number;
+          copies_undestroyed?: number;
+          dry_run?: boolean;
+          ended_at?: string | null;
+          id?: never;
+          listing_capacity?: number;
+          mode?: string;
+          started_at?: string;
+          uploads_destroyed?: number;
+          uploads_kept?: number;
+          uploads_listed?: number;
+          uploads_undestroyed?: number;
+        };
+        Relationships: [];
+      };
       submission_rate_limits: {
         Row: {
           submission_count: number;
           user_id: string;
           window_started_at: string;
         };
+        ComputedFields: never;
         Insert: {
           submission_count?: number;
           user_id: string;
@@ -447,15 +565,18 @@ export type Database = {
           height: number;
           id: number;
           mime_type: string | null;
+          source_receipt: Json | null;
           url: string;
           width: number;
         };
+        ComputedFields: never;
         Insert: {
           content_submission_id: number;
           duration_seconds?: number | null;
           height: number;
           id?: never;
           mime_type?: string | null;
+          source_receipt?: Json | null;
           url: string;
           width: number;
         };
@@ -465,6 +586,7 @@ export type Database = {
           height?: number;
           id?: never;
           mime_type?: string | null;
+          source_receipt?: Json | null;
           url?: string;
           width?: number;
         };
@@ -483,17 +605,6 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      admin_create_submission: {
-        Args: {
-          p_client_submission_id: string;
-          p_input: Json;
-          p_user_id: string;
-        };
-        Returns: {
-          outcome: string;
-          submission_id: number;
-        }[];
-      };
       add_admin_submission_asset_once: {
         Args: { p_asset: Json; p_submission_id: number };
         Returns: {
@@ -504,7 +615,6 @@ export type Database = {
           width: number;
         }[];
       };
-
       add_submission_assets: {
         Args: { p_assets: Json; p_submission_id: number };
         Returns: {
@@ -513,6 +623,17 @@ export type Database = {
           outcome: string;
           url: string;
           width: number;
+        }[];
+      };
+      admin_create_submission: {
+        Args: {
+          p_client_submission_id: string;
+          p_input: Json;
+          p_user_id: string;
+        };
+        Returns: {
+          outcome: string;
+          submission_id: number;
         }[];
       };
       apply_external_event_submission: {
@@ -536,11 +657,29 @@ export type Database = {
         Args: { p_submission_id: number };
         Returns: {
           outcome: string;
+          public_id: string;
         }[];
       };
       delete_submission_asset: {
         Args: { p_asset_id: number; p_submission_id: number };
         Returns: string;
+      };
+      find_admin_submission_asset: {
+        Args: { p_receipt: Json; p_submission_id: number };
+        Returns: {
+          height: number;
+          id: number;
+          outcome: string;
+          url: string;
+          width: number;
+        }[];
+      };
+      find_content_submission_replay: {
+        Args: { p_client_submission_id: string; p_user_id: string };
+        Returns: {
+          outcome: string;
+          submission_id: number;
+        }[];
       };
       get_content_sync_cursor: {
         Args: Record<PropertyKey, never>;
@@ -567,6 +706,10 @@ export type Database = {
           record_id: number;
         }[];
       };
+      is_ambiguous_managed_image_url: {
+        Args: { p_url: string };
+        Returns: boolean;
+      };
       link_content_submission_to_event: {
         Args: {
           p_acknowledge_current_source?: boolean;
@@ -581,6 +724,7 @@ export type Database = {
           pending_submission_id: number;
         }[];
       };
+      managed_image_public_id: { Args: { p_url: string }; Returns: string };
       promote_content_submission: {
         Args: {
           p_acknowledge_current_source?: boolean;
@@ -595,6 +739,12 @@ export type Database = {
           target_type: string;
         }[];
       };
+      recoverable_external_event_images: {
+        Args: { p_limit: number };
+        Returns: {
+          public_id: string;
+        }[];
+      };
       reject_external_event_submission: {
         Args: {
           p_acknowledge_current_source?: boolean;
@@ -606,6 +756,13 @@ export type Database = {
         Returns: {
           outcome: string;
           pending_submission_id: number;
+        }[];
+      };
+      reserve_submission_copies: {
+        Args: { p_images: number; p_user_id: string };
+        Returns: {
+          outcome: string;
+          reservation_id: number;
         }[];
       };
       set_source_ignored: {
@@ -635,6 +792,12 @@ export type Database = {
         Returns: {
           outcome: string;
           submission_id: number;
+        }[];
+      };
+      unreferenced_submission_images: {
+        Args: { p_images: Json };
+        Returns: {
+          public_id: string;
         }[];
       };
     };

@@ -11,10 +11,12 @@ import {
 } from "../_shared/external_event_normalization.ts";
 import type { Database, Json } from "../_shared/database.types.ts";
 import {
+  attemptCloudinaryDestroy,
   type CloudinaryConfig,
   destroyCloudinaryImage,
   uploadRemoteImage,
 } from "../_shared/cloudinary.ts";
+import { safeEqual } from "../_shared/safe_equal.ts";
 import {
   discoverFutureStartDates,
   fetchEventsForDate,
@@ -143,6 +145,8 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 const MAX_ERRORS_IN_RESPONSE = 50;
+/** One concurrent round of destroys, so at most one Cloudinary timeout. */
+const MAX_RECOVERED_IMAGES = 10;
 
 type ImportMode = "manual" | "scheduled";
 
@@ -198,19 +202,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-function safeEqual(left: string, right: string): boolean {
-  const encoder = new TextEncoder();
-  const a = encoder.encode(left);
-  const b = encoder.encode(right);
-  if (a.length !== b.length) return false;
-
-  let difference = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    difference |= a[index] ^ b[index];
-  }
-  return difference === 0;
 }
 
 async function readJsonBody(request: Request): Promise<unknown> {
@@ -297,6 +288,76 @@ export class ImportedAssetError extends Error {
   }
 }
 
+/**
+ * Private record of an image that the claim created. A failure here changes no
+ * outcome: the row stays in its earlier state, which a later run settles.
+ * Returns whether the state was recorded.
+ */
+async function recordImageState(
+  admin: SupabaseClient<Database>,
+  publicId: string,
+  state: "associated" | "refused" | "destroyed",
+): Promise<boolean> {
+  try {
+    const { error } = await admin.from("external_event_image_uploads")
+      .update({ state }).eq("public_id", publicId);
+    if (error) throw error;
+    return true;
+  } catch {
+    console.error("Image state not recorded", state);
+    return false;
+  }
+}
+
+/**
+ * Destroys what earlier runs left without a reference: refused images, and
+ * those of an interrupted run or lost answer once nothing can associate them.
+ *
+ * The counts are of this batch only: more images can be waiting, and the same
+ * run can leave new ones. Only the database says what is still open.
+ *   destroyed:  Cloudinary confirmed that it does not have the image;
+ *   failed:     no confirmation;
+ *   unrecorded: part of `destroyed`, but the row is still open.
+ */
+export async function recoverImportedImages(
+  admin: SupabaseClient<Database>,
+  destroyImage: (
+    publicId: string,
+  ) => ReturnType<typeof attemptCloudinaryDestroy>,
+): Promise<
+  {
+    images_destroyed_in_batch: number;
+    images_failed_in_batch: number;
+    images_unrecorded_in_batch: number;
+  } | null
+> {
+  let images: { public_id: string }[];
+  try {
+    const { data, error } = await admin.rpc(
+      "recoverable_external_event_images",
+      { p_limit: MAX_RECOVERED_IMAGES },
+    );
+    if (error) throw error;
+    images = data;
+  } catch {
+    console.error("Image recovery not available");
+    return null;
+  }
+  let destroyed = 0;
+  let unrecorded = 0;
+  await Promise.all(images.map(async ({ public_id: id }) => {
+    const outcome = await destroyImage(id);
+    if (outcome !== "ok" && outcome !== "not_found") return;
+    destroyed++;
+    if (!await recordImageState(admin, id, "destroyed")) unrecorded++;
+  }));
+  return {
+    images_destroyed_in_batch: destroyed,
+    images_failed_in_batch: images.length - destroyed,
+    images_unrecorded_in_batch: unrecorded,
+  };
+}
+
 async function appendAssetFailureNote(
   admin: SupabaseClient<Database>,
   submissionId: number,
@@ -329,6 +390,14 @@ async function appendAssetFailureNote(
   }
 }
 
+// What the import transformation was verified to store without personal metadata
+// (submission-image-hygiene). An accepted source format is not one of these: a
+// GIF kept as a GIF keeps its author and location.
+const VERIFIED_STORED_TYPES: readonly (string | null)[] = [
+  "image/jpeg",
+  "image/webp",
+];
+
 const defaultImportedAssetDependencies: ImportedAssetDependencies = {
   uploadRemoteImage,
   destroyCloudinaryImage,
@@ -349,6 +418,7 @@ export async function importSourceAssetIfEligible(
     !event.imageUrl || !isAllowedEventImageUrl(event.imageUrl) ||
     observation.event_id !== null || observation.pending_submission_id === null
   ) return "skipped";
+  let publicId: string;
   try {
     const { data, error } = await admin.rpc(
       "claim_external_event_source_asset",
@@ -368,7 +438,10 @@ export async function importSourceAssetIfEligible(
         "assets_present",
       ].includes(outcome ?? "")
     ) return "skipped";
-    if (outcome !== "claimed") throw new Error("Invalid claim outcome");
+    if (outcome !== "claimed" || !data[0].public_id) {
+      throw new Error("Invalid claim outcome");
+    }
+    publicId = data[0].public_id;
   } catch (cause) {
     throw new ImportedAssetError(
       "claim",
@@ -383,6 +456,7 @@ export async function importSourceAssetIfEligible(
   await uploadAndPersistImportedAsset(admin, {
     submissionId: observation.pending_submission_id,
     sourceUrl: event.imageUrl,
+    publicId,
     cloudinary,
   }, dependencies);
   return "uploaded";
@@ -393,24 +467,57 @@ export async function uploadAndPersistImportedAsset(
   params: {
     submissionId: number;
     sourceUrl: string;
+    /** Recorded with the claim, so before this upload. */
+    publicId: string;
     cloudinary: CloudinaryConfig;
   },
   dependencies: ImportedAssetDependencies = defaultImportedAssetDependencies,
 ): Promise<void> {
+  const { publicId } = params;
   let uploaded;
   try {
     uploaded = await dependencies.uploadRemoteImage({
       sourceUrl: params.sourceUrl,
+      publicId,
       config: params.cloudinary,
     });
   } catch (cause) {
+    // Without an answer the image may exist, so its record stays `started`.
     throw new ImportedAssetError(
       "upload",
       "failed",
       "Cloudinary upload failed",
-      {
-        cause,
-      },
+      { cause, publicId },
+    );
+  }
+
+  // Only for an upload that no row can reference: never sent to the database,
+  // or refused by it for certain.
+  const discard = async (phase: "upload" | "association", message: string) => {
+    let cleanup: "confirmed" | "unconfirmed" = "confirmed";
+    let cause: unknown;
+    // Before the destroy, so an interruption leaves the image to the next run.
+    await recordImageState(admin, publicId, "refused");
+    try {
+      await dependencies.destroyCloudinaryImage({
+        publicId,
+        config: params.cloudinary,
+      });
+      await recordImageState(admin, publicId, "destroyed");
+    } catch (error) {
+      cleanup = "unconfirmed";
+      cause = error;
+    }
+    return new ImportedAssetError(phase, "rejected", message, {
+      publicId,
+      cleanup,
+      cause,
+    });
+  };
+  if (!VERIFIED_STORED_TYPES.includes(uploaded.mimeType)) {
+    throw await discard(
+      "upload",
+      `Stored image format refused: ${uploaded.mimeType ?? "unknown"}`,
     );
   }
 
@@ -419,7 +526,7 @@ export async function uploadAndPersistImportedAsset(
       "association",
       "unknown",
       "Asset association outcome unknown; inspect current submission assets before manual addition",
-      { publicId: uploaded.publicId, cause },
+      { publicId, cause },
     );
   let response: unknown;
   try {
@@ -448,29 +555,19 @@ export async function uploadAndPersistImportedAsset(
     row.outcome === "created" && Number.isSafeInteger(row.id) && row.id > 0 &&
     row.url === uploaded.url && row.width === uploaded.width &&
     row.height === uploaded.height
-  ) return;
+  ) {
+    await recordImageState(admin, publicId, "associated");
+    return;
+  }
   if (
     !["not_found", "not_pending", "limit_reached"].includes(row.outcome) ||
     row.id !== null || row.url !== null || row.width !== null ||
     row.height !== null
   ) throw unknownAssociation();
 
-  let cleanup: "confirmed" | "unconfirmed" = "confirmed";
-  let cleanupCause: unknown;
-  try {
-    await dependencies.destroyCloudinaryImage({
-      publicId: uploaded.publicId,
-      config: params.cloudinary,
-    });
-  } catch (cause) {
-    cleanup = "unconfirmed";
-    cleanupCause = cause;
-  }
-  throw new ImportedAssetError(
+  throw await discard(
     "association",
-    "rejected",
     `Asset association rejected: ${row.outcome}`,
-    { publicId: uploaded.publicId, cleanup, cause: cleanupCause },
   );
 }
 
@@ -568,6 +665,22 @@ export async function handleRequest(request: Request): Promise<Response> {
   const errors: ImportError[] = [];
   const admin = createAdminClient();
 
+  // First, so that a failure of the source cannot keep refused images public.
+  let recovery: Awaited<ReturnType<typeof recoverImportedImages>> = null;
+  if (!parsed.dryRun) {
+    const config = cloudinaryConfig();
+    recovery = await recoverImportedImages(
+      admin,
+      (publicId) => attemptCloudinaryDestroy({ publicId, config }),
+    );
+    if (recovery === null) {
+      addError(errors, {
+        stage: "recover_images",
+        message: "Images left by earlier runs were not checked",
+      });
+    }
+  }
+
   let importerUserId: string;
   try {
     importerUserId = requiredEnv("EXTERNAL_EVENTS_IMPORTER_USER_ID");
@@ -630,6 +743,7 @@ export async function handleRequest(request: Request): Promise<Response> {
   const baseReport = {
     source: parsed.source,
     dry_run: parsed.dryRun,
+    mode: parsed.mode,
     listing_pages: discovery.pagesFetched,
     discovered_dates: discovery.dates.length,
     discovered_events: sourceEvents.length,
@@ -666,6 +780,7 @@ export async function handleRequest(request: Request): Promise<Response> {
     inserted: batch.created,
     observations_processed: batch.results.length + batch.errors.length,
     limit_reached: batch.limitReached,
+    ...recovery,
     ...assets,
     errors,
   });
