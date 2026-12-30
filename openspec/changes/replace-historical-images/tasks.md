@@ -29,7 +29,7 @@ Groups 1 to 4 are the implementation, in one PR that deploys nothing. Groups 5 t
 ## 4. Runbook and review
 
 - [x] 4.1 Write `supabase/tools/historical_image_replacement_runbook.md`: requirements, permissions, the queries that verify the window, the commands in order, what to do for each stop, resuming, recovery after the first destroy, the step for a restored database, the loss of both folders, and the disposal of the private files. Link it from the 2A runbook and `supabase/tools/README.md`. Verify by following it from `plan` to `check` on a local database with a simulated Cloudinary.
-- [ ] 4.2 Run formatting, type checks, every test of `supabase/functions` and `supabase/tools` on a machine with ExifTool and ImageMagick, with none ignored, and both image hygiene database suites. Verify that the diff has no migration and no change of a deployed function's requests, that no file has private data, and that an independent review of the transaction and of the gate has no open finding.
+- [x] 4.2 Run formatting, type checks, every test of `supabase/functions` and `supabase/tools` on a machine with ExifTool and ImageMagick, with none ignored, and both image hygiene database suites. Verify that the diff has no migration and no change of a deployed function's requests, that no file has private data, and that an independent review of the transaction and of the gate has no open finding.
 
 ## 5. Preflight
 
