@@ -199,10 +199,9 @@ An upload name is the hash of a file, so a user can bring it back after the dest
 
 1. the Admin API returns, for the name, an `asset_id` other than the recorded one, and every other point of the gate held for the original. The new image is then a later upload, whether the tool or the scheduled cleanup destroyed the old one;
 2. the stored original of the new image, requested with the **new** version, has the MD5 of its `etag` and is `clean`;
-3. the retired URL returns exactly the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and only the version replaced by the new one, or added where there was none;
-4. those bytes are `clean` in the audit.
+3. the retired URL returns exactly the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and as version a random number that the tool makes for this check, lower than the current time.
 
-The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. Point 4 covers an equivalent URL that the CDN holds from before the reuse, because somebody guessed the new version: two equal stale answers would pass point 3. The app names a file by its hash, so the old and the new image are normally the same photo, and metadata is what this change has to remove.
+The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. The random version proves where the equivalent bytes come from: nobody can have requested that URL before, so no CDN holds it, and Cloudinary has to make it from the image that now has the name. The real new version would not prove it, because it is public and can be guessed. Cloudinary serves the current image under any version: on 30 December 2026, two random versions of its public `sample` image returned the bytes of the known version, for the original, a conversion and a transformation, each as a cache miss.
 
 An unresolved reuse usually ends by itself: nothing can reference the new upload, so the scheduled cleanup removes it after its own 48 hours, and the URL answers 404. That is an open entry, not a reason to wait or to shorten a grace period.
 
