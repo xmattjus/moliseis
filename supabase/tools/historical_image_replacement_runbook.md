@@ -505,8 +505,8 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    if (extract.cloud !== env("CLOUD_NAME")) throw new Error("another account");
    console.log(JSON.stringify({ images, extract }));
    TS
-   : "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}" "${PGPASSWORD:?}"
-   cd "$first" && psql
+   : "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGDATABASE:?}" "${PGPASSWORD:?}" &&
+     cd "$first" && psql
    ```
 
    Before it, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` of the

@@ -1668,6 +1668,7 @@ async function commit(
     if (state.kind === "replaced" && state.copy === copy) {
       settle(holder, state, current);
       for (const row of written) row.new_url = copy.url;
+      holder.problem = null;
       await session.save();
       return "replaced";
     }
@@ -2154,9 +2155,10 @@ async function checkUrls(
     urls,
     ({ url }) => checkRetiredUrlEverywhere(url, fetch),
   );
-  const served = urls.filter((_, index) =>
+  // An unusual form cannot be compared with the new image: it waits for a 404.
+  const served = urls.filter(({ url }, index) =>
     checks[index].outcome === "unresolved" &&
-    checks[index].statuses.includes(200)
+    checks[index].statuses.includes(200) && originalUrl(url) !== null
   );
   if (!reuse || !UPLOAD_NAME.test(original.public_id) || served.length === 0) {
     return checks;

@@ -393,6 +393,11 @@ Deno.test("an original outside the limits is blocked and never replaced", async 
         "https://res.cloudinary.com/test/image/upload/v1/another.jpg",
       );
     }],
+    ["derived_url", ({ cloudinary }) => {
+      cloudinary.images.get(root)!.derived.add(
+        cloudinary.url(root, "jpg").replace("//res.", "//other."),
+      );
+    }],
     ["import", ({ database }) => {
       database.imports.push(root);
     }],
@@ -3265,6 +3270,8 @@ Deno.test("review: only an error of the statement decides about its holder", asy
       );
       world.overrides = {};
       assertEquals((await world.run("replace", "--execute")).outcomes, later);
+      const again = await world.run("replace", "--execute", "--entry", 1);
+      assertEquals([again.entries, again.problems], [{ replaced: 2 }, {}]);
     });
   }
 });
@@ -3342,5 +3349,35 @@ Deno.test("review: an original that is found again loses its old proofs", async 
       null,
       true,
     ]);
+  });
+});
+
+Deno.test("review: an unusual URL of a reused name waits alone", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary } = world;
+    await replaced(world);
+    const odd = `${cloudinary.url(upload("a"))}.jxl`;
+    cloudinary.images.get(upload("a"))!.derived.add(odd);
+    await world.run("retire", "--execute");
+    cloudinary.add(upload("a"), { label: "again" });
+    const { urls } = await original(world, upload("a"));
+    assert(urls.some(({ url }) => url === odd));
+    // Every form of the new image is served, the unusual one too.
+    cloudinary.fault = ({ target }) => {
+      const network = /res([acf]?)\./.exec(target)?.[1] ?? "";
+      return target.endsWith(".jxl")
+        ? new Response("jxl", {
+          headers: {
+            "server-timing": `cld-${
+              { a: "akam", c: "cloudflare" }[network] ?? "fastly"
+            }`,
+          },
+        })
+        : undefined;
+    };
+    assertEquals(
+      (await world.run("check", "--plan-id", await planId(world))).exceptions,
+      { url_open: 1 },
+    );
   });
 });
