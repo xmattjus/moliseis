@@ -2569,12 +2569,21 @@ Deno.test("review: a new plan never writes over the files of another", async () 
         );
       const before = await contents();
       for (const folder of folders) {
-        for (const name of ["manifest.json", "provenance.json", "originals"]) {
+        for (
+          const name of [
+            "manifest.json",
+            "provenance.json",
+            "originals",
+            "copies",
+          ]
+        ) {
           if (!left.includes(name)) {
             await Deno.remove(`${folder}/${name}`, { recursive: true });
           }
         }
       }
+      // The root of a volume has files of its own.
+      for (const folder of folders) await Deno.mkdir(`${folder}/lost+found`);
       world.cloudinary.add("SENTINELnew", photo("new"));
       world.database.add(
         "media",
@@ -2583,6 +2592,10 @@ Deno.test("review: a new plan never writes over the files of another", async () 
       );
       assertEquals(await world.run("plan"), "folders_not_empty");
       assertEquals(await contents(), before);
+      for (const folder of folders) {
+        await Deno.remove(`${folder}/${left[0]}`, { recursive: true });
+      }
+      assertEquals((await world.run("plan")).refreshed, false);
     });
   }
 });
@@ -2919,29 +2932,120 @@ Deno.test("review: the extract keeps every field about an author", async () => {
 });
 
 Deno.test("review: a photo deleted right after its replacement keeps its new URL", async () => {
+  for (const others of [0, 1]) {
+    await withWorld(async (world) => {
+      const { database, folders } = world;
+      const { media } = smallWorld(world);
+      if (others > 0) database.add("media", "place:1", media.url);
+      await world.run("plan");
+      world.overrides = {
+        store: {
+          cleanupWindow: database.cleanupWindow,
+          snapshot: database.snapshot,
+          replace: async (request) => {
+            const outcome = await database.replace(request);
+            database.remove(media);
+            return outcome;
+          },
+        },
+      };
+      const { outcomes } = await world.run(
+        "replace",
+        "--execute",
+        "--entry",
+        1,
+      );
+      assertEquals(outcomes, { replaced: 1 });
+      for (const folder of folders) {
+        const { originals } = JSON.parse(
+          await Deno.readTextFile(`${folder}/provenance.json`),
+        );
+        const { rows } = originals[0].holders[0];
+        assertEquals(
+          rows.map(({ new_url }: { new_url: string }) => new_url),
+          Array(1 + others).fill(media.url),
+        );
+      }
+    });
+  }
+});
+
+Deno.test("review: an acceptance withdrawn from other bytes stays withdrawn", async () => {
+  for (const command of [["--entry", 1], ["--correct", 1]]) {
+    await withWorld(async (world) => {
+      const { cloudinary } = world;
+      const { media } = smallWorld(world);
+      await world.run("plan");
+      if (command[0] === "--entry") {
+        world.comparison = { ...same, same_transparency: false };
+      } else await world.run("replace", "--execute");
+      const { url } = media;
+      await world.run("replace", "--execute", ...command);
+      await world.acceptAll();
+      // Clean and of the same size, but not what the person saw.
+      const { copies } = (await original(world, root)).holders[0];
+      const name = /submissions\/[0-9a-f-]+/.exec(copies.at(-1)!.url)![0];
+      cloudinary.images.get(name)!.bytes = encodeImage({
+        label: "other",
+        mime: "image/webp",
+      });
+      for (const cache of Object.values(cloudinary.caches)) cache.clear();
+      for (let run = 0; run < 2; run++) {
+        const waits = await world.run("replace", "--execute", ...command);
+        assertEquals([waits.to_compare, media.url], [1, url]);
+      }
+      await world.acceptAll();
+      await world.run("replace", "--execute", ...command);
+      assert(media.url !== url);
+    });
+  }
+});
+
+Deno.test("review: a first replacement whose answer was lost is no correction", async () => {
   await withWorld(async (world) => {
-    const { database, folders } = world;
+    const { database } = world;
     const { media } = smallWorld(world);
     await world.run("plan");
+    let down = false;
     world.overrides = {
       store: {
         cleanupWindow: database.cleanupWindow,
-        snapshot: database.snapshot,
+        snapshot: () =>
+          down ? Promise.reject(new Error("down")) : database.snapshot(),
         replace: async (request) => {
-          const outcome = await database.replace(request);
-          database.remove(media);
-          return outcome;
+          await database.replace(request);
+          down = true;
+          throw new Error("lost");
         },
       },
     };
-    const { outcomes } = await world.run("replace", "--execute", "--entry", 1);
-    assertEquals(outcomes, { replaced: 1 });
-    for (const folder of folders) {
-      const { originals } = JSON.parse(
-        await Deno.readTextFile(`${folder}/provenance.json`),
-      );
-      assertEquals(originals[0].holders[0].rows[0].new_url, media.url);
+    await world.run("replace", "--execute", "--entry", 1);
+    world.overrides = {};
+    const wrong = media.url;
+    const first = await world.run("replace", "--correct", 1, "--execute");
+    assertEquals([first.outcomes, first.to_compare], [{ needs_person: 1 }, 1]);
+    await world.acceptAll();
+    await world.run("replace", "--correct", 1, "--execute");
+    assert(media.url !== wrong);
+  });
+});
+
+Deno.test("review: more than a hundred images can be retired", async () => {
+  await withWorld(async (world) => {
+    const { cloudinary, database } = world;
+    for (let index = 0; index < 102; index++) {
+      const name = `SENTINEL${index}`;
+      cloudinary.add(name, photo(name));
+      database.add("media", "place:1", cloudinary.url(name, "jpg"));
     }
+    cloudinary.remaining = 2000;
+    await world.run("plan");
+    for (let run = 0; run < 3; run++) await world.run("replace", "--execute");
+    await world.run("retire", "--execute");
+    await world.run("retire", "--execute");
+    assertEquals((await world.run("retire", "--execute")).originals, {
+      retired: 102,
+    });
   });
 });
 

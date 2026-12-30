@@ -418,7 +418,9 @@ async function openManifest(
     // Files of another plan can be the only ones left: never write over them.
     for (const folder of folders) {
       for await (const { name } of Deno.readDir(folder)) {
-        if (name !== "lock") throw new Stop("folders_not_empty");
+        if (["originals", "copies", "provenance.json"].includes(name)) {
+          throw new Stop("folders_not_empty");
+        }
       }
     }
     return null;
@@ -1055,14 +1057,19 @@ class Session {
   async lookup(
     originals: Original[],
   ): Promise<Map<string, CloudinaryStoredImage>> {
-    if (originals.length === 0) return new Map();
-    const { images } = await this.ask((common) =>
-      lookupCloudinaryImages({
-        ...common,
-        publicIds: originals.map(({ public_id }) => public_id),
-      })
-    );
-    return images;
+    const found = new Map<string, CloudinaryStoredImage>();
+    for (let from = 0; from < originals.length; from += 100) {
+      const { images } = await this.ask((common) =>
+        lookupCloudinaryImages({
+          ...common,
+          publicIds: originals.slice(from, from + 100).map(({ public_id }) =>
+            public_id
+          ),
+        })
+      );
+      for (const [name, image] of images) found.set(name, image);
+    }
+    return found;
   }
 
   async requireWindow(): Promise<void> {
@@ -1510,7 +1517,10 @@ async function checkCopy(
     }.webp`;
     await writeBoth(folders, file, bytes);
     copy.file = file;
-    copy.sha256 = await sha256(bytes);
+    const digest = await sha256(bytes);
+    // An acceptance is of the bytes that the person saw.
+    if (copy.sha256 !== digest) copy.accepted = false;
+    copy.sha256 = digest;
     const comparison = await dependencies.compare(
       {
         path: `${folders[0]}/${original.original.file}`,
@@ -1641,6 +1651,7 @@ async function commit(
     const state = stateOf(original, holder, current);
     if (state.kind === "replaced" && state.copy === copy) {
       settle(holder, state, current);
+      for (const row of written) row.new_url = copy.url;
       await session.save();
       return "replaced";
     }
@@ -1748,6 +1759,7 @@ export async function replace(
     holdersOf(manifest).some(({ original, holder }) => {
       const state = stateOf(original, holder, current);
       return holder.entry === options.correct && state.kind === "replaced" &&
+        state.copy.look_at.includes("correction") &&
         holder.rows.some(({ removed, new_url }) =>
           !removed && new_url !== state.copy.url
         );
@@ -1795,11 +1807,7 @@ export async function replace(
       pending.push(each);
       continue;
     }
-    // An accepted pair keeps its acceptance: it is the same copy, by its digest.
-    const { sha256, accepted } = copy;
     await checkCopy(session, each.original, each.holder, copy);
-    if (copy.sha256 !== sha256) copy.accepted = false;
-    else copy.accepted = accepted;
     if (copy.state === "checked" && isAccepted(copy)) {
       outcomes.push(
         await commit(session, each.original, each.holder, copy, null),
@@ -1890,9 +1898,7 @@ async function correct(
     const copy = await makeCopy(session, original, holder, ["correction"]);
     return copy.state === "checked" ? "needs_person" : holder.problem!;
   }
-  const { sha256, accepted } = candidate;
   await checkCopy(session, original, holder, candidate);
-  candidate.accepted = accepted && candidate.sha256 === sha256;
   if (candidate.state !== "checked") return holder.problem!;
   if (!isAccepted(candidate)) return "needs_person";
 
@@ -2387,7 +2393,7 @@ export async function retire(
   await session.requireWindow();
   // A lookup that was wrong once must not end the retirement of an image.
   const gone = manifest.originals.filter(({ gone_at }) => gone_at !== null);
-  await session.phase(1);
+  await session.phase(Math.ceil(gone.length / 100));
   const images = await session.lookup(gone);
   for (const original of gone) {
     if (!isPlanned(original, images.get(original.public_id))) continue;
