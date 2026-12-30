@@ -111,9 +111,13 @@ The operator's tool SHALL destroy an original only when, in a fresh check, all i
 - **THEN** one original at the root of the account and one upload are proved removed at every recorded URL before the tool destroys any other
 
 #### Scenario: Old image left on one delivery network
-- **GIVEN** the CDN answers through more than one network
+- **GIVEN** the CDN answers through more than one network, and not all of them serve the country of the operator
 - **WHEN** a retired URL answers 404 on one of them, and another still serves the image or has not answered
 - **THEN** that URL is not closed
+
+#### Scenario: Unknown delivery network
+- **WHEN** DNS or an answer names a delivery network that the tool cannot ask directly
+- **THEN** no retired URL is closed until it can
 
 #### Scenario: Private record lost
 - **WHEN** the record of an original, its saved file or its list of retired URLs is missing after a restart
@@ -185,6 +189,11 @@ Before it changes the references of an original, the replacement SHALL save priv
 - **GIVEN** the database returns to a backup from before the replacement, with its cleanup schedule, and the originals no longer exist
 - **WHEN** the operator follows the recovery step
 - **THEN** no copy is destroyed in the meantime, every row that still names its old image and whose copy exists holds it again with its receipt, and unrelated rows do not change
+
+#### Scenario: Restore before the closure
+- **GIVEN** an original was destroyed, one of its URLs is still open, and a restore brings its old URL back
+- **WHEN** the operator follows the recovery step
+- **THEN** its rows are repaired like those of a closed original, and only an original that still exists and was never sent a destroy keeps its rows
 
 #### Scenario: Copy missing after a restore
 - **GIVEN** a photo was removed after its replacement, the cleanup destroyed its copy, and a restore brings its old row back
