@@ -215,10 +215,9 @@ class _CarouselViewItem extends StatelessWidget {
           Positioned(
             top: 8,
             right: 8,
-            child: FavouriteButton(
-              color: Colors.white,
+            child: FavouriteButton.overlay(
               content: content,
-              borderRadius: context.appShapes.circular.cornerLarge,
+              borderRadius: context.appShapes.circular.cornerLargeIncreased,
             ),
           ),
           Positioned(

@@ -44,6 +44,7 @@ class TypographyMeasurementApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
     scaffoldMessengerKey: scaffoldMessengerKey,
     theme: theme ?? AppThemeData.light(context: context),
     builder: (context, child) => ValueListenableBuilder<MediaQueryData>(

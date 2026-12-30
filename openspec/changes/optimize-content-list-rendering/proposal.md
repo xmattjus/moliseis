@@ -14,6 +14,7 @@ The blur sits behind small favourite buttons and date labels, where it adds litt
 - On list rows an unsaved favourite button shows only an outlined heart. A saved one has a persistent opaque background and a filled heart.
 - On photographic cards, the grid, Nearby and the suggestions carousel, an unsaved button sits on a plain translucent scrim.
 - Saved content has the same colours everywhere: lists, photographs and the labelled action on the Post page. They are an existing brand colour pair with a contrast of 7.24:1 in both themes. Today's red heart reaches about 2.5:1 on its light background.
+- Keyboard focus shows a ring inside every favourite button, where the edge of the screen cannot cut it: one stroke in the heart colour on photographs, a dark and a light one on lists and the Post page.
 - The labelled action on the Post page becomes a Material 3 Expressive toggle button: round when unsaved, squarer when saved, tighter while pressed. It exposes whether it is selected and gets a 48 dp target; today that target is 40 dp high.
 - Tapping a favourite button in a list row while favourites are being updated no longer opens the content. Today it does.
 - The heart shown when Favourites is empty uses the same pair, so no favourite heart stays red.

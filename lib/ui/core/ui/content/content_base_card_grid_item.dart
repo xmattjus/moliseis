@@ -50,19 +50,17 @@ class ContentBaseCardGridItem extends StatelessWidget {
             child: Stack(
               children: <Widget>[
                 if (content.media.isNotEmpty)
-                  SizedBox(
-                    child: LayoutBuilder(
-                      builder: (_, constraints) => ClipPath(
-                        clipper: ShapeBorderClipper(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: appShapes.circular.cornerMedium,
-                          ),
+                  LayoutBuilder(
+                    builder: (_, constraints) => ClipPath(
+                      clipper: ShapeBorderClipper(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: appShapes.circular.cornerMedium,
                         ),
-                        child: AppNetworkImage(
-                          url: content.media.first.url,
-                          width: constraints.maxWidth,
-                          height: constraints.maxHeight,
-                        ),
+                      ),
+                      child: AppNetworkImage(
+                        url: content.media.first.url,
+                        width: constraints.maxWidth,
+                        height: constraints.maxHeight,
                       ),
                     ),
                   ),

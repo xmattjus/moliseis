@@ -36,7 +36,13 @@ final class TestImageFiles {
   /// Writes an opaque RGBA PNG with real dimensions for decoder regressions.
   ///
   /// With [white] every pixel is pure white, the worst case for a dark scrim.
-  File createSizedPng(int width, int height, {bool white = false}) {
+  /// With [checked] white and black squares of 2 x 2 pixels alternate.
+  File createSizedPng(
+    int width,
+    int height, {
+    bool white = false,
+    bool checked = false,
+  }) {
     final row = Uint8List(width * 4 + 1);
     if (white) row.fillRange(1, row.length, 255);
     for (var x = 0; !white && x < width; x++) {
@@ -46,7 +52,14 @@ final class TestImageFiles {
     }
     final raw = BytesBuilder(copy: false);
     for (var y = 0; y < height; y++) {
-      raw.add(row);
+      if (checked) {
+        for (var x = 0; x < width; x++) {
+          final value = (x ~/ 2 + y ~/ 2).isEven ? 255 : 0;
+          row.fillRange(x * 4 + 1, x * 4 + 4, value);
+          row[x * 4 + 4] = 255;
+        }
+      }
+      raw.add(Uint8List.fromList(row));
     }
     final header = <int>[
       ..._uint32Bytes(width),

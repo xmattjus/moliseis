@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/event.dart';
-import 'package:moliseis/ui/core/ui/blurred_box.dart';
 import 'package:moliseis/ui/core/ui/content/content_base_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/content/content_event_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
@@ -141,22 +140,7 @@ class _NearbyContentHorizontalListState
                       content,
                       width: kGridViewCardWidth,
                       onPressed: (content) => widget.onPressed(content),
-                      trailing: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 4,
-                        runSpacing: 4,
-                        verticalDirection: VerticalDirection.up,
-                        children: <Widget>[
-                          BlurredBox(
-                            child: FavouriteButton(
-                              color: Colors.white,
-                              content: content,
-                              borderRadius:
-                                  context.appShapes.circular.cornerSmall,
-                            ),
-                          ),
-                        ],
-                      ),
+                      trailing: FavouriteButton.overlay(content: content),
                     );
                   },
                   separatorBuilder: (_, _) => const SizedBox(width: 8),

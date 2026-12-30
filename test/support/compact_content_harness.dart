@@ -157,30 +157,56 @@ Future<void> expectContrast(
   required double ratio,
 }) async {
   final rect = tester.getRect(target);
-  final view = tester.binding.renderViews.single;
-  final width = view.size.width.toInt();
-  final pixels = await tester.runAsync(() async {
-    final image = await (view.debugLayer! as OffsetLayer).toImage(
-      Offset.zero & view.size,
-    );
-    final data = await image.toByteData();
-    image.dispose();
-    return data!;
-  });
-  final offset = (rect.center.dy.toInt() * width + (rect.left - 2).toInt()) * 4;
-  final background = Color.fromARGB(
-    255,
-    pixels!.getUint8(offset),
-    pixels.getUint8(offset + 1),
-    pixels.getUint8(offset + 2),
+  final background = await paintedColor(
+    tester,
+    Offset(rect.left - 2, rect.center.dy),
   );
-  final luminances = [
-    foreground.computeLuminance(),
-    background.computeLuminance(),
-  ]..sort();
   expect(
-    (luminances.last + 0.05) / (luminances.first + 0.05),
+    contrastRatio(foreground, background),
     greaterThanOrEqualTo(ratio),
     reason: '$foreground on $background',
   );
+}
+
+/// The WCAG contrast ratio of two opaque colours.
+double contrastRatio(Color a, Color b) {
+  final luminances = [a.computeLuminance(), b.computeLuminance()]..sort();
+  return (luminances.last + 0.05) / (luminances.first + 0.05);
+}
+
+/// The colour actually painted at the global position [at].
+Future<Color> paintedColor(WidgetTester tester, Offset at) async =>
+    (await paintedArea(tester, at & const Size.square(1)))(at);
+
+/// The colours actually painted in the global [area], by global position.
+///
+/// Three samples per logical pixel, whatever the pixel ratio of the view.
+Future<Color Function(Offset at)> paintedArea(
+  WidgetTester tester,
+  Rect area,
+) async {
+  const scale = 3.0;
+  final view = tester.binding.renderViews.single;
+  final ratio = view.flutterView.devicePixelRatio;
+  final (rgba, width) = (await tester.runAsync(() async {
+    final image = await (view.debugLayer! as OffsetLayer).toImage(
+      Rect.fromPoints(area.topLeft * ratio, area.bottomRight * ratio),
+      pixelRatio: scale / ratio,
+    );
+    final data = await image.toByteData();
+    image.dispose();
+    return (data!.buffer.asUint8List(), image.width);
+  }))!;
+  Color colorAt(Offset at) {
+    final pixel = (at - area.topLeft) * scale;
+    final offset = (pixel.dy.floor() * width + pixel.dx.floor()) * 4;
+    return Color.fromARGB(
+      255,
+      rgba[offset],
+      rgba[offset + 1],
+      rgba[offset + 2],
+    );
+  }
+
+  return colorAt;
 }

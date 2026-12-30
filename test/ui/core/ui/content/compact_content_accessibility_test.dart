@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -8,7 +9,7 @@ import 'package:moliseis/domain/models/city.dart';
 import 'package:moliseis/domain/models/content_base.dart';
 import 'package:moliseis/domain/models/event.dart';
 import 'package:moliseis/domain/models/media.dart';
-import 'package:moliseis/ui/core/ui/blurred_box.dart';
+import 'package:moliseis/ui/core/themes/app_colors_theme_extension.dart';
 import 'package:moliseis/ui/core/ui/cards/card_base.dart';
 import 'package:moliseis/ui/core/ui/content/content_base_card_grid_item.dart';
 import 'package:moliseis/ui/core/ui/content/content_name_and_city.dart';
@@ -26,6 +27,7 @@ import 'package:moliseis/utils/result.dart';
 
 import '../../../../support/compact_content_harness.dart';
 import '../../../../support/fake_repositories.dart';
+import '../../../../support/favourite_button_harness.dart';
 import '../../../../support/fixtures.dart';
 import '../../../../support/image_decode_support.dart';
 import '../../../../support/mock_logger.dart';
@@ -117,10 +119,12 @@ Future<void> _expectReadableCard(
   final name = find.text(content.name);
   final city = find.text(content.city!.name);
   final favourite = find.byType(FavouriteButton);
-  final chip = find.ancestor(
-    of: find.byType(EventFormattedDateTime),
-    matching: find.byType(BlurredBox),
-  );
+  final chip = find
+      .ancestor(
+        of: find.byType(EventFormattedDateTime),
+        matching: find.byType(DecoratedBox),
+      )
+      .first;
 
   expectFullyVisible(tester, city, card);
   if (content is Event) {
@@ -148,6 +152,18 @@ Future<void> _expectReadableCard(
   await tester.pumpAndSettle();
   expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
   expect(presses(), 1, reason: 'favourite must not open the content');
+}
+
+/// Expects the favourite control and event date to be painted without filters.
+void _expectNoBackdropFilter() {
+  final filter = find.byType(BackdropFilter);
+  for (final control in [
+    find.byType(FavouriteButton),
+    find.byType(EventFormattedDateTime),
+  ]) {
+    expect(find.descendant(of: control, matching: filter), findsNothing);
+    expect(find.ancestor(of: control, matching: filter), findsNothing);
+  }
 }
 
 void main() {
@@ -348,16 +364,30 @@ void main() {
           open.evaluate().single.getSemanticsData().label,
           contains(_longCity),
         );
+        SemanticsFinder favourite(String tooltip) => find.semantics.byPredicate(
+          (node) =>
+              !node.isMergedIntoParent &&
+              node.getSemanticsData().tooltip == tooltip,
+        );
         expect(
-          find.semantics.byPredicate(
-            (node) =>
-                !node.isMergedIntoParent &&
-                node.getSemanticsData().tooltip == 'Salva nei preferiti',
+          favourite('Salva nei preferiti'),
+          isSemantics(
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: false,
           ),
-          isSemantics(isButton: true, hasTapAction: true),
         );
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+        await tester.tap(find.byType(FavouriteButton));
+        await tester.pumpAndSettle();
+        expect(
+          favourite('Rimuovi dai preferiti'),
+          isSemantics(isButton: true, hasTapAction: true, isSelected: true),
+        );
+        expect(open, isSemantics(tooltip: '', hasTapAction: true));
         semantics.dispose();
       });
     }
@@ -423,6 +453,13 @@ void main() {
               findsOneWidget,
               reason: 'tap at $edge',
             );
+            _expectNoBackdropFilter();
+            if (surface != 'list row') {
+              expect(
+                paintedCornerRadius(tester, find.byType(FavouriteButton)),
+                moreOrLessEquals(surface == 'carousel' ? 20 : 4, epsilon: 0.1),
+              );
+            }
           }
           expect(presses, 0);
           // The carousel opens through a router, which is absent here.
@@ -431,6 +468,91 @@ void main() {
       }
     }
   });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('keyboard focus rings the favourite of a list row: '
+          '${brightness.name}, ${scale}x', (tester) async {
+        await pumpCompactContent(
+          tester,
+          _grid([_cardContents['long place']!]),
+          size: _portrait.first,
+          scale: scale,
+          brightness: brightness,
+        );
+        final button = find.bySubtype<IconButton>();
+        for (final saved in [false, true]) {
+          expect(
+            tester.widget<IconButton>(button).tooltip,
+            saved ? 'Rimuovi dai preferiti' : 'Salva nei preferiti',
+          );
+          final unfocused = await paintedArea(
+            tester,
+            focusRingArea(tester, button),
+          );
+          await focusWithKeyboard(tester, button);
+          await expectFocusRing(
+            tester,
+            button,
+            FavouriteLook.list,
+            saved: saved,
+            unfocused: unfocused,
+          );
+          FocusManager.instance.primaryFocus!.unfocus();
+          await tester.pump();
+          await tester.tap(button);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump(const Duration(seconds: 10));
+          await tester.pumpAndSettle();
+        }
+      });
+    }
+  }
+
+  for (final (look, surface) in [
+    (FavouriteLook.list, _grid),
+    (FavouriteLook.overlay, _nearby),
+  ]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('no ${look.name} ring is cut by the screen when focus moves '
+          'forwards or backwards: ${scale}x', (tester) async {
+        await pumpCompactContent(
+          tester,
+          surface([
+            for (var id = 1; id <= 12; id++)
+              makePlace(remoteId: id, name: 'Luogo $id'),
+          ]),
+          size: const Size(360, 600),
+          scale: scale,
+        );
+        await focusWithKeyboard(tester, find.bySubtype<IconButton>().first);
+        final visited = <int>[];
+        for (final back in [false, true]) {
+          // A content item and its favourite are two stops.
+          for (var stop = 0; stop <= 22; stop++) {
+            final focused = find.ancestor(
+              of: find.byElementPredicate(
+                (element) =>
+                    element == FocusManager.instance.primaryFocus!.context,
+              ),
+              matching: find.byType(FavouriteButton),
+            );
+            if (focused.evaluate().isNotEmpty) {
+              visited.add(
+                tester.widget<FavouriteButton>(focused).content.remoteId,
+              );
+              await expectFocusRing(tester, focused, look, saved: false);
+            }
+            if (stop < 22) await moveKeyboardFocus(tester, back: back);
+          }
+        }
+        expect(visited, [
+          for (var id = 1; id <= 12; id++) id,
+          for (var id = 12; id >= 1; id--) id,
+        ]);
+      });
+    }
+  }
 
   group('a busy favourite target stores nothing more', () {
     for (final surface in [
@@ -473,10 +595,16 @@ void main() {
         }
         expect(places.setFavouritePlaceCalls, writes);
         expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
-        // Known defect, not asserted: in a list row these taps reach the row
-        // and open the content. optimize-content-list-rendering fixes it and
-        // removes this exception.
-        if (surface != 'list row') expect(presses, 0);
+        expect(presses, 0);
+        expect(
+          tester.getSemantics(find.bySubtype<IconButton>()),
+          isSemantics(
+            tooltip: 'Rimuovi dai preferiti',
+            hasEnabledState: true,
+            isEnabled: false,
+            hasTapAction: false,
+          ),
+        );
         // The carousel opens through a router, which is absent here.
         expect(tester.takeException(), isNull);
 
@@ -494,38 +622,59 @@ void main() {
   });
 
   group('the favourite works on a photographic card', () {
-    for (final surface in ['grid card', 'nearby card', 'carousel']) {
-      for (final image in ['loaded', 'loading', 'failed', 'absent']) {
-        testWidgets('$surface, image $image', (tester) async {
+    for (final (surface, isEvent) in [
+      ('grid card', false),
+      ('grid card', true),
+      ('nearby card', false),
+      ('nearby card', true),
+      ('carousel', false),
+    ]) {
+      for (final (image, brightness) in [
+        for (final image in [
+          'loaded',
+          'checked',
+          'loading',
+          'failed',
+          'absent',
+        ])
+          for (final brightness in Brightness.values) (image, brightness),
+      ]) {
+        testWidgets('$surface, event=$isEvent, image $image, '
+            '${brightness.name}', (tester) async {
           PaintingBinding.instance.imageCache
             ..clear()
             ..clearLiveImages();
           final images = ControlledImageCacheManager();
           addTearDown(images.dispose);
-          final place = makePlace(
-            name: 'Castello',
-            city: _city,
-            media: image == 'absent' ? const [] : compactContentMedia,
-          );
+          final media = image == 'absent'
+              ? const <Media>[]
+              : compactContentMedia;
+          final content = isEvent
+              ? makeEvent(name: 'Concerto', city: _city, media: media)
+              : makePlace(name: 'Castello', city: _city, media: media);
           await pumpCompactContent(
             tester,
             switch (surface) {
-              'nearby card' => _nearby([place]),
-              'carousel' => _carousel(place),
-              _ => _grid([place]),
+              'nearby card' => _nearby([content]),
+              'carousel' => _carousel(content),
+              _ => _grid([content]),
             },
             size: surface == 'grid card' ? _portrait.last : _portrait.first,
+            brightness: brightness,
             cacheManager: images,
           );
 
           // Prove what is painted: a Media entry alone says nothing about it.
           switch (image) {
-            case 'loaded':
+            case 'loaded' || 'checked':
+              final checked = image == 'checked';
               final files = TestImageFiles.create();
               addTearDown(files.dispose);
               images.complete(
                 0,
-                files.createSizedPng(64, 64, white: true).readAsBytesSync(),
+                files
+                    .createSizedPng(64, 64, white: !checked, checked: checked)
+                    .readAsBytesSync(),
               );
               await tester.pump();
               await tester.runAsync(() async {
@@ -533,7 +682,10 @@ void main() {
                   tester.widget<Image>(find.byType(Image)).image,
                 );
                 final pixels = await frame.image.toByteData();
-                expect(pixels!.buffer.asUint8List(), everyElement(255));
+                expect(
+                  pixels!.buffer.asUint8List().toSet(),
+                  checked ? {255, 0} : {255},
+                );
                 frame.dispose();
               });
               await tester.pumpAndSettle();
@@ -556,9 +708,85 @@ void main() {
               expect(images.requests, isEmpty);
           }
 
-          await tester.tap(find.byType(FavouriteButton));
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+          final button = find.byType(FavouriteButton);
+          expect(
+            buttonMaterial(tester, button).color,
+            AppColorsThemeExtension.imageScrim,
+          );
+          await expectContrast(
+            tester,
+            find.descendant(of: button, matching: find.byType(Icon)),
+            heartColor(tester, button),
+            ratio: 3,
+          );
+          if (isEvent) {
+            final date = find.text('1 gennaio');
+            expect(
+              tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(of: date, matching: find.byType(DecoratedBox))
+                        .first,
+                  )
+                  .decoration,
+              BoxDecoration(
+                color: AppColorsThemeExtension.imageScrim,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(of: date, matching: find.byType(RichText)),
+            );
+            await expectContrast(
+              tester,
+              date,
+              paragraph.text.style!.color!,
+              ratio: 4.5,
+            );
+          }
+
+          // Every state layer at once, which is lightest over a white image.
+          final area = focusRingArea(tester, button);
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          for (final saved in [false, true]) {
+            final unfocused = <Color Function(Offset)>[];
+            for (final focused in [false, true]) {
+              if (focused) await focusWithKeyboard(tester, button);
+              for (final (index, enter) in [
+                () async {},
+                () => mouse.addPointer(location: area.center),
+                () => mouse.down(area.center),
+              ].indexed) {
+                await enter();
+                await tester.pump(const Duration(milliseconds: 150));
+                await tester.pump(const Duration(milliseconds: 200));
+                if (focused) {
+                  await expectFocusRing(
+                    tester,
+                    button,
+                    FavouriteLook.overlay,
+                    saved: saved,
+                    unfocused: unfocused[index],
+                  );
+                } else {
+                  unfocused.add(await paintedArea(tester, area));
+                }
+              }
+              await mouse.cancel();
+              await mouse.removePointer();
+              await tester.pump(const Duration(milliseconds: 300));
+            }
+            FocusManager.instance.primaryFocus!.unfocus();
+            await tester.pump();
+            if (saved) continue;
+
+            await tester.tap(button);
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(find.byTooltip('Rimuovi dai preferiti'), findsOneWidget);
+          }
           expect(tester.takeException(), isNull);
         });
       }
@@ -628,7 +856,7 @@ void main() {
           await expectContrast(
             tester,
             heart,
-            tester.widget<Icon>(heart).color!,
+            heartColor(tester, find.byType(FavouriteButton)),
             ratio: 3,
           );
         });

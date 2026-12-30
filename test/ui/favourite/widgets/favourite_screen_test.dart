@@ -14,6 +14,7 @@ import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
 import '../../../support/command_test_support.dart';
+import '../../../support/compact_content_harness.dart';
 import '../../../support/fake_repositories.dart';
 import '../../../support/favourite_button_harness.dart';
 
@@ -126,4 +127,39 @@ void main() {
       ),
     );
   });
+
+  for (final brightness in Brightness.values) {
+    testOwnerUI('the empty heart has the saved colours: ${brightness.name}', (
+      tester,
+    ) async {
+      final vm = FavouriteViewModel(
+        favouriteGetIdsUseCase: FavouriteGetIdsUseCase(
+          eventRepository: FakeEventRepository(),
+          placeRepository: FakePlaceRepository(),
+        ),
+      );
+      addTearDown(vm.dispose);
+      await tester.pumpWidget(
+        favouriteButtonHarness(
+          viewModel: vm,
+          ownsViewModel: true,
+          brightness: brightness,
+          child: FavouriteScreen(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final heart = find.byIcon(Symbols.favorite_border);
+      final colors = Theme.of(tester.element(heart)).colorScheme;
+      expect(colors.brightness, brightness);
+      expect(tester.widget<Icon>(heart).color, colors.onTertiaryContainer);
+      expect(
+        await paintedColor(
+          tester,
+          tester.getRect(heart).centerLeft - const Offset(4, 0),
+        ),
+        isSameColorAs(colors.tertiaryContainer),
+      );
+    });
+  }
 }

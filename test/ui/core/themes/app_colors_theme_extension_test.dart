@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/ui/core/themes/app_color_schemes_theme_extension.dart';
 import 'package:moliseis/ui/core/themes/app_colors_theme_extension.dart';
 import 'package:moliseis/ui/core/themes/app_snack_bar_colors.dart';
+
+import '../../../support/compact_content_harness.dart';
 
 void main() {
   AppColorsThemeExtension buildLight() => AppColorsThemeExtension.light(
@@ -12,15 +15,33 @@ void main() {
     ColorScheme.fromSeed(seedColor: Colors.blue, brightness: Brightness.dark),
   );
 
+  test('white text reaches 4.5:1 on the scrim over a white image', () {
+    expect(
+      contrastRatio(
+        Colors.white,
+        Color.alphaBlend(AppColorsThemeExtension.imageScrim, Colors.white),
+      ),
+      greaterThanOrEqualTo(4.5),
+    );
+  });
+
+  for (final brightness in Brightness.values) {
+    test('saved favourites are opaque and reach 4.5:1: ${brightness.name}', () {
+      final colors = AppColorSchemesThemeExtension.fromSeed(brightness).main;
+      expect(colors.tertiaryContainer.a, 1);
+      expect(colors.onTertiaryContainer.a, 1);
+      expect(
+        contrastRatio(colors.onTertiaryContainer, colors.tertiaryContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+  }
+
   group('AppColorsThemeExtension.copyWith', () {
     test('keeps all fields when no arguments are provided', () {
       final original = buildLight();
       final copy = original.copyWith() as AppColorsThemeExtension;
 
-      expect(
-        copy.blurredBoxBackgroundColor,
-        equals(original.blurredBoxBackgroundColor),
-      );
       expect(copy.modalBorderColor, equals(original.modalBorderColor));
       expect(copy.paneColor, equals(original.paneColor));
       expect(
@@ -72,10 +93,6 @@ void main() {
 
       expect(copy.paneColor, equals(Colors.red));
       expect(copy.modalBorderColor, equals(Colors.green));
-      expect(
-        copy.blurredBoxBackgroundColor,
-        equals(original.blurredBoxBackgroundColor),
-      );
       expect(
         copy.infoSnackBar.background,
         equals(original.infoSnackBar.background),
@@ -161,10 +178,6 @@ void main() {
       // Null exercises the `other is! AppColorsThemeExtension` branch.
       final result = original.lerp(null, 0.5) as AppColorsThemeExtension;
 
-      expect(
-        result.blurredBoxBackgroundColor,
-        equals(original.blurredBoxBackgroundColor),
-      );
       expect(result.modalBorderColor, equals(original.modalBorderColor));
       expect(result.paneColor, equals(original.paneColor));
       expect(
@@ -210,10 +223,6 @@ void main() {
       final dark = buildDark();
       final result = light.lerp(dark, 0) as AppColorsThemeExtension;
 
-      expect(
-        result.blurredBoxBackgroundColor,
-        equals(light.blurredBoxBackgroundColor),
-      );
       expect(result.modalBorderColor, equals(light.modalBorderColor));
       expect(result.paneColor, equals(light.paneColor));
       expect(
@@ -259,10 +268,6 @@ void main() {
       final dark = buildDark();
       final result = light.lerp(dark, 1) as AppColorsThemeExtension;
 
-      expect(
-        result.blurredBoxBackgroundColor,
-        equals(dark.blurredBoxBackgroundColor),
-      );
       expect(result.modalBorderColor, equals(dark.modalBorderColor));
       expect(result.paneColor, equals(dark.paneColor));
       expect(
@@ -308,16 +313,6 @@ void main() {
       final dark = buildDark();
       final result = light.lerp(dark, 0.5) as AppColorsThemeExtension;
 
-      expect(
-        result.blurredBoxBackgroundColor,
-        equals(
-          Color.lerp(
-            light.blurredBoxBackgroundColor,
-            dark.blurredBoxBackgroundColor,
-            0.5,
-          ),
-        ),
-      );
       expect(
         result.modalBorderColor,
         equals(Color.lerp(light.modalBorderColor, dark.modalBorderColor, 0.5)),

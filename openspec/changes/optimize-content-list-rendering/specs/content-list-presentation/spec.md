@@ -98,22 +98,83 @@ Every favourite control, including the labelled Post action, SHALL look selected
 
 ### Requirement: Interaction states are visible on every surface
 
-Favourite controls SHALL show feedback when pressed, hovered and focused by keyboard, both on lists and on photographs. The focused state SHALL include an outline, not only a tint. A control that cannot be used SHALL look unavailable while still showing whether its content is saved.
+Favourite controls SHALL show feedback when pressed, hovered and focused by keyboard, both on lists and on photographs. A control that cannot be used SHALL look unavailable while still showing whether its content is saved.
 
 #### Scenario: Press on a photographic card
 
 - **WHEN** the user presses an unsaved control on a photographic card
 - **THEN** visible feedback appears over the scrim in light and dark themes
 
-#### Scenario: Keyboard focus
-
-- **WHEN** keyboard focus reaches a favourite control
-- **THEN** an outline marks it
-
 #### Scenario: Favourites are being updated
 
 - **WHEN** another favourite change or the initial load is in progress
 - **THEN** every favourite control has a dimmed heart, and label if any, rejects activation, and keeps the background and corners of its own favourite state
+
+### Requirement: Keyboard focus is shown by a ring
+
+Keyboard focus SHALL be shown by a ring that follows the shape of the favourite control, not only by a tint. The ring SHALL stay while the control is hovered or pressed, and SHALL be hidden while the user touches the screen. It SHALL NOT change the size, target or position of the control or its neighbours.
+
+#### Scenario: Keyboard focus
+
+- **WHEN** keyboard focus reaches a favourite control
+- **THEN** a ring marks it, and it disappears when focus leaves
+
+#### Scenario: Touch and keyboard alternate
+
+- **WHEN** the user touches the screen while a favourite control has keyboard focus, and then presses a key that leaves focus there
+- **THEN** the ring disappears on touch and returns with the key
+
+#### Scenario: Focus on a saved control
+
+- **WHEN** keyboard focus reaches the control of saved content on a list, a photographic card or the Post page
+- **THEN** the ring marks it, and the saved background and the filled heart stay recognizable
+
+### Requirement: Focus ring is inside the control and never cut
+
+The focus ring SHALL lie entirely inside the control, in both themes, whether or not the content is saved. On photographs it SHALL be one stroke in the colour of the heart, with the control's background on both sides. On lists and the Post page it SHALL be a dark stroke along the edge and a light stroke within. It SHALL NOT touch the heart or label. It SHALL be whole wherever keyboard focus scrolls the control.
+
+#### Scenario: Focus moves backwards through a list
+
+- **WHEN** keyboard focus moves backwards and scrolls a list row to the edge of the screen
+- **THEN** the ring of its favourite control is whole
+
+#### Scenario: Focus reaches the Post action at the edge of the screen
+
+- **WHEN** keyboard focus scrolls the Post action to the side or bottom edge of the screen, at normal or larger text
+- **THEN** its ring is whole
+
+#### Scenario: Focus on a photographic card
+
+- **WHEN** keyboard focus reaches the control of a photographic card, also while cards scroll sideways
+- **THEN** the ring is whole on the scrim or saved background of the control, and does not touch the image around it
+
+### Requirement: Focus ring contrast
+
+At every point, at rest, hovered or once a press has settled, the focus ring SHALL reach at least 3:1 contrast against the colours it touches. On photographs that is the control's background on both sides. On lists and the Post page it is what surrounds the control, for the outer stroke, or the control's background, for the inner one.
+
+#### Scenario: Focus over a bright photograph
+
+- **WHEN** an unsaved control on a photographic card has keyboard focus and is pressed over a white image
+- **THEN** at every point the ring reaches at least 3:1 against the scrim on both sides
+
+#### Scenario: Focus on a saved control over a dark photograph
+
+- **WHEN** a saved control on a photographic card has keyboard focus in the light theme over a dark image
+- **THEN** at every point the ring reaches at least 3:1 against the saved background on both sides
+
+#### Scenario: Focus over a detailed photograph
+
+- **WHEN** a control on a photographic card has keyboard focus and is hovered and pressed over an image of small white and black squares
+- **THEN** no point of the ring falls below 3:1 against the control's background
+
+### Requirement: Focus changes the control visibly
+
+At every point of the focus ring, at rest, hovered or once a press has settled, one of its strokes SHALL reach at least 3:1 contrast against the same place in the same state without focus.
+
+#### Scenario: Focus on a hovered and pressed control
+
+- **WHEN** a hovered and pressed control receives the focus ring, on any surface
+- **THEN** at every point one stroke reaches at least 3:1 against the same control without focus
 
 ### Requirement: Control shape follows its container
 
@@ -188,7 +249,7 @@ The labelled favourite action on the Post page SHALL follow the Material 3 Expre
 
 ### Requirement: Post favourite action changes shape
 
-The labelled Post action SHALL have fully rounded ends when unsaved and 12 dp corners when saved. Pressed, it SHALL have 8 dp corners in both cases, without changing its colours, heart or label. Hovered, focused or unavailable, it SHALL keep the corners of its favourite state. The keyboard focus outline SHALL take precedence over the resting outline or its absence.
+The labelled Post action SHALL have fully rounded ends when unsaved and 12 dp corners when saved. Pressed, it SHALL have 8 dp corners in both cases, without changing its colours, heart or label. Hovered, focused or unavailable, it SHALL keep the corners of its favourite state. The keyboard focus ring SHALL cover the resting outline.
 
 #### Scenario: Action is pressed
 
@@ -198,7 +259,7 @@ The labelled Post action SHALL have fully rounded ends when unsaved and 12 dp co
 #### Scenario: Focused action is pressed
 
 - **WHEN** the action has keyboard focus and is pressed
-- **THEN** it shows both the focus outline and the pressed corners
+- **THEN** it shows both the focus ring and the pressed corners
 
 #### Scenario: Unavailable action
 
