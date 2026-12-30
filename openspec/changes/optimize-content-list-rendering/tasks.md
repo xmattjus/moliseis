@@ -70,17 +70,17 @@ Run the tests with `TZ=Europe/Rome`, as CI does. A task is complete only when it
 - [x] 5.3 Take screenshots of the four surfaces, saved and unsaved, in light and dark, over a bright, a dark and a missing image, at 1× and 2× text. Add the focus ring on every surface, the Post action in every state of its table and the empty Favourites state in both themes. Verify legibility, nested corners and matching colours, and attach them to the PR next to those of 2.2 for the owner's visual approval.
 
   The owner approved them on 30 December 2026, at `bdfe6ba`. They are in a review page linked from the PR, because images could not be uploaded to it.
-- [ ] 5.4 On a physical Android phone, check press feedback and corner animation, the brief dimming while a favourite is stored, and one TalkBack pass over a list row, a card and the Post action. Record what was observed in the PR, and any missing check as NOT VERIFIED.
+- [x] 5.4 On a physical Android phone, check press feedback and corner animation, the brief dimming while a favourite is stored, and one TalkBack pass over a list row, a card and the Post action. Record what was observed in the PR, and any missing check as NOT VERIFIED.
 
 ## 6. Performance acceptance on a physical device (after group 5, on the final commit)
 
 - [x] 6.1 Implement the validity check, the acceptance rule and the gate of design.md in a script outside the repository, before measuring. Verify that it returns the outcomes of design.md for all its synthetic cases, including the UI p99 one, and rejects its invalid pairs.
-- [ ] 6.2 Choose and record the device, refresh rate and frame budget as design.md requires, before any acceptance run. Verify on discarded passes that the device holds that rate within the tolerance.
-- [ ] 6.3 Build Profile APKs of the merge base and of the final commit with the same temporary instrumentation, and record revisions, versions, device, renderer, content and favourites. Verify that they differ only by this change, and that both report every validity condition, the observed refresh rate, and raster and UI p50, p95 and p99.
-- [ ] 6.4 Try the gesture scripts of design.md for all six scenarios on discarded passes of the merge base, and record the final scripts, search query and Nearby place in the PR before any acceptance run. Verify that each gesture meets the conditions given there, including the landscape script, which has never been used.
-- [ ] 6.5 Measure the category list and full search. Verify that every pair used is valid, and that each scenario is PASSED or ALREADY WITHIN BUDGET — NO REGRESSION, with no confirmed regression on raster or UI, p99 included.
-- [ ] 6.6 Measure Home, the carousel, Nearby and the photographic grid in landscape at the same refresh rate. Verify that each is NO REGRESSION.
-- [ ] 6.7 Report in the PR the outcome of each scenario and of the gate with the figures required by design.md, and NOT VERIFIED for iOS and anything not measured. Verify that the gate is ACCEPTED. If it is OWNER DECISION, report that no material improvement was demonstrated and keep this task open until the owner accepts it explicitly. Verify that no collector, raw data or screenshot was committed.
+- [x] 6.2 Choose and record the device, refresh rate and frame budget as design.md requires, before any acceptance run. Verify on discarded passes that the device holds that rate within the tolerance.
+- [x] 6.3 Build Profile APKs of the merge base and of the final commit with the same temporary instrumentation, and record revisions, versions, device, renderer, content and favourites. Verify that they differ only by this change, and that both report every validity condition, the observed refresh rate, and raster and UI p50, p95 and p99.
+- [x] 6.4 Try the gesture scripts of design.md for all six scenarios on discarded passes of the merge base, and record the final scripts, search query and Nearby place in the PR before any acceptance run. Verify that each gesture meets the conditions given there, including the landscape script, which has never been used.
+- [x] 6.5 Measure the category list and full search. Verify that every pair used is valid, and that each scenario is PASSED or ALREADY WITHIN BUDGET — NO REGRESSION, with no confirmed regression on raster or UI, p99 included.
+- [x] 6.6 Measure Home, the carousel, Nearby and the photographic grid in landscape at the same refresh rate. Verify that each is NO REGRESSION.
+- [x] 6.7 Report in the PR the outcome of each scenario and of the gate with the figures required by design.md, and NOT VERIFIED for iOS and anything not measured. Verify that the gate is ACCEPTED. If it is OWNER DECISION, report that no material improvement was demonstrated and keep this task open until the owner accepts it explicitly. Verify that no collector, raw data or screenshot was committed.
 
 ## 7. Final review and OpenSpec lifecycle
 
