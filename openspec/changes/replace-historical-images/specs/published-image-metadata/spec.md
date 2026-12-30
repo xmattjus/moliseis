@@ -114,6 +114,11 @@ The operator's tool SHALL destroy an original only when, in a fresh check, all i
 - **WHEN** the record of an original, its saved file or its list of retired URLs is missing after a restart
 - **THEN** that original is not destroyed
 
+#### Scenario: Copy superseded by a correction
+- **GIVEN** a copy that rows already held is replaced by a corrected one
+- **WHEN** its URL is still served
+- **THEN** the change stays open until that copy is retired behind the same gate and its URLs answer 404, also after a restart
+
 ### Requirement: A reused upload name can close a retired URL
 A retired URL of an upload name that answers 200 SHALL be accepted only on proof that the name was used again after its original lost its last reference: another `asset_id`, a clean stored original of the new image, and, at the retired URL, exactly the bytes of the equivalent rendition, requested in a way that no earlier cached answer can satisfy. If any proof is missing or cannot be exact, the URL SHALL stay unresolved. No other name SHALL have this exception.
 
@@ -125,6 +130,11 @@ A retired URL of an upload name that answers 200 SHALL be accepted only on proof
 #### Scenario: Old bytes
 - **WHEN** the name was used again, but the retired URL still returns the old bytes and not those of the new image
 - **THEN** the URL is unresolved
+
+#### Scenario: Name used again during the proof
+- **GIVEN** the new image was audited
+- **WHEN** another upload takes its name before the last comparison
+- **THEN** the URL is unresolved, even if the compared bytes are equal
 
 #### Scenario: Rendition that does not match
 - **WHEN** a retired transformed URL returns other bytes than the same transformation of the new image, or its format depends on the request
@@ -145,6 +155,11 @@ The replacement SHALL be complete only when every planned reference, original an
 - **WHEN** each planned row holds its copy or was removed, each original is gone, each retired URL is closed, and the new inventory and audit pass
 - **THEN** invariant 19 is satisfied for historical images
 
+#### Scenario: Private record lost after the replacements
+- **GIVEN** every reference holds its copy, an original is not retired, and the whole private record is lost
+- **WHEN** the operator plans again and checks the closure
+- **THEN** the clean inventory does not close the change, which stays open until the lost entries are rebuilt from another source and verified
+
 #### Scenario: One URL still served
 - **WHEN** one retired URL is unresolved and everything else passes
 - **THEN** the change stays open for that URL only, and nothing else is repeated
@@ -164,7 +179,16 @@ Before it changes the references of an original, the replacement SHALL save priv
 #### Scenario: Database restored from an old backup
 - **GIVEN** the database returns to a backup from before the replacement, and the originals no longer exist
 - **WHEN** the operator follows the recovery step
-- **THEN** no copy is destroyed in the meantime, every row that still names its old image holds its copy again with its receipt, and no other row changes
+- **THEN** no copy is destroyed in the meantime, every row that still names its old image and whose copy exists holds it again with its receipt, and unrelated rows do not change
+
+#### Scenario: Copy missing after a restore
+- **GIVEN** a photo was removed after its replacement, the cleanup destroyed its copy, and a restore brings its old row back
+- **WHEN** the operator follows the recovery step
+- **THEN** the row is reported as not recovered, and is neither published nor open to promotion with a missing image
+
+#### Scenario: Incomplete mapping after a restore
+- **WHEN** a restored row names a retired original that the private mapping does not hold
+- **THEN** the recovery is reported as failed, and the cleanup does not resume
 
 #### Scenario: Outcome published
 - **WHEN** an outcome is written to the repository, an issue or a pull request

@@ -154,12 +154,12 @@ A holder is never half replaced. An original can be, between two holders, and th
 
 **Restoration.** A deleted `media` row holds the new URL too. Clearing `deleted_at` publishes the copy, never the retired URL. A restore of the **database** from a backup taken before the session is different: it brings back URLs of destroyed images, and leaves the copies without a reference, so the next cleanup would destroy them too. `plan` cannot help, because the old names no longer exist. The runbook has a step for it:
 
-1. unschedule the cleanup, as 2A allows at any time, wait 400 seconds and verify that no run is open;
-2. look up every copy of the mapping in the provenance extract, and go on only with those that exist;
-3. in one transaction, write each row again only if it still names its old image, since a restore can give the same row ID to another photo. Write what the replacement wrote: URL, dimensions and type from the lookup, and the receipt from the old row;
-4. schedule the cleanup again only when no row names a retired original.
+1. before the restored database serves clients, if the kind of restore allows it, unschedule the cleanup, as 2A allows at any time, wait 400 seconds and verify that no run is open;
+2. look up every copy of the mapping in the provenance extract. Every restored row that names a retired original must be in the mapping. Without a complete mapping nothing is written, the recovery is reported as failed, and the cleanup stays unscheduled;
+3. in one transaction, handle each row that still names its old image, since a restore can give the same row ID to another photo. If the copy exists, write what the replacement wrote: URL, dimensions and type from the lookup, and the receipt from the old row. **If the copy is gone**, for example because an Admin removed the photo after the session and the cleanup destroyed it, no file is left: hide the `media` row with `deleted_at`, remove the asset row of a pending submission, so that it cannot be promoted, and keep the asset row of a final one;
+4. report the rows without a copy one by one as not recovered. Schedule the cleanup again only when every mapped row holds its copy or has one of these outcomes.
 
-This is the only exception to the one-hour rule for a copy, and it is safe only because no cleanup can run during it.
+A restore in place can serve rows with missing images until step 3 commits. They expose nothing private. This is the only exception to the one-hour rule for a copy, and it is safe only because no cleanup can run during it. No photo is kept longer to make a restore complete.
 
 ### Retirement of one original
 
@@ -191,6 +191,8 @@ A second destroy of an upload name keeps the risk that 2A accepted: it can remov
 
 **The point of no return** is the first destroy sent for an original. Before it the original still exists, but an old URL is never written back: a wrong copy is fixed with another copy. After it the only source is the saved file, and the way forward is the same: `replace --correct <entry>` marks the copy of one holder as refused and makes a new one from the saved file, with the current copy as the expected image. The new pair always needs a person. A plain `replace` never does this.
 
+**A superseded copy is retired like an original.** Rows, and so the CDN, have already served it. Before the correction commits, the manifest gets an entry for it, with its identity and every retired URL, its derived ones included. It then goes through the same gate, destroy, lookup and URL checks, with the saved original as the saved file, and only when it is more than one hour old, as 2A asks of whoever destroys a copy. Its name is never used again, so only a 404 closes its URLs. The same holds if the final audit finds metadata in a copy that passed before. A copy that no row ever held stays with the cleanup.
+
 ### Retired URLs and reused upload names
 
 The rule for each URL is HTTP 404 on the exact URL. `checkRetiredUrls` and `--retired` do not change, so 2A keeps its strict check.
@@ -199,9 +201,10 @@ An upload name is the hash of a file, so a user can bring it back after the dest
 
 1. the Admin API returns, for the name, an `asset_id` other than the recorded one, and every other point of the gate held for the original. The new image is then a later upload, whether the tool or the scheduled cleanup destroyed the old one;
 2. the stored original of the new image, requested with the **new** version, has the MD5 of its `etag` and is `clean`;
-3. the retired URL returns exactly the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and as version a random number that the tool makes for this check, lower than the current time.
+3. the retired URL returns exactly the bytes of the new image. For a URL of the stored original, without a transformation or a conversion, they are the bytes audited in point 2. For any other they are the bytes of the **equivalent rendition**: the same URL, with the same transformation and extension, and as version a number that the tool draws for this check with a cryptographic generator, between 1,000,000,000 and the current time;
+4. a second lookup, after the last of these answers, still returns the `asset_id` and version of the first.
 
-The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. The random version proves where the equivalent bytes come from: nobody can have requested that URL before, so no CDN holds it, and Cloudinary has to make it from the image that now has the name. The real new version would not prove it, because it is public and can be guessed. Cloudinary serves the current image under any version: on 30 December 2026, two random versions of its public `sample` image returned the bytes of the known version, for the original, a conversion and a transformation, each as a cache miss.
+The URL stays **unresolved** if any point is missing, if the transformation depends on the request (`f_auto`, `q_auto`, `dpr_auto`, `w_auto`), or if an equivalent cannot be built. A 200, a new version, a timeout or a redirect is never enough. The random version keeps old answers out: a CDN could hold that URL only if somebody had guessed one number in several hundred million, for the same name and rendition. The real new version would not do, because it is public. A version does not select an image, though: Cloudinary answers with the one that has the name at that moment. Point 4 ties the answers to the audited image, because a late destroy and another upload in between give another `asset_id`. The URL then stays open and its proof starts again. Cloudinary serves the current image under any version: on 30 December 2026, two random versions of its public `sample` image returned the bytes of the known version, for the original, a conversion and a transformation, each as a cache miss.
 
 An unresolved reuse usually ends by itself: nothing can reference the new upload, so the scheduled cleanup removes it after its own 48 hours, and the URL answers 404. That is an open entry, not a reason to wait or to shorten a grace period.
 
@@ -211,7 +214,7 @@ An unresolved reuse usually ends by itself: nothing can reference the new upload
 
 Every durable write goes to two private folders on different volumes, outside every repository, with the atomic write, digest and lock of the repair tool. The manifest carries a counter that every write advances. A difference of one is a crash between the two writes, and the newer file is copied over the older. `replace` and `retire` refuse to run on any other difference, and while a folder is missing.
 
-The manifest holds, before any mutation: the identity of each original (`asset_id`, name, version, `etag`, digest), its rows with old values and parents, its holders, and its retired URLs. It then records each new copy, old-to-new mapping, comparison, intention to destroy and URL result.
+The manifest holds, before any mutation: a random plan ID, the identity of each original (`asset_id`, name, version, `etag`, digest), its rows with old values and parents, its holders, and its retired URLs. It then records each new copy, old-to-new mapping, comparison, intention to destroy and URL result.
 
 A restart trusts the server first. The state of a holder is what its rows say, and the state of an original is what the lookup says.
 
@@ -222,7 +225,9 @@ A restart trusts the server first. The state of a holder is what its rows say, a
 | after the intention to destroy | the name is looked up, as after a lost answer. Never a blind repeat |
 | one folder lost | restored from the other |
 | an entry missing from the manifest | it authorizes nothing. No destroy without the entry, its saved original and its retired URLs |
-| both folders lost | plan again. Remaining references are found. Uploads already replaced are left to the scheduled cleanup. Root originals already replaced are found by listing root images without a reference, as in step 6 of the 2A corrections, and the owner decides on each |
+| both folders lost | an incident, see below |
+
+**Losing both folders is an incident that a new plan cannot close.** The rows then show only clean copies, while an original can still be public, and nothing tells it from other root images. So the ID and the counts of the first plan are recorded in #69 before the first mutation, and `check` accepts only the manifest with that ID. A new plan can still replace the references that are left, but not certify the others. The way out is to rebuild the lost entries from an independent source, such as a database backup from before the session: old URLs, row IDs and originals, compared with the recorded counts. Each rebuilt entry then has to pass the URL checks. Rights evidence and derived URLs that cannot be rebuilt are recorded as lost. What cannot be rebuilt keeps the change open, and no root image is destroyed only because nothing references it.
 
 ### Rights evidence and disposal
 
@@ -259,7 +264,8 @@ Downloads run at most four at a time; copies, database transactions and destroys
 `check` reads everything again and accepts only when:
 
 - every planned row holds its copy, or is recorded as removed by someone else;
-- every planned original is gone from Cloudinary, and every retired URL is 404 or `reused`;
+- the manifest has the plan ID recorded in #69;
+- every planned original and every superseded copy is gone from Cloudinary, and every retired URL is 404 or, for an upload name, `reused`;
 - a **new** inventory finds no reference to an upload name and no ambiguous URL;
 - a new audit of every referenced URL is verified, with `total` equal to the count of the database and the hotlinks reviewed;
 - both folders hold every saved original, the extract covers every planned original and has the current URL of every replaced row, and no copy is marked as refused.
