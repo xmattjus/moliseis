@@ -1,10 +1,10 @@
 # Historical image replacement runbook
 
 One session of the operator, for the tasks 5 to 9 of the
-[`replace-historical-images`](../../openspec/changes/replace-historical-images/tasks.md)
+[`replace-historical-images`](../../openspec/changes/archive/2026-12-31-replace-historical-images/tasks.md)
 change: copy each historical photo without its metadata, move the rows to the
 copy, then destroy the original. The
-[design](../../openspec/changes/replace-historical-images/design.md) says why.
+[design](../../openspec/changes/archive/2026-12-31-replace-historical-images/design.md) says why.
 
 **A destroyed original cannot be recovered.** Every command with `--execute`
 changes production and needs its own authorization by the owner:
