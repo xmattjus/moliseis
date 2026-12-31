@@ -139,8 +139,8 @@ The behavior does not change, so the assertions do not change, except for the wo
 
 1. After the merge of the first pull request, the operator installs an app build that contains it. It works with the old server, because it reads less and sends no removed option.
 2. Choose a moment outside 22:00–23:59 UTC. Export the columns of decision 3, with the row IDs, to a private file. Exclude all other columns of the submissions.
-3. Apply the migration, then deploy `admin-content-submissions` and `import-external-events`.
-4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run.
+3. Count the source records and the submissions, apply the migration and count them again: the numbers must not change. Then deploy `admin-content-submissions` and `import-external-events`.
+4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run: new events are expected, and the increase must equal the creations in its report.
 5. Release the second pull request with any later app build. It needs no server step.
 
 Rollback: before step 3, install the earlier app. After step 3, fix forward. The old server code needs columns that no longer exist, so a return means a new migration that adds them and fills them from the export.
