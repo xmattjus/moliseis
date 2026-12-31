@@ -60,7 +60,7 @@ The migration drops, from `external_event_records`: `normalized`, `normalization
 
 Nothing reads these columns after the removal. Categories, organizers and warnings are already in the submission notes. Without hashes, `external_event_normalization.ts` has no use: `import_logic.ts` keeps the limits and trimming of name and city, normalizes them to NFC itself, and uses `validateSubmissionDates` as today.
 
-What is lost: the original values of a submission that the operator edited afterwards. The operator exports the columns before the migration.
+What is lost: the original values of a submission that the operator edited afterwards. The operator exports the columns before the migration. Production has no managed backup and no point-in-time recovery, as the archive of `replace-historical-images` records, so do not count on another copy.
 
 *Alternative:* keep the columns without writing them. Refused: columns that nobody writes are the next thing that nobody understands.
 
@@ -132,7 +132,8 @@ The behavior does not change, so the assertions do not change, except for the wo
 - [The dropped columns cannot be recovered from the database] → Export them first, and check the counts in the migration.
 - [A race or a recovery path breaks during the split] → The split starts from green tests, moves one part per commit, and leaves the assertions unchanged. The admission matrix, reopening, authority and recovery suites run after each part. The native test runs at the end.
 - [The parts become a second layer of indirection] → No interfaces, no forwarding and no base class. If a part does not make the code simpler, it stays in the ViewModel and this file says why.
-- [`replace-historical-images` is still in progress and its tool reads the source records] → It reads whole rows, so it keeps working. Do not deploy the migration between the plan and the final verification of one of its runs.
+- [The tool of `replace-historical-images` (archived 2026-12-31) still reads the source records] → It reads whole rows, so it keeps working. Its session is closed. If it runs again, do not apply the migration between its plan and its final check.
+- [A database restored from before the migration has the old schema, and the new functions fail on it] → The image recovery of `historical_image_replacement_runbook.md` comes first. Before the Admin and the importer resume, apply this migration to the restored database.
 - [PR #97 mentions the link target] → It is on hold and will be rewritten after this change.
 
 ## Migration Plan
@@ -144,3 +145,5 @@ The behavior does not change, so the assertions do not change, except for the wo
 5. Release the second pull request with any later app build. It needs no server step.
 
 Rollback: before step 3, install the earlier app. After step 3, fix forward. The old server code needs columns that no longer exist, so a return means a new migration that adds them and fills them from the export.
+
+The owner keeps the export privately and deletes it when this change is archived. After that, the values are gone.

@@ -13,7 +13,7 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 
 - [ ] 2.1 Remove `link`, `apply`, `mergePreview`, `eventCandidates`, `listIgnoredSources` and `unIgnoreSource`, the ignore and acknowledgement options, the source fields of the response and the error codes that cannot happen any more. Verify that each removed operation and option is refused as invalid, and that Reject uses the same path for imported and other submissions.
 - [ ] 2.2 Delete `external_event_merge.ts`, `external_event_normalization.ts` and their tests, reduce `external_event_candidates.ts` to what the importer uses, and regenerate `database.types.ts`. Verify that `deno check` passes for every function and that no file imports a deleted module.
-- [ ] 2.3 Remove the cut-over tools of design decision 9 with their tests, the migration and rollout database tests, and the permission in `pull-request.yml` for the deleted runbook. Move the activation and the stop of the daily import to `supabase/tools/README.md`. Verify that every remaining Deno test and database runner passes with the CI commands.
+- [ ] 2.3 Remove the cut-over tools of design decision 9 with their tests, the migration and rollout database tests, and the permission in `pull-request.yml` for the deleted runbook. Move the activation and the stop of the daily import to `supabase/tools/README.md`. In `guida-backup-e-chiusura-9-10.md`, keep the general advice on backups and remove the part on the cut-over, which links to the deleted files. Verify that no remaining file links to a deleted one, and that every remaining Deno test and database runner passes with the CI commands.
 
 ## 3. App: remove the functions
 
@@ -26,7 +26,7 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 ## 4. First pull request: checks and release
 
 - [ ] 4.1 Run `flutter analyze`, the full Flutter suite, all Deno tests and all database runners as CI does. Verify that all pass, and that a search for the removed names finds only applied migrations and archived changes.
-- [ ] 4.2 Write the export query and the deploy steps of the Migration Plan in `supabase/tools/README.md`. Verify the export and the checks on a local database with one imported submission for each status.
+- [ ] 4.2 Write the export query and the deploy steps of the Migration Plan in `supabase/tools/README.md`. In `historical_image_replacement_runbook.md`, add to the recovery of a restored database that this migration is applied before the Admin and the importer resume. Verify the export and the checks on a local database with one imported submission for each status.
 - [ ] 4.3 With the owner, follow the Migration Plan in production. Verify that the numbers of source records and submissions are the same immediately before and after the migration, then verify step 4 of the plan. After the first scheduled import, verify that any increase equals the submissions that its report says it created. This task needs the owner's authorization.
 - [ ] 4.4 Tick task 4.3 and record its outcome as the first commit of the second pull request. Verify that this file has no open task in groups 1 to 4.
 
@@ -53,5 +53,5 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 ## Workflow follow-up
 
 - Update the Purpose of `external-event-provenance-moderation`, which still names change proposals and the migration, when the delta specs are synced.
-- Archive the change after the review and the native checks.
+- Archive the change after the review and the native checks. The owner then deletes the export.
 - Then plan the management of published content in the app, and rewrite PR #97 on top of it.
