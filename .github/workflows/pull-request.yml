@@ -133,9 +133,8 @@ jobs:
           printf 'Running %s autonomous Deno test files.\n' "${#test_files[@]}"
           deno test \
             --allow-env=SUPABASE_PUBLISHABLE_KEYS,SUPABASE_ANON_KEY,EXTERNAL_EVENTS_IMPORTER_USER_ID \
-            --allow-read=supabase/tools/external_event_deployment_runbook.md,/tmp \
+            --allow-read=/tmp \
             --allow-write=/tmp \
-            --allow-run="$(command -v deno)" \
             --reporter=dot \
             "${test_files[@]}"
 

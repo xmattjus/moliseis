@@ -2563,8 +2563,8 @@ Deno.test("promotion executes only as service_role", async () => {
     assertEquals(procedures[0], {
       prosecdef: true,
       proconfig: ['search_path=""'],
-      pronargs: 5,
-      pronargdefaults: 2,
+      pronargs: 3,
+      pronargdefaults: 0,
     });
 
     try {

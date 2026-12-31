@@ -33,50 +33,29 @@ async function failure(sql: Sql, statement: string, code = "23514") {
 }
 
 async function record(sql: Sql) {
-  const [row] = await sql`insert into public.external_event_records
-    (provider, external_id, normalized, normalization_version, moderation_hash, metadata_version)
-    values ('test', ${crypto.randomUUID()}, '{}'::jsonb, 1, ${
-    "a".repeat(64)
-  }, 1)
-    returning id`;
+  const [row] =
+    await sql`insert into public.external_event_records(provider, external_id)
+    values ('test', ${crypto.randomUUID()}) returning id`;
   return String(row.id);
 }
 
-Deno.test("M1 external identity, object, version, hash and watermark constraints", () =>
+Deno.test("external identity is unique, nullable occurrence included, and well formed", () =>
   fixture(async (sql) => {
     const id = await record(sql);
     await failure(
       sql,
-      `insert into public.external_event_records
-    (provider, external_id, normalized, normalization_version, moderation_hash, metadata_version)
-    select provider, external_id, normalized, normalization_version, moderation_hash, metadata_version
-    from public.external_event_records where id = ${id}`,
+      `insert into public.external_event_records (provider, external_id)
+    select provider, external_id from public.external_event_records where id = ${id}`,
       "23505",
     );
-    await sql`insert into public.external_event_records
-    (provider, external_id, occurrence_key, normalized, normalization_version, moderation_hash, metadata_version)
-    select provider, external_id, 'second', normalized, normalization_version, moderation_hash, metadata_version
-    from public.external_event_records where id = ${id}`;
+    await sql`insert into public.external_event_records (provider, external_id, occurrence_key)
+    select provider, external_id, 'second' from public.external_event_records where id = ${id}`;
     for (
       const assignment of [
         "provider = 'Bad-Provider'",
         "provider = ''",
         "external_id = '   '",
         "occurrence_key = ' '",
-        "normalized = '[]'::jsonb",
-        "normalized = 'null'::jsonb",
-        "normalization_version = 0",
-        "metadata = '[]'::jsonb",
-        "metadata_version = 0",
-        "moderation_hash = 'invalid'",
-        "proposed_normalized = '{}'::jsonb",
-        "proposed_normalization_version = 1",
-        "proposed_hash = '" + "a".repeat(64) + "'",
-        "proposed_normalized = '[]'::jsonb, proposed_normalization_version = 1, proposed_hash = '" +
-        "a".repeat(64) + "'",
-        "proposed_normalized = '{}'::jsonb, proposed_normalization_version = 0, proposed_hash = '" +
-        "a".repeat(64) + "'",
-        "proposed_normalized = '{}'::jsonb, proposed_normalization_version = 1, proposed_hash = 'wrong'",
       ]
     ) {
       await failure(
@@ -84,61 +63,33 @@ Deno.test("M1 external identity, object, version, hash and watermark constraints
         `update public.external_event_records set ${assignment} where id = ${id}`,
       );
     }
-    for (let mask = 1; mask < 7; mask++) {
-      await failure(
-        sql,
-        `update public.external_event_records set proposed_normalized = ${
-          mask & 1 ? "'{}'::jsonb" : "null"
-        },
-        proposed_normalization_version = ${
-          mask & 2 ? "1" : "null"
-        }, proposed_hash = ${
-          mask & 4 ? "'" + "a".repeat(64) + "'" : "null"
-        } where id = ${id}`,
-      );
-    }
     await failure(
       sql,
       `update public.external_event_records set event_id = -1 where id = ${id}`,
       "23503",
     );
-    await sql`update public.external_event_records set proposed_normalized = normalized,
-    proposed_normalization_version = normalization_version, proposed_hash = moderation_hash where id = ${id}`;
   }));
 
 async function submission(sql: Sql, externalId?: string) {
   const userId = crypto.randomUUID();
   await sql`insert into auth.users(id) values (${userId})`;
   const [row] = await sql`insert into public.content_submissions
-    (name, city, user_id, external_event_record_id,
-     external_normalized, external_normalization_version, external_moderation_hash)
-    values ('Fixture event', 'Fixture city', ${userId},
-      ${externalId ?? null}, ${externalId ? sql.json({}) : null}, ${
-    externalId ? 1 : null
-  }, ${externalId ? "a".repeat(64) : null}) returning id`;
+    (name, city, user_id, external_event_record_id)
+    values ('Fixture event', 'Fixture city', ${userId}, ${externalId ?? null})
+    returning id`;
   return String(row.id);
 }
 
-Deno.test("M1 submission provenance shape, claim and RESTRICT FKs", () =>
+Deno.test("only an imported submission can claim an image, and referenced rows cannot be deleted", () =>
   fixture(async (sql) => {
     const recordId = await record(sql);
     const id = await submission(sql, recordId);
     const humanId = await submission(sql);
-    for (
-      const [column, value] of [
-        ["external_normalized", "'[]'::jsonb"],
-        ["external_normalized", "'null'::jsonb"],
-        ["external_normalization_version", "0"],
-        ["external_moderation_hash", "'incorrect'"],
-        ["external_event_record_id", "-1"],
-      ]
-    ) {
-      await failure(
-        sql,
-        clonedSubmission(id, { [column]: value }),
-        column === "external_event_record_id" ? "23503" : "23514",
-      );
-    }
+    await failure(
+      sql,
+      clonedSubmission(humanId, { external_event_record_id: "-1" }),
+      "23503",
+    );
     await failure(
       sql,
       `update public.content_submissions set source_asset_import_claimed_at = now() where id = ${humanId}`,
@@ -149,68 +100,14 @@ Deno.test("M1 submission provenance shape, claim and RESTRICT FKs", () =>
       `delete from public.external_event_records where id = ${recordId}`,
       "23503",
     );
-    await failure(
-      sql,
-      clonedSubmission(humanId, {
-        target_event_id: "-1",
-        status: "'accepted'",
-      }),
-      "23503",
-    );
     const [event] =
       await sql`insert into public.events(name, start_date, latitude, longitude)
     values ('Target', now(), 41, 14) returning id`;
-    await sql`update public.content_submissions set status = 'accepted', target_event_id = ${event.id} where id = ${humanId}`;
-    await failure(
-      sql,
-      `delete from public.events where id = ${event.id}`,
-      "23503",
-    );
     await sql`update public.external_event_records set event_id = ${event.id} where id = ${recordId}`;
-    await sql`update public.content_submissions set target_event_id = null where id = ${humanId}`;
     await failure(
       sql,
       `delete from public.events where id = ${event.id}`,
       "23503",
-    );
-  }));
-
-Deno.test("M1 all-or-none provenance and accepted existing-Event target", () =>
-  fixture(async (sql) => {
-    const recordId = await record(sql);
-    const humanId = await submission(sql);
-    for (let mask = 1; mask < 15; mask++) {
-      const tuple = [
-        mask & 1 ? recordId : "null",
-        mask & 2 ? "'{}'::jsonb" : "null",
-        mask & 4 ? "1" : "null",
-        mask & 8 ? "'" + "a".repeat(64) + "'" : "null",
-      ];
-      await failure(
-        sql,
-        `insert into public.content_submissions (name, city, user_id,
-      external_event_record_id, external_normalized, external_normalization_version, external_moderation_hash)
-      select name, city, user_id, ${
-          tuple.join(",")
-        } from public.content_submissions where id = ${humanId}`,
-      );
-    }
-    await submission(sql, recordId);
-    const [event] =
-      await sql`insert into public.events(name, start_date, latitude, longitude)
-    values ('Target', now(), 41, 14) returning id`;
-    await failure(
-      sql,
-      `update public.content_submissions set target_event_id = ${event.id} where id = ${humanId}`,
-    );
-    await failure(
-      sql,
-      `update public.content_submissions set status = 'rejected', target_event_id = ${event.id} where id = ${humanId}`,
-    );
-    await sql`update public.content_submissions set status = 'accepted', target_event_id = ${event.id} where id = ${humanId}`;
-    await failure(
-      sql,
-      `update public.content_submissions set promoted_event_id = ${event.id} where id = ${humanId}`,
     );
   }));
 
@@ -220,51 +117,50 @@ function clonedSubmission(id: string, overrides: Record<string, string>) {
     "city",
     "user_id",
     "status",
-    "target_event_id",
     "external_event_record_id",
-    "external_normalized",
-    "external_normalization_version",
-    "external_moderation_hash",
   ];
   return `insert into public.content_submissions (${fields.join(",")}) select ${
     fields.map((field) => overrides[field] ?? field).join(",")
   } from public.content_submissions where id = ${id}`;
 }
 
-Deno.test("M1 one external pending, with multiple final and human rows allowed", () =>
+Deno.test("a source record has one submission whatever their statuses, and human ones are unlimited", () =>
   fixture(async (sql) => {
     const recordId = await record(sql);
     const id = await submission(sql, recordId);
-    await failure(sql, clonedSubmission(id, {}), "23505");
-    await sql.unsafe(clonedSubmission(id, { status: "'rejected'" }));
-    await sql.unsafe(clonedSubmission(id, { status: "'accepted'" }));
+    for (const current of ["pending", "rejected", "accepted"]) {
+      await sql`update public.content_submissions set status = ${current} where id = ${id}`;
+      for (const status of ["pending", "rejected", "accepted"]) {
+        await failure(
+          sql,
+          clonedSubmission(id, { status: `'${status}'` }),
+          "23505",
+        );
+      }
+    }
     const humanId = await submission(sql);
     await sql.unsafe(clonedSubmission(humanId, {}));
-    const [row] =
-      await sql`select count(*)::integer as count from public.content_submissions
-    where external_event_record_id = ${recordId} and status = 'pending'`;
-    assertEquals(row.count, 1);
+    await sql.unsafe(clonedSubmission(humanId, {}));
   }));
 
-Deno.test("M1 populated source provenance remains immutable under privileged Admin writes", () =>
+Deno.test("the source record of a submission is set at creation and never changes", () =>
   fixture(async (sql) => {
     const recordId = await record(sql);
     const otherRecordId = await record(sql);
     const id = await submission(sql, recordId);
+    const humanId = await submission(sql);
     await sql`set local role service_role`;
     for (
-      const assignment of [
-        `external_event_record_id = ${otherRecordId}`,
-        'external_normalized = \'{"name":"new"}\'::jsonb',
-        "external_normalization_version = 2",
-        "external_moderation_hash = '" + "b".repeat(64) + "'",
-        "external_event_record_id = null, external_normalized = null, external_normalization_version = null, external_moderation_hash = null",
+      const [submissionId, value] of [
+        [id, otherRecordId],
+        [id, "null"],
+        [humanId, otherRecordId],
       ]
     ) {
       await sql`savepoint immutable`;
       const error = await assertRejects(() =>
         sql.unsafe(
-          `update public.content_submissions set ${assignment} where id = ${id}`,
+          `update public.content_submissions set external_event_record_id = ${value} where id = ${submissionId}`,
         )
       );
       assertEquals(
@@ -273,15 +169,20 @@ Deno.test("M1 populated source provenance remains immutable under privileged Adm
       );
       await sql`rollback to savepoint immutable`;
     }
-    await sql`update public.content_submissions set name = 'Moderator name', external_normalized = external_normalized where id = ${id}`;
-    const [row] =
-      await sql`select external_event_record_id::text, external_moderation_hash, name from public.content_submissions where id = ${id}`;
-    assertEquals(row.external_event_record_id, recordId);
-    assertEquals(row.external_moderation_hash, "a".repeat(64));
-    assertEquals(row.name, "Moderator name");
+    for (const status of ["pending", "rejected", "accepted"]) {
+      const [row] =
+        await sql`update public.content_submissions set name = 'Moderator name', status = ${status},
+        external_event_record_id = external_event_record_id where id = ${id}
+        returning external_event_record_id::text, name, status`;
+      assertEquals(row, {
+        external_event_record_id: recordId,
+        name: "Moderator name",
+        status,
+      });
+    }
   }));
 
-Deno.test("M1 DB-owned merge tokens cover every column, microsecond advance and no-op Save", () =>
+Deno.test("DB-owned merge tokens cover every column, microsecond advance and no-op Save", () =>
   fixture(async (sql) => {
     const id = await submission(sql);
     await sql`update public.content_submissions set modified_at = '2099-01-01T00:00:00.123456Z' where id = ${id}`;
@@ -329,74 +230,7 @@ Deno.test("M1 DB-owned merge tokens cover every column, microsecond advance and 
     assertEquals(clock.after_transaction_start, true);
   }));
 
-Deno.test("M1 imported status and every durable link require resolution context", () =>
-  fixture(async (sql) => {
-    const recordId = await record(sql);
-    const id = await submission(sql, recordId);
-    await sql`set local role service_role`;
-    for (
-      const assignment of [
-        "status = 'accepted'",
-        "status = 'rejected'",
-        "target_event_id = -1",
-        "promoted_event_id = -1",
-        "promoted_place_id = -1",
-      ]
-    ) {
-      await sql`savepoint denied_resolution`;
-      const error = await assertRejects(() =>
-        sql.unsafe(
-          `update public.content_submissions set ${assignment} where id = ${id}`,
-        )
-      );
-      assertEquals((error as Error).message, "external_requires_resolution");
-      await sql`rollback to savepoint denied_resolution`;
-    }
-    await sql`update public.content_submissions set status = status, target_event_id = target_event_id where id = ${id}`;
-    // Privileged SQL can set the GUC: it proves consistency, not RPC authorization.
-    await sql`savepoint local_resolution`;
-    await sql`select set_config('app.external_resolution', 'on', true)`;
-    await sql`update public.content_submissions set status = 'rejected' where id = ${id}`;
-    await sql`update public.content_submissions set status = 'pending' where id = ${id}`;
-    await sql`rollback to savepoint local_resolution`;
-    const [setting] =
-      await sql`select coalesce(current_setting('app.external_resolution', true), '') as value`;
-    assertEquals(setting.value, "");
-    // A populated final row is guarded too; reopening must not evade pending uniqueness.
-    const [final] = await sql.unsafe(
-      clonedSubmission(id, { status: "'accepted'" }) + " returning id",
-    );
-    await sql`savepoint cannot_reopen`;
-    const error = await assertRejects(() =>
-      sql`update public.content_submissions set status = 'pending' where id = ${final.id}`
-    );
-    assertEquals((error as Error).message, "external_requires_resolution");
-    await sql`rollback to savepoint cannot_reopen`;
-    const [row] =
-      await sql`select status, target_event_id, promoted_event_id, promoted_place_id from public.content_submissions where id = ${id}`;
-    assertEquals(row, {
-      status: "pending",
-      target_event_id: null,
-      promoted_event_id: null,
-      promoted_place_id: null,
-    });
-  }));
-
-Deno.test("M1 resolution GUC does not survive transaction commit", async () => {
-  const sql = postgres(databaseUrl!, { max: 1 });
-  try {
-    await sql`begin`;
-    await sql`select set_config('app.external_resolution', 'on', true)`;
-    await sql`commit`;
-    const [setting] =
-      await sql`select coalesce(current_setting('app.external_resolution', true), '') as value`;
-    assertEquals(setting.value, "");
-  } finally {
-    await sql.end();
-  }
-});
-
-Deno.test("M1 external records are client-closed through RLS and explicit ACLs", () =>
+Deno.test("external records are client-closed through RLS and explicit ACLs", () =>
   fixture(async (sql) => {
     const recordId = await record(sql);
     const [table] =
@@ -428,10 +262,9 @@ Deno.test("M1 external records are client-closed through RLS and explicit ACLs",
       for (
         const statement of [
           "select * from public.external_event_records",
-          `update public.external_event_records set ignored_at = now() where id = ${recordId}`,
+          `update public.external_event_records set source_url = 'https://example.test' where id = ${recordId}`,
           `delete from public.external_event_records where id = ${recordId}`,
-          "insert into public.external_event_records(provider, external_id, normalized, normalization_version, moderation_hash, metadata_version) values ('test', 'denied', '{}', 1, '" +
-          "a".repeat(64) + "', 1)",
+          "insert into public.external_event_records(provider, external_id) values ('test', 'denied')",
           "select nextval('public.external_event_records_id_seq')",
         ]
       ) {
@@ -442,7 +275,6 @@ Deno.test("M1 external records are client-closed through RLS and explicit ACLs",
     for (
       const functionName of [
         "guard_submission_external_provenance",
-        "guard_submission_external_resolution",
         "maintain_submission_merge_modified_at",
       ]
     ) {
@@ -455,7 +287,7 @@ Deno.test("M1 external records are client-closed through RLS and explicit ACLs",
     }
     await sql`set local role service_role`;
     const newRecord = await record(sql);
-    await sql`update public.external_event_records set ignored_at = now() where id = ${newRecord}`;
+    await sql`update public.external_event_records set source_url = 'https://example.test' where id = ${newRecord}`;
     const [read] =
       await sql`select provider from public.external_event_records where id = ${newRecord}`;
     assertEquals(read.provider, "test");

@@ -1,10 +1,6 @@
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import type { EventiMoliseEvent } from "./eventimolise.ts";
-import {
-  buildDedupKey,
-  prepareEvent,
-  zonedDateTimeToIso,
-} from "./import_logic.ts";
+import { prepareEvent, zonedDateTimeToIso } from "./import_logic.ts";
 
 function event(overrides: Partial<EventiMoliseEvent> = {}): EventiMoliseEvent {
   return {
@@ -36,40 +32,6 @@ Deno.test("converts Europe/Rome summer and winter local times to UTC", () => {
   );
 });
 
-Deno.test("dedup key ignores start time but changes when calendar date changes", () => {
-  const first = buildDedupKey(
-    "Campobasso",
-    "Concerto",
-    zonedDateTimeToIso("2026-08-20", "20:00"),
-  );
-  const changedTime = buildDedupKey(
-    " campobasso ",
-    "CONCERTO",
-    zonedDateTimeToIso("2026-08-20", "21:30"),
-  );
-  const changedDate = buildDedupKey(
-    "Campobasso",
-    "Concerto",
-    zonedDateTimeToIso("2026-08-21", "20:00"),
-  );
-
-  assertEquals(first, changedTime);
-  assert(first !== changedDate);
-});
-
-Deno.test("the two real Bagnoli source duplicates produce the same key", () => {
-  const first = prepareEvent(event({ id: 18008 }));
-  const second = prepareEvent(event({
-    id: 18009,
-    url:
-      "https://eventimolise.it/event/bagnoli-del-trigno/altro/eventi-estivi-a-bagnoli-del-trigno-2/",
-  }));
-
-  assertEquals(first.allDay, false);
-  assertEquals(second.allDay, false);
-  assertEquals(first.dedupKey, second.dedupKey);
-});
-
 Deno.test("multiple locations use the reviewer fallback", () => {
   const prepared = prepareEvent(event({
     locations: ["Bologna", "Monterenzio"],
@@ -77,6 +39,26 @@ Deno.test("multiple locations use the reviewer fallback", () => {
 
   assertEquals(prepared.city, "EventiMolise");
   assert(prepared.internalNotes.includes("multiple source locations"));
+});
+
+Deno.test("name and city reach the submission composed (NFC) and within their limits", () => {
+  const prepared = prepareEvent(event({
+    title: " Citta\u0300 in festa ",
+    locations: ["Forli\u0300 del Sannio", "Forl\u00ec del Sannio"],
+  }));
+  assertEquals(prepared.name, "Citt\u00e0 in festa");
+  assertEquals(prepared.city, "Forl\u00ec del Sannio");
+
+  const oversized = prepareEvent(event({
+    title: "n".repeat(151),
+    locations: ["c".repeat(101)],
+  }));
+  assertEquals(oversized.name.length, 150);
+  assertEquals(oversized.city, "EventiMolise");
+  assertEquals(
+    prepareEvent(event({ title: " ", locations: [" "] })).name,
+    "EventiMolise",
+  );
 });
 
 Deno.test("equal start and end timestamps omit end_date", () => {
@@ -106,12 +88,12 @@ Deno.test("real midnight and incomplete final source time remain timed", () => {
 Deno.test("different strong IDs remain distinct despite semantic listing duplicates", () => {
   const first = prepareEvent(event({ id: 18008 }));
   const second = prepareEvent(event({ id: 18009 }));
-  assertEquals(first.normalized, second.normalized);
   assertEquals(first.provider, "eventimolise");
   assertEquals(first.occurrenceKey, null);
   assertEquals(first.externalId, "18008");
   assertEquals(second.externalId, "18009");
-  assertEquals(Object.keys(first.normalized).length, 10);
+  assertEquals([first.name, first.city], [second.name, second.city]);
+  assertEquals(first.startDate, second.startDate);
 });
 
 Deno.test("adapter rejects invalid Gregorian start before Date can normalize it", () => {

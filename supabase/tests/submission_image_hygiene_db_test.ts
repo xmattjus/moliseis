@@ -2130,7 +2130,7 @@ Deno.test("the privileged image contracts are service_role only", async () => {
         "public.unreferenced_submission_images(jsonb)",
         "public.add_submission_assets(bigint,jsonb)",
         "public.add_admin_submission_asset_once(bigint,jsonb)",
-        "public.promote_content_submission(bigint,text,uuid,boolean,text)",
+        "public.promote_content_submission(bigint,text,uuid)",
         "public.claim_external_event_source_asset(bigint)",
         "public.recoverable_external_event_images(integer)",
         "public.reserve_submission_copies(uuid,integer)",

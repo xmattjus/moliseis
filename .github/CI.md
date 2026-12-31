@@ -33,9 +33,8 @@ eseguono solo dopo un aggiornamento del branch.
 - **Autonomous Deno tests**: Deno **2.9.7** sui file `*_test.ts` in
   `supabase/functions/` e `supabase/tools/`. La selezione è automatica e
   fallisce se non trova test. Questo step concede solo gli accessi Deno necessari
-  ai test correnti: variabili d'ambiente nominate, lettura del runbook e di `/tmp`,
-  scrittura su `/tmp` e avvio del binario Deno per il test CLI che crea un
-  subprocesso. Il job avvia poi uno stack Supabase locale (CLI **3.8.0**, senza
+  ai test correnti: variabili d'ambiente nominate, lettura e scrittura in `/tmp`.
+  Il job avvia poi uno stack Supabase locale (CLI **3.8.0**, senza
   segreti), applica tutte le migration ed esegue in sequenza gli script
   `supabase/tests/run_*_test.sh`. Un nuovo test in `supabase/tests/` è incluso
   solo se ha il proprio script. Il nome del job è un required status check:
@@ -122,8 +121,7 @@ esplicitamente dalla selezione, senza affidarsi agli skip opt-in:
 
 | Test | Prerequisiti |
 | --- | --- |
-| `external_event_token_pipeline_test.dart` | Stack Supabase locale con schema/migration applicati, API/Auth/PostgreSQL, CLI Supabase e Deno; avvia `run_external_event_token_e2e_fixture.sh` tramite `ExternalEventTokenBridge`. |
-| `all_day_pipeline_test.dart` | Stesso stack locale e Deno; avvia `run_all_day_e2e_fixture.sh`; richiede anche il runtime ObjectBox. |
+| `all_day_pipeline_test.dart` | Stack Supabase locale con schema/migration applicati, API/Auth/PostgreSQL, CLI Supabase e Deno; avvia `run_all_day_e2e_fixture.sh`; richiede anche il runtime ObjectBox. |
 
 Gli script ricavano endpoint e credenziali dello stack **locale** tramite
 `supabase status --output env`. Le fixture creano/modificano dati e utenti: usare
@@ -131,7 +129,6 @@ solo un ambiente locale di verifica predisposto, mai credenziali di produzione.
 Solo dopo aver predisposto e verificato lo stack si possono eseguire, separatamente:
 
 ```bash
-MOLISE_EXTERNAL_TOKEN_LOCAL_E2E=1 flutter test test/integration/external_event_token_pipeline_test.dart
 MOLISE_ALL_DAY_LOCAL_E2E=1 flutter test test/integration/all_day_pipeline_test.dart
 ```
 

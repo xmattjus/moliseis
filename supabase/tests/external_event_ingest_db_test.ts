@@ -1,687 +1,446 @@
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import postgres, { type Sql } from "npm:postgres@3.4.5";
+import type { Sql } from "npm:postgres@3.4.5";
 import {
-  canonicalizeExternalEvent,
-  canonicalizeSubmission,
-  type EventNormalizationInput,
-  hashNormalizedExternalEvent,
-  type NormalizedExternalEvent,
-} from "../functions/_shared/external_event_normalization.ts";
+  ingestExternalEvent,
+  ingestPreparedObservations,
+} from "../functions/import-external-events/index.ts";
+import type { PreparedExternalEvent } from "../functions/import-external-events/import_logic.ts";
+import {
+  adminApi,
+  committed,
+  connect,
+  ingest,
+  type Observation,
+  rolledBack,
+  serviceClient,
+  type Source,
+  waitForLock,
+} from "./external_event_fixtures.ts";
 
-function localValue(name: string): string {
-  const value = Deno.env.get(name);
-  if (!value) throw new Error(`${name} is required by local ingest tests`);
-  return value;
-}
-const databaseUrl = localValue("SUPABASE_DB_URL");
-const apiUrl = localValue("API_URL");
-for (const url of [databaseUrl, apiUrl]) {
-  assert(
-    ["localhost", "127.0.0.1"].includes(new URL(url).hostname),
-    "Tests must stay local",
-  );
-}
-const serviceKey = localValue("SERVICE_ROLE_KEY");
-const normalized: NormalizedExternalEvent = {
-  name: "Concerto",
-  category: "unknown",
-  description: null,
-  description_delta: null,
-  city: "Campobasso",
-  latitude: null,
-  longitude: null,
-  all_day: false,
-  start_date: "2026-10-02T10:00:00.123456Z",
-  end_date: null,
-};
+const RPC =
+  "public.ingest_external_event(text,text,text,text,text,text,boolean,timestamptz,timestamptz,text,uuid)";
 
-function rest(path: string, init: RequestInit = {}) {
-  return fetch(`${apiUrl}/rest/v1/${path}`, {
-    ...init,
-    headers: {
-      apikey: serviceKey,
-      Authorization: `Bearer ${serviceKey}`,
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
-  });
-}
-
-Deno.test("M2 normalized JSONB actual PostgREST round-trip rehashes identically", async () => {
-  const sql = postgres(databaseUrl, { max: 1 });
-  let recordId: string | undefined;
-  try {
-    const fixture = canonicalizeExternalEvent({
-      ...normalized,
-      name: "Café",
-      description: " Café ",
-      latitude: "41.123456789012344",
-      longitude: "14.1",
-    });
-    const hash = await hashNormalizedExternalEvent(fixture);
-    const [inserted] = await sql`insert into public.external_event_records
-      (provider, external_id, normalized, normalization_version, moderation_hash, metadata_version)
-      values ('roundtrip', ${crypto.randomUUID()}, ${
-      sql.json(fixture)
-    }, 1, ${hash}, 1) returning id`;
-    recordId = String(inserted.id);
-    await sql`notify pgrst, 'reload schema'`;
-    const [stored] =
-      await sql`select normalized from public.external_event_records where id = ${recordId}`;
-    assertEquals(
-      await hashNormalizedExternalEvent(
-        canonicalizeExternalEvent(stored.normalized),
-      ),
-      hash,
-    );
-    let response = await rest(
-      `external_event_records?id=eq.${recordId}&select=normalized`,
-    );
-    // Local PostgREST reload is asynchronous; bound retry is only for cache readiness.
-    for (let attempt = 0; response.status === 404 && attempt < 4; attempt++) {
-      await response.text();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      response = await rest(
-        `external_event_records?id=eq.${recordId}&select=normalized`,
-      );
-    }
-    assertEquals(response.status, 200);
-    const [observed] = await response.json();
-    assertEquals(canonicalizeExternalEvent(observed.normalized), fixture);
-    assertEquals(
-      await hashNormalizedExternalEvent(
-        canonicalizeExternalEvent(observed.normalized),
-      ),
-      hash,
-    );
-  } finally {
-    if (recordId) {
-      await sql`delete from public.external_event_records where id = ${recordId}`;
-    }
-    await sql.end();
-  }
-});
-
-async function ingestFixture(run: (sql: Sql, userId: string) => Promise<void>) {
-  const sql = postgres(databaseUrl, { max: 1 });
-  const userId = crypto.randomUUID();
-  try {
-    await sql`begin`;
-    await sql`insert into auth.users(id, email, raw_user_meta_data) values (${userId}, 'importer@example.test', '{"display_name":"Importer fixture"}')`;
-    await run(sql, userId);
-  } finally {
-    await sql`rollback`;
-    await sql.end();
-  }
-}
-
-async function ingest(
-  sql: Sql,
-  userId: string,
-  externalId: string,
-  state = normalized,
-  metadata: Parameters<Sql["json"]>[0] = {},
-  version = 1,
-) {
-  const hash = await hashNormalizedExternalEvent(state);
-  const [result] = await sql`select * from public.ingest_external_event(
-    'fixture', ${externalId}, null, 'https://example.test/source', ${
-    sql.json(state)
-  }, ${version}, ${hash}, ${sql.json(metadata)}, 1, ${userId})`;
-  return result;
-}
-
-Deno.test("M2 ingest locks strong identity, writes only material current changes and enqueues", () =>
-  ingestFixture(async (sql, userId) => {
-    await sql`set local role service_role`;
-    const externalId = crypto.randomUUID();
-    const first = await ingest(sql, userId, externalId);
-    assertEquals(first.outcome, "ingested");
-    assertEquals(first.pending_created, true);
-    assert(first.record_id !== null && first.pending_submission_id !== null);
-    const [before] =
-      await sql`select modified_at::text as token, proposed_hash from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(before.proposed_hash, null);
-    const second = await ingest(sql, userId, externalId);
-    assertEquals(second.record_id, first.record_id);
-    assertEquals(second.pending_submission_id, first.pending_submission_id);
-    assertEquals(second.pending_created, false);
-    const [unchanged] =
-      await sql`select modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(unchanged.token, before.token);
-    const changedState = { ...normalized, name: "New source" };
-    const changed = await ingest(sql, userId, externalId, changedState);
-    assertEquals(changed.pending_submission_id, first.pending_submission_id);
-    const [current] =
-      await sql`select normalized, modified_at::text as token, proposed_hash from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(current.normalized, changedState);
-    assert(current.token !== before.token);
-    assertEquals(current.proposed_hash, null);
-    const [pending] =
-      await sql`select external_normalized, client_submission_id from public.content_submissions where id = ${first.pending_submission_id}`;
-    assertEquals(pending.external_normalized, normalized);
-    assertEquals(pending.client_submission_id, null);
-    const mismatch = await ingest(sql, userId, externalId, normalized, {}, 2);
-    assertEquals(mismatch.outcome, "normalization_mismatch");
-    const [afterMismatch] =
-      await sql`select normalized, modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(afterMismatch, {
-      normalized: changedState,
-      token: current.token,
-    });
-  }));
-
-async function persistedProjection(sql: Sql, id: string | number) {
-  const [row] = await sql<
-    EventNormalizationInput[]
-  >`select name, category, description, description_delta, city, latitude, longitude,
-    all_day, start_date::text, end_date::text from public.content_submissions where id = ${id}`;
+/** Every column of a record and its submissions, versions included. */
+async function snapshot(sql: Sql, recordId: string) {
+  const [row] = await sql`select
+    (select to_jsonb(record) from public.external_event_records as record where id = ${recordId}) as record,
+    (select jsonb_agg(to_jsonb(submission) order by id) from public.content_submissions as submission
+      where external_event_record_id = ${recordId}) as submissions`;
   return row;
 }
 
-Deno.test("M2 single enqueue mechanically projects canonical source and immutable snapshot", () =>
-  ingestFixture(async (sql, userId) => {
-    const state = canonicalizeExternalEvent({
-      ...normalized,
-      name: "Café",
-      city: "Isernia",
-      category: "history",
-      description: "e\u0301",
-      description_delta: [{ insert: "e", attributes: { bold: true } }, {
-        insert: "\u0301\n",
-      }],
-      latitude: "41.123456789012344",
-      longitude: "-0",
-      end_date: "2026-10-02T10:00:00.654321Z",
-    });
-    const result = await ingest(sql, userId, crypto.randomUUID(), state);
-    assertEquals(
-      canonicalizeSubmission(
-        await persistedProjection(sql, result.pending_submission_id),
-      ),
-      state,
-    );
-    const [snapshot] =
-      await sql`select external_event_record_id, external_normalized, external_normalization_version,
-    external_moderation_hash, user_id, client_submission_id from public.content_submissions where id = ${result.pending_submission_id}`;
-    assertEquals(snapshot.external_event_record_id, result.record_id);
-    assertEquals(snapshot.external_normalized, state);
-    assertEquals(snapshot.external_normalization_version, 1);
-    assertEquals(
-      snapshot.external_moderation_hash,
-      await hashNormalizedExternalEvent(state),
-    );
-    assertEquals(snapshot.user_id, userId);
-    assertEquals(snapshot.client_submission_id, null);
-  }));
+function records(sql: Sql, provider: string) {
+  return sql`select id from public.external_event_records where provider = ${provider}`;
+}
 
-Deno.test("M2 actual PostgREST submission coordinate projection preserves canonical strings", async () => {
-  const sql = postgres(databaseUrl, { max: 1 });
-  const userId = crypto.randomUUID();
-  let recordId: string | undefined;
-  try {
-    await sql`insert into auth.users(id, email, raw_user_meta_data) values (${userId}, 'coordinate@example.test', '{"display_name":"Coordinate fixture"}')`;
-    const state = canonicalizeExternalEvent({
-      ...normalized,
-      latitude: "41.123456789012344",
-      longitude: "14.123456789012345",
-    });
-    const rpcResponse = await rest("rpc/ingest_external_event", {
-      method: "POST",
-      body: JSON.stringify({
-        p_provider: "fixture",
-        p_external_id: crypto.randomUUID(),
-        p_occurrence_key: null,
-        p_source_url: "https://example.test/source",
-        p_normalized: state,
-        p_normalization_version: 1,
-        p_moderation_hash: await hashNormalizedExternalEvent(state),
-        p_metadata: {},
-        p_metadata_version: 1,
-        p_importer_user_id: userId,
-      }),
-    });
-    assertEquals(rpcResponse.status, 200);
-    const [result] = await rpcResponse.json();
-    assertEquals(result.outcome, "ingested");
-    assertEquals(result.event_id, null);
-    assertEquals(result.pending_created, true);
-    assert(
-      typeof result.record_id === "number" &&
-        typeof result.pending_submission_id === "number",
-    );
-
-    recordId = String(result.record_id);
-    const response = await rest(
-      `content_submissions?id=eq.${result.pending_submission_id}&select=name,category,description,description_delta,city,latitude,longitude,all_day,start_date,end_date`,
-    );
-    assertEquals(response.status, 200);
-    const [row] = await response.json();
-    assertEquals(canonicalizeSubmission(row), state);
-  } finally {
-    if (recordId) {
-      await sql`delete from public.content_submissions where external_event_record_id = ${recordId}`;
-      await sql`delete from public.external_event_records where id = ${recordId}`;
-    }
-    await sql`delete from auth.users where id = ${userId}`;
-    await sql.end();
-  }
-});
-
-Deno.test("M2 ingest seeds the configured account without Auth contacts and a missing account rolls back source creation", () =>
-  ingestFixture(async (sql) => {
-    const validUser = crypto.randomUUID();
-    await sql`insert into auth.users(id) values (${validUser})`;
-    const valid = await ingest(sql, validUser, crypto.randomUUID());
-    const [row] =
-      await sql`select user_id from public.content_submissions where id = ${valid.pending_submission_id}`;
-    assertEquals(row, { user_id: validUser });
-    const missingUser = crypto.randomUUID();
-    const externalId = crypto.randomUUID();
-    await sql`savepoint invalid_identity`;
-    const error = await assertRejects(() =>
-      ingest(sql, missingUser, externalId)
-    );
-    assertEquals(
-      (error as Error).message,
-      "external_importer_identity_invalid",
-    );
-    await sql`rollback to savepoint invalid_identity`;
-    const [count] =
-      await sql`select count(*)::integer as count from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
-    assertEquals(count.count, 0);
-  }));
-
-Deno.test("M2 changed configured identity seeds new workflow but existing workflow inherits history", () =>
-  ingestFixture(async (sql, userId) => {
-    const secondUser = crypto.randomUUID();
-    await sql`insert into auth.users(id, email, raw_user_meta_data) values (${secondUser}, 'new-importer@example.test', '{"display_name":"New importer"}')`;
-    const externalId = crypto.randomUUID();
-    const first = await ingest(sql, userId, externalId);
-    await sql`select set_config('app.external_resolution', 'on', true)`;
-    await sql`update public.content_submissions set status = 'rejected' where id = ${first.pending_submission_id}`;
-    await sql`update public.external_event_records set proposed_normalized = normalized, proposed_normalization_version = normalization_version, proposed_hash = moderation_hash where id = ${first.record_id}`;
-    const followup = await ingest(sql, secondUser, externalId, {
-      ...normalized,
-      name: "Future source state",
-    });
-    const [historical] =
-      await sql`select user_id from public.content_submissions where id = ${followup.pending_submission_id}`;
-    assertEquals(historical, { user_id: userId });
-    const seeded = await ingest(sql, secondUser, crypto.randomUUID());
-    const [newWorkflow] =
-      await sql`select user_id from public.content_submissions where id = ${seeded.pending_submission_id}`;
-    assertEquals(newWorkflow, { user_id: secondUser });
-  }));
-
-Deno.test("M2 ingest RPC is service-role-only and private enqueue helper has no API grants", () =>
-  ingestFixture(async (sql, userId) => {
-    const rpcSignature =
-      "public.ingest_external_event(text,text,text,text,jsonb,integer,text,jsonb,integer,uuid)";
-    for (const role of ["anon", "authenticated"]) {
-      const [grant] =
-        await sql`select has_function_privilege(${role}, ${rpcSignature}, 'EXECUTE') as allowed`;
-      assertEquals(grant.allowed, false);
-      await sql.unsafe(`set local role ${role}`);
-      await sql`savepoint denied_ingest`;
-      const error = await assertRejects(() =>
-        ingest(sql, userId, crypto.randomUUID())
-      );
-      assertEquals((error as { code: string }).code, "42501");
-      await sql`rollback to savepoint denied_ingest`;
-      await sql`reset role`;
-    }
-    for (const role of ["anon", "authenticated", "service_role"]) {
-      const [grant] =
-        await sql`select has_function_privilege(${role}, 'private.enqueue_external_event_proposal_if_needed(bigint,uuid)', 'EXECUTE') as allowed`;
-      assertEquals(grant.allowed, false);
-    }
-    const [grant] =
-      await sql`select has_function_privilege('service_role', ${rpcSignature}, 'EXECUTE') as allowed`;
-    assertEquals(grant.allowed, true);
+Deno.test("the first valid observation creates the record and its pending submission", () =>
+  rolledBack(async ({ sql, userId }) => {
     await sql`set local role service_role`;
+    const source = await ingest(sql, userId, {
+      endDate: "2026-10-02T12:00:00.654321Z",
+    });
+    assertEquals(source.created, true);
+    const { record, submissions } = await snapshot(sql, source.record_id);
+    assertEquals(record.source_url, "https://example.test/source");
+    assertEquals(record.event_id, null);
+    assertEquals(submissions.length, 1);
+    const [submission] = submissions;
+    assertEquals(String(submission.id), source.submission_id);
+    assertEquals(String(submission.external_event_record_id), source.record_id);
     assertEquals(
-      (await ingest(sql, userId, crypto.randomUUID())).outcome,
-      "ingested",
-    );
-  }));
-
-Deno.test("M2 overlapping first ingest waits on strong identity and produces one pending", async () => {
-  const observer = postgres(databaseUrl, { max: 1 });
-  const first = postgres(databaseUrl, { max: 1 });
-  const second = postgres(databaseUrl, { max: 1 });
-  const userId = crypto.randomUUID();
-  const externalId = crypto.randomUUID();
-  const applicationName = "external-ingest-race-" + crypto.randomUUID();
-  let secondResult: Promise<postgres.Row> | undefined;
-  let firstActive = false;
-  let secondActive = false;
-  try {
-    await observer`insert into auth.users(id, email, raw_user_meta_data) values (${userId}, 'race@example.test', '{"display_name":"Race importer"}')`;
-    await first`begin`;
-    firstActive = true;
-    await first`set local role service_role`;
-    await first`set local statement_timeout = '10s'`;
-    const winner = await ingest(first, userId, externalId);
-    await second`select set_config('application_name', ${applicationName}, false)`;
-    await second`begin`;
-    secondActive = true;
-    await second`set local role service_role`;
-    await second`set local statement_timeout = '10s'`;
-    secondResult = ingest(second, userId, externalId);
-    let waiting = false;
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const [activity] =
-        await observer`select wait_event_type from pg_stat_activity where application_name = ${applicationName}`;
-      if (activity?.wait_event_type === "Lock") {
-        waiting = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert(
-      waiting,
-      "Concurrent ingest must overlap and wait for uncommitted identity winner",
-    );
-    await first`commit`;
-    firstActive = false;
-    const follower = await secondResult;
-    await second`commit`;
-    secondActive = false;
-    assertEquals(winner.pending_created, true);
-    assertEquals(follower.pending_created, false);
-    assertEquals(follower.record_id, winner.record_id);
-    assertEquals(follower.pending_submission_id, winner.pending_submission_id);
-    const [counts] = await observer`select
-      (select count(*)::integer from public.external_event_records where provider = 'fixture' and external_id = ${externalId}) as records,
-      (select count(*)::integer from public.content_submissions where external_event_record_id = ${winner.record_id} and status = 'pending') as pending`;
-    assertEquals(counts, { records: 1, pending: 1 });
-  } finally {
-    if (firstActive) await first`rollback`;
-    // Await an outstanding blocked statement only after its blocker is released.
-    if (secondResult) await secondResult.catch(() => {});
-    if (secondActive) await second`rollback`;
-    await observer`delete from public.content_submissions where external_event_record_id in (select id from public.external_event_records where provider = 'fixture' and external_id = ${externalId})`;
-    await observer`delete from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
-    await observer`delete from auth.users where id = ${userId}`;
-    await Promise.all([first.end(), second.end(), observer.end()]);
-  }
-});
-
-Deno.test("M2 malformed service ingest missing/null start and inverted microsecond range leave no record", () =>
-  ingestFixture(async (sql, userId) => {
-    for (
-      const patch of [{ start_date: null }, {
-        end_date: "2026-10-02T10:00:00.123455Z",
-      }]
-    ) {
-      const externalId = crypto.randomUUID();
-      const state = { ...normalized, ...patch };
-      const [result] =
-        await sql`select * from public.ingest_external_event('fixture', ${externalId}, null, null,
-      ${sql.json(state)}, 1, ${"a".repeat(64)}, '{}'::jsonb, 1, ${userId})`;
-      assertEquals(
-        result.outcome,
-        patch.start_date === null
-          ? "start_date_required"
-          : "invalid_date_range",
-      );
-      assertEquals(result.record_id, null);
-      assertEquals(result.pending_submission_id, null);
-      const [count] =
-        await sql`select count(*)::integer as count from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
-      assertEquals(count.count, 0);
-    }
-    const externalId = crypto.randomUUID();
-    const [missing] =
-      await sql`select * from public.ingest_external_event('fixture', ${externalId}, null, null,
-    '{}'::jsonb, 1, ${"a".repeat(64)}, '{}'::jsonb, 1, ${userId})`;
-    assertEquals(missing.outcome, "start_date_required");
-    const [count] =
-      await sql`select count(*)::integer as count from public.external_event_records where provider = 'fixture' and external_id = ${externalId}`;
-    assertEquals(count.count, 0);
-  }));
-
-Deno.test("M2 unchanged current is reevaluated for enqueue; metadata-only observed state never proposes", () =>
-  ingestFixture(async (sql, userId) => {
-    const externalId = crypto.randomUUID();
-    const first = await ingest(sql, userId, externalId);
-    const current = { ...normalized, name: "Y current" };
-    await ingest(sql, userId, externalId, current);
-    // Prepare a handled-X/current-Y fixture; resolution orchestration is M3.
-    await sql`select set_config('app.external_resolution', 'on', true)`;
-    await sql`update public.content_submissions set status = 'rejected' where id = ${first.pending_submission_id}`;
-    await sql`update public.external_event_records set proposed_normalized = ${
-      sql.json(normalized)
-    }, proposed_normalization_version = 1,
-    proposed_hash = ${await hashNormalizedExternalEvent(
-      normalized,
-    )} where id = ${first.record_id}`;
-    const [before] =
-      await sql`select modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    const followup = await ingest(sql, userId, externalId, current);
-    assertEquals(followup.pending_created, true);
-    assert(followup.pending_submission_id !== first.pending_submission_id);
-    const [after] =
-      await sql`select modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(after.token, before.token);
-    assertEquals(
-      canonicalizeSubmission(
-        await persistedProjection(sql, followup.pending_submission_id),
-      ),
-      current,
-    );
-    await sql`update public.content_submissions set status = 'rejected' where id = ${followup.pending_submission_id}`;
-    await sql`update public.external_event_records set proposed_normalized = normalized, proposed_normalization_version = normalization_version, proposed_hash = moderation_hash where id = ${first.record_id}`;
-    const metadataOnly = await ingest(sql, userId, externalId, current, {
-      provider_status: "cancelled",
-    });
-    assertEquals(metadataOnly.pending_submission_id, null);
-    assertEquals(metadataOnly.pending_created, false);
-    const [metadata] =
-      await sql`select normalized, moderation_hash, proposed_hash, metadata, modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(metadata.normalized, current);
-    assertEquals(
-      metadata.moderation_hash,
-      await hashNormalizedExternalEvent(current),
-    );
-    assertEquals(metadata.proposed_hash, metadata.moderation_hash);
-    assertEquals(metadata.metadata, { provider_status: "cancelled" });
-    assert(metadata.token !== after.token);
-    await ingest(sql, userId, externalId, current, {
-      provider_status: "cancelled",
-    });
-    const [same] =
-      await sql`select modified_at::text as token from public.external_event_records where id = ${first.record_id}`;
-    assertEquals(same.token, metadata.token);
-  }));
-
-Deno.test("M2 separate PostgREST ingest transactions preserve successful sibling after failure", async () => {
-  const sql = postgres(databaseUrl, { max: 1 });
-  const userId = crypto.randomUUID();
-  const externalId = crypto.randomUUID();
-  let recordId: string | undefined;
-  try {
-    await sql`insert into auth.users(id, email, raw_user_meta_data) values (${userId}, 'separate@example.test', '{"display_name":"Separate importer"}')`;
-    const args = {
-      p_provider: "fixture",
-      p_external_id: externalId,
-      p_occurrence_key: null,
-      p_source_url: null,
-      p_normalized: normalized,
-      p_normalization_version: 1,
-      p_moderation_hash: await hashNormalizedExternalEvent(normalized),
-      p_metadata: {},
-      p_metadata_version: 1,
-      p_importer_user_id: userId,
-    };
-    const success = await rest("rpc/ingest_external_event", {
-      method: "POST",
-      body: JSON.stringify(args),
-    });
-    assertEquals(success.status, 200);
-    const [created] = await success.json();
-    recordId = String(created.record_id);
-    const failure = await rest("rpc/ingest_external_event", {
-      method: "POST",
-      body: JSON.stringify({ ...args, p_provider: "INVALID" }),
-    });
-    assert(failure.status >= 400);
-    await failure.text();
-    const [survivor] =
-      await sql`select count(*)::integer as count from public.content_submissions where external_event_record_id = ${recordId}`;
-    assertEquals(survivor.count, 1);
-    const [failed] =
-      await sql`select count(*)::integer as count from public.external_event_records where provider = 'INVALID' and external_id = ${externalId}`;
-    assertEquals(failed.count, 0);
-  } finally {
-    if (recordId) {
-      await sql`delete from public.content_submissions where external_event_record_id = ${recordId}`;
-      await sql`delete from public.external_event_records where id = ${recordId}`;
-    }
-    await sql`delete from auth.users where id = ${userId}`;
-    await sql.end();
-  }
-});
-
-const projectionFixtures: Array<
-  { name: string; state: NormalizedExternalEvent }
-> = [
-  { name: "nullable timed start-only microsecond", state: normalized },
-  {
-    name: "rich Unicode Delta, location and bounded schedule",
-    state: canonicalizeExternalEvent({
-      ...normalized,
-      name: " Café ",
-      city: " Isernia ",
-      category: "history",
-      description: "Cafe\u0301\nItem",
-      description_delta: [
-        {
-          insert: "Cafe\u0301",
-          attributes: {
-            underline: true,
-            link: "https://example.test/Cafe\u0301",
-            italic: true,
-            bold: true,
-          },
-        },
-        { insert: "\n", attributes: { list: "ordered" } },
-        { insert: "Item\n" },
+      [
+        submission.name,
+        submission.city,
+        submission.all_day,
+        submission.internal_notes,
+        submission.user_id,
+        submission.status,
+        submission.category,
       ],
-      latitude: "41.123456789012344",
-      longitude: "14.123456789012345",
-      end_date: "2026-10-02T10:00:00.654321Z",
-    }),
-  },
-  {
-    name: "cross-operation combining mark, all-day DST last microsecond",
-    state: canonicalizeExternalEvent({
-      ...normalized,
-      description: "é",
-      description_delta: [{ insert: "e", attributes: { bold: true } }, {
-        insert: "\u0301\n",
-      }],
-      all_day: true,
-      start_date: "2026-10-24T22:00:00.000000Z",
-      end_date: "2026-10-25T22:59:59.999999Z",
-    }),
-  },
-  {
-    name:
-      "empty description distinct from null, negative zero and equal bounds",
-    state: canonicalizeExternalEvent({
-      ...normalized,
-      description: "",
-      latitude: "-0",
-      longitude: "0",
-      end_date: normalized.start_date,
-    }),
-  },
-  {
-    name:
-      "single all-day civil start with nullable end and small scientific coordinates",
-    state: canonicalizeExternalEvent({
-      ...normalized,
-      all_day: true,
-      start_date: "2026-03-28T23:00:00.000000Z",
-      latitude: "0.0000000012345678901234567",
-      longitude: "-0.0000000008765432109876543",
-    }),
-  },
-  ...([
-    "unknown",
-    "nature",
-    "history",
-    "folklore",
-    "food",
-    "allure",
-    "experience",
-  ] as const).map((category) => ({
-    name: "category " + category,
-    state: canonicalizeExternalEvent({ ...normalized, category }),
-  })),
+      [
+        "Concerto",
+        "Campobasso",
+        false,
+        "Imported fixture",
+        userId,
+        "pending",
+        "unknown",
+      ],
+    );
+    assertEquals(
+      [submission.start_date, submission.end_date],
+      [
+        "2026-10-02T10:00:00.123456+00:00",
+        "2026-10-02T12:00:00.654321+00:00",
+      ],
+    );
+    for (
+      const empty of [
+        "description",
+        "description_delta",
+        "latitude",
+        "longitude",
+        "address",
+        "client_submission_id",
+        "source_asset_import_claimed_at",
+        "handled_at",
+        "handled_by",
+      ]
+    ) assertEquals(submission[empty], null, empty);
+  }));
+
+const laterObservations: Array<[string, Partial<Observation>]> = [
+  ["equal", {}],
+  ["changed", {
+    name: "New title",
+    city: "Isernia",
+    startDate: "2026-11-05T18:00:00Z",
+    endDate: "2026-11-06T18:00:00Z",
+    sourceUrl: "https://example.test/moved",
+    internalNotes: "New notes",
+  }],
+  // Nothing of a known event is read again, so nothing of it can be refused.
+  ["invalid", { startDate: null, name: "x".repeat(151) }],
 ];
-for (const fixture of projectionFixtures) {
-  Deno.test(`M2 enqueue projection before any Admin load/Save: ${fixture.name}`, () =>
-    ingestFixture(async (sql, userId) => {
-      const state = fixture.state;
-      const [source] = await sql`insert into public.external_event_records
-      (provider, external_id, normalized, normalization_version, moderation_hash, metadata_version)
-      values ('projection', ${crypto.randomUUID()}, ${
-        sql.json(state)
-      }, 1, ${await hashNormalizedExternalEvent(state)}, 1) returning id`;
-      await sql`select id from public.external_event_records where id = ${source.id} for update`;
-      const [proposal] =
-        await sql`select * from private.enqueue_external_event_proposal_if_needed(${source.id}, ${userId})`;
-      assertEquals(proposal.pending_created, true);
-      const row = await persistedProjection(
-        sql,
-        proposal.pending_submission_id,
-      );
-      // Assert raw projection too, so canonicalization cannot mask a SQL rewrite.
-      for (
-        const field of [
-          "name",
-          "category",
-          "description",
-          "description_delta",
-          "city",
-          "all_day",
-        ] as const
-      ) {
-        assertEquals(row[field], state[field], `${fixture.name} raw ${field}`);
+
+for (const [kind, change] of laterObservations) {
+  Deno.test(`a later ${kind} observation changes nothing in any state of the submission`, () =>
+    rolledBack(async ({ sql, userId, city }) => {
+      const observeAgain = async (source: Source, pending: boolean) => {
+        const before = await snapshot(sql, source.record_id);
+        const again = await ingest(sql, userId, {
+          ...change,
+          externalId: source.external_id,
+        });
+        assertEquals(again, {
+          ...source,
+          created: false,
+          submission_id: pending ? source.submission_id : null,
+        });
+        assertEquals(await snapshot(sql, source.record_id), before);
+      };
+
+      const untouched = await ingest(sql, userId);
+      await observeAgain(untouched, true);
+
+      const edited = await ingest(sql, userId);
+      await sql`update public.content_submissions set name = 'Moderator title', city = ${city},
+        category = 'experience', latitude = 41, longitude = 14, start_date = '2027-01-01T10:00:00Z'
+        where id = ${edited.submission_id}`;
+      await observeAgain(edited, true);
+
+      const rejected = await ingest(sql, userId);
+      await sql`update public.content_submissions set status = 'rejected', handled_by = ${userId}
+        where id = ${rejected.submission_id}`;
+      await observeAgain(rejected, false);
+
+      const [promotion] =
+        await sql`select * from public.promote_content_submission(${edited.submission_id}, 'event', ${userId})`;
+      assertEquals(promotion.outcome, "created");
+      await observeAgain(edited, false);
+      const published = () =>
+        sql`select * from public.events where id = ${promotion.entity_id}`;
+      for (const deletedAt of ["2026-12-01T00:00:00Z", null]) {
+        await sql`update public.events set deleted_at = ${deletedAt} where id = ${promotion.entity_id}`;
+        const before = [...await published()];
+        await observeAgain(edited, false);
+        assertEquals([...await published()], before);
       }
-      assertEquals(row.latitude === null, state.latitude === null);
-      assertEquals(row.longitude === null, state.longitude === null);
-      assertEquals(row.end_date === null, state.end_date === null);
-      assertEquals(typeof row.start_date, "string");
-      const canonical = canonicalizeSubmission(row);
-      for (
-        const field of [
-          "name",
-          "category",
-          "description",
-          "description_delta",
-          "city",
-          "latitude",
-          "longitude",
-          "all_day",
-          "start_date",
-          "end_date",
-        ] as const
-      ) {
-        assertEquals(
-          canonical[field],
-          state[field],
-          `${fixture.name} canonical ${field}`,
-        );
-      }
-      assertEquals(canonical, state);
-      assertEquals(
-        await hashNormalizedExternalEvent(canonical),
-        await hashNormalizedExternalEvent(state),
-      );
     }));
 }
+
+Deno.test("a record without a submission never gets one", () =>
+  rolledBack(async ({ sql, userId, provider }) => {
+    const [record] =
+      await sql`insert into public.external_event_records(provider, external_id)
+      values (${provider}, 'legacy') returning id`;
+    const before = await snapshot(sql, record.id);
+    const again = await ingest(sql, userId, { provider, externalId: "legacy" });
+    assertEquals([again.submission_id, again.created], [null, false]);
+    assertEquals(await snapshot(sql, record.id), before);
+    assertEquals(before.submissions, null);
+  }));
+
+Deno.test("identity is provider, external id and occurrence, a missing occurrence included", () =>
+  rolledBack(async ({ sql, userId, provider }) => {
+    const externalId = crypto.randomUUID();
+    const sources = [
+      await ingest(sql, userId, { provider, externalId }),
+      await ingest(sql, userId, { provider: `${provider}_2`, externalId }),
+      await ingest(sql, userId, { provider, externalId, occurrenceKey: "2" }),
+      await ingest(sql, userId, { provider, externalId: `${externalId}-2` }),
+    ];
+    assert(sources.every((source) => source.created));
+    assertEquals(new Set(sources.map((s) => s.submission_id)).size, 4);
+    assertEquals(
+      (await ingest(sql, userId, { provider, externalId })).submission_id,
+      sources[0].submission_id,
+    );
+    assertEquals(
+      (await ingest(sql, userId, { provider, externalId, occurrenceKey: "2" }))
+        .submission_id,
+      sources[2].submission_id,
+    );
+  }));
+
+Deno.test("an invalid first observation leaves nothing, and a later valid one is the first", () =>
+  rolledBack(async ({ sql, userId, provider }) => {
+    const cases: Array<[string, Partial<Observation>, string?]> = [
+      ["22023", { startDate: null }],
+      ["22023", {}, crypto.randomUUID()],
+      ["22023", {}, "missing"],
+      ["23514", {
+        startDate: "2026-10-02T10:00:00.000002Z",
+        endDate: "2026-10-02T10:00:00.000001Z",
+      }],
+      ["23514", { name: "x".repeat(151) }],
+      ["23514", { city: "x".repeat(101) }],
+      ["23514", { externalId: " " }],
+      ["23514", { occurrenceKey: "" }],
+      ["23514", { provider: "INVALID" }],
+      ["22007", { startDate: "not a date" }],
+      ["23502", { name: null as unknown as string }],
+      ["23502", { allDay: null as unknown as boolean }],
+    ];
+    for (const [code, invalid, importer] of cases) {
+      const externalId = crypto.randomUUID();
+      const identity = { provider, externalId, ...invalid };
+      await sql`savepoint invalid`;
+      const error = await assertRejects(() =>
+        ingest(
+          sql,
+          (importer === "missing" ? null : importer ?? userId) as string,
+          identity,
+        )
+      );
+      assertEquals(
+        (error as { code: string }).code,
+        code,
+        JSON.stringify(invalid),
+      );
+      await sql`rollback to savepoint invalid`;
+      assertEquals((await records(sql, identity.provider)).length, 0);
+      const valid = await ingest(sql, userId, { provider, externalId });
+      assertEquals(valid.created, true);
+      await sql`rollback to savepoint invalid`;
+    }
+  }));
+
+Deno.test("the importer account comes from the configuration at the first observation only", () =>
+  rolledBack(async ({ sql, userId }) => {
+    const nextUser = crypto.randomUUID();
+    await sql`insert into auth.users(id) values (${nextUser})`;
+    const first = await ingest(sql, userId);
+    await ingest(sql, nextUser, { externalId: first.external_id });
+    const second = await ingest(sql, nextUser);
+    const owner = async (id: string | null) =>
+      (await sql`select user_id from public.content_submissions where id = ${id}`)[
+        0
+      ].user_id;
+    assertEquals(await owner(first.submission_id), userId);
+    assertEquals(await owner(second.submission_id), nextUser);
+  }));
+
+Deno.test("only the service role can run the import and moderation functions", () =>
+  rolledBack(async ({ sql, userId }) => {
+    const source = await ingest(sql, userId);
+    const calls: Array<[string, () => Promise<unknown>]> = [
+      [RPC, () => ingest(sql, userId)],
+      [
+        "public.promote_content_submission(bigint,text,uuid)",
+        () =>
+          sql`select * from public.promote_content_submission(${source.submission_id}, 'event', ${userId})`,
+      ],
+      [
+        "public.claim_external_event_source_asset(bigint)",
+        () =>
+          sql`select * from public.claim_external_event_source_asset(${source.submission_id})`,
+      ],
+    ];
+    for (const [signature, call] of calls) {
+      const allowed = async (role: string) =>
+        (await sql`select has_function_privilege(${role}, ${signature}, 'EXECUTE') as allowed`)[
+          0
+        ].allowed;
+      for (const role of ["anon", "authenticated"]) {
+        assertEquals(await allowed(role), false, `${role} ${signature}`);
+        await sql`savepoint denied`;
+        await sql.unsafe(`set local role ${role}`);
+        const error = await assertRejects(call);
+        assertEquals((error as { code: string }).code, "42501");
+        await sql`rollback to savepoint denied`;
+      }
+      assertEquals(await allowed("service_role"), true, signature);
+    }
+  }));
+
+for (const winner of ["commits", "rolls back"] as const) {
+  Deno.test(`a concurrent first observation waits, and the winner ${winner}`, () =>
+    committed(async ({ sql, userId, provider }) => {
+      const first = connect(), second = connect();
+      const identity = { provider, externalId: crypto.randomUUID() };
+      let following: Promise<Source> | undefined;
+      try {
+        await first`begin`;
+        const won = await ingest(first, userId, identity);
+        assertEquals(won.created, true);
+        await second`set statement_timeout = '10s'`;
+        const [{ pid }] = await second`select pg_backend_pid() as pid`;
+        following = ingest(second, userId, { ...identity, name: "Follower" });
+        await waitForLock(sql, pid);
+        await first.unsafe(winner === "commits" ? "commit" : "rollback");
+        const followed = await following;
+        assertEquals(followed.created, winner === "rolls back");
+        if (winner === "commits") {
+          assertEquals(followed.submission_id, won.submission_id);
+        }
+        const rows =
+          await sql`select name from public.content_submissions as submission
+          join public.external_event_records as record on record.id = external_event_record_id
+          where provider = ${provider}`;
+        assertEquals([...rows], [{
+          name: winner === "commits" ? "Concerto" : "Follower",
+        }]);
+        assertEquals((await records(sql, provider)).length, 1);
+      } finally {
+        await first.end();
+        await following?.catch(() => {});
+        await second.end();
+      }
+    }));
+}
+
+function prepared(
+  provider: string,
+  overrides: Partial<PreparedExternalEvent> = {},
+): PreparedExternalEvent {
+  return {
+    provider: provider as "eventimolise",
+    externalId: "1",
+    occurrenceKey: null,
+    sourceId: 1,
+    sourceUrl: "https://example.test/source",
+    name: "Concerto",
+    city: "Campobasso",
+    allDay: false,
+    startDate: "2026-10-02T10:00:00.123456Z",
+    endDate: null,
+    imageUrl: null,
+    internalNotes: "Imported fixture",
+    ...overrides,
+  };
+}
+
+Deno.test("the importer reports an event the database refuses and goes on with the others", () =>
+  committed(async ({ sql, userId, provider }) => {
+    const batch = await ingestPreparedObservations(
+      serviceClient(),
+      [
+        prepared(provider, { externalId: "1" }),
+        prepared(provider, {
+          externalId: "2",
+          sourceId: 2,
+          endDate: "2026-10-01T10:00:00Z",
+        }),
+        prepared(provider, { externalId: "3", sourceId: 3 }),
+      ],
+      userId,
+      10,
+    );
+    assertEquals(batch.created, 2);
+    assertEquals(batch.errors.map((error) => error.sourceId), [2]);
+    assertEquals(
+      (await sql`select external_id from public.external_event_records
+        where provider = ${provider} order by external_id`).map((row) =>
+        row.external_id
+      ),
+      ["1", "3"],
+    );
+  }));
+
+Deno.test("one event goes from the importer through the Admin to its publication, and stays as edited", () =>
+  committed(async ({ sql, userId, provider, city }) => {
+    const event = prepared(provider);
+    const observe = () => ingestExternalEvent(serviceClient(), event, userId);
+    const created = await observe();
+    assertEquals(created.created, true);
+    const submission_id = Number(created.submission_id);
+
+    const admin = adminApi(userId);
+    const shown = (await admin({ operation: "getById", submission_id })).body
+      .submission;
+    assertEquals(shown.name, "Concerto");
+    assert(shown.external_event_record_id > 0);
+    // The version the app sends back must keep its microseconds.
+    const [{ exact }] =
+      await sql`select ${shown.modified_at}::text::timestamptz = modified_at as exact
+      from public.content_submissions where id = ${submission_id}`;
+    assertEquals(exact, true);
+
+    const update = {
+      operation: "update",
+      submission_id,
+      expected_modified_at: shown.modified_at,
+      input: {
+        name: "Concerto in piazza",
+        city,
+        category: "experience",
+        description: null,
+        description_delta: null,
+        all_day: false,
+        start_calendar_date: null,
+        end_calendar_date: null,
+        start_date: shown.start_date,
+        end_date: null,
+        latitude: 41.5,
+        longitude: 14.5,
+      },
+    };
+    const withoutDate = await admin({
+      ...update,
+      input: { ...update.input, start_date: null },
+    });
+    assertEquals(
+      [withoutDate.status, withoutDate.body.code],
+      [422, "START_DATE_REQUIRED"],
+    );
+    const saved = await admin(update);
+    assertEquals(saved.status, 200);
+    const stale = await admin(update);
+    assertEquals([stale.status, stale.body.code], [409, "SUBMISSION_CHANGED"]);
+    assertEquals(await observe(), { submission_id, created: false });
+
+    const place = await admin({
+      operation: "promote",
+      submission_id,
+      target: "place",
+    });
+    assertEquals(
+      [place.status, place.body.code],
+      [422, "PROMOTION_PLACE_HAS_EVENT_DATES"],
+    );
+    const promoted = await admin({
+      operation: "promote",
+      submission_id,
+      target: "event",
+    });
+    assertEquals(promoted.status, 200);
+    const eventId = promoted.body.promotion.entity_id;
+    assertEquals(await observe(), { submission_id: null, created: false });
+
+    const [published] =
+      await sql`select event.name, event.latitude, event.start_date = submission.start_date as same_start,
+        record.event_id = event.id as linked, submission.name as submission_name, submission.status
+      from public.events as event
+      join public.content_submissions as submission on submission.promoted_event_id = event.id
+      join public.external_event_records as record on record.id = submission.external_event_record_id
+      where event.id = ${eventId}`;
+    assertEquals(published, {
+      name: "Concerto in piazza",
+      latitude: 41.5,
+      same_start: true,
+      linked: true,
+      submission_name: "Concerto in piazza",
+      status: "accepted",
+    });
+  }));

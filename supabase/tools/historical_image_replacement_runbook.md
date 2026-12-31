@@ -482,7 +482,7 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    repaired rows to production. The separate one never replaces production,
    because the installed apps have its address built in. If production itself
    must be restored in place, this is the first thing to run on it, and no Admin
-   works until step 5:
+   works until step 6:
 
    ```sql
    -- restored database: close to clients
@@ -746,7 +746,15 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    grant select on public.media to anon, authenticated;
    ```
 
-6. **Resume the cleanup** only with `cleanup_may_resume`. Otherwise the copy of a
+6. **Bring the schema up to date**, when production itself was restored and the
+   backup is older than `20261231100000_propose_external_events_once.sql`. The
+   functions online need it: until then the Admin and the importer only fail. Do it
+   here, after the images are recovered and before the Admin is used and the
+   importer gets its new secret, with steps 3 to 5 of
+   [its release](README.md#release-of-the-import-that-proposes-once), which also
+   say why it can stop. A separate database that only gives back its rows does not
+   need it.
+7. **Resume the cleanup** only with `cleanup_may_resume`. Otherwise the copy of a
    photo can still exist without a reference, and the cleanup would destroy it:
    **the recovery is incomplete, and the function keeps refusing its job** until
    the owner has decided on each of those photos. Then remove the jobs of the
