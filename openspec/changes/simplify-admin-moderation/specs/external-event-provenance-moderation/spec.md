@@ -34,13 +34,13 @@ The first valid observation of an external event SHALL create its source record 
 
 An observation is what the source adapter submits, not the raw data of the source. The EventiMolise adapter SHALL NOT submit an event whose start is not valid. It SHALL leave out an end that it cannot use and submit the event without it. The database SHALL still refuse a submitted interval that is not valid, and SHALL NOT correct it.
 
-#### Scenario: Source end is not usable
-- **WHEN** EventiMolise gives a valid start with an end date and time that cannot be read, or that are not after the start
+#### Scenario: Source end is not after the start
+- **WHEN** EventiMolise gives a valid start with an end that is equal to it or before it
 - **THEN** the event is proposed without an end, and the notes of the submission say so
 
-#### Scenario: Source end has no time
-- **WHEN** EventiMolise gives a valid start with an end date but no end time
-- **THEN** the event is proposed without an end
+#### Scenario: Source end is missing or cannot be read
+- **WHEN** EventiMolise gives a valid start with an end whose date or time is missing or cannot be read
+- **THEN** the event is proposed without an end, as if the source gave none
 
 ### Requirement: Imported submissions keep their origin
 

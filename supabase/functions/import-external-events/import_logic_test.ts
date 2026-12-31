@@ -1,5 +1,8 @@
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
-import type { EventiMoliseEvent } from "./eventimolise.ts";
+import {
+  type EventiMoliseEvent,
+  parseEventsTodayPayload,
+} from "./eventimolise.ts";
 import { prepareEvent, zonedDateTimeToIso } from "./import_logic.ts";
 
 function event(overrides: Partial<EventiMoliseEvent> = {}): EventiMoliseEvent {
@@ -61,8 +64,8 @@ Deno.test("name and city reach the submission composed (NFC) and within their li
   );
 });
 
-Deno.test("a source end that is not after the start, or cannot be read, is omitted with a warning", () => {
-  for (const endDate of ["2026-08-14", "2026-08-13", "2026-02-30"]) {
+Deno.test("a source end that is not after the start is omitted with a warning", () => {
+  for (const endDate of ["2026-08-14", "2026-08-13"]) {
     const prepared = prepareEvent(event({
       date: "2026-08-14",
       time: "23:30",
@@ -73,6 +76,30 @@ Deno.test("a source end that is not after the start, or cannot be read, is omitt
     assertEquals(prepared.startDate, "2026-08-14T21:30:00.000Z");
     assertEquals(prepared.endDate, null);
     assert(prepared.internalNotes.includes("end_date omitted"));
+  }
+});
+
+Deno.test("a source end that is missing or cannot be read counts as none", () => {
+  for (
+    const [end_date, end_time] of [
+      ["2026-02-30", "22:00"],
+      ["30/08/2026", "22:00"],
+      ["2026-08-30", "25:99"],
+      ["2026-08-30", null],
+      [null, "22:00"],
+    ]
+  ) {
+    const { events } = parseEventsTodayPayload({
+      success: true,
+      date: "2026-08-14",
+      count: 1,
+      events: [{ ...event(), end_date, end_time }],
+    }, "2026-08-14");
+    assertEquals(events.length, 1);
+    const prepared = prepareEvent(events[0]);
+    assertEquals(prepared.startDate, "2026-08-14T16:30:00.000Z");
+    assertEquals(prepared.endDate, null);
+    assertEquals(prepared.internalNotes.includes("Warning"), false);
   }
 });
 

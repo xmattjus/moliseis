@@ -750,10 +750,11 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    backup is older than `20261231100000_propose_external_events_once.sql`. The
    functions online need it: until then the Admin and the importer only fail. Do it
    here, after the images are recovered and before the Admin is used and the
-   importer gets its new secret, with steps 3 to 5 of
+   importer gets its new secret, with the first block and then steps 3 to 5 of
    [its release](README.md#release-of-the-import-that-proposes-once), which also
-   say why it can stop. A separate database that only gives back its rows does not
-   need it.
+   say why it can stop. Here the list of step 4 can also hold earlier migrations
+   that the backup did not have: they are applied first, by the same command. A
+   separate database that only gives back its rows does not need it.
 7. **Resume the cleanup** only with `cleanup_may_resume`. Otherwise the copy of a
    photo can still exist without a reference, and the cleanup would destroy it:
    **the recovery is incomplete, and the function keeps refusing its job** until
