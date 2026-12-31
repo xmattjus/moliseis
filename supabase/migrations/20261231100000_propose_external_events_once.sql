@@ -1,6 +1,7 @@
 -- Each external event is proposed once: the snapshots, hashes, watermarks, link
 -- targets and ignore flag that repeated proposals needed are removed. Export the
--- dropped columns first (supabase/tools/README.md): nothing can rebuild them.
+-- dropped columns first (supabase/tools/README.md): nothing can rebuild them, so
+-- a database with source records needs the receipt of that export.
 -- Deploy admin-content-submissions and import-external-events right after this
 -- migration: the versions deployed before it fail on the new schema.
 
@@ -35,6 +36,37 @@ begin
     where submission.status = 'pending' and record.event_id is not null
   ) then
     raise exception 'a pending submission has a linked record' using errcode = '55000';
+  end if;
+  -- The operator leaves the SHA-256 of the saved file on a column that goes away.
+  -- It must be the one of the same query on the values that are here now.
+  if exists (select 1 from public.external_event_records)
+    and col_description('public.external_event_records'::regclass, (
+      select attnum from pg_attribute
+      where attrelid = 'public.external_event_records'::regclass
+        and attname = 'normalized'
+    )) is distinct from (
+      select 'export ' || encode(sha256(convert_to(jsonb_build_object(
+        'external_event_records', (
+          select coalesce(jsonb_agg(to_jsonb(r) order by r.id), '[]') from (
+            select id, normalized, normalization_version, moderation_hash,
+              proposed_normalized, proposed_normalization_version, proposed_hash,
+              metadata, metadata_version, ignored_at
+            from public.external_event_records
+          ) as r
+        ),
+        'content_submissions', (
+          select coalesce(jsonb_agg(to_jsonb(s) order by s.id), '[]') from (
+            select id, external_normalized, external_normalization_version,
+              external_moderation_hash, target_event_id
+            from public.content_submissions
+            where num_nonnulls(external_normalized, external_normalization_version,
+              external_moderation_hash, target_event_id) > 0
+          ) as s
+        )
+      )::text, 'UTF8')), 'hex')
+    )
+  then
+    raise exception 'no export of the values as they are now' using errcode = '55000';
   end if;
 end;
 $$;

@@ -12,6 +12,40 @@ const migration = await Deno.readTextFile(
   ),
 );
 
+const readme = await Deno.readTextFile(
+  new URL("../tools/README.md", import.meta.url),
+);
+const checkout = Deno.env.get("RELEASE_CHECKOUT") ?? "";
+assert(checkout);
+
+/** Runs shell blocks of the README, as they are, in one Bash session. */
+async function release(
+  names: string[],
+  { dir, target = url, first = "" }: {
+    dir: string;
+    target?: string;
+    first?: string;
+  },
+) {
+  const blocks = names.map((name) => {
+    const found = [
+      ...readme.matchAll(/^( *)```bash\n([\s\S]*?)^\1```$/gm),
+    ].map((match) => match[2]).filter((text) =>
+      text.trimStart().startsWith(`# release: ${name}\n`)
+    );
+    assertEquals(found.length, 1, name);
+    return found[0];
+  });
+  const { success, stdout, stderr } = await new Deno.Command("bash", {
+    args: ["-c", [first, ...blocks].join("\n")],
+    cwd: checkout,
+    env: { release_project_ref: target, release_dir: dir },
+  }).output();
+  const text = new TextDecoder();
+  const answer = text.decode(stdout);
+  return { success, answer, output: answer + text.decode(stderr) };
+}
+
 const DROPPED = {
   content_submissions: [
     "external_normalized",
@@ -61,6 +95,23 @@ async function fingerprint(sql: Sql) {
     ),
   );
   return { schema, data };
+}
+
+/** What the export must hold: only the dropped columns, with their row IDs. */
+async function dropped(sql: Sql) {
+  const values = async (table: Table, where = "true") =>
+    (await sql`
+      select jsonb_object_agg(key, value) as row
+      from ${sql(`public.${table}`)} t, jsonb_each(to_jsonb(t))
+      where key in ${sql(["id", ...DROPPED[table]])} and ${sql.unsafe(where)}
+      group by t.id order by t.id`).map(({ row }) => row);
+  return {
+    external_event_records: await values("external_event_records"),
+    content_submissions: await values(
+      "content_submissions",
+      "t.external_event_record_id is not null",
+    ),
+  };
 }
 
 Deno.test("the migration stops without a change, then keeps every identity, origin and link", async () => {
@@ -149,7 +200,133 @@ Deno.test("the migration stops without a change, then keeps every identity, orig
     };
     const [promoteSource] =
       await sql`select prosecdef, proconfig, proacl::text from pg_proc where proname = 'promote_content_submission'`;
-    await sql.unsafe(migration);
+
+    // The release steps, from here on with the commands of the README.
+    let attempt = 0;
+    const newFolder = async () => {
+      const dir = `${checkout}/export-${++attempt}`;
+      await Deno.mkdir(dir);
+      return dir;
+    };
+    const stopsWithoutExport = async (reason: string) => {
+      const before = await fingerprint(sql);
+      const pushed = await release(["migrate"], { dir: checkout });
+      assertEquals(pushed.success, false, reason);
+      assert(
+        pushed.output.includes("no export of the values as they are now"),
+        `${reason}: ${pushed.output}`,
+      );
+      assertEquals(await fingerprint(sql), before, reason);
+    };
+    const receipt = async () =>
+      (await sql`select col_description(attrelid, attnum) as value from pg_attribute
+        where attrelid = 'public.external_event_records'::regclass and attname = 'normalized'`)[
+        0
+      ].value;
+
+    // As in a database that is not the one that was exported.
+    await stopsWithoutExport("no receipt");
+
+    // An export that fails leaves no checksum, so it cannot leave a receipt.
+    const failed = await newFolder();
+    const unreachable = await release(["export"], {
+      dir: failed,
+      target: "postgresql://postgres:postgres@127.0.0.1:1/postgres",
+    });
+    assertEquals(unreachable.success, false);
+    assertEquals(
+      (await release(["receipt"], { dir: failed })).success,
+      false,
+    );
+    assertEquals(await receipt(), null);
+
+    // A saved file that changed is refused before anything is written.
+    const damaged = await newFolder();
+    assert((await release(["export"], { dir: damaged })).success);
+    const saved = await Deno.readTextFile(`${damaged}/export.json`);
+    await Deno.writeTextFile(`${damaged}/export.json`, saved.slice(0, -100));
+    assertEquals(
+      (await release(["receipt"], { dir: damaged })).success,
+      false,
+    );
+    assertEquals(await receipt(), null);
+    // Also when its checksum was made after the damage.
+    const receiptOfDamaged = await release(["receipt"], {
+      dir: damaged,
+      first:
+        '(cd "$release_dir" && sha256sum export.json > export.sha256) || exit',
+    });
+    assert(receiptOfDamaged.success, receiptOfDamaged.output);
+    assert((await receipt()).startsWith("export "));
+    await stopsWithoutExport("damaged file");
+    // A folder is used once, so a new attempt cannot overwrite a good export.
+    assertEquals(
+      (await release(["export"], { dir: damaged })).success,
+      false,
+    );
+
+    // The old writers change values after the export, and no count changes.
+    const dir = await newFolder();
+    const exported = await release(["export", "receipt"], { dir });
+    assert(exported.success, exported.output);
+    await sql`update public.external_event_records set proposed_hash = ${
+      "b".repeat(64)
+    } where id = ${rejected.record_id}`;
+    await stopsWithoutExport("a moderation after the export");
+    await sql`update public.external_event_records set proposed_hash = moderation_hash where id = ${rejected.record_id}`;
+    // Also one that was admitted earlier and ends while the migration waits.
+    const importing = postgres(url, { max: 1, onnotice: () => {} });
+    const rename = (name: string) =>
+      importing`update public.external_event_records set normalized = normalized || ${
+        importing.json({ name })
+      } where id = ${pending.record_id}`;
+    try {
+      await importing`begin`;
+      await rename("Corrected by the source");
+      const pushing = release(["migrate"], { dir });
+      const until = Date.now() + 20000;
+      while (
+        (await sql`select 1 from pg_locks where not granted
+          and relation = 'public.external_event_records'::regclass`).length ===
+          0
+      ) {
+        assert(Date.now() < until, "the migration did not wait for the import");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await importing`commit`;
+      const pushed = await pushing;
+      assertEquals(pushed.success, false);
+      assert(
+        pushed.output.includes("no export of the values as they are now"),
+        pushed.output,
+      );
+      await rename("Concerto");
+    } finally {
+      await importing.end();
+    }
+
+    // One snapshot of every value that goes away, and of the counts.
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${dir}/export.json`)),
+      await dropped(sql),
+    );
+    const counts = JSON.parse(await Deno.readTextFile(`${dir}/counts.json`));
+    assertEquals(counts, {
+      records: 4,
+      linked_records: 2,
+      submissions: 5,
+      imported_submissions: 3,
+    });
+    const migrated = await release(["migrate"], { dir });
+    assert(migrated.success, migrated.output);
+    const counted = await release(["count"], {
+      dir,
+      // Defined by the export step, which the operator ran in the same shell.
+      first: readme.match(
+        /^ *release_sql\(\) \{[\s\S]*?imported_submissions'$/m,
+      )![0],
+    });
+    assertEquals(JSON.parse(counted.answer), [counts]);
 
     for (const table of TABLES) {
       assertEquals(await rows(sql, table), before[table], table);

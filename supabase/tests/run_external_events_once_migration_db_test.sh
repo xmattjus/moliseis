@@ -34,8 +34,12 @@ if ! supabase db start --workdir "$upgrade_root" > "$upgrade_root/start.log" 2>&
   cat "$upgrade_root/start.log" >&2
   exit 1
 fi
+# The release steps of the README push this one, from the folder of the test.
+cp "$repository_root/supabase/migrations/20261231100000_propose_external_events_once.sql" \
+  "$upgrade_root/supabase/migrations/"
 export SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:15462/postgres'
+export RELEASE_CHECKOUT="$upgrade_root"
 exec_status=0
-deno test --allow-env --allow-net --allow-read \
+deno test --allow-env --allow-net --allow-read --allow-run=bash --allow-write="$upgrade_root" \
   "$repository_root/supabase/tests/external_events_once_migration_db_test.ts" || exec_status=$?
 exit "$exec_status"

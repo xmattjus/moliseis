@@ -99,64 +99,111 @@ where jobname in (
 These are the steps for `20261231100000_propose_external_events_once.sql` in
 production. It **removes columns, and production has no managed backup and no
 point-in-time recovery**: after it, the export of step 3 is the only copy of their
-values. The steps need the Supabase CLI 3.8.0, `psql`, a checkout of `main` that
-contains the migration, and these variables. The database connection comes from
-the `PG*` variables or a service file, never from an argument:
+values. The migration checks that export by itself, and stops without it.
+
+**Before the merge**, the owner checks that the Supabase GitHub integration does
+not deploy `main` to production: it would not follow this order. The migration
+would stop, but the functions could be deployed without it.
+
+The steps need Bash, `jq`, the Supabase CLI 3.8.0 with a login, and a checkout of
+`main` that contains the migration. Every command takes its target from
+`release_project_ref` and from nothing else. Check that the name next to that
+reference is the one of production:
 
 ```bash
+# release: target
 umask 077
 release_project_ref='' # the reference of the production project
-release_dir=''         # a new private folder outside the repository
+release_dir=''         # a new private folder outside the repository, for each attempt
 mkdir "${release_dir:?}"
+supabase projects list
 ```
 
 1. **Install the app first**, in a build that contains this change. It works with
    the old server too. The app of before cannot use the new server for all it
    offers, because the new server refuses the removed operations.
 
-2. **Choose the time**, outside 22:00-23:59 UTC, when the daily import runs.
-   From step 4 to the end of step 5 the Admin and the importer fail. Contributors
-   and readers notice nothing, because their functions use none of these objects.
+2. **Choose the time and stop the writers.** Stay outside 22:00-23:59 UTC, when
+   the daily import runs. From now to the end of step 5 nobody uses the Admin or
+   imports by hand. An import that was already sent can still write for 400
+   seconds: wait for them before step 3. From step 4 to the end of step 5 the Admin
+   and the importer fail. Contributors and readers notice nothing, because their
+   functions use none of these objects.
 
 3. **Export the columns that go away**, with the ID of their row and nothing else
-   of the submissions. In `psql`, started in `release_dir`:
-
-   ```
-   \copy (select id, normalized, normalization_version, moderation_hash, proposed_normalized, proposed_normalization_version, proposed_hash, metadata, metadata_version, ignored_at from public.external_event_records order by id) to 'external_event_records.csv' csv header
-   \copy (select id, external_normalized, external_normalization_version, external_moderation_hash, target_event_id from public.content_submissions where num_nonnulls(external_normalized, external_normalization_version, external_moderation_hash, target_event_id) > 0 order by id) to 'content_submissions.csv' csv header
-   ```
-
-   Every row takes one line, so each file must have one line more than its `COPY`
-   count. Compare the counts with these, and keep them:
-
-   ```sql
-   -- release: count
-   select
-     (select count(*) from public.external_event_records) as records,
-     (select count(*) from public.external_event_records where event_id is not null) as linked_records,
-     (select count(*) from public.content_submissions) as submissions,
-     (select count(*) from public.content_submissions where external_event_record_id is not null) as imported_submissions;
-   ```
+   of the submissions. One query reads both tables and the counts, so they are of
+   the same moment:
 
    ```bash
-   (cd "$release_dir" && wc -l ./*.csv && sha256sum ./*.csv | tee checksums.sha256)
+   # release: export
+   release_sql() {
+     supabase db query --agent no -o json --remote="${release_project_ref:?}" "$@"
+   }
+   release_counts='select
+     (select count(*)::int from public.external_event_records) as records,
+     (select count(*)::int from public.external_event_records where event_id is not null) as linked_records,
+     (select count(*)::int from public.content_submissions) as submissions,
+     (select count(*)::int from public.content_submissions where external_event_record_id is not null) as imported_submissions'
+   release_export() (
+     set -euo pipefail
+     cd "${release_dir:?}"
+     test ! -e export.json # an earlier attempt: use a new folder
+     result="$(release_sql --read-only "$release_counts, jsonb_build_object(
+       'external_event_records', (
+         select coalesce(jsonb_agg(to_jsonb(r) order by r.id), '[]') from (
+           select id, normalized, normalization_version, moderation_hash,
+             proposed_normalized, proposed_normalization_version, proposed_hash,
+             metadata, metadata_version, ignored_at
+           from public.external_event_records
+         ) as r
+       ),
+       'content_submissions', (
+         select coalesce(jsonb_agg(to_jsonb(s) order by s.id), '[]') from (
+           select id, external_normalized, external_normalization_version,
+             external_moderation_hash, target_event_id
+           from public.content_submissions
+           where num_nonnulls(external_normalized, external_normalization_version,
+             external_moderation_hash, target_event_id) > 0
+         ) as s
+       )
+     )::text as export")"
+     jq -j '.[0].export' <<< "$result" > export.json
+     jq '.[0] | del(.export)' <<< "$result" | tee counts.json
+     jq -e --slurpfile counts counts.json '
+       (.external_event_records | length) == $counts[0].records and
+       (.content_submissions | length) == $counts[0].imported_submissions' export.json
+     sha256sum export.json | tee export.sha256
+   )
+   release_export
    ```
 
-   Open both files and read a few rows before going on. Then keep a second copy,
-   encrypted. The owner deletes the export when the change
+   Go on only if it prints the four counts, `true` and the checksum. Open
+   the file and read a few rows: `jq . "$release_dir/export.json" | less`. Then keep a second
+   copy of the folder, encrypted. The owner deletes the export when the change
    `simplify-admin-moderation` is archived.
 
-4. **Apply the migration.** The first command only lists what would be applied:
-   go on only if it is this migration alone.
+4. **Apply the migration.** First leave the receipt, which is the checksum of the
+   saved file, in the database. Then list what would be applied, and go on only if
+   it is this migration alone. Before a change the CLI names its target and asks:
 
    ```bash
-   supabase db push --remote="${release_project_ref:?}" --skip-vault --dry-run
+   # release: receipt
+   (cd "${release_dir:?}" && sha256sum --check export.sha256) &&
+     supabase db query --remote="${release_project_ref:?}" \
+       "comment on column public.external_event_records.normalized
+         is 'export $(cut -c 1-64 "$release_dir/export.sha256")'" &&
+     supabase db push --remote="${release_project_ref:?}" --skip-vault --dry-run
+   ```
+
+   ```bash
+   # release: migrate
    supabase db push --remote="${release_project_ref:?}" --skip-vault
    ```
 
-   It stops, and changes nothing, with one of these messages. Then nothing has to
-   be deployed: the old functions go on working, and the row must be understood
-   before trying again.
+   With both tables locked, the migration makes the export again and compares its
+   checksum with the receipt. It stops, and changes nothing, with one of these
+   messages. Then nothing has to be deployed: the old functions go on working, and
+   the cause must be understood before trying again.
 
    | Message | Meaning |
    | --- | --- |
@@ -164,11 +211,17 @@ mkdir "${release_dir:?}"
    | `a submission has a link target` | A submission was linked to an existing event |
    | `an external event record has two submissions` | The new unique index would refuse one of them |
    | `a pending submission has a linked record` | It proposed a change to a published event, and could not be published |
+   | `no export of the values as they are now` | This database has no receipt, the saved file is not complete, or something wrote after the export. Find the writer, then repeat from step 2 with a new folder |
 
-   Run `release: count` again: **the four numbers must be the same.** Only
+   Count again: **the four numbers must be the same** as in `counts.json`. Only
    `submissions` can have grown, if a contributor sent one in the meantime. If
    anything else differs, go on with step 5, because the old functions no longer
    work, and find out why before the next import.
+
+   ```bash
+   # release: count
+   release_sql --read-only "$release_counts"
+   ```
 
 5. **Deploy both functions at once**, and no other:
 

@@ -78,6 +78,10 @@ One migration replaces the functions and drops the old functions and columns. Be
 
 The migration stops, changing nothing, if a record is ignored, a submission has a link target, a record has two submissions, or a pending submission has a linked record.
 
+It also stops if a database with source records has no receipt of a current export. The receipt is the SHA-256 of the saved file, which the operator leaves as a comment on a column that goes away. With both tables locked, the migration makes the same export again and compares. One check therefore refuses a wrong database, a damaged file, and any write after the export, also of a call that was already running.
+
+*Alternative:* compare counts or export twice before the migration. Refused: the old importer can change a value without changing a count, and a gap always remains between the last reading and the lock.
+
 ### 6. The editor: one ViewModel, five parts
 
 `AdminSubmissionEditorViewModel` stays the only `ChangeNotifier` and the only entry in `dependencies.dart`. It exposes the parts, and the widgets call them directly, for example `editor.photos.requestAdd(...)`. There are no forwarding methods.
@@ -129,7 +133,7 @@ The behavior does not change, so the assertions do not change, except for the wo
 
 - [EventiMolise corrects an event that was already imported, and nobody notices] → Accepted by the owner. It never happened in three months. The notes keep the source address.
 - [An event rejected by mistake is never proposed again] → The operator can create it by hand from the source address in the rejected submission.
-- [The dropped columns cannot be recovered from the database] → Export them first, and check the counts in the migration.
+- [The dropped columns cannot be recovered from the database] → Export them first. The migration refuses to run without the receipt of that export.
 - [A race or a recovery path breaks during the split] → The split starts from green tests, moves one part per commit, and leaves the assertions unchanged. The admission matrix, reopening, authority and recovery suites run after each part. The native test runs at the end.
 - [The parts become a second layer of indirection] → No interfaces, no forwarding and no base class. If a part does not make the code simpler, it stays in the ViewModel and this file says why.
 - [The tool of `replace-historical-images` (archived 2026-12-31) still reads the source records] → It reads whole rows, so it keeps working. Its session is closed. If it runs again, do not apply the migration between its plan and its final check.
@@ -139,8 +143,8 @@ The behavior does not change, so the assertions do not change, except for the wo
 ## Migration Plan
 
 1. After the merge of the first pull request, the operator installs an app build that contains it. It works with the old server, because it reads less and sends no removed option.
-2. Choose a moment outside 22:00–23:59 UTC. Export the columns of decision 3, with the row IDs, to a private file. Exclude all other columns of the submissions.
-3. Count the source records and the submissions, apply the migration and count them again: the numbers must not change. Then deploy `admin-content-submissions` and `import-external-events`.
+2. Choose a moment outside 22:00–23:59 UTC, stop using the Admin and wait for any import already sent. Export the columns of decision 3, with the row IDs and the counts, in one query to a private file. Exclude all other columns of the submissions.
+3. Leave the receipt of the file in the database, apply the migration to the same target and count again: the numbers must not change. Then deploy `admin-content-submissions` and `import-external-events`.
 4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run: new events are expected, and the increase must equal the creations in its report.
 5. Release the second pull request with any later app build. It needs no server step.
 
