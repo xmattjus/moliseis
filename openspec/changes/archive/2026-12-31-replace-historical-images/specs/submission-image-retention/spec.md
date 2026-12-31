@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Historical replacements keep the guarantees of copies
-The replacement of a historical reference SHALL use a new copy under a name never used before, and SHALL commit only within one hour of its creation, checked last in the transaction. Two submissions SHALL NOT share a copy, even when they shared the original. The grace periods, the schedule and the refusal of new references to upload names SHALL NOT change. A copy that is never referenced SHALL be left to the cleanup.
+The replacement of a historical reference, except in the recovery of a restored database, SHALL use a new copy under a name never used before, and SHALL commit only within one hour of its creation, checked last in the transaction. Two submissions SHALL NOT share a copy, even when they shared the original. The grace periods, the schedule and the refusal of new references to upload names SHALL NOT change. A copy that is never referenced SHALL be left to the cleanup.
 
 #### Scenario: Copy that waited too long
 - **WHEN** a replacement would commit more than one hour after its copy was created
@@ -22,3 +22,8 @@ The replacement of a historical reference SHALL use a new copy under a name neve
 - **GIVEN** the references of a historical upload were replaced, and its destroy was not sent yet
 - **WHEN** the scheduled cleanup destroys it
 - **THEN** no reference breaks, and its retired URLs are still checked before the closure
+
+#### Scenario: Copy put back after a restore
+- **GIVEN** a restored row names its old image, its copy is more than one hour old, and the cleanup is stopped
+- **WHEN** the operator follows the recovery step
+- **THEN** the row holds that same copy again
