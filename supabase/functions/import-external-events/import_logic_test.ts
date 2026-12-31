@@ -61,16 +61,19 @@ Deno.test("name and city reach the submission composed (NFC) and within their li
   );
 });
 
-Deno.test("equal start and end timestamps omit end_date", () => {
-  const prepared = prepareEvent(event({
-    date: "2026-08-14",
-    time: "23:30",
-    endDate: "2026-08-14",
-    endTime: "23:30",
-  }));
+Deno.test("a source end that is not after the start, or cannot be read, is omitted with a warning", () => {
+  for (const endDate of ["2026-08-14", "2026-08-13", "2026-02-30"]) {
+    const prepared = prepareEvent(event({
+      date: "2026-08-14",
+      time: "23:30",
+      endDate,
+      endTime: "23:30",
+    }));
 
-  assertEquals(prepared.endDate, null);
-  assert(prepared.internalNotes.includes("end_date omitted"));
+    assertEquals(prepared.startDate, "2026-08-14T21:30:00.000Z");
+    assertEquals(prepared.endDate, null);
+    assert(prepared.internalNotes.includes("end_date omitted"));
+  }
 });
 
 Deno.test("real midnight and incomplete final source time remain timed", () => {
