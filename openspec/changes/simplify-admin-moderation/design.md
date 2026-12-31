@@ -37,7 +37,7 @@ The split comes second, so that no removed code has to be moved first.
 The order is:
 
 1. This plan is reviewed and merged in its own pull request, without code.
-2. The first pull request is reviewed and merged. No workflow of the repository deploys to the server, so the merge changes nothing in production.
+2. The first pull request is reviewed and merged. No workflow of the repository deploys to the server. Before the merge, the owner checks that the Supabase GitHub integration does not deploy `main` either, so the merge changes nothing in production.
 3. The owner follows the Migration Plan.
 4. When production has been checked, the second pull request starts from the updated `main`. A problem in production can then only come from the removal.
 

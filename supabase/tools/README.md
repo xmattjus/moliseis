@@ -249,6 +249,8 @@ supabase projects list
    `imported_submissions` must grow by exactly `inserted`.
 
 7. **After the next daily import**, run `daily import: check` and `release: count`.
+   In a new shell, first set `release_project_ref` again and repeat the definitions
+   of `release_sql` and `release_counts` from step 3.
    New events are expected: `records` and `imported_submissions` must have grown by
    exactly `inserted` in the report of the run, which `net._http_response` keeps
    for six hours:
