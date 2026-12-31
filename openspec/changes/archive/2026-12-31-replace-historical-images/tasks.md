@@ -33,33 +33,42 @@ Groups 1 to 4 are the implementation, in one PR that deploys nothing. Groups 5 t
 
 ## 5. Preflight
 
-- [ ] 5.1 With the implementation merged, verify and record: the commit; the tools and their versions; two private folders on different volumes; the cleanup window; the delivery networks, with the DNS of `res.cloudinary.com` for several countries, and, for each network, that an answer cached through its own host name is a hit through `res` on the same network (`curl --connect-to`); backup still disabled; the plan limits, the calls left and the usage of the account; and that 2A is still deployed.
-- [ ] 5.2 Run `plan`. Verify that the counts reconcile, and record them with the plan ID in #69 before any mutation, beside those of 30 December. Explain every blocked original before going on. If the plan stopped, solve the cause or end the session here: nothing has changed.
-- [ ] 5.3 Check the provenance extract against the number of planned originals, and that both folders have the same digests. Verify the calls needed plus the reserve against those left.
+- [x] 5.1 With the implementation merged, verify and record: the commit; the tools and their versions; two private folders on different volumes; the cleanup window; the delivery networks, with the DNS of `res.cloudinary.com` for several countries, and, for each network, that an answer cached through its own host name is a hit through `res` on the same network (`curl --connect-to`); backup still disabled; the plan limits, the calls left and the usage of the account; and that 2A is still deployed.
+- [x] 5.2 Run `plan`. Verify that the counts reconcile, and record them with the plan ID in #69 before any mutation, beside those of 30 December. Explain every blocked original before going on. If the plan stopped, solve the cause or end the session here: nothing has changed.
+- [x] 5.3 Check the provenance extract against the number of planned originals, and that both folders have the same digests. Verify the calls needed plus the reserve against those left.
 
 ## 6. Replacement
 
-- [ ] 6.1 With the authorization of the owner, which for uploads includes their destruction by a later scheduled cleanup, replace one holder with a published media and, if there is one, one of a rejected submission. Verify the rows, the picture in the app after a Sync on a device that had the old row, and that the original is still there.
-- [ ] 6.2 Replace the holders that need no person. Verify that each planned row holds its copy or has a recorded reason.
-- [ ] 6.3 Compare and replace the others, in groups of at most five within the window of their copies. Verify that each has an accepted comparison. A refused one stays on its original, open.
-- [ ] 6.4 Run `plan` again as a refresh, and replace anything new. Verify that no reference to an upload name is left, except the recorded open ones.
+- [x] 6.1 With the authorization of the owner, which for uploads includes their destruction by a later scheduled cleanup, replace one holder with a published media and, if there is one, one of a rejected submission. Verify the rows, the picture in the app after a Sync on a device that had the old row, and that the original is still there.
+- [x] 6.2 Replace the holders that need no person. Verify that each planned row holds its copy or has a recorded reason.
+- [x] 6.3 Compare and replace the others, in groups of at most five within the window of their copies. Verify that each has an accepted comparison. A refused one stays on its original, open.
+- [x] 6.4 Run `plan` again as a refresh, and replace anything new. Verify that no reference to an upload name is left, except the recorded open ones.
 
 ## 7. Retirement
 
-- [ ] 7.1 With a separate authorization for destroying, retire the pilot: one root original and one upload. Verify that every recorded URL of both closes, and record the times for each form. If one does not close, stop: no row references the other originals.
-- [ ] 7.2 Retire the others in batches, with the gate for each one. Verify that each is absent by lookup, and that its URLs are closed or listed as open.
-- [ ] 7.3 Make the last pass over the open URLs. Handle each one alone, as the design says, without another destroy for a URL and without waiting for the cleanup.
+- [x] 7.1 With a separate authorization for destroying, retire the pilot: one root original and one upload. Verify that every recorded URL of both closes, and record the times for each form. If one does not close, stop: no row references the other originals.
+- [x] 7.2 Retire the others in batches, with the gate for each one. Verify that each is absent by lookup, and that its URLs are closed or listed as open.
+- [x] 7.3 Make the last pass over the open URLs. Handle each one alone, as the design says, without another destroy for a URL and without waiting for the cleanup.
 
 ## 8. Closure
 
-- [ ] 8.1 Run `check`, with its new inventory and its new audit. Verify every criterion of the design, and record the counts and each exception. With an exception the change stays open.
-- [ ] 8.2 Verify in the app, on a published place and event with replaced photos, that the pictures and credits are right. Verify that the next scheduled cleanup run is complete and not blocked. This second check does not hold back 8.1.
+- [x] 8.1 Run `check`, with its new inventory and its new audit. Verify every criterion of the design, and record the counts and each exception. With an exception the change stays open.
+- [x] 8.2 Verify in the app, on a published place and event with replaced photos, that the pictures and credits are right. Verify that the next scheduled cleanup run is complete and not blocked. This second check does not hold back 8.1.
 
 ## 9. Disposal and handoff
 
-- [ ] 9.1 When the closure is accepted, delete the originals, the copies and the manifest from both folders. Verify that only the provenance extract is left, with its owner and its last date recorded without its content.
-- [ ] 9.2 Update #69 with counts and outcomes only: invariant 19, what is left for change 3, that every photo of a submission is now its own copy for change 4, and the images that no row references, on which the owner decides separately.
+- [x] 9.1 When the closure is accepted, delete the originals, the copies and the manifest from both folders. Verify that only the provenance extract is left, with its owner and its last date recorded without its content.
+- [x] 9.2 Update #69 with counts and outcomes only: invariant 19, what is left for change 3, that every photo of a submission is now its own copy for change 4, and the images that no row references, on which the owner decides separately.
 
 ## Workflow follow-up
 
 - Archive the change after 9.2, in its own PR.
+
+## Operator record
+
+- 5.1–5.3 (30 December 2026). PR #96, 416c0946. The owner accepted two private folders on one volume, so a disk failure could affect both. The initial inventory counted 1,189 images, 484 references and 410 managed originals. The plan selected 71 originals across 81 groups. The two folders matched and the extract covered all 71 originals. The plan ID was recorded in #69 before replacement.
+- 6.1–6.4. The pilot passed Sync. The replacements covered 70 media rows and 47 submission assets. The owner accepted the manual comparisons. No upload references remained.
+- 7.1–7.3. The pilot covered one root image and one upload. After the pilot, the owner authorized the remaining 69 retirements. All 71 originals were absent from the account. All 465 retired URLs returned 404 on all three delivery networks.
+- 8.1. The fresh check returned `accepted: true` with no exceptions. It covered 484 references and 447 distinct URLs. All 420 managed images were clean. The other 27 links were external.
+- 8.2. The app showed the replaced images and matching credits on a published place and event. The event date differed from the poster. On 31 December 2026 the scheduled cleanup started at 03:20:02 UTC and ended at 03:20:21 UTC. It was complete, unblocked and left no eligible uploads or copies undestroyed.
+- 9.1–9.2. Only the matching provenance extracts remained in the two folders, under the project owner's custody. The deadline is 31 March 2027 unless a review sets another date. Issue #69 records the handoff and the separate decision on 780 unreferenced images.
