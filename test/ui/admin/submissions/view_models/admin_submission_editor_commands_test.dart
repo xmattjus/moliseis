@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/data/mappers/admin_submission_mapper.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
@@ -182,149 +181,6 @@ void main() {
     disposeOwners: () => owner.dispose(),
   );
 
-  for (final aba in [false, true]) {
-    for (final outcome in ['success', 'expected', 'runtime']) {
-      testOwnerUI(
-        'RF1.2/RF2.1/RF2.2 candidate ABA=$aba stale $outcome then retry',
-        (tester) async {
-          final logger = MockLogger();
-          addTearDown(installCommandTestReporting(logger));
-          final first = Completer<Result<AdminEventCandidates>>();
-          final second = Completer<Result<AdminEventCandidates>>();
-          final repository = FakeAdminContentSubmissionRepository(
-            getByIdResults: {
-              1: Result.success(
-                sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 24)),
-              ),
-            },
-          );
-          owner = await openAdminEditor(
-            repository: repository,
-            submissionId: 1,
-            tester: tester,
-          );
-          expect(owner.requestLoad(activation: owner.activation), isTrue);
-          await pumpCommandTurns(tester);
-          var calls = 0;
-          repository.onEventCandidates = (id, search, target) =>
-              ++calls == 1 ? first.future : second.future;
-          owner.setCandidateSearch('A', activation: owner.activation);
-          expect(
-            owner.requestFindCandidates(activation: owner.activation),
-            isTrue,
-          );
-          final firstId = owner.findCandidatesExecutionId;
-          await pumpCommandTurns(tester);
-          expect(repository.candidateCalls, [(1, 'A', null)]);
-          owner.setCandidateSearch('B', activation: owner.activation);
-          if (aba) owner.setCandidateSearch('A', activation: owner.activation);
-          final afterSetter = owner.findCandidatesSnapshot;
-          expect(afterSetter.idle, isTrue);
-          expect(
-            owner.requestFindCandidates(activation: owner.activation),
-            isFalse,
-          );
-          expect(owner.findCandidatesSnapshot, same(afterSetter));
-          expect(owner.findCandidatesExecutionId, firstId);
-          expect(repository.candidateCalls, hasLength(1));
-          final error = StateError('obsolete candidate');
-          switch (outcome) {
-            case 'success':
-              first.complete(
-                Result.success(
-                  AdminEventCandidates(
-                    events: [
-                      const AdminEventCandidate(id: 8, name: 'obsolete'),
-                    ],
-                    pendingWarnings: [],
-                  ),
-                ),
-              );
-            case 'expected':
-              first.complete(Result.error(TestException('obsolete')));
-            case 'runtime':
-              first.completeError(error, StackTrace.current);
-          }
-          await pumpCommandTurns(tester);
-          expect(owner.findCandidatesSnapshot.idle, isTrue);
-          expect(owner.candidates, isNull);
-          expect(logger.calls, hasLength(outcome == 'runtime' ? 1 : 0));
-          if (outcome == 'runtime') {
-            expect(logger.calls.single.error, same(error));
-          }
-          expect(
-            owner.requestFindCandidates(activation: owner.activation),
-            isTrue,
-          );
-          expect(owner.findCandidatesExecutionId, greaterThan(firstId!));
-          await pumpCommandTurns(tester);
-          expect(repository.candidateCalls.last, (1, aba ? 'A' : 'B', null));
-          second.complete(
-            Result.success(
-              AdminEventCandidates(
-                events: [const AdminEventCandidate(id: 9, name: 'current')],
-                pendingWarnings: [],
-              ),
-            ),
-          );
-          await pumpCommandTurns(tester);
-          expect(owner.candidates!.events.single.id, 9);
-          expect(owner.findCandidatesSnapshot.completed, isTrue);
-        },
-        disposeOwners: () => owner.dispose(),
-      );
-    }
-  }
-
-  testOwnerUI(
-    'RF2.3 desired input under Save stays explicit and blank sends null',
-    (tester) async {
-      final save = Completer<Result<AdminSubmission>>();
-      final candidate = Completer<Result<AdminEventCandidates>>();
-      final repository = FakeAdminContentSubmissionRepository(
-        getByIdResults: {
-          1: Result.success(
-            sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 24)),
-          ),
-        },
-      );
-      owner = await openAdminEditor(
-        repository: repository,
-        submissionId: 1,
-        tester: tester,
-      );
-      expect(owner.requestLoad(activation: owner.activation), isTrue);
-      await pumpCommandTurns(tester);
-      repository
-        ..echoWrites = true
-        ..pendingUpdate = save
-        ..onEventCandidates = (id, search, target) => candidate.future;
-      owner.setName('Changed', activation: owner.activation);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
-      owner.setCandidateSearch('  ', activation: owner.activation);
-      await pumpCommandTurns(tester);
-      expect(repository.candidateCalls, isEmpty);
-      expect(repository.updateIds, [1]);
-      expect(owner.requestFindCandidates(activation: owner.activation), isTrue);
-      await pumpCommandTurns(tester);
-      expect(repository.candidateCalls, [(1, null, null)]);
-      save.complete(Result.success(sampleAdminSubmission()));
-      await pumpCommandTurns(tester);
-      candidate.complete(
-        Result.success(AdminEventCandidates(events: [], pendingWarnings: [])),
-      );
-      await pumpCommandTurns(tester);
-      expect(owner.findCandidatesSnapshot.idle, isTrue);
-      expect(owner.candidates, isNull);
-      expect(owner.saveSnapshot.completed, isTrue);
-      expect(owner.requestFindCandidates(activation: owner.activation), isTrue);
-      await pumpCommandTurns(tester);
-      expect(repository.candidateCalls, [(1, null, null), (1, null, null)]);
-      expect(owner.findCandidatesSnapshot.completed, isTrue);
-    },
-    disposeOwners: () => owner.dispose(),
-  );
-
   for (
     var lane = 0;
     lane < AdminEditorCommandHarness.laneNames.length;
@@ -346,13 +202,6 @@ void main() {
           await operationZone.run(harness.open);
           operationZone.run(() => expect(harness.requests[0](), isTrue));
           await pumpCommandTurns(tester);
-          operationZone.run(
-            () => expect(
-              harness.owner.requestPreview(activation: harness.activation),
-              isTrue,
-            ),
-          );
-          await pumpCommandTurns(tester);
           harness.hold();
           final association = operationZone.run(
             Completer<Result<AdminSubmissionAsset>>.new,
@@ -361,7 +210,7 @@ void main() {
           operationZone.run(() => expect(harness.requests[lane](), isTrue));
           await pumpCommandTurns(tester);
           expect(harness.calls[lane], 1);
-          final adding = lane == 7;
+          final adding = lane == 4;
           if (adding) {
             // Disposal abandons a native picker, so fail at the association.
             harness.pickerGate.complete(
@@ -425,13 +274,13 @@ void main() {
     await harness.open();
     expect(harness.requests[0](), isTrue);
     await pumpCommandTurns(tester);
-    expect(harness.requests[7](), isTrue);
+    expect(harness.requests[4](), isTrue);
     await pumpCommandTurns(tester);
     expect(harness.picker.pickImageSources, hasLength(1));
     owner.dispose();
     final snapshots = harness.snapshots;
     await pumpCommandTurns(tester);
-    harness.releaseLane(7, error: StateError('late picker'));
+    harness.releaseLane(4, error: StateError('late picker'));
     await pumpCommandTurns(tester);
     expect(logger.calls, isEmpty);
     expect(harness.snapshots, snapshots);
@@ -612,15 +461,7 @@ void main() {
       expect(owner.editorRevision, greaterThan(revision));
       expect(owner.isDirty, isTrue);
       expect(owner.requestSave(activation: owner.activation), isFalse);
-      expect(owner.requestPreview(activation: owner.activation), isFalse);
-      owner.setCandidateSearch(
-        'allowed desired input',
-        activation: owner.activation,
-      );
-      expect(
-        owner.requestFindCandidates(activation: owner.activation),
-        isFalse,
-      );
+      expect(owner.requestReject(activation: owner.activation), isFalse);
       await pumpCommandTurns(tester);
       gate.complete(Result.success(sampleAdminSubmission(name: 'Loaded')));
       await pumpCommandTurns(tester);
@@ -732,11 +573,6 @@ void main() {
         await harness.open();
         expect(
           harness.owner.requestLoad(activation: harness.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        expect(
-          harness.owner.requestPreview(activation: harness.activation),
           isTrue,
         );
         await pumpCommandTurns(tester);

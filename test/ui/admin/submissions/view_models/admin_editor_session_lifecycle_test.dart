@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
@@ -218,47 +217,33 @@ void main() {
     },
   );
 
-  test(
-    'cancel preserves source choices; discarded editor replacement clears them',
-    () async {
-      final source = AdminExternalEvent(
-        recordId: 1,
-        snapshotHash: 'old',
-        snapshotVersion: 1,
-        snapshot: const {},
-        mode: AdminExternalEventMode.update,
-        currentHash: 'current',
-      );
-      remote.getByIdResults[1] = Result.success(
-        sampleAdminSubmission(
-          name: 'Original',
-          modifiedAtToken: token,
-          externalEvent: source,
-        ),
-      );
-      editor.activate(accountId: account, submissionId: 1);
-      await settleEditorRequest(
-        admitted: editor.requestLoad(activation: editor.activation),
-      );
-      final activation = editor.activation;
-      editor
-        ..setAcknowledgeCurrentSource(selected: true, activation: activation)
-        ..setIgnoreSource(ignored: true, activation: activation)
-        ..setName('unsaved', activation: activation);
-      final cancelled = editor.beginExitDecision(activation)!;
-      editor.endExitDecision(cancelled);
-      expect(editor.acknowledgeCurrentSource, isTrue);
-      expect(editor.ignoreSource, isTrue);
+  test('cancel preserves edits and origin; discarded editor replacement '
+      'clears them', () async {
+    remote.getByIdResults[1] = Result.success(
+      sampleAdminSubmission(
+        name: 'Original',
+        modifiedAtToken: token,
+        imported: true,
+      ),
+    );
+    editor.activate(accountId: account, submissionId: 1);
+    await settleEditorRequest(
+      admitted: editor.requestLoad(activation: editor.activation),
+    );
+    final activation = editor.activation;
+    editor.setName('unsaved', activation: activation);
+    final cancelled = editor.beginExitDecision(activation)!;
+    editor.endExitDecision(cancelled);
+    expect(editor.isImported, isTrue);
+    expect(editor.name, 'unsaved');
 
-      expect(editor.beginExitDecision(activation), isNotNull);
-      editor
-        ..revoke()
-        ..activate(accountId: account, submissionId: 1);
-      expect(editor.acknowledgeCurrentSource, isFalse);
-      expect(editor.ignoreSource, isFalse);
-      expect(editor.name, isNull);
-    },
-  );
+    expect(editor.beginExitDecision(activation), isNotNull);
+    editor
+      ..revoke()
+      ..activate(accountId: account, submissionId: 1);
+    expect(editor.isImported, isFalse);
+    expect(editor.name, isNull);
+  });
 
   test(
     'reentrant revoke at the field phase blocks every later Save phase',

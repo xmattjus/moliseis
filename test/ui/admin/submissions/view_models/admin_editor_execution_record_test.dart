@@ -7,7 +7,6 @@ import 'package:moliseis/utils/result_command.dart';
 import '../../../../support/admin_editor_command_harness.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
-import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_logger.dart';
 
 /// Last execution id and result kept for each Editor operation.
@@ -33,19 +32,6 @@ void main() {
     expect(results().map((result) => result.idle), everyElement(isTrue));
   }
 
-  /// Leaves a comparison between a local name and a different remote one.
-  Future<AdminEditorRecoveryObservation> compare() async {
-    owner.setName('Mine', activation: harness.activation);
-    harness.repository.getByIdResults[1] = Result.success(
-      sampleAdminSubmission(name: 'Other'),
-    );
-    await settleEditorRequest(
-      admitted: owner.requestLoad(activation: harness.activation),
-    );
-    expect(owner.loadSnapshot.hasFailure, isTrue);
-    return owner.recoveryObservation!;
-  }
-
   test('a later opening shows no earlier id or result of any operation, '
       'and no id is reused', () async {
     harness.pickerGate.complete(null);
@@ -54,7 +40,7 @@ void main() {
       harness.repository.getByIdResults[1] = Result.success(harness.submission);
       await harness.initialize();
       final reconcile = lane == harness.requests.length;
-      final observation = reconcile ? await compare() : null;
+      final observation = reconcile ? await harness.compare() : null;
       final admitted = reconcile
           ? owner.requestReconcile(
               observation!,
@@ -112,20 +98,10 @@ void main() {
     });
   }
 
-  test('an edit clears the Preview result and keeps its id', () async {
-    await harness.initialize();
-    final id = owner.previewExecutionId;
-    expect(id, isNotNull);
-    expect(owner.previewSnapshot.completed, isTrue);
-    owner.setName('Mine', activation: harness.activation);
-    expect(owner.previewSnapshot.idle, isTrue);
-    expect(owner.previewExecutionId, id);
-  });
-
   test('a reconciliation runs, publishes once and clears the Load result '
       'without its id', () async {
     await harness.initialize();
-    final observation = await compare();
+    final observation = await harness.compare();
     final loadId = owner.loadExecutionId;
     final seen = <commands.CommandResult<void, Result<void>?>>[];
     int? firstId;
@@ -155,7 +131,7 @@ void main() {
     'a reconciliation whose presentation retires publishes nothing',
     () async {
       await harness.initialize();
-      final observation = await compare();
+      final observation = await harness.compare();
       var live = true;
       final admitted = owner.requestReconcile(
         observation,

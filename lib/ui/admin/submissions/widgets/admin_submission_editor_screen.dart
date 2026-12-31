@@ -4,7 +4,6 @@ import 'package:command_it/command_it.dart' as commands;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
@@ -14,7 +13,6 @@ import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_identity_
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_location_editor.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_section.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_recovery_panel.dart';
-import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_verification_section.dart';
 import 'package:moliseis/ui/content_submission/widgets/content_submission_fields.dart';
 import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
@@ -61,14 +59,10 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
 class _AdminSubmissionEditorScreenState
     extends State<AdminSubmissionEditorScreen> {
   final _pickerSource = Object();
-  final _eventTargetController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   final _locationFormKey = GlobalKey<FormState>();
   final GlobalKey _contentTargetKey = GlobalKey();
   final GlobalKey _temporalTargetKey = GlobalKey();
-  final GlobalKey _verificationTargetKey = GlobalKey();
-  final GlobalKey _sourceTargetKey = GlobalKey();
-  final GlobalKey _overwriteTargetKey = GlobalKey();
   int _revealCoordinatesRevision = 0;
   String? _validationMessage;
   VoidCallback? _validationReveal;
@@ -80,8 +74,6 @@ class _AdminSubmissionEditorScreenState
   final _consumed = <String, int?>{};
   late AdminSubmissionEditorViewModel _owner;
   AdminEditorActivation? _boundActivation;
-  AdminEventCandidate? _selectedTargetIdentity;
-  AdminEditorActivation? _selectedTargetActivation;
   var _statusDialogOpen = false;
   ModalRoute<dynamic>? _statusDialogRoute;
   var _statusDialogRevoked = false;
@@ -116,8 +108,6 @@ class _AdminSubmissionEditorScreenState
   void _bind(AdminSubmissionEditorViewModel owner) {
     _retireStatusDialog();
     _clearValidation();
-    _selectedTargetIdentity = null;
-    _selectedTargetActivation = null;
     _decisionsOpen = false;
     _editingFocus = null;
     _owner = owner;
@@ -135,8 +125,6 @@ class _AdminSubmissionEditorScreenState
         'save': owner.saveExecutionId,
         'reject': owner.rejectExecutionId,
         'promote': owner.promoteExecutionId,
-        'link': owner.linkExecutionId,
-        'apply': owner.applyExecutionId,
         'addAsset': owner.addAssetExecutionId,
         'deleteAsset': owner.deleteAssetExecutionId,
       });
@@ -144,12 +132,9 @@ class _AdminSubmissionEditorScreenState
     if (owner.saveSnapshot.isRunning) _consumed.remove('save');
     if (owner.rejectSnapshot.isRunning) _consumed.remove('reject');
     if (owner.promoteSnapshot.isRunning) _consumed.remove('promote');
-    if (owner.linkSnapshot.isRunning) _consumed.remove('link');
-    if (owner.applySnapshot.isRunning) _consumed.remove('apply');
     if (owner.addAssetSnapshot.isRunning) _consumed.remove('addAsset');
     if (owner.deleteAssetSnapshot.isRunning) _consumed.remove('deleteAsset');
     owner.addListener(_onOwnerChanged);
-    _syncEventTarget();
   }
 
   bool _owns(AdminSubmissionEditorViewModel owner) =>
@@ -204,19 +189,7 @@ class _AdminSubmissionEditorScreenState
     _dialogSession++;
     _owner.removeListener(_onOwnerChanged);
     _owner.retirePickerPresentation(_pickerSource);
-    _eventTargetController.dispose();
     super.dispose();
-  }
-
-  void _syncEventTarget() {
-    if (!_owns(_owner)) return;
-    final target = _owner.targetEventId;
-    if (int.tryParse(_eventTargetController.text) == target) return;
-    final text = target?.toString() ?? '';
-    _eventTargetController.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
   }
 
   void _request(AdminSubmissionEditorViewModel owner, void Function() action) {
@@ -260,12 +233,6 @@ class _AdminSubmissionEditorScreenState
     final owner = _owner;
     final next = owner.activation;
     final previous = _boundActivation;
-    if (_selectedTargetIdentity != null &&
-        (!owner.isActivationCurrent(_selectedTargetActivation) ||
-            owner.targetEventId != _selectedTargetIdentity!.id)) {
-      _selectedTargetIdentity = null;
-      _selectedTargetActivation = null;
-    }
     if (next != null &&
         previous != null &&
         previous.owner.submissionId == null &&
@@ -281,7 +248,6 @@ class _AdminSubmissionEditorScreenState
       setState(_clearValidation);
     }
     if (!_owns(owner)) return;
-    _syncEventTarget();
     _consume(
       owner,
       'reconcile',
@@ -302,42 +268,23 @@ class _AdminSubmissionEditorScreenState
       'reject',
       owner.rejectExecutionId,
       owner.rejectSnapshot,
-      () => _handleRejectCompleted(owner),
+      () => _handleModerationCompleted(
+        owner,
+        owner.rejectSnapshot,
+        'reject',
+        owner.rejectExecutionId,
+      ),
     );
     _consume(
       owner,
       'promote',
       owner.promoteExecutionId,
       owner.promoteSnapshot,
-      () => _handleResolutionCompleted(
+      () => _handleModerationCompleted(
         owner,
         owner.promoteSnapshot,
         'promote',
         owner.promoteExecutionId,
-      ),
-    );
-    _consume(
-      owner,
-      'link',
-      owner.linkExecutionId,
-      owner.linkSnapshot,
-      () => _handleResolutionCompleted(
-        owner,
-        owner.linkSnapshot,
-        'link',
-        owner.linkExecutionId,
-      ),
-    );
-    _consume(
-      owner,
-      'apply',
-      owner.applyExecutionId,
-      owner.applySnapshot,
-      () => _handleResolutionCompleted(
-        owner,
-        owner.applySnapshot,
-        'apply',
-        owner.applyExecutionId,
       ),
     );
     _consume(
@@ -362,7 +309,7 @@ class _AdminSubmissionEditorScreenState
     );
   }
 
-  void _handleResolutionCompleted<T>(
+  void _handleModerationCompleted<T>(
     AdminSubmissionEditorViewModel owner,
     commands.CommandResult<void, Result<T>?> snapshot,
     String lane,
@@ -402,16 +349,6 @@ class _AdminSubmissionEditorScreenState
     }
   }
 
-  void _handleRejectCompleted(AdminSubmissionEditorViewModel owner) {
-    if (!_owns(owner)) return;
-    final reject = owner.rejectSnapshot;
-    if (reject.completed) {
-      _closeEditor(owner, 'reject', owner.rejectExecutionId);
-    } else if (reject.hasFailure) {
-      _showModerationError(reject.data);
-    }
-  }
-
   /// Maps known promotion failure codes to actionable Italian copy; unknown
   /// codes fall back to the generic snackbar.
   String? _moderationErrorMessage(String? code) => switch (code) {
@@ -422,18 +359,16 @@ class _AdminSubmissionEditorScreenState
     'PROMOTION_COORDINATES_REQUIRED' ||
     'PROMOTION_INVALID_COORDINATES' =>
       'Imposta coordinate valide e salva prima di pubblicare.',
-    'CITY_NOT_FOUND' || 'PROMOTION_CITY_NOT_FOUND' =>
+    'PROMOTION_CITY_NOT_FOUND' =>
       'La città non corrisponde a una località disponibile. '
           'Correggila e salva.',
     'PROMOTION_PLACE_HAS_EVENT_DATES' =>
       "Rimuovi le date dell'evento e salva prima di pubblicare "
           'come luogo.',
-    'START_DATE_REQUIRED' ||
-    'NOT_EVENT_SUBMISSION' ||
-    'PROMOTION_START_DATE_REQUIRED' =>
+    'START_DATE_REQUIRED' || 'PROMOTION_START_DATE_REQUIRED' =>
       'Imposta una data di inizio e salva prima di pubblicare '
           "l'evento.",
-    'INVALID_DATE_RANGE' || 'PROMOTION_INVALID_DATE_RANGE' =>
+    'PROMOTION_INVALID_DATE_RANGE' =>
       "Correggi le date dell'evento e salva prima di pubblicare.",
     'PROMOTION_INVALID_NAME' =>
       'Inserisci un nome valido e salva prima di pubblicare.',
@@ -463,20 +398,8 @@ class _AdminSubmissionEditorScreenState
           'prima di pubblicare.',
     'PROMOTION_TARGET_CONFLICT' =>
       'Il contributo è già stato pubblicato con un tipo diverso.',
-    'PROMOTION_SOURCE_ALREADY_LINKED' || 'SOURCE_ALREADY_LINKED' =>
-      'La fonte è già collegata. Usa Collega o Applica aggiornamento.',
-    'SOURCE_CHANGED' =>
-      'La fonte è cambiata. Rileggi la versione corrente e conferma di nuovo.',
-    'EVENT_CHANGED' || 'SUBMISSION_CHANGED' =>
-      'I dati sono cambiati. Ricarica l’anteprima prima di applicare.',
-    'NORMALIZATION_MISMATCH' =>
-      'La versione della fonte richiede una migrazione. Contatta la redazione.',
-    'RELINK_CONFLICT' || 'TARGET_CONFLICT' =>
-      'Il contributo è collegato a un altro evento. Ricarica i dati.',
-    'LINK_REQUIRED' => 'Collega prima la fonte a un evento esistente.',
-    'EVENT_INACTIVE' ||
-    'EVENT_NOT_FOUND' => 'L’evento non è disponibile. Cerca un evento attivo.',
-    'INVALID_GROUPS' => 'Anteprima non valida. Ricaricala prima di applicare.',
+    'SUBMISSION_CHANGED' =>
+      'I dati sono cambiati. Ricarica il contributo e riprova.',
     'INVALID_STATUS_TRANSITION' =>
       'Il contributo non è più in attesa. Torna alla lista e riaprilo.',
     _ => null,
@@ -587,7 +510,6 @@ class _AdminSubmissionEditorScreenState
     }
     final revision = viewModel.editorRevision;
     final session = ++_dialogSession;
-    var ignoreSource = viewModel.ignoreSource;
     _unfocus();
     _statusDialogOpen = true;
     _statusDialogRoute = null;
@@ -599,57 +521,20 @@ class _AdminSubmissionEditorScreenState
         builder: (context) {
           _observeStatusDialogRoute(context, session);
           if (!_owns(viewModel)) return const SizedBox.shrink();
-          return StatefulBuilder(
-            builder: (dialogContext, setDialogState) => !_owns(viewModel)
-                ? const SizedBox.shrink()
-                : AlertDialog(
-                    scrollable: true,
-                    content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Confermi di voler rifiutare questo contributo?',
-                        ),
-                        if (viewModel.externalEvent != null) ...[
-                          const Text(
-                            'Rifiutare una revisione considera quella '
-                            'revisione sorgente esaminata e scartata. '
-                            'Le modifiche ancora presenti in revisioni '
-                            'future non vengono riproposte finché il '
-                            'provider non modifica nuovamente il '
-                            'relativo gruppo.',
-                          ),
-                          CheckboxListTile(
-                            title: const Text(
-                              'Ignora anche le revisioni future della fonte',
-                            ),
-                            subtitle: const Text(
-                              'Le revisioni future saranno soppresse '
-                              'finché non riattivi la fonte da Fonti '
-                              'ignorate.',
-                            ),
-                            value: ignoreSource,
-                            onChanged: (value) => _request(
-                              viewModel,
-                              () => setDialogState(
-                                () => ignoreSource = value ?? false,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    actions: <Widget>[
-                      TextButton(
-                        onPressed: () => _dismissDialog(context),
-                        child: const Text('Annulla'),
-                      ),
-                      FilledButton(
-                        onPressed: () => _dismissDialog(context, true),
-                        child: const Text('Conferma'),
-                      ),
-                    ],
-                  ),
+          return AlertDialog(
+            content: const Text(
+              'Confermi di voler rifiutare questo contributo?',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => _dismissDialog(context),
+                child: const Text('Annulla'),
+              ),
+              FilledButton(
+                onPressed: () => _dismissDialog(context, true),
+                child: const Text('Conferma'),
+              ),
+            ],
           );
         },
       );
@@ -665,7 +550,6 @@ class _AdminSubmissionEditorScreenState
         return;
       }
 
-      viewModel.setIgnoreSource(ignored: ignoreSource, activation: activation);
       _request(
         viewModel,
         () => viewModel.requestReject(activation: activation),
@@ -894,26 +778,23 @@ class _AdminSubmissionEditorScreenState
           'Puoi riprovare o tornare alla lista.',
   };
 
-  void _revealEvidence(
+  void _revealContent(
     AdminSubmissionEditorViewModel owner,
     AdminEditorActivation? activation,
-    GlobalKey target,
-    bool Function() current,
   ) {
     if (!_hasRouteEffectAuthority(owner) ||
-        !owner.isActivationCurrent(activation) ||
-        !current()) {
+        !owner.isActivationCurrent(activation)) {
       return;
     }
     if (_decisionsOpen) {
       _closeDecisions(restoreFocus: false);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _revealEvidence(owner, activation, target, current);
+        _revealContent(owner, activation);
       });
       return;
     }
-    final targetContext = target.currentContext;
+    final targetContext = _contentTargetKey.currentContext;
     if (targetContext != null) {
       Scrollable.ensureVisible(targetContext, duration: Durations.medium2);
     }
@@ -961,12 +842,6 @@ class _AdminSubmissionEditorScreenState
     final finalized =
         viewModel.status == AdminSubmissionStatus.accepted ||
         viewModel.status == AdminSubmissionStatus.rejected;
-    final merge = viewModel.mergePreview;
-    final external = viewModel.externalEvent;
-    final overwrites = merge?.groups.where((g) => g.overwrite).length ?? 0;
-    final linkWorkflow = pending && viewModel.startDate != null;
-    final selectedTarget = viewModel.targetEventId;
-    final linkSelected = linkWorkflow && selectedTarget != null;
     final save = FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
@@ -995,37 +870,6 @@ class _AdminSubmissionEditorScreenState
       child: Text(
         viewModel.isEvent ? 'Pubblica come evento' : 'Pubblica come luogo',
       ),
-    );
-    final link = FilledButton.tonal(
-      onPressed: !linkSelected || viewModel.isDirty || !viewModel.canRequestLink
-          ? null
-          : () => _request(viewModel, () {
-              if (viewModel.targetEventId != selectedTarget) return;
-              viewModel.requestLink(selectedTarget, activation: activation);
-            }),
-      child: const Text('Collega a evento'),
-    );
-    final preview = TextButton(
-      onPressed:
-          !linkWorkflow ||
-              viewModel.isDirty ||
-              !viewModel.canRequestPreview ||
-              viewModel.targetEventId == null
-          ? null
-          : () => _request(
-              viewModel,
-              () => viewModel.requestPreview(activation: activation),
-            ),
-      child: const Text('Anteprima aggiornamento'),
-    );
-    final apply = FilledButton(
-      onPressed: !viewModel.canRequestApply
-          ? null
-          : () => _request(viewModel, () {
-              if (!identical(viewModel.mergePreview, merge)) return;
-              viewModel.requestApply(activation: activation);
-            }),
-      child: const Text('Applica aggiornamento'),
     );
     final recoveryActions = <Widget>[
       if (viewModel.canResumeCapturedSave)
@@ -1093,27 +937,12 @@ class _AdminSubmissionEditorScreenState
         actions.add(save);
       } else if (!viewModel.isEditMode || viewModel.isDirty) {
         primary = save;
-      } else if (viewModel.isExternalUpdate) {
-        primary = merge == null ? preview : apply;
-        actions.add(save);
-      } else if (linkSelected) {
-        primary = link;
-        actions.add(save);
       } else {
         primary = publish;
         actions.add(save);
       }
       if (pending) {
-        if (!viewModel.isExternalUpdate && !identical(primary, publish)) {
-          actions.add(publish);
-        }
-        if (linkWorkflow && !identical(primary, link)) actions.add(link);
-        if (viewModel.isExternalUpdate &&
-            linkWorkflow &&
-            !identical(primary, preview)) {
-          actions.add(preview);
-        }
-        if (merge != null && !identical(primary, apply)) actions.add(apply);
+        if (!identical(primary, publish)) actions.add(publish);
         actions.add(
           FilledButton.tonal(
             onPressed: viewModel.isDirty || !viewModel.canRequestReject
@@ -1140,71 +969,24 @@ class _AdminSubmissionEditorScreenState
         const Text(
           'Salva le modifiche prima di moderare. Il salvataggio non pubblica.',
         ),
-      if (pending &&
-          !viewModel.isDirty &&
-          !viewModel.hasPublishableCategory &&
-          !viewModel.isExternalUpdate)
+      if (pending && !viewModel.isDirty && !viewModel.hasPublishableCategory)
         TextButton(
-          onPressed: () => _revealEvidence(
-            viewModel,
-            activation,
-            _contentTargetKey,
-            () => true,
-          ),
+          onPressed: () => _revealContent(viewModel, activation),
           child: const Text(
             'Seleziona una categoria e salva prima di pubblicare.',
           ),
         ),
-      if (pending && viewModel.isExternalUpdate && !linkWorkflow)
-        TextButton(
-          onPressed: () => _revealEvidence(
-            viewModel,
-            activation,
-            _temporalTargetKey,
-            () => true,
-          ),
-          child: const Text('Completa la data di inizio dell’evento.'),
-        )
-      else if (pending && viewModel.isExternalUpdate && selectedTarget == null)
-        TextButton(
-          onPressed: () => _revealEvidence(
-            viewModel,
-            activation,
-            _verificationTargetKey,
-            () => true,
-          ),
-          child: const Text('Seleziona l’evento da confrontare.'),
-        ),
-      if (identical(primary, link))
-        const Text(
-          'Il collegamento associa la proposta senza sovrascrivere '
-          'i contenuti dell’evento.',
-        ),
     ];
-    final status =
-        viewModel.operationRunning || viewModel.previewSnapshot.isRunning
+    final status = viewModel.operationRunning
         ? viewModel.saveSnapshot.isRunning
               ? 'Salvataggio in corso…'
-              : viewModel.previewSnapshot.isRunning
-              ? 'Preparazione anteprima…'
-              : viewModel.applySnapshot.isRunning
-              ? 'Applicazione aggiornamento…'
-              : viewModel.linkSnapshot.isRunning
-              ? 'Collegamento in corso…'
               : 'Operazione in corso…'
         : recovery
         ? 'Recupero richiesto'
         : finalized
         ? '${viewModel.status!.label} · sola lettura'
-        : pending &&
-              !viewModel.isDirty &&
-              !viewModel.hasPublishableCategory &&
-              !viewModel.isExternalUpdate
+        : pending && !viewModel.isDirty && !viewModel.hasPublishableCategory
         ? 'Categoria da selezionare e salvare'
-        : viewModel.isExternalUpdate && !linkWorkflow
-        ? 'Completa la data di inizio'
-        : viewModel.isExternalUpdate && selectedTarget == null
-        ? 'Seleziona l’evento da confrontare'
         : null;
     return AdminSubmissionDecisionArea(
       key: ObjectKey(viewModel),
@@ -1228,27 +1010,6 @@ class _AdminSubmissionEditorScreenState
               icon: const Icon(Icons.error_outline),
               label: Text(_validationMessage!),
             ),
-      linkIdentity: identical(primary, link)
-          ? AdminSubmissionLinkTargetIdentity(
-              targetId: selectedTarget!,
-              candidate: _selectedTargetIdentity,
-              concise: true,
-            )
-          : null,
-      overwriteCount: overwrites,
-      sourceStale: external?.stale == true,
-      onReviewOverwrites: () => _revealEvidence(
-        viewModel,
-        activation,
-        _overwriteTargetKey,
-        () => identical(viewModel.mergePreview, merge),
-      ),
-      onReviewSource: () => _revealEvidence(
-        viewModel,
-        activation,
-        _sourceTargetKey,
-        () => identical(viewModel.externalEvent, external),
-      ),
     );
   }
 
@@ -1262,18 +1023,7 @@ class _AdminSubmissionEditorScreenState
         if (!_owns(viewModel)) return const SizedBox.shrink();
         final activation = viewModel.activation;
         final status = viewModel.status;
-        final previewErrorMessage =
-            switch (viewModel.keepCurrentSnapshot.hasFailure
-            ? viewModel.keepCurrentSnapshot.data
-            : viewModel.previewSnapshot.data) {
-              Error(:final AdminContentSubmissionApiException error) =>
-                _moderationErrorMessage(error.code) ?? error.message,
-              _ =>
-                'Impossibile completare l’anteprima. '
-                    'Verifica i dati e ricarica.',
-            };
         final observation = viewModel.recoveryObservation;
-        final displayedSource = viewModel.externalEvent;
 
         if (viewModel.isEditMode &&
             viewModel.loading &&
@@ -1309,7 +1059,13 @@ class _AdminSubmissionEditorScreenState
                       city: viewModel.city,
                       isEvent: viewModel.isEvent,
                       status: status,
-                      externalEvent: viewModel.externalEvent,
+                      imported: viewModel.isImported,
+                      publicationLabel: switch (viewModel.promotion) {
+                        final promotion?
+                            when status == AdminSubmissionStatus.accepted =>
+                          _publishedAs(promotion),
+                        _ => null,
+                      },
                     ),
                     if (viewModel.recoveryState !=
                             AdminEditorRecoveryState.none ||
@@ -1369,7 +1125,7 @@ class _AdminSubmissionEditorScreenState
                             key: ObjectKey(viewModel),
                             formKey: _formKey,
                             hydrationRevision: viewModel.hydrationRevision,
-                            eventModeLocked: viewModel.externalEvent != null,
+                            eventModeLocked: viewModel.isImported,
                             category: viewModel.category,
                             city: viewModel.city,
                             name: viewModel.name,
@@ -1574,88 +1330,6 @@ class _AdminSubmissionEditorScreenState
                     unawaited(_confirmAssetDeletion(viewModel, id)),
               ),
             ),
-            if (viewModel.isEditMode && status != null)
-              SliverToBoxAdapter(
-                child: AdminSubmissionVerificationSection(
-                  key: _verificationTargetKey,
-                  viewModel: viewModel,
-                  targetController: _eventTargetController,
-                  selectedTargetIdentity: _selectedTargetIdentity,
-                  sourceKey: _sourceTargetKey,
-                  overwriteKey: _overwriteTargetKey,
-                  previewErrorMessage: previewErrorMessage,
-                  publicationLabel:
-                      status == AdminSubmissionStatus.accepted &&
-                          viewModel.promotion != null
-                      ? _publishedAs(viewModel.promotion!)
-                      : null,
-                  onSearchChanged: (value) => _request(
-                    viewModel,
-                    () => viewModel.setCandidateSearch(
-                      value,
-                      activation: activation,
-                    ),
-                  ),
-                  onFindCandidates: !viewModel.canRequestFindCandidates
-                      ? null
-                      : () => _request(
-                          viewModel,
-                          () => viewModel.requestFindCandidates(
-                            activation: activation,
-                          ),
-                        ),
-                  onCandidateSelected: (candidate, candidates) {
-                    if (!_owns(viewModel) ||
-                        !viewModel.isActivationCurrent(activation) ||
-                        !identical(viewModel.candidates, candidates)) {
-                      return;
-                    }
-                    viewModel.selectTargetEvent(
-                      candidate.id,
-                      activation: activation,
-                    );
-                    if (viewModel.targetEventId != candidate.id) return;
-                    setState(() {
-                      _selectedTargetIdentity = candidate;
-                      _selectedTargetActivation = activation;
-                    });
-                  },
-                  onTargetChanged: (id) => _request(viewModel, () {
-                    if (!viewModel.isActivationCurrent(activation)) return;
-                    setState(() {
-                      _selectedTargetIdentity = null;
-                      _selectedTargetActivation = null;
-                    });
-                    viewModel.selectTargetEvent(id, activation: activation);
-                  }),
-                  onAcknowledge: viewModel.operationRunning
-                      ? null
-                      : (selected) {
-                          if (!identical(
-                            viewModel.externalEvent,
-                            displayedSource,
-                          )) {
-                            return;
-                          }
-                          _request(
-                            viewModel,
-                            () => viewModel.setAcknowledgeCurrentSource(
-                              selected: selected,
-                              activation: activation,
-                            ),
-                          );
-                        },
-                  onKeepCurrent: !viewModel.canRequestKeepCurrent
-                      ? null
-                      : (group) => _request(
-                          viewModel,
-                          () => viewModel.requestKeepCurrent(
-                            group,
-                            activation: activation,
-                          ),
-                        ),
-                ),
-              ),
             if (viewModel.isEditMode)
               SliverToBoxAdapter(
                 child: Padding(
@@ -1664,7 +1338,6 @@ class _AdminSubmissionEditorScreenState
                     submissionId: viewModel.submissionId,
                     createdAt: viewModel.createdAt,
                     modifiedAt: viewModel.modifiedAt,
-                    externalEvent: viewModel.externalEvent,
                   ),
                 ),
               ),
@@ -1695,16 +1368,6 @@ class _AdminSubmissionEditorScreenState
               expanded: expanded,
               scrollAll: completeSurface,
             );
-            final overwriteCount =
-                viewModel.mergePreview?.groups
-                    .where((group) => group.overwrite)
-                    .length ??
-                0;
-            final risks = [
-              if (overwriteCount == 1) '1 sovrascrittura',
-              if (overwriteCount > 1) '$overwriteCount sovrascritture',
-              if (viewModel.externalEvent?.stale == true) 'Fonte aggiornata',
-            ];
             return Scaffold(
               bottomNavigationBar: expanded || completeSurface
                   ? null
@@ -1734,10 +1397,9 @@ class _AdminSubmissionEditorScreenState
                               message: _decisionsOpen
                                   ? 'Torna al contenuto'
                                   : [
-                                      'Decisioni e rischi',
+                                      'Decisioni',
                                       if (_validationMessage case final issue?)
                                         'Errore: $issue',
-                                      ...risks,
                                     ].join(' · '),
                               child: TextButton.icon(
                                 style: TextButton.styleFrom(
@@ -1753,19 +1415,12 @@ class _AdminSubmissionEditorScreenState
                                     setState(() => _decisionsOpen = true);
                                   }
                                 },
-                                icon: Badge(
-                                  isLabelVisible:
-                                      !_decisionsOpen && overwriteCount > 0,
-                                  label: Text('$overwriteCount'),
-                                  child: Icon(
-                                    _decisionsOpen
-                                        ? Icons.edit_outlined
-                                        : _validationMessage != null
-                                        ? Icons.error_outline
-                                        : risks.isEmpty
-                                        ? Icons.fact_check_outlined
-                                        : Icons.warning_amber,
-                                  ),
+                                icon: Icon(
+                                  _decisionsOpen
+                                      ? Icons.edit_outlined
+                                      : _validationMessage != null
+                                      ? Icons.error_outline
+                                      : Icons.fact_check_outlined,
                                 ),
                                 label: Text(
                                   _decisionsOpen ? 'Contenuto' : 'Decisioni',

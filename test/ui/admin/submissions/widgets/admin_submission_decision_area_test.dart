@@ -14,7 +14,7 @@ void main() {
   setUpAll(loadTypographyMeasurementFont);
   for (final scale in [1.0, 2.0]) {
     for (final expanded in [false, true]) {
-      testWidgets('combined risks and complete secondary target survive '
+      testWidgets('complete secondary target survives '
           '${expanded ? 'expanded' : 'compact'} constraints at scale $scale', (
         tester,
       ) async {
@@ -28,10 +28,8 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final semantics = tester.ensureSemantics();
         try {
-          var applied = 0;
+          var published = 0;
           var rejected = 0;
-          var reviewedOverwrite = 0;
-          var reviewedSource = 0;
           await tester.pumpWidget(
             typographyHarness(
               child: Scaffold(
@@ -52,8 +50,8 @@ void main() {
                         child: AdminSubmissionDecisionArea(
                           expanded: expanded,
                           primaryAction: FilledButton(
-                            onPressed: () => applied++,
-                            child: const Text('Applica aggiornamento'),
+                            onPressed: () => published++,
+                            child: const Text('Pubblica come evento'),
                           ),
                           secondaryActions: [
                             FilledButton.tonal(
@@ -66,10 +64,6 @@ void main() {
                                 child: Text('Azione secondaria $index'),
                               ),
                           ],
-                          overwriteCount: 1,
-                          sourceStale: true,
-                          onReviewOverwrites: () => reviewedOverwrite++,
-                          onReviewSource: () => reviewedSource++,
                         ),
                       ),
                     ],
@@ -81,10 +75,10 @@ void main() {
           await tester.pumpAndSettle();
           final primary = find.widgetWithText(
             FilledButton,
-            'Applica aggiornamento',
+            'Pubblica come evento',
           );
           expect(primary.hitTestable(), findsOneWidget);
-          expect(find.text('Applica aggiornamento'), findsOneWidget);
+          expect(find.text('Pubblica come evento'), findsOneWidget);
           final toggle = find.byKey(const ValueKey('admin_secondary_toggle'));
           final initialNode = tester.getSemantics(toggle);
           expect(initialNode.label, 'Altre azioni');
@@ -122,39 +116,7 @@ void main() {
             tester.widget<SingleChildScrollView>(secondaryViewport).primary,
             isFalse,
           );
-          final risks = find.byKey(const ValueKey('admin_decision_risks'));
-          expect(risks.hitTestable(), findsOneWidget);
-          expect(
-            find.textContaining('1 sovrascrittura').hitTestable(),
-            findsOneWidget,
-          );
-          expect(
-            find
-                .textContaining(
-                  RegExp('fonte (aggiornata|nuova)', caseSensitive: false),
-                )
-                .hitTestable(),
-            findsOneWidget,
-          );
-          await tester.tap(risks);
-          await tester.pumpAndSettle();
-          expect(
-            find.text('Esamina sovrascritture').hitTestable(),
-            findsOneWidget,
-          );
-          await tester.tap(find.text('Esamina sovrascritture'));
-          await tester.pumpAndSettle();
-          expect(reviewedOverwrite, 1);
-          expect(reviewedSource, 0);
-          expect(applied, 0);
-          expect(rejected, 0);
-          expect(primary.hitTestable(), findsOneWidget);
-          await tester.tap(risks);
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Esamina fonte aggiornata'));
-          await tester.pumpAndSettle();
-          expect(reviewedSource, 1);
-          expect(applied, 0);
+          expect(published, 0);
           expect(rejected, 0);
           await tester.tap(secondary);
           await tester.pumpAndSettle();
@@ -166,53 +128,6 @@ void main() {
       });
     }
   }
-
-  testWidgets('ample decision space exposes both evidence actions directly', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1200, 1000);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    var overwriteReviews = 0;
-    var sourceReviews = 0;
-    await tester.pumpWidget(
-      typographyHarness(
-        child: Scaffold(
-          body: Align(
-            alignment: Alignment.topRight,
-            child: SizedBox(
-              width: 360,
-              height: 800,
-              child: AdminSubmissionDecisionArea(
-                expanded: true,
-                primaryAction: FilledButton(
-                  onPressed: () {},
-                  child: const Text('Applica aggiornamento'),
-                ),
-                secondaryActions: [
-                  TextButton(onPressed: () {}, child: const Text('Rifiuta')),
-                ],
-                overwriteCount: 2,
-                sourceStale: true,
-                onReviewOverwrites: () => overwriteReviews++,
-                onReviewSource: () => sourceReviews++,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Applica aggiornamento').hitTestable(), findsOneWidget);
-    expect(find.text('Esamina sovrascritture').hitTestable(), findsOneWidget);
-    expect(find.text('Esamina fonte aggiornata').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Esamina sovrascritture'));
-    await tester.tap(find.text('Esamina fonte aggiornata'));
-    expect(overwriteReviews, 1);
-    expect(sourceReviews, 1);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('mobile primary scrolling and panel scrolling stay independent', (
     tester,

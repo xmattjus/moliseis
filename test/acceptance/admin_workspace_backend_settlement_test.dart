@@ -193,7 +193,7 @@ void main() {
               .widget<AdminDashboardScreen>(dashboard)
               .viewModel;
           await until(
-            () => dashboardOwner.canRefreshSelectedLane,
+            () => dashboardOwner.canRefresh,
             'Initial Dashboard read settled',
           );
           unawaited(dashboardOwner.refreshSubmissions());

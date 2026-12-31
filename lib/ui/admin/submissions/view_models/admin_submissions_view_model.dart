@@ -3,21 +3,16 @@ import 'dart:collection' show UnmodifiableListView;
 
 import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter/foundation.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
-/// One admitted execution, retained independently of presentation listeners.
-final class _AdminExecution<P, T> {
-  _AdminExecution(this.command, {this.read = false});
-
-  final ResultCommand<P, T> command;
-  final bool read;
+/// One admitted read, retained independently of presentation listeners.
+final class _AdminRead {
   final completion = Completer<void>();
-  commands.CommandResult<P?, Result<T>?>? terminal;
+  commands.CommandResult<void, Result<List<AdminSubmission>>?>? terminal;
   bool actionSettled = false;
   bool settled = false;
   bool queued = false;
@@ -25,8 +20,6 @@ final class _AdminExecution<P, T> {
 
   bool normalTerminal = false;
   bool revoked = false;
-
-  bool get normal => normalTerminal;
 
   AdminDashboardRefreshResult get refreshResult {
     final snapshot = terminal;
@@ -102,11 +95,10 @@ final class AdminDashboardRefresh {
   final Future<AdminDashboardRefreshResult> settled;
 }
 
-/// Dashboard reads have independent single-flight lanes. Reactivation reserves
-/// both lanes until its ignored-then-submissions refresh has safely settled.
+/// The Dashboard has one single-flight read, the list of submissions.
 ///
 /// Accepted refresh Futures acknowledge settlement, including after disposal;
-/// they never rethrow failures already reported by their private Commands.
+/// they never rethrow failures already reported by the private Command.
 class AdminSubmissionsViewModel extends ChangeNotifier {
   /// Creates the submissions dashboard state backed by [repository].
   ///
@@ -120,111 +112,48 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     _load = createResultCommandNoParam(() async {
       final execution = _submissionRead!;
       try {
-        if (_retired) return _unavailable<List<AdminSubmission>>();
+        if (_retired) {
+          return Result.error(Exception('Dashboard non disponibile.'));
+        }
         return await _repository.list();
       } finally {
-        _actionSettled(execution);
+        execution
+          ..actionSettled = true
+          ..revision += 1;
+        _scheduleSettlement(execution);
       }
     }, debugName: 'admin_submissions_load');
-    _loadIgnored = createResultCommandNoParam(() async {
-      final execution = _ignoredRead!;
-      try {
-        if (_retired) return _unavailable<List<AdminIgnoredSource>>();
-        return await _repository.listIgnoredSources();
-      } finally {
-        _actionSettled(execution);
-      }
-    }, debugName: 'admin_submissions_load_ignored');
-    _unIgnore = createResultCommand<int, AdminEventResolution>((id) async {
-      final execution = _mutation!;
-      try {
-        if (_retired) return _unavailable<AdminEventResolution>();
-        return await _repository.unIgnoreSource(id);
-      } finally {
-        _actionSettled(execution);
-      }
-    }, debugName: 'admin_submissions_unignore');
     _loadSnapshot = _load.results.value;
-    _loadIgnoredSnapshot = _loadIgnored.results.value;
-    _unIgnoreSnapshot = _unIgnore.results.value;
-    _observe(_load, () => _submissionRead, _forwardSubmissions);
-    _observe(_loadIgnored, () => _ignoredRead, _forwardIgnored);
-    _observe(_unIgnore, () => _mutation, _forwardMutation);
+    // Private capture runs before a public callback can dispose this owner.
+    _load.results.addListener(_observeResult);
+    _load.isRunningSync.addListener(_observe);
+    _load.results.addListener(_forward);
   }
 
   final AdminContentSubmissionRepository _repository;
   late final ResultCommand<void, List<AdminSubmission>> _load;
-  late final ResultCommand<void, List<AdminIgnoredSource>> _loadIgnored;
-  late final ResultCommand<int, AdminEventResolution> _unIgnore;
   late commands.CommandResult<void, Result<List<AdminSubmission>>?>
   _loadSnapshot;
-  late commands.CommandResult<void, Result<List<AdminIgnoredSource>>?>
-  _loadIgnoredSnapshot;
-  late commands.CommandResult<int?, Result<AdminEventResolution>?>
-  _unIgnoreSnapshot;
-  _AdminExecution<void, List<AdminSubmission>>? _submissionRead;
-  _AdminExecution<void, List<AdminIgnoredSource>>? _ignoredRead;
-  _AdminExecution<int, AdminEventResolution>? _mutation;
-  final _removePublic = <VoidCallback>[];
-  final _removePrivate = <Object, VoidCallback>{};
-  final _released = <Object>{};
+  _AdminRead? _submissionRead;
+  bool _released = false;
   final _items = <AdminSubmission>[];
-  final _ignoredSources = <AdminIgnoredSource>[];
   AdminSubmissionStatus? _filter;
-  bool _showIgnored = false;
   bool _disposed = false;
   final bool Function()? _authorityValid;
 
   /// Disposed, or its construction-bound Admin authority has ended.
   bool get _retired => _disposed || !(_authorityValid?.call() ?? true);
-  bool _postCommit = false;
-  int? _unignoredPendingId;
 
   /// Last forwarded submissions outcome, frozen after revocation.
   commands.CommandResult<void, Result<List<AdminSubmission>>?>
   get loadSnapshot => _loadSnapshot;
 
-  /// Last forwarded ignored-source outcome, independent of submissions.
-  commands.CommandResult<void, Result<List<AdminIgnoredSource>>?>
-  get loadIgnoredSnapshot => _loadIgnoredSnapshot;
-
-  /// Reactivation stays logically running through both post-commit reads.
-  commands.CommandResult<int?, Result<AdminEventResolution>?>
-  get unIgnoreSnapshot => _unIgnoreSnapshot;
-
   /// Whether this route owner has revoked publication and admission.
   bool get isDisposed => _retired;
-
-  /// Whether a reactivation or its coordinated refresh is reserved.
-  bool get isUnIgnoring => !_retired && _mutation != null;
-
-  /// Whether reactivation can reserve both idle read lanes immediately.
-  bool get canUnIgnore =>
-      !_retired &&
-      _mutation == null &&
-      _submissionRead == null &&
-      _ignoredRead == null;
-
-  /// Whether the committed revision is safe to open after both refreshes.
-  bool get canOpenPendingSubmission =>
-      !_retired &&
-      _mutation == null &&
-      _unIgnoreSnapshot.completed &&
-      _unignoredPendingId != null;
-
-  /// Public revision ID, withheld until coordinated refresh settlement.
-  int? get unignoredPendingId => _unignoredPendingId;
 
   /// All loaded submission summaries, before filtering.
   UnmodifiableListView<AdminSubmission> get items =>
       UnmodifiableListView(_items);
-
-  /// Last successfully loaded ignored sources, retained on refresh failure.
-  UnmodifiableListView<AdminIgnoredSource> get ignoredSources =>
-      UnmodifiableListView(_ignoredSources);
-
-  /// Whether the ignored-source filter is selected.
-  bool get showIgnored => _showIgnored;
 
   /// The active status filter, where null represents all submissions.
   AdminSubmissionStatus? get filter => _filter;
@@ -246,17 +175,9 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   /// Whether at least one submission has been loaded.
   bool get hasData => _items.isNotEmpty;
 
-  /// Updates selection without admitting remote work.
-  void setIgnoredFilter() {
-    if (_retired) return;
-    _showIgnored = true;
-    notifyListeners();
-  }
-
   /// Updates the local status filter without reloading.
   void setFilter(AdminSubmissionStatus? status) {
     if (_retired) return;
-    _showIgnored = false;
     _filter = status;
     notifyListeners();
   }
@@ -265,124 +186,53 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
   Future<void> refreshSubmissions() =>
       _startSubmissions()?.completion.future ?? Future<void>.value();
 
-  /// Admits one ignored-source read in its independent lane.
-  Future<void> refreshIgnoredSources() =>
-      _startIgnored()?.completion.future ?? Future<void>.value();
+  /// Whether a manual refresh can be admitted now.
+  bool get canRefresh => !_retired && _submissionRead == null;
 
-  /// Whether manual refresh can currently enter the selected read lane.
-  bool get canRefreshSelectedLane =>
-      _canRead(null) &&
-      (_showIgnored ? _ignoredRead == null : _submissionRead == null);
-
-  /// Admits the selected read lane, or returns null when admission is refused.
+  /// Admits a manual refresh, or returns null when admission is refused.
   ///
   /// The returned receipt settles only after the exact execution's safe
   /// settlement witness has completed.
-  AdminDashboardRefresh? startSelectedLaneRefresh() {
-    final execution = _showIgnored ? _startIgnored() : _startSubmissions();
+  AdminDashboardRefresh? startRefresh() {
+    final execution = _startSubmissions();
     if (execution == null) return null;
     return AdminDashboardRefresh(
       execution.completion.future.then((_) => execution.refreshResult),
     );
   }
 
-  /// Requests a best-effort refresh after an editor has persisted a change.
-  ///
-  /// A busy lane may refuse the read; no freshness obligation is retained.
-  /// Manual refresh can recover stale rows. Assertions have no normal terminal
-  /// snapshot and must not permit a subsequent ignored-source read.
-  Future<void> refreshAfterEditorChange() async {
-    if (_retired) return;
-    await refreshSubmissions();
-    if (_retired || _loadSnapshot.isRunning || _loadSnapshot.idle) return;
-    if (_showIgnored) await refreshIgnoredSources();
-  }
-
-  bool _canRead(Object? token) =>
-      !_retired &&
-      (_mutation == null || (_postCommit && identical(token, _mutation)));
-
-  _AdminExecution<void, List<AdminSubmission>>? _startSubmissions([
-    Object? token,
-  ]) {
-    if (!_canRead(token) || _submissionRead != null) return null;
-    final execution = _AdminExecution(_load, read: true);
-    _submissionRead = execution;
+  _AdminRead? _startSubmissions() {
+    if (!canRefresh) return null;
+    final execution = _submissionRead = _AdminRead();
     _loadSnapshot = const commands.CommandResult.isLoading();
     notifyListeners();
-    _run(execution);
-    return execution;
-  }
-
-  _AdminExecution<void, List<AdminIgnoredSource>>? _startIgnored([
-    Object? token,
-  ]) {
-    if (!_canRead(token) || _ignoredRead != null) return null;
-    final execution = _AdminExecution(_loadIgnored, read: true);
-    _ignoredRead = execution;
-    _loadIgnoredSnapshot = const commands.CommandResult.isLoading();
-    notifyListeners();
-    _run(execution);
-    return execution;
-  }
-
-  /// Reserves reactivation synchronously; true denotes admission only.
-  bool requestUnIgnore(int recordId) {
-    if (!canUnIgnore) return false;
-    final execution = _AdminExecution(_unIgnore);
-    _mutation = execution;
-    _unignoredPendingId = null;
-    _postCommit = false;
-    _unIgnoreSnapshot = commands.CommandResult.isLoading(recordId);
-    notifyListeners();
-    _run(execution, recordId);
-    return true;
-  }
-
-  void _run<P, T>(_AdminExecution<P, T> execution, [P? parameter]) {
     if (_retired) {
       execution.actionSettled = true;
       _scheduleSettlement(execution);
-      return;
+    } else {
+      _load.run();
     }
-    execution.command.run(parameter);
+    return execution;
   }
 
-  Result<T> _unavailable<T>() =>
-      Result.error(Exception('Dashboard non disponibile.'));
-
-  void _observe<P, T>(
-    ResultCommand<P, T> command,
-    _AdminExecution<P, T>? Function() current,
-    VoidCallback forward,
-  ) {
-    void observe({bool captureResult = false}) {
-      final execution = current();
-      if (execution == null || execution.settled) return;
-      execution.revision++;
-      final snapshot = command.results.value;
-      if (captureResult && !snapshot.isRunning && !snapshot.idle) {
-        execution
-          ..normalTerminal = true
-          ..terminal = snapshot;
-      }
-      _scheduleSettlement(execution);
+  void _observeResult() {
+    final snapshot = _load.results.value;
+    if (!snapshot.isRunning && !snapshot.idle) {
+      _submissionRead
+        ?..normalTerminal = true
+        ..terminal = snapshot;
     }
-
-    // Private capture runs before a public callback can dispose this owner.
-    void observeResult() => observe(captureResult: true);
-    void observeRunning() => observe();
-    command.results.addListener(observeResult);
-    command.isRunningSync.addListener(observeRunning);
-    command.results.addListener(forward);
-    _removePublic.add(() => command.results.removeListener(forward));
-    _removePrivate[command] = () {
-      command.results.removeListener(observeResult);
-      command.isRunningSync.removeListener(observeRunning);
-    };
+    _observe();
   }
 
-  void _forwardSubmissions() {
+  void _observe() {
+    final execution = _submissionRead;
+    if (execution == null) return;
+    execution.revision++;
+    _scheduleSettlement(execution);
+  }
+
+  void _forward() {
     if (_retired) return;
     _loadSnapshot = _load.results.value;
     if (_loadSnapshot.data case Success<List<AdminSubmission>>(:final value)) {
@@ -393,41 +243,10 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _forwardIgnored() {
-    if (_retired) return;
-    _loadIgnoredSnapshot = _loadIgnored.results.value;
-    if (_loadIgnoredSnapshot.data case Success<List<AdminIgnoredSource>>(
-      :final value,
-    )) {
-      _ignoredSources
-        ..clear()
-        ..addAll(value);
-    }
-    notifyListeners();
-  }
-
-  void _forwardMutation() {
-    if (_retired) return;
-    final snapshot = _unIgnore.results.value;
-    if (snapshot.completed) {
-      _postCommit = true;
-      // Keep the admitted running snapshot until the two reads settle.
-      return;
-    }
-    _unIgnoreSnapshot = snapshot;
-    notifyListeners();
-  }
-
-  void _actionSettled<P, T>(_AdminExecution<P, T> execution) {
-    execution.actionSettled = true;
-    execution.revision++;
-    _scheduleSettlement(execution);
-  }
-
   /// Leave upstream result/running dispatch AND its queued finally work before
-  /// reopening a lane. The witness also handles fail-loud assertion aborts,
+  /// reopening the read. The witness also handles fail-loud assertion aborts,
   /// which command_it does not publish as ordinary terminal results.
-  void _scheduleSettlement<P, T>(_AdminExecution<P, T> execution) {
+  void _scheduleSettlement(_AdminRead execution) {
     if (execution.queued || execution.settled) return;
     execution.queued = true;
     final revision = execution.revision;
@@ -436,10 +255,7 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
         Future<void>(() {
           execution.queued = false;
           if (execution.settled) return;
-          if (execution.command.isRunningSync.value ||
-              !execution.actionSettled) {
-            return;
-          }
+          if (_load.isRunningSync.value || !execution.actionSettled) return;
           if (revision != execution.revision) {
             _scheduleSettlement(execution);
             return;
@@ -450,94 +266,37 @@ class AdminSubmissionsViewModel extends ChangeNotifier {
     });
   }
 
-  void _settle<P, T>(_AdminExecution<P, T> execution) {
-    if (execution.settled) return;
+  void _settle(_AdminRead execution) {
     execution
       ..settled = true
       ..revoked = _retired;
-    if (identical(_submissionRead, execution)) _submissionRead = null;
-    if (identical(_ignoredRead, execution)) _ignoredRead = null;
-    final mutation = identical(_mutation, execution);
-    final continueMutation =
-        mutation && !_retired && execution.terminal?.completed == true;
-    if (mutation && !continueMutation) {
-      _mutation = null;
-      _postCommit = false;
-    }
+    _submissionRead = null;
     execution.completion.complete();
     if (_retired) {
-      _release(execution.command);
-      return;
-    }
-    if (continueMutation) {
-      unawaited(_refreshAfterCommit(_mutation!));
+      _release();
     } else {
       notifyListeners();
     }
   }
 
-  Future<void> _refreshAfterCommit(
-    _AdminExecution<int, AdminEventResolution> mutation,
-  ) async {
-    if (!_ownsMutation(mutation)) return;
-    final ignored = _startIgnored(mutation);
-    if (ignored == null) return;
-    await ignored.completion.future;
-    if (!_ownsMutation(mutation)) return;
-    if (!ignored.normal) {
-      _abortRefresh(mutation);
-      return;
-    }
-    final submissions = _startSubmissions(mutation);
-    if (submissions == null) return;
-    await submissions.completion.future;
-    if (!_ownsMutation(mutation)) return;
-    if (!submissions.normal) {
-      _abortRefresh(mutation);
-      return;
-    }
-    final snapshot = mutation.terminal!;
-    final resolution = (snapshot.data! as Success<AdminEventResolution>).value;
-    _unIgnoreSnapshot = snapshot;
-    _unignoredPendingId = resolution.pendingId;
-    _mutation = null;
-    _postCommit = false;
-    notifyListeners();
-  }
-
-  bool _ownsMutation(_AdminExecution<int, AdminEventResolution> mutation) =>
-      !_retired && identical(_mutation, mutation) && _postCommit;
-
-  void _abortRefresh(_AdminExecution<int, AdminEventResolution> mutation) {
-    if (!_ownsMutation(mutation)) return;
-    // Fail-loud assertions have no ordinary terminal UI contract. They permit
-    // a later explicit intent, never a fabricated success or continuation.
-    _mutation = null;
-    _postCommit = false;
-    notifyListeners();
-  }
-
-  void _release<P, T>(ResultCommand<P, T> command) {
-    if (!_released.add(command)) return;
-    _removePrivate.remove(command)?.call();
-    command.dispose();
+  void _release() {
+    if (_released) return;
+    _released = true;
+    _load.results.removeListener(_observeResult);
+    _load.isRunningSync.removeListener(_observe);
+    _load.dispose();
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final remove in _removePublic) {
-      remove();
-    }
-    _removePublic.clear();
+    _load.results.removeListener(_forward);
     // Even idle resources release outside synchronous owner/upstream dispatch.
     scheduleMicrotask(() {
       unawaited(
         Future<void>(() {
-          if (_submissionRead == null) _release(_load);
-          if (_ignoredRead == null) _release(_loadIgnored);
-          if (_mutation == null || _mutation!.settled) _release(_unIgnore);
+          if (_submissionRead == null) _release();
         }),
       );
     });

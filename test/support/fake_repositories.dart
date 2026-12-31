@@ -11,7 +11,6 @@ import 'package:moliseis/data/services/api/weather/weather_api_client.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/core/sync_cursor_source.dart';
 import 'package:moliseis/domain/core/sync_transaction_coordinator.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_input.dart';
@@ -119,8 +118,7 @@ AdminSubmission sampleAdminSubmission({
   double? latitude,
   double? longitude,
   AdminSubmissionPromotion? promotion,
-  AdminExternalEvent? externalEvent,
-  int? targetEventId,
+  bool imported = false,
   List<AdminSubmissionAsset> assets = const [],
 }) {
   final timestamp = DateTime.utc(2026, 8, 20);
@@ -141,8 +139,7 @@ AdminSubmission sampleAdminSubmission({
     latitude: latitude,
     longitude: longitude,
     promotion: promotion,
-    externalEvent: externalEvent,
-    targetEventId: targetEventId,
+    imported: imported,
     assets: assets,
   );
 }
@@ -202,13 +199,8 @@ final class FakeAdminContentSubmissionRepository
 
   int listCallCount = 0;
 
-  /// Remote dashboard phase order, including reads following a mutation.
-  final dashboardCalls = <String>[];
-
-  /// Optional entry barriers; invoked only after the call has been counted.
+  /// Optional entry barrier; invoked only after the call has been counted.
   void Function()? onListEntry;
-  void Function()? onIgnoredListEntry;
-  void Function(int recordId)? onUnIgnoreEntry;
 
   /// Per-call async overrides preserve the ordinary configured-result defaults.
   Future<Result<AdminSubmission>> Function(int id)? onGetById;
@@ -248,26 +240,11 @@ final class FakeAdminContentSubmissionRepository
         longitude: input.longitude,
         status: row.status,
         modifiedAtToken: '2026-08-20T00:01:$second.000000Z',
-        externalEvent: row.externalEvent,
-        targetEventId: row.targetEventId,
+        imported: row.imported,
         assets: row.assets,
       ),
     );
   }
-
-  Future<Result<AdminEventCandidates>> Function(
-    int id,
-    String? searchName,
-    int? targetEventId,
-  )?
-  onEventCandidates;
-  Future<Result<AdminEventResolution>> Function(
-    int id,
-    int targetEventId, {
-    bool? acknowledgeCurrentSource,
-    String? expectedSourceHash,
-  })?
-  onLink;
 
   final getByIdIds = <int>[];
   final createInputs = <AdminSubmissionInput>[];
@@ -305,7 +282,6 @@ final class FakeAdminContentSubmissionRepository
   @override
   Future<Result<List<AdminSubmission>>> list() async {
     listCallCount++;
-    dashboardCalls.add('list');
     onListEntry?.call();
     final pending = pendingList;
     if (pending != null) return await pending.future;
@@ -361,157 +337,23 @@ final class FakeAdminContentSubmissionRepository
   }
 
   @override
-  Future<Result<AdminEventResolution>> reject(
-    int id, {
-    bool? ignoreSource,
-    bool? acknowledgeCurrentSource,
-    String? expectedSourceHash,
-  }) async {
+  Future<Result<void>> reject(int id) async {
     rejectIds.add(id);
-    sourceOptions.add((
-      'reject',
-      ignoreSource,
-      acknowledgeCurrentSource,
-      expectedSourceHash,
-    ));
-    final pending = pendingReject;
-    final result = pending == null ? rejectResult : await pending.future;
-    return result.map(
-      (_) =>
-          AdminEventResolution(outcome: 'rejected', pendingId: rejectPendingId),
-    );
+    return await pendingReject?.future ?? rejectResult;
   }
 
   @override
   Future<Result<AdminSubmissionPromotion>> promote(
     int id,
-    AdminPromotionTarget target, {
-    bool? acknowledgeCurrentSource,
-    String? expectedSourceHash,
-  }) async {
+    AdminPromotionTarget target,
+  ) async {
     promoteCalls.add((id, target));
-    sourceOptions.add((
-      'promote',
-      null,
-      acknowledgeCurrentSource,
-      expectedSourceHash,
-    ));
     final pending = pendingPromote;
     if (pending != null) return await pending.future;
     if (promoteResults.isEmpty) {
       return Result.error(TestException('No queued promote result'));
     }
     return promoteResults.removeAt(0);
-  }
-
-  int? rejectPendingId;
-  final sourceOptions = <(String, bool?, bool?, String?)>[];
-  Result<List<AdminIgnoredSource>> ignoredSourcesResult = const Result.success(
-    [],
-  );
-  Result<AdminEventResolution>? unIgnoreResult;
-  Completer<Result<AdminEventResolution>>? pendingUnIgnore;
-
-  /// Holds ignored-source reads independently from submissions reads.
-  Completer<Result<List<AdminIgnoredSource>>>? pendingIgnoredList;
-  int ignoredListCalls = 0;
-  final unIgnoreCalls = <int>[];
-  @override
-  Future<Result<List<AdminIgnoredSource>>> listIgnoredSources() async {
-    ignoredListCalls++;
-    dashboardCalls.add('listIgnoredSources');
-    onIgnoredListEntry?.call();
-    if (pendingIgnoredList case final pending?) return await pending.future;
-    return ignoredSourcesResult;
-  }
-
-  @override
-  Future<Result<AdminEventResolution>> unIgnoreSource(int recordId) async {
-    unIgnoreCalls.add(recordId);
-    dashboardCalls.add('unIgnoreSource:$recordId');
-    onUnIgnoreEntry?.call(recordId);
-    if (pendingUnIgnore case final pending?) return await pending.future;
-    return unIgnoreResult ??
-        Result.error(TestException('No un-ignore configured'));
-  }
-
-  Result<AdminEventCandidates>? candidatesResult;
-  Result<AdminEventMergePreview>? previewResult;
-  Completer<Result<AdminEventMergePreview>>? pendingPreview;
-  Result<AdminEventResolution>? linkResult;
-  Result<AdminEventResolution>? applyResult;
-  Completer<Result<AdminEventResolution>>? pendingApply;
-  final candidateCalls = <(int, String?, int?)>[];
-  final previewCalls = <(int, int)>[];
-  final linkCalls = <(int, int)>[];
-  final applyCalls = <(int, AdminEventMergePreview)>[];
-
-  @override
-  Future<Result<AdminEventCandidates>> eventCandidates(
-    int id, {
-    String? searchName,
-    int? targetEventId,
-  }) async {
-    candidateCalls.add((id, searchName, targetEventId));
-    if (onEventCandidates case final handler?) {
-      return await handler(id, searchName, targetEventId);
-    }
-    return candidatesResult ??
-        Result.error(TestException('No candidates configured'));
-  }
-
-  @override
-  Future<Result<AdminEventMergePreview>> mergePreview(
-    int id,
-    int targetEventId,
-  ) async {
-    previewCalls.add((id, targetEventId));
-    if (pendingPreview case final pending?) return await pending.future;
-    return previewResult ??
-        Result.error(TestException('No preview configured'));
-  }
-
-  @override
-  Future<Result<AdminEventResolution>> link(
-    int id,
-    int targetEventId, {
-    bool? acknowledgeCurrentSource,
-    String? expectedSourceHash,
-  }) async {
-    linkCalls.add((id, targetEventId));
-    sourceOptions.add((
-      'link',
-      null,
-      acknowledgeCurrentSource,
-      expectedSourceHash,
-    ));
-    if (onLink case final handler?) {
-      return await handler(
-        id,
-        targetEventId,
-        acknowledgeCurrentSource: acknowledgeCurrentSource,
-        expectedSourceHash: expectedSourceHash,
-      );
-    }
-    return linkResult ?? Result.error(TestException('No link configured'));
-  }
-
-  @override
-  Future<Result<AdminEventResolution>> apply(
-    int id,
-    AdminEventMergePreview preview, {
-    bool? acknowledgeCurrentSource,
-    String? expectedSourceHash,
-  }) async {
-    applyCalls.add((id, preview));
-    sourceOptions.add((
-      'apply',
-      null,
-      acknowledgeCurrentSource,
-      expectedSourceHash,
-    ));
-    if (pendingApply case final pending?) return await pending.future;
-    return applyResult ?? Result.error(TestException('No apply configured'));
   }
 
   @override

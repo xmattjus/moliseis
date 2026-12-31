@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/ui/core/themes/base_theme_data.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
@@ -16,10 +15,10 @@ import '../test/support/fake_repositories.dart';
 /// repositories: no network, account or production data. Start it with
 /// `flutter run -t integration_test/admin_editor_reopen_smoke.dart`.
 ///
-/// Detail reads and candidate searches stay pending until «Rispondi» or
-/// «Errore» ends the oldest one. «Ricarica» reads an open detail again. The
-/// strip shows each repository entry in order. «Rispondi tra 5 s» leaves time
-/// to start and hold a Back gesture before the response arrives.
+/// Detail reads stay pending until «Rispondi» or «Errore» ends the oldest one.
+/// «Ricarica» reads an open detail again. The strip shows each repository entry
+/// in order. «Rispondi tra 5 s» leaves time to start and hold a Back gesture
+/// before the response arrives.
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const AdminEditorReopenSmoke());
@@ -74,12 +73,6 @@ class _AdminEditorReopenSmokeState extends State<AdminEditorReopenSmoke> {
       ])
       ..onGetById = (id) {
         return _hold('dettaglio $id', _fixture.detail(id));
-      }
-      ..onEventCandidates = (_, _, _) {
-        return _hold(
-          'candidati',
-          AdminEventCandidates(events: const [], pendingWarnings: const []),
-        );
       };
     _harness.router.go('/admin');
   }

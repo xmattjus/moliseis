@@ -1,8 +1,35 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_identity_section.dart';
 
 void main() {
+  for (final imported in [false, true]) {
+    testWidgets('origin and publication are separate facts '
+        '(imported: $imported)', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AdminSubmissionIdentitySection(
+              name: 'Festa del paese',
+              city: 'Campobasso',
+              isEvent: true,
+              status: AdminSubmissionStatus.accepted,
+              imported: imported,
+              publicationLabel: 'Pubblicato come evento · ID 42',
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Evento · Accettato'), findsOneWidget);
+      expect(find.text('Pubblicato come evento · ID 42'), findsOneWidget);
+      expect(
+        find.text('Proposta da fonte esterna'),
+        imported ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
   testWidgets('technical timestamps use Europe/Rome across DST', (
     tester,
   ) async {
@@ -13,7 +40,6 @@ void main() {
             submissionId: 1,
             createdAt: DateTime.utc(2026, 8, 20, 0, 30, 17).toLocal(),
             modifiedAt: DateTime.utc(2026, 1, 20, 0, 30, 49).toLocal(),
-            externalEvent: null,
           ),
         ),
       ),
@@ -54,7 +80,6 @@ void main() {
               submissionId: null,
               createdAt: day.add(const Duration(minutes: 30)),
               modifiedAt: day.add(const Duration(hours: 1, minutes: 30)),
-              externalEvent: null,
             ),
           ),
         ),

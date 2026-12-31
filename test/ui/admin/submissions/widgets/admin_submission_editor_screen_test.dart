@@ -14,7 +14,6 @@ import 'package:moliseis/config/dependencies.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
@@ -209,195 +208,24 @@ void main() {
       return refresh;
     }
 
-    testOwnerUI(
-      'manual lookup shows canonical targets and nonblocking warnings',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.update,
-              eventId: 42,
-            ),
-          ),
-        );
-        repository.candidatesResult = Result.success(
-          AdminEventCandidates(
-            events: [const AdminEventCandidate(id: 43, name: 'Canonical')],
-            pendingWarnings: [
-              const AdminEventCandidate(id: 9, name: 'Pending'),
-            ],
-          ),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_event_search')),
-        );
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const ValueKey('admin_event_search')),
-          'festa',
-        );
-        await revealAdminEditorWidget(tester, find.text('Cerca eventi'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Cerca eventi'));
-        await tester.pumpAndSettle();
-        expect(repository.candidateCalls.single, (1, 'festa', null));
-        expect(
-          find.textContaining('Altro contributo in attesa: Pending'),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining('Altro contributo in attesa: Pending'),
-          findsOneWidget,
-        );
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_event_candidate_43')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const ValueKey('admin_event_candidate_43')),
-        );
-        await tester.pumpAndSettle();
-        expect(viewModel.targetEventId, 43);
-        final targetField = find.byKey(const ValueKey('admin_event_target'));
-        expect(
-          tester.widget<TextFormField>(targetField).controller!.text,
-          '43',
-        );
-        await tester.enterText(targetField, '0044');
-        expect(viewModel.targetEventId, 44);
-        expect(
-          tester.widget<TextFormField>(targetField).controller!.text,
-          '0044',
-        );
-        expect(viewModel.isDirty, isFalse);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
-    testOwnerUI(
-      'merge shows overwrite and keep-current saves/reloads in place',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 3000));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        final group = AdminEventMergeGroup(
-          name: 'location',
-          providerChanged: true,
-          moderatorChanged: false,
-          apply: true,
-          overwrite: true,
-          base: {'city': 'Campobasso'},
-          source: {'city': 'Campobasso'},
-          moderated: {'city': 'Campobasso'},
-          current: {'city': 'Termoli', 'latitude': '41.2', 'longitude': '14.3'},
-        );
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.update,
-              eventId: 42,
-            ),
-          ),
-        );
-        repository
-          ..previewResult = Result.success(
-            AdminEventMergePreview(
-              targetEventId: 42,
-              submissionVersionToken: 's',
-              eventVersionToken: 'e',
-              groups: [group],
-            ),
-          )
-          ..echoWrites = true;
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        expect(
-          viewModel.requestPreview(activation: viewModel.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        expect(find.text('Da applicare'), findsOneWidget);
-        expect(find.textContaining('Sovrascrive modifiche'), findsOneWidget);
-        await revealAdminEditorWidget(
-          tester,
-          find.text('Mantieni valore attuale'),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Mantieni valore attuale'));
-        await tester.pumpAndSettle();
-        expect(repository.updateInputs.single.city, 'Termoli');
-        final cityInput = find.descendant(
-          of: find.widgetWithText(TextFormField, 'Città'),
-          matching: find.byType(EditableText),
-        );
-        expect(
-          tester.widget<EditableText>(cityInput).controller.text,
-          'Termoli',
-        );
-        await tester.enterText(
-          find.widgetWithText(TextFormField, 'Luogo o evento'),
-          'Edited after keep',
-        );
-        expect(viewModel.city, 'Termoli');
-        expect(viewModel.name, 'Edited after keep');
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        expect(repository.updateInputs.last.city, 'Termoli');
-        expect(repository.updateInputs.last.name, 'Edited after keep');
-        expect(repository.previewCalls, hasLength(2));
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
     for (final (code, status, text) in adminModerationErrorCases) {
-      testOwnerUI('Link $code displays actionable feedback', (tester) async {
+      testOwnerUI('Publish $code displays actionable feedback', (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 2600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 2)),
         );
-        repository.linkResult = Result.error(
-          AdminContentSubmissionApiException(
-            statusCode: status,
-            code: code,
-            message: 'Backend',
-          ),
-        );
+        repository.promoteResults
+          ..clear()
+          ..add(
+            Result.error(
+              AdminContentSubmissionApiException(
+                statusCode: status,
+                code: code,
+                message: 'Backend',
+              ),
+            ),
+          );
         viewModel = await openAdminEditor(
           tester: tester,
           repository: repository,
@@ -406,424 +234,131 @@ void main() {
         );
         expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        viewModel.selectTargetEvent(42, activation: viewModel.activation);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
         await showAdminEditorActions(tester);
-        await revealAdminEditorWidget(tester, find.text('Collega a evento'));
+        await revealAdminEditorWidget(
+          tester,
+          find.text('Pubblica come evento'),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Collega a evento'));
+        await tester.tap(find.text('Pubblica come evento'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
         await tester.pumpAndSettle();
         expect(find.textContaining(text), findsOneWidget);
         expect(find.text('SHELL_MARKER'), findsNothing);
       }, disposeOwners: () => viewModel.dispose());
     }
 
-    for (final currentCity in <String?>[null, 'Isernia']) {
-      testOwnerUI(
-        'keep-current rehydrates city $currentCity without old form text',
-        (tester) async {
-          await tester.binding.setSurfaceSize(const Size(800, 3000));
+    testOwnerUI('a failed Reject cannot mask the current Publish failure '
+        'or its start', (tester) async {
+      repository.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 2)),
+      );
+      repository.rejectResult = const Result.error(
+        AdminContentSubmissionApiException(
+          statusCode: 409,
+          code: 'INVALID_STATUS_TRANSITION',
+          message: 'Not pending',
+        ),
+      );
+      viewModel = await openAdminEditor(
+        tester: tester,
+        repository: repository,
+        contentSubmissionRepository: contentSubmissionRepository,
+        submissionId: 1,
+        load: true,
+      );
+      await tester.pumpWidget(app);
+      unawaited(router.push('/editor'));
+      await tester.pumpAndSettle();
+      expect(viewModel.requestReject(activation: viewModel.activation), isTrue);
+      await tester.pumpAndSettle();
+      final rejected = find.textContaining('non è più in attesa');
+      expect(rejected, findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      final pending = Completer<Result<AdminSubmissionPromotion>>();
+      repository.pendingPromote = pending;
+      expect(
+        viewModel.requestPromote(
+          AdminPromotionTarget.event,
+          activation: viewModel.activation,
+        ),
+        isTrue,
+      );
+      await tester.pump();
+      expect(rejected, findsNothing);
+      pending.complete(
+        const Result.error(
+          AdminContentSubmissionApiException(
+            statusCode: 409,
+            code: 'SUBMISSION_CHANGED',
+            message: 'Changed submission',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('I dati sono cambiati'), findsOneWidget);
+      expect(rejected, findsNothing);
+    }, disposeOwners: () => viewModel.dispose());
+
+    for (final imported in [false, true]) {
+      for (final status in AdminSubmissionStatus.values) {
+        testOwnerUI('$status submission shows its origin and the decisions of '
+            'its status (imported: $imported)', (tester) async {
+          await tester.binding.setSurfaceSize(const Size(800, 2200));
           addTearDown(() => tester.binding.setSurfaceSize(null));
-          final group = AdminEventMergeGroup(
-            name: 'location',
-            providerChanged: true,
-            moderatorChanged: false,
-            apply: true,
-            overwrite: true,
-            base: {},
-            source: {},
-            moderated: {},
-            current: {'city': currentCity, 'latitude': null, 'longitude': null},
-          );
           repository.getByIdResults[1] = Result.success(
             sampleAdminSubmission(
               startDate: DateTime.utc(2026, 10, 2),
-              externalEvent: AdminExternalEvent(
-                recordId: 12,
-                snapshotHash: 'x',
-                snapshotVersion: 1,
-                snapshot: const {},
-                mode: AdminExternalEventMode.update,
-                eventId: 42,
-              ),
+              status: status,
+              imported: imported,
             ),
           );
-          repository
-            ..previewResult = Result.success(
-              AdminEventMergePreview(
-                targetEventId: 42,
-                submissionVersionToken: 's',
-                eventVersionToken: 'e',
-                groups: [group],
-              ),
-            )
-            ..echoWrites = true;
           viewModel = await openAdminEditor(
             tester: tester,
             repository: repository,
             contentSubmissionRepository: contentSubmissionRepository,
             submissionId: 1,
+            load: true,
           );
-          expect(
-            viewModel.requestLoad(activation: viewModel.activation),
-            isTrue,
-          );
-          await pumpCommandTurns(tester);
-          expect(
-            viewModel.requestPreview(activation: viewModel.activation),
-            isTrue,
-          );
-          await pumpCommandTurns(tester);
           await tester.pumpWidget(app);
           unawaited(router.push('/editor'));
           await tester.pumpAndSettle();
           await showAdminEditorActions(tester);
           expect(
-            viewModel.requestKeepCurrent(
-              group,
-              activation: viewModel.activation,
-            ),
-            isTrue,
+            find.text('Proposta da fonte esterna'),
+            imported ? findsOneWidget : findsNothing,
           );
-          await pumpCommandTurns(tester);
-          await tester.pumpAndSettle();
-          final input = find.descendant(
-            of: find.widgetWithText(TextFormField, 'Città'),
-            matching: find.byType(EditableText),
-          );
-          expect(
-            tester.widget<EditableText>(input).controller.text,
-            currentCity ?? '',
-          );
-          expect(viewModel.city, currentCity);
-          expect(repository.updateInputs.length, currentCity == null ? 0 : 1);
-          expect(find.text('SHELL_MARKER'), findsNothing);
-          if (currentCity != null) {
-            final nameGroup = AdminEventMergeGroup(
-              name: 'name',
-              providerChanged: true,
-              moderatorChanged: false,
-              apply: true,
-              overwrite: true,
-              base: {},
-              source: {},
-              moderated: {},
-              current: {'name': 'Canonical title'},
-            );
-            repository.previewResult = Result.success(
-              AdminEventMergePreview(
-                targetEventId: 42,
-                submissionVersionToken: 'new',
-                eventVersionToken: 'new',
-                groups: [nameGroup],
-              ),
-            );
-            expect(
-              viewModel.requestPreview(activation: viewModel.activation),
-              isTrue,
-            );
-            await pumpCommandTurns(tester);
-            expect(
-              viewModel.requestKeepCurrent(
-                nameGroup,
-                activation: viewModel.activation,
-              ),
-              isTrue,
-            );
-            await pumpCommandTurns(tester);
-            await tester.pumpAndSettle();
-            final title = find.descendant(
-              of: find.widgetWithText(TextFormField, 'Luogo o evento'),
-              matching: find.byType(EditableText),
-            );
-            expect(
-              tester.widget<EditableText>(title).controller.text,
-              'Canonical title',
-            );
-            await tester.enterText(
-              find.widgetWithText(TextFormField, 'Luogo o evento'),
-              'New edit',
-            );
-            expect(viewModel.name, 'New edit');
-            expect(
-              viewModel.requestSave(activation: viewModel.activation),
-              isTrue,
-            );
-            await pumpCommandTurns(tester);
-            expect(repository.updateInputs.last.name, 'New edit');
-            expect(repository.updateInputs.last.city, currentCity);
+          final pending = status == AdminSubmissionStatus.pending;
+          for (final action in [
+            'Pubblica come evento',
+            'Rifiuta',
+            'Salva modifiche',
+          ]) {
+            final button = find.widgetWithText(FilledButton, action);
+            expect(button, pending ? findsOneWidget : findsNothing);
+            if (!pending) continue;
+            expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
           }
-        },
-        disposeOwners: () => viewModel.dispose(),
-      );
+          await revealAdminEditorWidget(tester, find.text('Contributo #1'));
+          expect(find.textContaining('Creato il '), findsOneWidget);
+          expect(find.textContaining('Modificato il '), findsOneWidget);
+          expect(find.textContaining('@'), findsNothing);
+          expect(find.textContaining('Mario Rossi'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }, disposeOwners: () => viewModel.dispose());
+      }
     }
 
-    testOwnerUI(
-      'failed Link cannot mask the current Apply failure or start feedback',
-      (tester) async {
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.update,
-              eventId: 42,
-              currentHash: 'y',
-              currentSnapshot: const {},
-            ),
-          ),
-        );
-        repository
-          ..linkResult = const Result.error(
-            AdminContentSubmissionApiException(
-              statusCode: 409,
-              code: 'SOURCE_CHANGED',
-              message: 'Changed source',
-            ),
-          )
-          ..previewResult = Result.success(
-            AdminEventMergePreview(
-              targetEventId: 42,
-              submissionVersionToken: 's',
-              eventVersionToken: 'e',
-              groups: [],
-            ),
-          );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        expect(
-          viewModel.requestLink(42, activation: viewModel.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('La fonte è cambiata'), findsOneWidget);
-        await tester.pump(const Duration(seconds: 6));
-        await tester.pumpAndSettle();
-        expect(
-          viewModel.requestPreview(activation: viewModel.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        final pending = Completer<Result<AdminEventResolution>>();
-        repository.pendingApply = pending;
-        expect(
-          viewModel.requestApply(activation: viewModel.activation),
-          isTrue,
-        );
-        await tester.pump();
-        expect(find.textContaining('La fonte è cambiata'), findsNothing);
-        pending.complete(
-          const Result.error(
-            AdminContentSubmissionApiException(
-              statusCode: 409,
-              code: 'EVENT_CHANGED',
-              message: 'Changed Event',
-            ),
-          ),
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('I dati sono cambiati'), findsOneWidget);
-        expect(find.textContaining('La fonte è cambiata'), findsNothing);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
-    testOwnerUI(
-      'imported Reject explains revision discard and forwards ignore plus '
-      'stale acknowledgement',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {'name': 'X'},
-              mode: AdminExternalEventMode.create,
-              currentHash: 'y',
-              currentSnapshot: const {'name': 'Current Y'},
-            ),
-          ),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        await revealAdminEditorWidget(tester, find.text('Nome: Current Y'));
-        expect(find.text('Nome: Current Y'), findsOneWidget);
-        expect(find.textContaining('La proposta è precedente'), findsOneWidget);
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        await revealAdminEditorWidget(tester, find.text('Rifiuta'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Rifiuta'));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('esaminata e scartata'), findsOneWidget);
-        expect(find.textContaining('soppresse finché'), findsOneWidget);
-        await tester.tap(
-          find.text('Ignora anche le revisioni future della fonte'),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
-        await tester.pumpAndSettle();
-        expect(repository.sourceOptions.single, ('reject', true, true, 'y'));
-        expect(find.text('SHELL_MARKER'), findsOneWidget);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
-    testOwnerUI(
-      'source_changed displays fresh source and requires a new explicit '
-      'selection',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2800));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.create,
-              currentHash: 'y',
-              currentSnapshot: const {'name': 'Y'},
-            ),
-          ),
-        );
-        repository.linkResult = const Result.error(
-          AdminContentSubmissionApiException(
-            statusCode: 409,
-            code: 'SOURCE_CHANGED',
-            message: 'Changed',
-          ),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        viewModel.selectTargetEvent(42, activation: viewModel.activation);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.create,
-              currentHash: 'z',
-              currentSnapshot: const {'name': 'Z'},
-            ),
-          ),
-        );
-        await revealAdminEditorWidget(tester, find.text('Collega a evento'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Collega a evento'));
-        await tester.pumpAndSettle();
-        expect(repository.sourceOptions.single.$4, 'y');
-        expect(find.text('Nome: Z'), findsOneWidget);
-        expect(find.textContaining('La fonte è cambiata'), findsOneWidget);
-        expect(
-          tester
-              .widget<CheckboxListTile>(
-                find.byKey(const ValueKey('admin_acknowledge_current_source')),
-              )
-              .value,
-          isFalse,
-        );
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        repository.linkResult = const Result.success(
-          AdminEventResolution(outcome: 'linked', eventId: 42),
-        );
-        viewModel.selectTargetEvent(42, activation: viewModel.activation);
-        expect(
-          viewModel.requestLink(42, activation: viewModel.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(repository.sourceOptions.last.$4, 'z');
-        expect(find.text('SHELL_MARKER'), findsOneWidget);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
-    testOwnerUI('non-stale imported Event cannot remove Event mode and has no '
-        'acknowledgement action', (tester) async {
+    testOwnerUI('imported Event cannot remove Event mode', (tester) async {
       repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(
           startDate: DateTime.utc(2026, 10, 2),
-          externalEvent: AdminExternalEvent(
-            recordId: 12,
-            snapshotHash: 'x',
-            snapshotVersion: 1,
-            snapshot: const {},
-            mode: AdminExternalEventMode.create,
-            currentHash: 'x',
-            currentSnapshot: const {},
-          ),
+          imported: true,
         ),
       );
       viewModel = await openAdminEditor(
@@ -838,10 +373,6 @@ void main() {
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
-      expect(
-        find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        findsNothing,
-      );
       final row = find
           .ancestor(of: find.text('È un evento?'), matching: find.byType(Row))
           .first;
@@ -868,13 +399,7 @@ void main() {
         repository.getByIdResults[1] = Result.success(
           sampleAdminSubmission(
             startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {},
-              mode: AdminExternalEventMode.create,
-            ),
+            imported: true,
           ),
         );
         repository.updateResult = const Result.error(
@@ -909,49 +434,6 @@ void main() {
       },
       disposeOwners: () => viewModel.dispose(),
     );
-
-    for (final mode in AdminExternalEventMode.values) {
-      testOwnerUI('imported $mode offers correct resolution choices', (
-        tester,
-      ) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2200));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'x',
-              snapshotVersion: 1,
-              snapshot: const {'name': 'Source'},
-              mode: mode,
-              eventId: mode == AdminExternalEventMode.update ? 42 : null,
-            ),
-          ),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        expect(find.text('Collega a evento'), findsOneWidget);
-        expect(
-          find.text('Pubblica come evento'),
-          mode == AdminExternalEventMode.create ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.text('Anteprima aggiornamento'),
-          mode == AdminExternalEventMode.update ? findsOneWidget : findsNothing,
-        );
-      }, disposeOwners: () => viewModel.dispose());
-    }
 
     testOwnerUI('rehydrates date-only and toggle off requests a new clock', (
       tester,
@@ -1985,7 +1467,9 @@ void main() {
           isTrue,
         );
         await tester.pumpAndSettle();
-        viewModel.setCandidateSearch('later', activation: viewModel.activation);
+        // Another notification of the owner cannot ask again.
+        final review = viewModel.beginExitDecision(viewModel.activation);
+        if (review != null) viewModel.endExitDecision(review);
         await tester.pumpAndSettle();
 
         expect(viewModel.rejectSnapshot.completed, isTrue);
@@ -2383,8 +1867,8 @@ void main() {
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      await revealAdminEditorWidget(tester, find.text('Accettato'));
-      expect(find.text('Accettato'), findsOneWidget);
+      await revealAdminEditorWidget(tester, find.text('Luogo · Accettato'));
+      expect(find.text('Luogo · Accettato'), findsOneWidget);
       expect(find.text('Pubblicato come evento · ID 123'), findsOneWidget);
       expect(find.text('1 / 5'), findsOneWidget);
       expect(find.byType(AppNetworkImage), findsOneWidget);
@@ -2556,8 +2040,8 @@ void main() {
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      await revealAdminEditorWidget(tester, find.text('Accettato'));
-      expect(find.text('Accettato'), findsOneWidget);
+      await revealAdminEditorWidget(tester, find.text('Luogo · Accettato'));
+      expect(find.text('Luogo · Accettato'), findsOneWidget);
       // Historical accepted rows carry no durable link and none is invented.
       expect(find.text('Pubblicato come evento · ID 123'), findsNothing);
       expect(find.textContaining('Pubblicato come'), findsNothing);
@@ -2617,8 +2101,8 @@ void main() {
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      await revealAdminEditorWidget(tester, find.text('Rifiutato'));
-      expect(find.text('Rifiutato'), findsOneWidget);
+      await revealAdminEditorWidget(tester, find.text('Luogo · Rifiutato'));
+      expect(find.text('Luogo · Rifiutato'), findsOneWidget);
       expect(find.text('1 / 5'), findsOneWidget);
       expect(find.byType(AppNetworkImage), findsOneWidget);
       expect(
@@ -2856,10 +2340,7 @@ void main() {
         );
         $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
         await tester.pumpAndSettle();
-        viewModel.setCandidateSearch(
-          'unrelated notification',
-          activation: viewModel.activation,
-        );
+        viewModel.setName(viewModel.name, activation: viewModel.activation);
         await tester.pumpAndSettle();
         expect(
           find.text('Si è verificato un errore, riprova più tardi'),
@@ -2912,136 +2393,6 @@ void main() {
         expect(tester.takeException(), isNull);
       }, disposeOwners: () => viewModel.dispose());
     }
-
-    testOwnerUI(
-      'selected candidate identity is retired when the Screen owner changes',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            startDate: DateTime.utc(2026, 10, 2),
-            targetEventId: 42,
-          ),
-        );
-        repository.candidatesResult = Result.success(
-          AdminEventCandidates(
-            events: const [
-              AdminEventCandidate(
-                id: 42,
-                name: 'Chosen Event',
-                city: 'Isernia',
-              ),
-            ],
-            pendingWarnings: const [],
-          ),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        expect(
-          viewModel.requestFindCandidates(activation: viewModel.activation),
-          isTrue,
-        );
-        await tester.pumpAndSettle();
-        final candidate = find.byKey(
-          const ValueKey('admin_event_candidate_42'),
-        );
-        await revealAdminEditorWidget(tester, candidate);
-        final obsoleteSelection = tester.widget<ListTile>(candidate).onTap!;
-        await tester.tap(candidate);
-        await tester.pumpAndSettle();
-        expect(viewModel.candidates, isNull);
-        expect(find.text('Chosen Event'), findsNWidgets(2));
-        final oldOwner = viewModel;
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        rebuildEditor(() {});
-        await tester.pumpAndSettle();
-        oldOwner.dispose();
-        obsoleteSelection();
-        await tester.pumpAndSettle();
-        expect(viewModel.targetEventId, 42);
-        expect(find.text('Chosen Event'), findsNothing);
-        expect(
-          find.text('Evento #42 · identità da verificare'),
-          findsNWidgets(2),
-        );
-        expect(repository.linkCalls, isEmpty);
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
-
-    testOwnerUI(
-      'candidate input survives same-owner rebuild and rebinds to new owner',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 2600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(startDate: DateTime.utc(2026, 10, 2)),
-        );
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        await tester.pumpWidget(app);
-        unawaited(router.push('/editor'));
-        await tester.pumpAndSettle();
-        await showAdminEditorActions(tester);
-        final search = find.byKey(const ValueKey('admin_event_search'));
-        await revealAdminEditorWidget(tester, search);
-        await tester.enterText(search, 'query A');
-        expect(viewModel.candidateSearch, 'query A');
-        viewModel.selectTargetEvent(42, activation: viewModel.activation);
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(of: search, matching: find.text('query A')),
-          findsOneWidget,
-        );
-        final oldOwner = viewModel;
-        viewModel = await openAdminEditor(
-          tester: tester,
-          repository: repository,
-          contentSubmissionRepository: contentSubmissionRepository,
-          submissionId: 1,
-        );
-        expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
-        await pumpCommandTurns(tester);
-        viewModel.setCandidateSearch(
-          'query B',
-          activation: viewModel.activation,
-        );
-        oldOwner.dispose();
-        rebuildEditor(() {});
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(of: search, matching: find.text('query B')),
-          findsOneWidget,
-        );
-        expect(viewModel.candidateSearch, 'query B');
-        expect(tester.takeException(), isNull);
-      },
-      disposeOwners: () => viewModel.dispose(),
-    );
 
     for (final outcome in ['success', 'expected error', 'raw error']) {
       testOwnerUI('binding seeds old terminal and replacement ignores '

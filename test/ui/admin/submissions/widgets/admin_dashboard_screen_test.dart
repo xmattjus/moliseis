@@ -7,7 +7,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/config/dependencies.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/routing/route_names.dart';
@@ -21,7 +20,6 @@ import 'package:moliseis/ui/core/ui/custom_ink_well.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/utils/extensions/date_time_extensions.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:moliseis/utils/result_command.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../support/admin_editor_session_harness.dart';
@@ -179,113 +177,6 @@ void main() {
       editor?.dispose();
       auth.dispose();
     });
-
-    testOwnerUI(
-      'ignored source without pending can be reactivated and returned '
-      'proposal opened',
-      (tester) async {
-        repository
-          ..ignoredSourcesResult = const Result.success([
-            AdminIgnoredSource(
-              id: 12,
-              provider: 'eventimolise',
-              externalId: 'a',
-              name: 'Ignored source',
-              ignoredAt: '2026-10-02T10:00:00Z',
-            ),
-          ])
-          ..unIgnoreResult = const Result.success(
-            AdminEventResolution(outcome: 'unignored', pendingId: 8),
-          );
-        final initialRead = viewModel.refreshSubmissions();
-        await pumpCommandTurns(tester);
-        await initialRead;
-        await tester.pumpWidget(
-          MaterialApp.router(
-            scaffoldMessengerKey: $scaffoldMessengerKey,
-            localizationsDelegates: _delegates,
-            supportedLocales: _locales,
-            routerConfig: router,
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Fonti ignorate'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Fonti ignorate'));
-        await tester.pumpAndSettle();
-        expect(find.text('Ignored source'), findsOneWidget);
-        expect(viewModel.items, isEmpty);
-        repository
-          ..ignoredSourcesResult = const Result.success([])
-          ..listResult = Result.success([sampleAdminSubmission(id: 8)]);
-        await tester.tap(find.text('Riattiva fonte'));
-        await tester.pumpAndSettle();
-        expect(repository.unIgnoreCalls, [12]);
-        expect(find.text('Fonte riattivata'), findsOneWidget);
-        expect(find.text('Nessuna fonte ignorata'), findsOneWidget);
-        expect(viewModel.items.single.id, 8);
-        await tester.tap(find.text('Apri revisione in attesa'));
-        await tester.pumpAndSettle();
-        expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
-        expect(
-          tester
-              .widget<AdminSubmissionEditorRoute>(
-                find.byType(AdminSubmissionEditorRoute),
-              )
-              .submissionId,
-          8,
-        );
-      },
-      disposeOwners: () {
-        viewModel.dispose();
-        auth.dispose();
-      },
-    );
-
-    testOwnerUI(
-      'un-ignore failure keeps ignored row reachable with feedback',
-      (tester) async {
-        repository
-          ..ignoredSourcesResult = const Result.success([
-            AdminIgnoredSource(
-              id: 12,
-              provider: 'eventimolise',
-              externalId: 'a',
-              name: 'Ignored source',
-              ignoredAt: '2026-10-02T10:00:00Z',
-            ),
-          ])
-          ..unIgnoreResult = Result.error(TestException('Failed'));
-        final initialRead = viewModel.refreshSubmissions();
-        await pumpCommandTurns(tester);
-        await initialRead;
-        await tester.pumpWidget(
-          MaterialApp.router(
-            scaffoldMessengerKey: $scaffoldMessengerKey,
-            localizationsDelegates: _delegates,
-            supportedLocales: _locales,
-            routerConfig: router,
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Fonti ignorate'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Fonti ignorate'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Riattiva fonte'));
-        await tester.pumpAndSettle();
-        expect(find.text('Ignored source'), findsOneWidget);
-        expect(
-          find.text('Impossibile riattivare la fonte. Riprova.'),
-          findsOneWidget,
-        );
-        expect(find.text('Apri revisione in attesa'), findsNothing);
-      },
-      disposeOwners: () {
-        viewModel.dispose();
-        auth.dispose();
-      },
-    );
 
     testOwnerUI(
       'shows loading while the initial list request is pending',
@@ -464,7 +355,7 @@ void main() {
 
         expect(
           tester.widget<ToggleButtons>(find.byType(ToggleButtons)).isSelected,
-          <bool>[false, false, true, false, false],
+          <bool>[false, false, true, false],
         );
       },
       disposeOwners: () {
@@ -702,108 +593,6 @@ void main() {
         auth.dispose();
       },
     );
-    for (final (failure, compact) in [
-      ('none', false),
-      ('ignored', false),
-      ('submissions', false),
-      ('both', false),
-      ('none', true),
-    ]) {
-      testOwnerUI(
-        'D5/D7 pending link waits for both refreshes: $failure compact=$compact',
-        (tester) async {
-          if (compact) {
-            tester.view
-              ..physicalSize = const Size(390, 900)
-              ..devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-          }
-          repository.ignoredSourcesResult = const Result.success([
-            AdminIgnoredSource(
-              id: 12,
-              provider: 'eventimolise',
-              externalId: 'a',
-              name: 'Ignored source',
-              ignoredAt: '2026-10-02',
-            ),
-          ]);
-          final initial = viewModel.refreshIgnoredSources();
-          await pumpCommandTurns(tester);
-          await initial;
-          viewModel.setIgnoredFilter();
-          await tester.pumpWidget(
-            MaterialApp.router(
-              scaffoldMessengerKey: $scaffoldMessengerKey,
-              localizationsDelegates: _delegates,
-              supportedLocales: _locales,
-              routerConfig: router,
-            ),
-          );
-          await tester.pumpAndSettle();
-          final mutation = Completer<Result<AdminEventResolution>>();
-          final ignored = Completer<Result<List<AdminIgnoredSource>>>();
-          final submissions = Completer<Result<List<AdminSubmission>>>();
-          repository
-            ..pendingUnIgnore = mutation
-            ..pendingIgnoredList = ignored
-            ..pendingList = submissions;
-          await tester.tap(find.text('Riattiva fonte'));
-          await pumpCommandTurns(tester);
-          expect(viewModel.unignoredPendingId, isNull);
-          expect(find.text('Apri revisione in attesa'), findsNothing);
-          mutation.complete(
-            const Result.success(
-              AdminEventResolution(outcome: 'unignored', pendingId: 8),
-            ),
-          );
-          await pumpCommandTurns(tester);
-          expect(repository.unIgnoreCalls, [12]);
-          expect(repository.ignoredListCalls, 2);
-          expect(repository.listCallCount, 0);
-          expect(viewModel.isUnIgnoring, isTrue);
-          expect(viewModel.canOpenPendingSubmission, isFalse);
-          expect(find.text('Apri revisione in attesa'), findsNothing);
-          ignored.complete(
-            failure == 'ignored' || failure == 'both'
-                ? Result.error(TestException('ignored refresh'))
-                : const Result.success([]),
-          );
-          await pumpCommandTurns(tester);
-          expect(repository.listCallCount, 1);
-          expect(viewModel.canOpenPendingSubmission, isFalse);
-          expect(find.text('Apri revisione in attesa'), findsNothing);
-          submissions.complete(
-            failure == 'submissions' || failure == 'both'
-                ? Result.error(TestException('submission refresh'))
-                : Result.success([sampleAdminSubmission(id: 8)]),
-          );
-          await pumpCommandTurns(tester);
-          await tester.pumpAndSettle();
-          expect(viewModel.unIgnoreSnapshot.completed, isTrue);
-          expect(viewModel.canOpenPendingSubmission, isTrue);
-          expect(viewModel.unignoredPendingId, 8);
-          expect(find.text('Fonte riattivata'), findsOneWidget);
-          expect(find.text('Apri revisione in attesa'), findsOneWidget);
-          await tester.tap(find.text('Apri revisione in attesa'));
-          await tester.pumpAndSettle();
-          expect(
-            tester
-                .widget<AdminSubmissionEditorRoute>(
-                  find.byType(AdminSubmissionEditorRoute),
-                )
-                .submissionId,
-            8,
-          );
-          expect(repository.unIgnoreCalls, [12]);
-        },
-        disposeOwners: () {
-          viewModel.dispose();
-          auth.dispose();
-        },
-      );
-    }
-
     for (final compact in [false, true]) {
       testOwnerUI(
         'F4 Logout disabled during external Admin/local pending login compact=$compact',
@@ -942,16 +731,12 @@ void main() {
     );
 
     testOwnerUI(
-      'F2 stale pending callback cannot navigate during new mutation',
+      'R4 replaced owner rejects captured retry',
       (tester) async {
-        repository.unIgnoreResult = const Result.success(
-          AdminEventResolution(outcome: 'unignored', pendingId: 8),
-        );
-        viewModel.requestUnIgnore(12);
-        for (var phase = 0; phase < 4; phase++) {
-          await pumpCommandTurns(tester);
-        }
-        viewModel.setIgnoredFilter();
+        repository.listResult = Result.error(TestException('read'));
+        final read = viewModel.refreshSubmissions();
+        await pumpCommandTurns(tester);
+        await read;
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
@@ -962,84 +747,28 @@ void main() {
         );
         await tester.pumpAndSettle();
         final callback = tester
-            .widget<TextButton>(
-              find.widgetWithText(TextButton, 'Apri revisione in attesa'),
-            )
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Riprova'))
             .onPressed!;
-        final mutation = Completer<Result<AdminEventResolution>>();
-        repository.pendingUnIgnore = mutation;
-        expect(viewModel.requestUnIgnore(12), isTrue);
+        final oldCalls = repository.listCallCount;
+        final replacementRepository = FakeAdminContentSubmissionRepository();
+        final replacement = AdminSubmissionsViewModel(
+          repository: replacementRepository,
+        );
+        owner.value = replacement;
+        await tester.pumpAndSettle();
         callback();
-        expect(router.state.uri.path, '/dashboard');
-        mutation.complete(Result.error(TestException('second mutation')));
         await pumpCommandTurns(tester);
-        expect(viewModel.canOpenPendingSubmission, isFalse);
+        expect(repository.listCallCount, oldCalls);
+        expect(replacementRepository.listCallCount, 0);
+        expect(tester.takeException(), isNull);
+        replacement.dispose();
+        await pumpPhysicalCommandDisposal(tester);
       },
       disposeOwners: () {
         viewModel.dispose();
         auth.dispose();
       },
     );
-    for (final ignored in [false, true]) {
-      testOwnerUI(
-        'R4 replaced owner rejects captured retry ignored=$ignored',
-        (tester) async {
-          if (ignored) {
-            viewModel.setIgnoredFilter();
-            repository.ignoredSourcesResult = Result.error(
-              TestException('read'),
-            );
-            final read = viewModel.refreshIgnoredSources();
-            await pumpCommandTurns(tester);
-            await read;
-          } else {
-            repository.listResult = Result.error(TestException('read'));
-            final read = viewModel.refreshSubmissions();
-            await pumpCommandTurns(tester);
-            await read;
-          }
-          await tester.pumpWidget(
-            MaterialApp.router(
-              scaffoldMessengerKey: $scaffoldMessengerKey,
-              localizationsDelegates: _delegates,
-              supportedLocales: _locales,
-              routerConfig: router,
-            ),
-          );
-          await tester.pumpAndSettle();
-          final VoidCallback callback;
-          if (ignored) {
-            callback = tester
-                .widget<TextButton>(find.widgetWithText(TextButton, 'Riprova'))
-                .onPressed!;
-          } else {
-            callback = tester
-                .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, 'Riprova'),
-                )
-                .onPressed!;
-          }
-          final oldCalls = [...repository.dashboardCalls];
-          final replacementRepository = FakeAdminContentSubmissionRepository();
-          final replacement = AdminSubmissionsViewModel(
-            repository: replacementRepository,
-          );
-          owner.value = replacement;
-          await tester.pumpAndSettle();
-          callback();
-          await pumpCommandTurns(tester);
-          expect(repository.dashboardCalls, oldCalls);
-          expect(replacementRepository.dashboardCalls, isEmpty);
-          expect(tester.takeException(), isNull);
-          replacement.dispose();
-          await pumpPhysicalCommandDisposal(tester);
-        },
-        disposeOwners: () {
-          viewModel.dispose();
-          auth.dispose();
-        },
-      );
-    }
 
     testOwnerUI(
       'R4 unmounted Dashboard rejects captured editor callback',
@@ -1105,7 +834,6 @@ void main() {
           await oldRead;
           expect(repository.listCallCount, 2);
           await tester.pumpAndSettle();
-          expect(repository.dashboardCalls, ['list', 'list']);
           expect(viewModel.items.single.name, 'Stale');
           if (changed == true) {
             repository
@@ -1204,7 +932,7 @@ void main() {
 
     for (final changed in [null, false, true]) {
       testOwnerUI(
-        'D3 editor result $changed refreshes both lists '
+        'D3 editor result $changed refreshes the filtered list '
         'independently of pop value',
         (tester) async {
           editorChanged = changed;
@@ -1223,10 +951,10 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byType(CustomInkWell));
           await tester.pumpAndSettle();
-          viewModel.setIgnoredFilter();
+          viewModel.setFilter(AdminSubmissionStatus.accepted);
           await leaveEditor(tester);
           expect(repository.listCallCount, 2);
-          expect(repository.ignoredListCalls, 1);
+          expect(viewModel.filter, AdminSubmissionStatus.accepted);
         },
         disposeOwners: () {
           viewModel.dispose();
@@ -1236,9 +964,8 @@ void main() {
     }
 
     testOwnerUI(
-      'D3 menu and pull refresh the selected ignored list',
+      'D3 menu and pull each refresh the list once',
       (tester) async {
-        viewModel.setIgnoredFilter();
         await tester.pumpWidget(
           MaterialApp.router(
             scaffoldMessengerKey: $scaffoldMessengerKey,
@@ -1250,12 +977,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Symbols.sync));
         await tester.pumpAndSettle();
-        expect(repository.ignoredListCalls, 1);
-        expect(repository.listCallCount, 0);
+        expect(repository.listCallCount, 1);
         await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
         await tester.pumpAndSettle();
-        expect(repository.ignoredListCalls, 2);
-        expect(repository.listCallCount, 0);
+        expect(repository.listCallCount, 2);
       },
       disposeOwners: () {
         viewModel.dispose();
@@ -1293,106 +1018,138 @@ void main() {
         auth.dispose();
       },
     );
-    testOwnerUI(
-      'REF ignored failure restores retained sources and authorized feedback',
-      (tester) async {
-        repository.ignoredSourcesResult = const Result.success([
-          AdminIgnoredSource(
-            id: 12,
-            provider: 'p',
-            externalId: 'e',
-            name: 'Retained ignored',
-            ignoredAt: 'today',
-          ),
-        ]);
-        final initial = viewModel.refreshIgnoredSources();
-        await pumpCommandTurns(tester);
-        await initial;
-        viewModel.setIgnoredFilter();
-        await tester.pumpWidget(
-          MaterialApp.router(
-            scaffoldMessengerKey: $scaffoldMessengerKey,
-            localizationsDelegates: _delegates,
-            supportedLocales: _locales,
-            routerConfig: router,
-          ),
-        );
-        await tester.pumpAndSettle();
-        final pending = Completer<Result<List<AdminIgnoredSource>>>();
-        repository.pendingIgnoredList = pending;
-        await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-        await pumpCommandTurns(tester);
-        expect(find.text('Retained ignored'), findsNothing);
-        pending.complete(
-          Result.error(TestException('ignored refresh failure')),
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(find.text('Retained ignored'), findsOneWidget);
-        expect(find.text('Tutti'), findsOneWidget);
-        expect(
-          find.text('Impossibile caricare le fonti ignorate'),
-          findsOneWidget,
-        );
-        expect(find.byType(SnackBar), findsOneWidget);
-        expect(viewModel.showIgnored, isTrue);
-        expect(repository.listCallCount, 0);
-        expect(repository.ignoredListCalls, 2);
-      },
-      disposeOwners: () {
-        viewModel.dispose();
-        auth.dispose();
-      },
-    );
+    for (final compact in [false, true]) {
+      testOwnerUI(
+        'REF toolbar retains scroll subtree and admits one read '
+        'compact=$compact',
+        (tester) async {
+          tester.view
+            ..physicalSize = Size(compact ? 400 : 1000, 900)
+            ..devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          repository.listResult = Result.success([
+            sampleAdminSubmission(name: 'Retained row'),
+          ]);
+          final initial = viewModel.refreshSubmissions();
+          await pumpCommandTurns(tester);
+          await initial;
+
+          await tester.pumpWidget(
+            MaterialApp.router(
+              scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
+              routerConfig: router,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final scroll = tester.element(find.byType(NestedScrollView));
+          final row = tester.element(find.text('Retained row'));
+          final main = Completer<Result<List<AdminSubmission>>>();
+          repository.pendingList = main;
+          if (compact) {
+            await tester.tap(find.byTooltip('Altro'));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Aggiorna'));
+          } else {
+            await tester.tap(find.byTooltip('Aggiorna i contenuti'));
+          }
+          await pumpCommandTurns(tester);
+          expect(find.text('Caricamento in corso'), findsOneWidget);
+          expect(find.text('Annulla').hitTestable(), findsOneWidget);
+          expect(find.text('Tutti'), findsNothing);
+          expect(find.text('Retained row'), findsNothing);
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.byType(RefreshProgressIndicator), findsNothing);
+          expect(find.text('Area redazione').hitTestable(), findsOneWidget);
+          expect(
+            tester.element(find.byType(NestedScrollView, skipOffstage: false)),
+            same(scroll),
+          );
+          expect(
+            tester.element(find.text('Retained row', skipOffstage: false)),
+            same(row),
+          );
+          final pull = tester.widget<RefreshIndicator>(
+            find.byType(RefreshIndicator),
+          );
+          await pull
+              .onRefresh(); // Busy refusal must not join the physical read.
+          expect(repository.listCallCount, 2);
+          main.complete(repository.listResult);
+          await pumpCommandTurns(tester);
+          await tester.pumpAndSettle();
+          expect(find.text('Caricamento in corso'), findsNothing);
+          expect(
+            find.byType(FloatingActionButton).hitTestable(),
+            findsOneWidget,
+          );
+          expect(find.text('Tutti'), findsOneWidget);
+          expect(find.text('Retained row'), findsOneWidget);
+          expect(find.byType(SnackBar), findsNothing);
+          expect(router.state.uri.path, '/dashboard');
+        },
+        disposeOwners: () {
+          viewModel.dispose();
+          auth.dispose();
+        },
+      );
+    }
 
     for (final compact in [false, true]) {
-      for (final ignored in [false, true]) {
-        testOwnerUI(
-          'REF toolbar retains scroll subtree and admits only selected lane '
-          'compact=$compact ignored=$ignored',
-          (tester) async {
-            tester.view
-              ..physicalSize = Size(compact ? 400 : 1000, 900)
-              ..devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-            repository
-              ..listResult = Result.success([
-                sampleAdminSubmission(name: 'Retained row'),
-              ])
-              ..ignoredSourcesResult = const Result.success([
-                AdminIgnoredSource(
-                  id: 12,
-                  provider: 'p',
-                  externalId: 'e',
-                  name: 'Retained ignored',
-                  ignoredAt: 'today',
-                ),
-              ]);
-            final initial = ignored
-                ? viewModel.refreshIgnoredSources()
-                : viewModel.refreshSubmissions();
+      testOwnerUI(
+        'REF scrolled loading is centered and excludes retained controls '
+        'compact=$compact',
+        (tester) async {
+          tester.view
+            ..physicalSize = Size(compact ? 400 : 1000, 900)
+            ..devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final semantics = tester.ensureSemantics();
+          try {
+            repository.listResult = Result.success([
+              for (var i = 0; i < 30; i++)
+                sampleAdminSubmission(id: i + 1, name: 'Retained row $i'),
+            ]);
+            final initial = viewModel.refreshSubmissions();
             await pumpCommandTurns(tester);
             await initial;
-            if (ignored) viewModel.setIgnoredFilter();
+            viewModel.setFilter(AdminSubmissionStatus.pending);
             await tester.pumpWidget(
               MaterialApp.router(
                 scaffoldMessengerKey: $scaffoldMessengerKey,
                 localizationsDelegates: _delegates,
                 supportedLocales: _locales,
                 routerConfig: router,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: const TextScaler.linear(2),
+                    padding: const EdgeInsets.only(top: 24),
+                  ),
+                  child: child!,
+                ),
               ),
             );
             await tester.pumpAndSettle();
-            final scroll = tester.element(find.byType(NestedScrollView));
-            final row = tester.element(
-              find.text(ignored ? 'Retained ignored' : 'Retained row'),
+            await tester.drag(
+              find.byType(CustomScrollView),
+              const Offset(0, -650),
             );
+            await tester.pumpAndSettle();
+            final scroll = tester.state<NestedScrollViewState>(
+              find.byType(NestedScrollView),
+            );
+            expect(scroll.innerController.position.pixels, greaterThan(0));
+            // Expose the toolbar while retaining the inner scroll offset.
+            scroll.outerController.jumpTo(0);
+            await tester.pumpAndSettle();
+            final offset = scroll.innerController.position.pixels;
+            final filterFocus = Focus.of(tester.element(find.text('Tutti')));
+            expect(filterFocus.canRequestFocus, isTrue);
             final main = Completer<Result<List<AdminSubmission>>>();
-            final sources = Completer<Result<List<AdminIgnoredSource>>>();
-            repository
-              ..pendingList = main
-              ..pendingIgnoredList = sources;
+            repository.pendingList = main;
             if (compact) {
               await tester.tap(find.byTooltip('Altro'));
               await tester.pumpAndSettle();
@@ -1401,232 +1158,66 @@ void main() {
               await tester.tap(find.byTooltip('Aggiorna i contenuti'));
             }
             await pumpCommandTurns(tester);
-            expect(find.text('Caricamento in corso'), findsOneWidget);
-            expect(find.text('Annulla').hitTestable(), findsOneWidget);
-            expect(find.text('Tutti'), findsNothing);
+            expect(find.text('Area redazione').hitTestable(), findsOneWidget);
+            expect(find.byType(ToggleButtons), findsNothing);
+            expect(find.byType(AdminSubmissionListItem), findsNothing);
+            expect(find.bySemanticsLabel('Tutti'), findsNothing);
+            expect(find.bySemanticsLabel(RegExp('Retained row')), findsNothing);
+            expect(filterFocus.canRequestFocus, isFalse);
+            filterFocus.requestFocus();
+            await tester.pump();
+            expect(filterFocus.hasFocus, isFalse);
+            final cancel = find.text('Annulla');
+            expect(cancel.hitTestable(), findsOneWidget);
+            final cancelSemantics = tester.getSemantics(cancel);
             expect(
-              find.text(ignored ? 'Retained ignored' : 'Retained row'),
-              findsNothing,
+              cancelSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+              isTrue,
+            );
+            expect(
+              cancelSemantics.getSemanticsData().hint,
+              contains('aggiornamento può continuare'),
             );
             expect(find.byType(CircularProgressIndicator), findsOneWidget);
             expect(find.byType(RefreshProgressIndicator), findsNothing);
-            expect(find.text('Area redazione').hitTestable(), findsOneWidget);
+            final group = find
+                .ancestor(of: cancel, matching: find.byType(Column))
+                .first;
+            final appBar = tester.getRect(find.byType(AppBar));
             expect(
-              tester.element(
-                find.byType(NestedScrollView, skipOffstage: false),
+              tester.getCenter(group),
+              offsetMoreOrLessEquals(
+                Offset((compact ? 400 : 1000) / 2, (appBar.bottom + 900) / 2),
               ),
-              same(scroll),
             );
-            expect(
-              tester.element(
-                find.text(
-                  ignored ? 'Retained ignored' : 'Retained row',
-                  skipOffstage: false,
-                ),
-              ),
-              same(row),
-            );
-            final pull = tester.widget<RefreshIndicator>(
-              find.byType(RefreshIndicator),
-            );
-            await pull
-                .onRefresh(); // Busy refusal must not join the physical read.
-            expect(repository.listCallCount, ignored ? 0 : 2);
-            expect(repository.ignoredListCalls, ignored ? 2 : 0);
-            if (ignored) {
-              sources.complete(repository.ignoredSourcesResult);
-            } else {
-              main.complete(repository.listResult);
-            }
+            await tester.tap(cancel);
+            await tester.pump();
+            expect(find.text('Caricamento in corso'), findsNothing);
+            expect(find.byType(ToggleButtons), findsOneWidget);
+            expect(find.bySemanticsLabel('Tutti'), findsOneWidget);
+            expect(filterFocus.canRequestFocus, isTrue);
+            filterFocus.requestFocus();
+            await tester.pump();
+            expect(filterFocus.hasFocus, isTrue);
+            expect(scroll.innerController.position.pixels, offset);
+            expect(viewModel.filter, AdminSubmissionStatus.pending);
+            expect(viewModel.loadSnapshot.isRunning, isTrue);
+            expect(repository.listCallCount, 2);
+            main.complete(repository.listResult);
             await pumpCommandTurns(tester);
             await tester.pumpAndSettle();
-            expect(find.text('Caricamento in corso'), findsNothing);
-            expect(
-              find.byType(FloatingActionButton).hitTestable(),
-              findsOneWidget,
-            );
-            expect(find.text('Tutti'), findsOneWidget);
-            expect(
-              find.text(ignored ? 'Retained ignored' : 'Retained row'),
-              findsOneWidget,
-            );
+            expect(scroll.innerController.position.pixels, offset);
             expect(find.byType(SnackBar), findsNothing);
-            expect(router.state.uri.path, '/dashboard');
-          },
-          disposeOwners: () {
-            viewModel.dispose();
-            auth.dispose();
-          },
-        );
-      }
-    }
-
-    for (final compact in [false, true]) {
-      for (final ignored in [false, true]) {
-        testOwnerUI(
-          'REF scrolled loading is centered and excludes retained controls '
-          'compact=$compact ignored=$ignored',
-          (tester) async {
-            tester.view
-              ..physicalSize = Size(compact ? 400 : 1000, 900)
-              ..devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-            final semantics = tester.ensureSemantics();
-            try {
-              repository
-                ..listResult = Result.success([
-                  for (var i = 0; i < 30; i++)
-                    sampleAdminSubmission(id: i + 1, name: 'Retained row $i'),
-                ])
-                ..ignoredSourcesResult = Result.success([
-                  for (var i = 0; i < 30; i++)
-                    AdminIgnoredSource(
-                      id: i + 1,
-                      provider: 'p',
-                      externalId: '$i',
-                      name: 'Retained ignored $i',
-                      ignoredAt: 'today',
-                    ),
-                ]);
-              final initial = ignored
-                  ? viewModel.refreshIgnoredSources()
-                  : viewModel.refreshSubmissions();
-              await pumpCommandTurns(tester);
-              await initial;
-              if (ignored) {
-                viewModel.setIgnoredFilter();
-              } else {
-                viewModel.setFilter(AdminSubmissionStatus.pending);
-              }
-              await tester.pumpWidget(
-                MaterialApp.router(
-                  scaffoldMessengerKey: $scaffoldMessengerKey,
-                  localizationsDelegates: _delegates,
-                  supportedLocales: _locales,
-                  routerConfig: router,
-                  builder: (context, child) => MediaQuery(
-                    data: MediaQuery.of(context).copyWith(
-                      // shortcut: test ignored 2x after row fix.
-                      textScaler: TextScaler.linear(
-                        compact && ignored ? 1.3 : 2,
-                      ),
-                      padding: const EdgeInsets.only(top: 24),
-                    ),
-                    child: child!,
-                  ),
-                ),
-              );
-              await tester.pumpAndSettle();
-              await tester.drag(
-                find.byType(CustomScrollView),
-                const Offset(0, -650),
-              );
-              await tester.pumpAndSettle();
-              final scroll = tester.state<NestedScrollViewState>(
-                find.byType(NestedScrollView),
-              );
-              expect(scroll.innerController.position.pixels, greaterThan(0));
-              // Expose the toolbar while retaining the inner scroll offset.
-              scroll.outerController.jumpTo(0);
-              await tester.pumpAndSettle();
-              final offset = scroll.innerController.position.pixels;
-              final filterFocus = Focus.of(tester.element(find.text('Tutti')));
-              expect(filterFocus.canRequestFocus, isTrue);
-              final main = Completer<Result<List<AdminSubmission>>>();
-              final sources = Completer<Result<List<AdminIgnoredSource>>>();
-              repository
-                ..pendingList = main
-                ..pendingIgnoredList = sources;
-              if (compact) {
-                await tester.tap(find.byTooltip('Altro'));
-                await tester.pumpAndSettle();
-                await tester.tap(find.text('Aggiorna'));
-              } else {
-                await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-              }
-              await pumpCommandTurns(tester);
-              expect(find.text('Area redazione').hitTestable(), findsOneWidget);
-              expect(find.byType(ToggleButtons), findsNothing);
-              expect(find.byType(AdminSubmissionListItem), findsNothing);
-              expect(find.textContaining('Retained ignored'), findsNothing);
-              expect(find.bySemanticsLabel('Tutti'), findsNothing);
-              expect(
-                find.bySemanticsLabel(RegExp('Retained (row|ignored)')),
-                findsNothing,
-              );
-              expect(filterFocus.canRequestFocus, isFalse);
-              filterFocus.requestFocus();
-              await tester.pump();
-              expect(filterFocus.hasFocus, isFalse);
-              final cancel = find.text('Annulla');
-              expect(cancel.hitTestable(), findsOneWidget);
-              final cancelSemantics = tester.getSemantics(cancel);
-              expect(
-                cancelSemantics.getSemanticsData().hasAction(
-                  SemanticsAction.tap,
-                ),
-                isTrue,
-              );
-              expect(
-                cancelSemantics.getSemanticsData().hint,
-                contains('aggiornamento può continuare'),
-              );
-              expect(find.byType(CircularProgressIndicator), findsOneWidget);
-              expect(find.byType(RefreshProgressIndicator), findsNothing);
-              final group = find
-                  .ancestor(of: cancel, matching: find.byType(Column))
-                  .first;
-              final appBar = tester.getRect(find.byType(AppBar));
-              expect(
-                tester.getCenter(group),
-                offsetMoreOrLessEquals(
-                  Offset((compact ? 400 : 1000) / 2, (appBar.bottom + 900) / 2),
-                ),
-              );
-              await tester.tap(cancel);
-              await tester.pump();
-              expect(find.text('Caricamento in corso'), findsNothing);
-              expect(find.byType(ToggleButtons), findsOneWidget);
-              expect(find.bySemanticsLabel('Tutti'), findsOneWidget);
-              expect(filterFocus.canRequestFocus, isTrue);
-              filterFocus.requestFocus();
-              await tester.pump();
-              expect(filterFocus.hasFocus, isTrue);
-              expect(scroll.innerController.position.pixels, offset);
-              expect(viewModel.showIgnored, ignored);
-              expect(
-                viewModel.filter,
-                ignored ? null : AdminSubmissionStatus.pending,
-              );
-              expect(
-                ignored
-                    ? viewModel.loadIgnoredSnapshot.isRunning
-                    : viewModel.loadSnapshot.isRunning,
-                isTrue,
-              );
-              expect(repository.listCallCount, ignored ? 0 : 2);
-              expect(repository.ignoredListCalls, ignored ? 2 : 0);
-              if (ignored) {
-                sources.complete(repository.ignoredSourcesResult);
-              } else {
-                main.complete(repository.listResult);
-              }
-              await pumpCommandTurns(tester);
-              await tester.pumpAndSettle();
-              expect(scroll.innerController.position.pixels, offset);
-              expect(find.byType(SnackBar), findsNothing);
-              expect(tester.takeException(), isNull);
-            } finally {
-              semantics.dispose();
-            }
-          },
-          disposeOwners: () {
-            viewModel.dispose();
-            auth.dispose();
-          },
-        );
-      }
+            expect(tester.takeException(), isNull);
+          } finally {
+            semantics.dispose();
+          }
+        },
+        disposeOwners: () {
+          viewModel.dispose();
+          auth.dispose();
+        },
+      );
     }
 
     testOwnerUI(
@@ -1689,179 +1280,17 @@ void main() {
       },
     );
 
-    for (final ignored in [false, true]) {
-      for (final failed in [false, true]) {
-        testOwnerUI(
-          'REM A dismissal restores settled empty/error content '
-          'ignored=$ignored failed=$failed',
-          (tester) async {
-            if (ignored) viewModel.setIgnoredFilter();
-            if (failed) {
-              repository
-                ..listResult = Result.error(TestException('initial'))
-                ..ignoredSourcesResult = Result.error(TestException('initial'));
-            }
-            final initial = ignored
-                ? viewModel.refreshIgnoredSources()
-                : viewModel.refreshSubmissions();
-            await pumpCommandTurns(tester);
-            await initial;
-            await tester.pumpWidget(
-              MaterialApp.router(
-                scaffoldMessengerKey: $scaffoldMessengerKey,
-                localizationsDelegates: _delegates,
-                supportedLocales: _locales,
-                routerConfig: router,
-              ),
-            );
-            await tester.pumpAndSettle();
-            final previous = failed
-                ? (ignored
-                      ? 'Impossibile caricare le fonti ignorate'
-                      : 'Impossibile caricare i contributi')
-                : (ignored
-                      ? 'Nessuna fonte ignorata'
-                      : 'Nessun contributo da mostrare');
-            expect(find.text(previous), findsOneWidget);
-            final main = Completer<Result<List<AdminSubmission>>>();
-            final sources = Completer<Result<List<AdminIgnoredSource>>>();
-            repository
-              ..pendingList = main
-              ..pendingIgnoredList = sources;
-            await tester.tap(find.byTooltip('Aggiorna i contenuti'));
-            await pumpCommandTurns(tester);
-            expect(find.text('Caricamento in corso'), findsOneWidget);
-            await tester.tap(find.text('Annulla'));
-            await tester.pump();
-            expect(find.byType(CircularProgressIndicator), findsNothing);
-            expect(find.text('Tutti').hitTestable(), findsOneWidget);
-            expect(find.text(previous), findsOneWidget);
-            expect(
-              ignored
-                  ? viewModel.loadIgnoredSnapshot.isRunning
-                  : viewModel.loadSnapshot.isRunning,
-              isTrue,
-            );
-            expect(ignored ? sources.isCompleted : main.isCompleted, isFalse);
-            if (failed) {
-              await tester.tap(find.text('Riprova'));
-              await pumpCommandTurns(tester);
-            }
-            expect(repository.listCallCount, ignored ? 0 : 2);
-            expect(repository.ignoredListCalls, ignored ? 2 : 0);
-            if (ignored) {
-              sources.complete(
-                failed
-                    ? const Result.success([
-                        AdminIgnoredSource(
-                          id: 12,
-                          provider: 'p',
-                          externalId: 'e',
-                          name: 'New source',
-                          ignoredAt: 'today',
-                        ),
-                      ])
-                    : Result.error(TestException('manual terminal')),
-              );
-            } else {
-              main.complete(
-                failed
-                    ? Result.success([sampleAdminSubmission(name: 'New row')])
-                    : Result.error(TestException('manual terminal')),
-              );
-            }
-            await pumpCommandTurns(tester);
-            await tester.pumpAndSettle();
-            expect(
-              find.text(
-                failed
-                    ? (ignored ? 'New source' : 'New row')
-                    : (ignored
-                          ? 'Impossibile caricare le fonti ignorate'
-                          : 'Impossibile caricare i contributi'),
-              ),
-              findsOneWidget,
-            );
-            expect(find.byType(CircularProgressIndicator), findsNothing);
-            expect(find.byType(SnackBar), findsNothing);
-            // A later automatic read must still get ordinary loading semantics.
-            if (ignored) {
-              repository
-                ..pendingIgnoredList = null
-                ..ignoredSourcesResult = const Result.success([]);
-            } else {
-              repository
-                ..pendingList = null
-                ..listResult = const Result.success([]);
-            }
-            final empty = ignored
-                ? viewModel.refreshIgnoredSources()
-                : viewModel.refreshSubmissions();
-            await pumpCommandTurns(tester);
-            await empty;
-            final automaticMain = Completer<Result<List<AdminSubmission>>>();
-            final automaticSources =
-                Completer<Result<List<AdminIgnoredSource>>>();
-            repository
-              ..pendingList = automaticMain
-              ..pendingIgnoredList = automaticSources;
-            final automatic = ignored
-                ? viewModel.refreshIgnoredSources()
-                : viewModel.refreshSubmissions();
-            await pumpCommandTurns(tester);
-            expect(find.byType(CircularProgressIndicator), findsOneWidget);
-            expect(find.text('Annulla'), findsNothing);
-            if (ignored) {
-              automaticSources.complete(
-                Result.error(TestException('terminal')),
-              );
-            } else {
-              automaticMain.complete(Result.error(TestException('terminal')));
-            }
-            await pumpCommandTurns(tester);
-            await automatic;
-            await tester.pumpAndSettle();
-            expect(
-              find.text(
-                ignored
-                    ? 'Impossibile caricare le fonti ignorate'
-                    : 'Impossibile caricare i contributi',
-              ),
-              findsOneWidget,
-            );
-          },
-          disposeOwners: () {
-            viewModel.dispose();
-            auth.dispose();
-          },
-        );
-      }
-    }
-
-    for (final oldFirst in [false, true]) {
+    for (final failed in [false, true]) {
       testOwnerUI(
-        'REM B second real pull admits independent lane oldFirst=$oldFirst',
+        'REM A dismissal restores settled empty/error content '
+        'failed=$failed',
         (tester) async {
-          repository
-            ..listResult = Result.success([
-              for (var i = 0; i < 30; i++)
-                sampleAdminSubmission(id: i + 1, name: 'Retained row $i'),
-            ])
-            ..ignoredSourcesResult = Result.success([
-              for (var i = 0; i < 30; i++)
-                AdminIgnoredSource(
-                  id: i + 1,
-                  provider: 'p',
-                  externalId: '$i',
-                  name: 'Source $i',
-                  ignoredAt: 'today',
-                ),
-            ]);
-          final initialMain = viewModel.refreshSubmissions();
-          final initialIgnored = viewModel.refreshIgnoredSources();
+          if (failed) {
+            repository.listResult = Result.error(TestException('initial'));
+          }
+          final initial = viewModel.refreshSubmissions();
           await pumpCommandTurns(tester);
-          await initialMain;
-          await initialIgnored;
+          await initial;
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
@@ -1871,112 +1300,61 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final nested = tester.state<NestedScrollViewState>(
-            find.byType(NestedScrollView),
-          );
+          final previous = failed
+              ? 'Impossibile caricare i contributi'
+              : 'Nessun contributo da mostrare';
+          expect(find.text(previous), findsOneWidget);
           final main = Completer<Result<List<AdminSubmission>>>();
           repository.pendingList = main;
-          // Observe the actual gesture callback without changing its Future.
-          final element = tester.element(find.byType(RefreshIndicator));
-          final indicator = tester.widget<RefreshIndicator>(
-            find.byType(RefreshIndicator),
-          );
-          Future<void>? callback;
-          tester.binding.buildOwner!.buildScope(element, () {
-            element.update(
-              RefreshIndicator.noSpinner(
-                key: indicator.key,
-                notificationPredicate: indicator.notificationPredicate,
-                onRefresh: () => callback = indicator.onRefresh(),
-                child: indicator.child,
-              ),
-            );
-          });
-          await tester.drag(
-            find.byType(CustomScrollView),
-            const Offset(0, 300),
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(find.byTooltip('Aggiorna i contenuti'));
           await pumpCommandTurns(tester);
-          expect(callback, isNotNull);
-          var originalSettled = false;
-          unawaited(callback!.then((_) => originalSettled = true));
-          expect(repository.listCallCount, 2);
+          expect(find.text('Caricamento in corso'), findsOneWidget);
           await tester.tap(find.text('Annulla'));
           await tester.pump();
-          expect(originalSettled, isFalse);
-          expect(viewModel.startSelectedLaneRefresh(), isNull);
-          await tester.drag(
-            find.byType(CustomScrollView),
-            const Offset(0, -500),
-          );
-          await tester.pumpAndSettle();
-          final offset = nested.innerController.position.pixels;
-          expect(offset, greaterThan(0));
-          await tester.ensureVisible(find.text('Fonti ignorate'));
-          await tester.tap(find.text('Fonti ignorate'));
-          await pumpCommandTurns(tester);
-          await tester.pumpAndSettle();
-          expect(repository.ignoredListCalls, 2);
-          expect(viewModel.showIgnored, isTrue);
-          expect(
-            tester.state<NestedScrollViewState>(find.byType(NestedScrollView)),
-            same(nested),
-          );
-          expect(nested.innerController.position.pixels, offset);
-          final sources = Completer<Result<List<AdminIgnoredSource>>>();
-          repository.pendingIgnoredList = sources;
-          // Return to the pull edge after the filter's horizontal scroll.
-          nested.innerController.jumpTo(0);
-          nested.outerController.jumpTo(0);
-          await tester.pumpAndSettle();
-          await tester.drag(
-            find.byType(CustomScrollView),
-            const Offset(0, 300),
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.pump(const Duration(milliseconds: 300));
-          await pumpCommandTurns(tester);
-          expect(repository.ignoredListCalls, 3);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(find.text('Tutti').hitTestable(), findsOneWidget);
+          expect(find.text(previous), findsOneWidget);
           expect(viewModel.loadSnapshot.isRunning, isTrue);
-          expect(viewModel.loadIgnoredSnapshot.isRunning, isTrue);
-          expect(originalSettled, isFalse);
-          expect(find.text('Caricamento in corso'), findsOneWidget);
-          final second = tester
-              .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
-              .show();
-          var secondSettled = false;
-          unawaited(second.then((_) => secondSettled = true));
-          if (oldFirst) {
-            main.complete(Result.error(TestException('obsolete')));
-            await pumpCommandTurns(tester);
-            expect(originalSettled, isTrue);
-            expect(secondSettled, isFalse);
-            expect(find.text('Caricamento in corso'), findsOneWidget);
-            expect(find.byType(SnackBar), findsNothing);
-          }
-          sources.complete(const Result.success([]));
-          await pumpCommandTurns(tester);
-          await second;
-          await tester.pumpAndSettle();
-          expect(secondSettled, isTrue);
-          expect(find.text('Nessuna fonte ignorata'), findsOneWidget);
-          expect(find.text('Caricamento in corso'), findsNothing);
-          if (!oldFirst) {
-            expect(originalSettled, isFalse);
-            main.complete(
-              Result.success([sampleAdminSubmission(name: 'Late row')]),
-            );
+          expect(main.isCompleted, isFalse);
+          if (failed) {
+            await tester.tap(find.text('Riprova'));
             await pumpCommandTurns(tester);
           }
-          await callback;
-          await tester.pumpAndSettle();
-          expect(originalSettled, isTrue);
-          expect(viewModel.showIgnored, isTrue);
-          expect(find.byType(SnackBar), findsNothing);
           expect(repository.listCallCount, 2);
-          expect(repository.ignoredListCalls, 3);
+          main.complete(
+            failed
+                ? Result.success([sampleAdminSubmission(name: 'New row')])
+                : Result.error(TestException('manual terminal')),
+          );
+          await pumpCommandTurns(tester);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(failed ? 'New row' : 'Impossibile caricare i contributi'),
+            findsOneWidget,
+          );
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(find.byType(SnackBar), findsNothing);
+          // A later automatic read must still get ordinary loading semantics.
+          repository
+            ..pendingList = null
+            ..listResult = const Result.success([]);
+          final empty = viewModel.refreshSubmissions();
+          await pumpCommandTurns(tester);
+          await empty;
+          final automaticMain = Completer<Result<List<AdminSubmission>>>();
+          repository.pendingList = automaticMain;
+          final automatic = viewModel.refreshSubmissions();
+          await pumpCommandTurns(tester);
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.text('Annulla'), findsNothing);
+          automaticMain.complete(Result.error(TestException('terminal')));
+          await pumpCommandTurns(tester);
+          await automatic;
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Impossibile caricare i contributi'),
+            findsOneWidget,
+          );
         },
         disposeOwners: () {
           viewModel.dispose();
@@ -2046,11 +1424,11 @@ void main() {
             expect(find.text('Retained row'), findsOneWidget);
             expect(find.text('Tutti').hitTestable(), findsOneWidget);
             expect(viewModel.loadSnapshot.isRunning, isTrue);
-            expect(viewModel.canRefreshSelectedLane, isFalse);
+            expect(viewModel.canRefresh, isFalse);
             expect(pending.isCompleted, isFalse);
             expect(pullSettled, isFalse);
-            // Both admission routes must refuse a second read of the busy lane.
-            expect(viewModel.startSelectedLaneRefresh(), isNull);
+            // Both admission routes must refuse a second read while one runs.
+            expect(viewModel.startRefresh(), isNull);
             await tester
                 .widget<RefreshIndicator>(find.byType(RefreshIndicator))
                 .onRefresh();
@@ -2225,13 +1603,11 @@ void main() {
     );
     for (final pull in [false, true]) {
       testOwnerUI(
-        'REF old lane completion cannot remove newer progress pull=$pull',
+        'REF a dismissal of an earlier wait cannot remove newer progress '
+        'pull=$pull',
         (tester) async {
           final main = Completer<Result<List<AdminSubmission>>>();
-          final ignored = Completer<Result<List<AdminIgnoredSource>>>();
-          repository
-            ..pendingList = main
-            ..pendingIgnoredList = ignored;
+          repository.pendingList = main;
           await tester.pumpWidget(
             MaterialApp.router(
               scaffoldMessengerKey: $scaffoldMessengerKey,
@@ -2258,36 +1634,25 @@ void main() {
               .onPressed!;
           await tester.tap(find.text('Annulla'));
           await tester.pump();
-          await tester.ensureVisible(find.text('Fonti ignorate'));
-          await tester.tap(find.text('Fonti ignorate'));
-          await pumpCommandTurns(tester);
           expect(viewModel.loadSnapshot.isRunning, isTrue);
-          expect(viewModel.loadIgnoredSnapshot.isRunning, isTrue);
           await tester
               .widget<RefreshIndicator>(find.byType(RefreshIndicator))
               .onRefresh();
+          expect(repository.listCallCount, 1);
           expect(find.text('Caricamento in corso'), findsNothing);
-          ignored.complete(const Result.success([]));
+          main.complete(Result.error(TestException('dismissed read')));
           await pumpCommandTurns(tester);
-          repository.pendingIgnoredList =
-              Completer<Result<List<AdminIgnoredSource>>>();
-          tester
-              .state<NestedScrollViewState>(find.byType(NestedScrollView))
-              .outerController
-              .jumpTo(0);
-          await tester.pump();
+          await tester.pumpAndSettle();
+          expect(find.byType(SnackBar), findsNothing);
+          final newer = Completer<Result<List<AdminSubmission>>>();
+          repository.pendingList = newer;
           await tester.tap(find.byTooltip('Aggiorna i contenuti'));
           await pumpCommandTurns(tester);
-          expect(repository.listCallCount, 1);
-          expect(repository.ignoredListCalls, 2);
+          expect(repository.listCallCount, 2);
           staleDismiss();
           await tester.pump();
           expect(find.text('Caricamento in corso'), findsOneWidget);
-          main.complete(Result.error(TestException('obsolete lane')));
-          await pumpCommandTurns(tester);
-          expect(find.text('Caricamento in corso'), findsOneWidget);
-          expect(find.byType(SnackBar), findsNothing);
-          repository.pendingIgnoredList!.complete(const Result.success([]));
+          newer.complete(const Result.success([]));
           await pumpCommandTurns(tester);
           await tester.pumpAndSettle();
           expect(find.text('Caricamento in corso'), findsNothing);
@@ -2375,98 +1740,69 @@ void main() {
       },
     );
     for (final failedInitial in [false, true]) {
-      for (final ignored in [false, true]) {
-        testOwnerUI(
-          'REF empty/error lane pull hides placeholders '
-          'ignored=$ignored failedInitial=$failedInitial',
-          (tester) async {
-            tester.view
-              ..physicalSize = const Size(400, 800)
-              ..devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-            if (ignored) viewModel.setIgnoredFilter();
-            if (failedInitial) {
-              repository
-                ..listResult = Result.error(TestException('initial failure'))
-                ..ignoredSourcesResult = Result.error(
-                  TestException('initial failure'),
-                );
-              final initial = ignored
-                  ? viewModel.refreshIgnoredSources()
-                  : viewModel.refreshSubmissions();
-              await pumpCommandTurns(tester);
-              await initial;
-            }
-            final main = Completer<Result<List<AdminSubmission>>>();
-            final sources = Completer<Result<List<AdminIgnoredSource>>>();
-            repository
-              ..pendingList = main
-              ..pendingIgnoredList = sources;
-            await tester.pumpWidget(
-              MaterialApp.router(
-                scaffoldMessengerKey: $scaffoldMessengerKey,
-                localizationsDelegates: _delegates,
-                supportedLocales: _locales,
-                routerConfig: router,
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: const TextScaler.linear(2)),
-                  child: child!,
-                ),
+      testOwnerUI(
+        'REF empty/error pull hides placeholders '
+        'failedInitial=$failedInitial',
+        (tester) async {
+          tester.view
+            ..physicalSize = const Size(400, 800)
+            ..devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          if (failedInitial) {
+            repository.listResult = Result.error(
+              TestException('initial failure'),
+            );
+            final initial = viewModel.refreshSubmissions();
+            await pumpCommandTurns(tester);
+            await initial;
+          }
+          final main = Completer<Result<List<AdminSubmission>>>();
+          repository.pendingList = main;
+          await tester.pumpWidget(
+            MaterialApp.router(
+              scaffoldMessengerKey: $scaffoldMessengerKey,
+              localizationsDelegates: _delegates,
+              supportedLocales: _locales,
+              routerConfig: router,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(2)),
+                child: child!,
               ),
-            );
-            await tester.pumpAndSettle();
-            await tester.drag(
-              find.byType(CustomScrollView),
-              const Offset(0, 300),
-            );
-            await tester.pump(const Duration(milliseconds: 300));
-            await tester.pump(const Duration(milliseconds: 300));
-            await pumpCommandTurns(tester);
-            expect(find.byType(RefreshProgressIndicator), findsNothing);
-            expect(find.byType(CircularProgressIndicator), findsOneWidget);
-            expect(find.text('Annulla').hitTestable(), findsOneWidget);
-            expect(find.text('Tutti'), findsNothing);
-            expect(find.text('Nessun contributo da mostrare'), findsNothing);
-            expect(find.text('Nessuna fonte ignorata'), findsNothing);
-            expect(
-              find.text('Impossibile caricare le fonti ignorate'),
-              findsNothing,
-            );
-            expect(
-              find.text('Impossibile caricare i contributi'),
-              findsNothing,
-            );
-            expect(find.text('Riprova'), findsNothing);
-            expect(find.text('Caricamento in corso...'), findsNothing);
-            expect(find.text('Caricamento fonti ignorate...'), findsNothing);
-            expect(find.text('Caricamento in corso'), findsOneWidget);
-            expect(
-              repository.listCallCount,
-              ignored ? 0 : (failedInitial ? 2 : 1),
-            );
-            expect(
-              repository.ignoredListCalls,
-              ignored ? (failedInitial ? 2 : 1) : 0,
-            );
-            if (ignored) {
-              sources.complete(const Result.success([]));
-            } else {
-              main.complete(const Result.success([]));
-            }
-            await pumpCommandTurns(tester);
-            await tester.pumpAndSettle();
-            expect(find.byType(RefreshProgressIndicator), findsNothing);
-            expect(find.byType(SnackBar), findsNothing);
-          },
-          disposeOwners: () {
-            viewModel.dispose();
-            auth.dispose();
-          },
-        );
-      }
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, 300),
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 300));
+          await pumpCommandTurns(tester);
+          expect(find.byType(RefreshProgressIndicator), findsNothing);
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(find.text('Annulla').hitTestable(), findsOneWidget);
+          expect(find.text('Tutti'), findsNothing);
+          expect(find.text('Nessun contributo da mostrare'), findsNothing);
+          expect(find.text('Impossibile caricare i contributi'), findsNothing);
+          expect(find.text('Riprova'), findsNothing);
+          expect(find.text('Caricamento in corso...'), findsNothing);
+          expect(find.text('Caricamento in corso'), findsOneWidget);
+          expect(repository.listCallCount, failedInitial ? 2 : 1);
+          main.complete(const Result.success([]));
+          await pumpCommandTurns(tester);
+          await tester.pumpAndSettle();
+          expect(find.byType(RefreshProgressIndicator), findsNothing);
+          expect(find.byType(SnackBar), findsNothing);
+        },
+        disposeOwners: () {
+          viewModel.dispose();
+          auth.dispose();
+        },
+      );
     }
   });
 }

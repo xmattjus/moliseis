@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart' show ImagePicker;
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
@@ -17,7 +17,7 @@ import 'fake_repositories.dart';
 import 'mock_logger.dart';
 
 /// Work an Editor can leave physically pending when it is retired.
-enum EarlierWork { candidates, preview, reject, load }
+enum EarlierWork { deletePhoto, reject, load }
 
 /// How controlled repository work ends.
 enum WorkOutcome { success, expected, raw }
@@ -31,8 +31,7 @@ final class AdminEditorReopenFixture {
   late MockLogger logger;
 
   // Lazy: a test must create its requests inside its own fake-async zone.
-  late final candidates = Completer<Result<AdminEventCandidates>>();
-  late final preview = Completer<Result<AdminEventMergePreview>>();
+  late final deletePhoto = Completer<Result<void>>();
   late final reject = Completer<Result<void>>();
   late final load = Completer<Result<AdminSubmission>>();
 
@@ -52,30 +51,26 @@ final class AdminEditorReopenFixture {
   bool get editorOpen =>
       find.byType(AdminSubmissionEditorRoute).evaluate().isNotEmpty;
 
-  AdminSubmission detail(int id, {String? name, bool external = false}) =>
-      sampleAdminSubmission(
-        id: id,
-        name: name ?? 'Detail $id',
-        description: null,
-        startDate: DateTime.utc(2026, 9, 20, 10),
-        externalEvent: external
-            ? AdminExternalEvent(
-                recordId: 5,
-                snapshotHash: 'hash',
-                snapshotVersion: 1,
-                snapshot: const {},
-                mode: AdminExternalEventMode.update,
-                eventId: 42,
-              )
-            : null,
-        modifiedAtToken: '2026-08-20T00:00:00.123456Z',
-      );
+  AdminSubmission detail(int id, {String? name}) => sampleAdminSubmission(
+    id: id,
+    name: name ?? 'Detail $id',
+    description: null,
+    startDate: DateTime.utc(2026, 9, 20, 10),
+    assets: [
+      const AdminSubmissionAsset(
+        id: 7,
+        url: 'https://example.com/asset.jpg',
+        width: 1,
+        height: 1,
+      ),
+    ],
+    modifiedAtToken: '2026-08-20T00:00:00.123456Z',
+  );
 
   /// Mounts the authorized Dashboard. A [zone] owns commands whose assertions
   /// must surface uncaught without failing the test zone.
   Future<void> start(
     WidgetTester tester, {
-    bool external = false,
     ImagePicker? imagePicker,
     Zone? zone,
     ThemeData? theme,
@@ -86,9 +81,7 @@ final class AdminEditorReopenFixture {
       () => AdminSaveRouteHarness(imagePicker: imagePicker),
     );
     for (final id in [1, 2, 3]) {
-      harness.repository.getByIdResults[id] = Result.success(
-        detail(id, external: external),
-      );
+      harness.repository.getByIdResults[id] = Result.success(detail(id));
     }
     harness.repository.listResult = Result.success([
       for (final id in [1, 2, 3])
@@ -141,13 +134,9 @@ final class AdminEditorReopenFixture {
     final activation = owner.activation;
     final repository = harness.repository;
     switch (work) {
-      case EarlierWork.candidates:
-        repository.onEventCandidates = (_, _, _) => candidates.future;
-        expect(owner.requestFindCandidates(activation: activation), isTrue);
-      case EarlierWork.preview:
-        repository.pendingPreview = preview;
-        owner.selectTargetEvent(42, activation: activation);
-        expect(owner.requestPreview(activation: activation), isTrue);
+      case EarlierWork.deletePhoto:
+        repository.pendingDeleteAsset = deletePhoto;
+        expect(owner.requestDeleteAsset(7, activation: activation), isTrue);
       case EarlierWork.reject:
         repository.pendingReject = reject;
         expect(owner.requestReject(activation: activation), isTrue);
@@ -156,8 +145,7 @@ final class AdminEditorReopenFixture {
     }
     await frames(tester);
     expect(switch (work) {
-      EarlierWork.candidates => repository.candidateCalls,
-      EarlierWork.preview => repository.previewCalls,
+      EarlierWork.deletePhoto => repository.deleteAssetCalls,
       EarlierWork.reject => repository.rejectIds,
       EarlierWork.load => reads,
     }, hasLength(1));
@@ -168,21 +156,8 @@ final class AdminEditorReopenFixture {
     void end<T>(Completer<Result<T>> request, T value) =>
         complete(request, outcome, value);
     switch (work) {
-      case EarlierWork.candidates:
-        end(
-          candidates,
-          AdminEventCandidates(events: const [], pendingWarnings: const []),
-        );
-      case EarlierWork.preview:
-        end(
-          preview,
-          AdminEventMergePreview(
-            targetEventId: 42,
-            submissionVersionToken: 'submission',
-            eventVersionToken: 'event',
-            groups: const [],
-          ),
-        );
+      case EarlierWork.deletePhoto:
+        end<void>(deletePhoto, null);
       case EarlierWork.reject:
         end<void>(reject, null);
       case EarlierWork.load:
