@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for the motivation. #69 is the authority for the invariants, and the archived [2A design](../archive/2026-12-30-submission-image-hygiene/design.md) for the guarantees kept here, above all its section "Contract with changes 3, 4 and the historical-images change". The current code sets these constraints:
+See proposal.md for the motivation. #69 is the authority for the invariants, and the archived [2A design](../2026-12-30-submission-image-hygiene/design.md) for the guarantees kept here, above all its section "Contract with changes 3, 4 and the historical-images change". The current code sets these constraints:
 
 - **References are URL text**, in `media.url` and `submissions_assets.url`. The only runtime writer that puts an existing URL in a new row is `promote_content_submission`. It locks the submission, then copies the URLs of its assets into `media`.
 - **No supported path can replace a historical row.** `add_submission_assets` and `delete_submission_asset` refuse a submission that is not pending, and nothing updates `media`.

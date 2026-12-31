@@ -53,7 +53,7 @@ A replacement SHALL be made only from a saved file proven to be the stored origi
 - **THEN** no copy is made from it
 
 ### Requirement: Historical references are replaced atomically
-The rows of one submission that use an original, with the media it was promoted to, SHALL be replaced in one transaction under the lock that promotion takes. It SHALL write only if every current row, URL and parent is as planned. Apart from a missing receipt, only the image URL, dimensions and type SHALL change. Media that no submission explains SHALL be replaced in the same way under their own locks.
+The rows of one submission that use an original, with the media it was promoted to, SHALL be replaced in one transaction under the lock that promotion takes. It SHALL write only if every current row, URL and parent is as planned. Only the image URL, dimensions, type, a missing receipt and the `modified_at` of `media`, which Sync needs, SHALL change. Media that no submission explains SHALL be replaced in the same way under their own locks.
 
 #### Scenario: Published photo replaced
 - **WHEN** the references of an accepted submission and its published media are replaced
