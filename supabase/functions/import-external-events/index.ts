@@ -338,13 +338,15 @@ export async function recoverImportedImages(
   };
 }
 
+/** For the operator who still has to decide: a final submission is never changed. */
 async function appendAssetFailureNote(
   admin: SupabaseClient<Database>,
   submissionId: number,
 ): Promise<"confirmed" | "unconfirmed"> {
   try {
     const { data, error } = await admin.from("content_submissions")
-      .select("internal_notes").eq("id", submissionId).single().retry(false);
+      .select("internal_notes").eq("id", submissionId).eq("status", "pending")
+      .single().retry(false);
     if (
       error || !data ||
       (data.internal_notes !== null && typeof data.internal_notes !== "string")
@@ -354,9 +356,10 @@ async function appendAssetFailureNote(
     const previous = data.internal_notes;
     const warning =
       "Warning: image import failed; inspect current assets before adding an image manually";
+    // Also on the write: a decision can commit after the read.
     let update = admin.from("content_submissions").update({
       internal_notes: previous ? `${previous}\n${warning}` : warning,
-    }).eq("id", submissionId);
+    }).eq("id", submissionId).eq("status", "pending");
     update = previous === null
       ? update.is("internal_notes", null)
       : update.eq("internal_notes", previous);

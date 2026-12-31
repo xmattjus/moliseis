@@ -1,13 +1,16 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Database } from "../functions/_shared/database.types.ts";
 import {
+  importObservedAssets,
   importSourceAssetIfEligible,
   recoverImportedImages,
 } from "../functions/import-external-events/index.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import type { Row, RowList, Sql } from "npm:postgres@3.4.5";
 import {
+  committed,
   connect,
+  type Fixture,
   ingest,
   serviceClient as assetClient,
   type Source,
@@ -612,6 +615,174 @@ Deno.test("M7 finalization after source upload claim cleans orphan and keeps irr
       0,
     );
   }));
+
+const imageWarning =
+  "Warning: image import failed; inspect current assets before adding an image manually";
+type Decision = "rejected" | "accepted";
+async function finalize({ sql, userId }: Fixture, id: string, to: Decision) {
+  if (to === "accepted") {
+    const [promotion] =
+      await sql`select outcome from public.promote_content_submission(${id},'event',${userId})`;
+    assertEquals(promotion.outcome, "created");
+  } else {
+    await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${id}`;
+  }
+}
+/**
+ * The whole image step of a run, for a submission whose image fails and for the
+ * next one, whose image must arrive all the same. `afterNoteRead` runs between
+ * the read and the write of the failure note.
+ */
+async function importFailingAsset(
+  { sql, userId, provider, city }: Fixture,
+  steps: {
+    upload: (id: string) => Promise<typeof uploadedFixture>;
+    afterNoteRead?: (id: string) => Promise<unknown>;
+  },
+) {
+  const sources = [
+    await ingest(sql, userId, { provider, city }),
+    await ingest(sql, userId, { provider, city }),
+  ];
+  const [id, nextId] = sources.map((source) => String(source.submission_id));
+  await sql`update public.content_submissions set category='experience',latitude=41,longitude=14 where id=${id}`;
+  const client = assetClient(async (input, init) => {
+    const response = await fetch(input, init);
+    if (
+      init?.method === "GET" &&
+      new URL(String(input)).pathname === "/rest/v1/content_submissions"
+    ) await steps.afterNoteRead?.(id);
+    return response;
+  });
+  const destroyed: string[] = [];
+  let uploads = 0;
+  const report = await importObservedAssets(
+    client,
+    sources.map((source, index) => ({
+      event: {
+        provider: "eventimolise" as const,
+        externalId: source.external_id,
+        occurrenceKey: null,
+        allDay: false,
+        sourceId: index + 1,
+        sourceUrl: "https://eventimolise.it/event",
+        name: "Concerto",
+        city,
+        startDate: "2026-10-02T10:00:00Z",
+        endDate: null,
+        internalNotes: "",
+        imageUrl,
+      },
+      observation: {
+        submission_id: Number(source.submission_id),
+        created: false,
+      },
+    })),
+    cloudinaryFixture,
+    {
+      uploadRemoteImage: () =>
+        uploads++ === 0 ? steps.upload(id) : Promise.resolve(uploadedFixture),
+      destroyCloudinaryImage: ({ publicId }) => {
+        destroyed.push(publicId);
+        return Promise.resolve();
+      },
+    },
+  );
+  const [submission] =
+    await sql`select status, internal_notes, source_asset_import_claimed_at is not null as claimed,
+      (select count(*)::int from public.submissions_assets where content_submission_id=s.id) as assets
+    from public.content_submissions s where id=${id}`;
+  const [image] =
+    await sql`select public_id, state from public.external_event_image_uploads where content_submission_id=${id}`;
+  // The failure of the first image never stops the next one.
+  assertEquals([report.assets_uploaded, report.assets_failed], [1, 1]);
+  assertEquals(
+    (await sql`select count(*)::int as count from public.submissions_assets where content_submission_id=${nextId}`)[
+      0
+    ].count,
+    1,
+  );
+  return { report, submission: { ...submission }, image, destroyed };
+}
+
+for (const decision of ["rejected", "accepted"] as const) {
+  Deno.test(`a submission ${decision} during its image upload gets no failure note`, () =>
+    committed(async (fixture) => {
+      const { report, submission, image, destroyed } = await importFailingAsset(
+        fixture,
+        {
+          upload: async (id) => {
+            await finalize(fixture, id, decision);
+            return uploadedFixture;
+          },
+        },
+      );
+      assertEquals(submission, {
+        status: decision,
+        internal_notes: "Imported fixture",
+        claimed: true,
+        assets: 0,
+      });
+      assertEquals(destroyed, [image.public_id]);
+      assertEquals(image.state, "destroyed");
+      const [error] = report.errors;
+      assertEquals(
+        [error.phase, error.outcome, error.cleanup, error.note, error.message],
+        [
+          "association",
+          "rejected",
+          "confirmed",
+          "unconfirmed",
+          "Asset association rejected: not_pending",
+        ],
+      );
+    }));
+}
+
+for (
+  const between of ["nothing", "another note", "rejected", "accepted"] as const
+) {
+  Deno.test(`a failure note after a failed upload, with ${between} between its read and its write`, () =>
+    committed(async (fixture) => {
+      const { report, submission, image, destroyed } = await importFailingAsset(
+        fixture,
+        {
+          upload: () => Promise.reject(new Error("Source unavailable")),
+          afterNoteRead: async (id) => {
+            if (between === "another note") {
+              await fixture
+                .sql`update public.content_submissions set internal_notes='Written by the operator' where id=${id}`;
+            } else if (between !== "nothing") {
+              await finalize(fixture, id, between);
+            }
+          },
+        },
+      );
+      const final = between === "rejected" || between === "accepted";
+      assertEquals(submission, {
+        status: final ? between : "pending",
+        internal_notes: between === "nothing"
+          ? `Imported fixture\n${imageWarning}`
+          : between === "another note"
+          ? "Written by the operator"
+          : "Imported fixture",
+        claimed: true,
+        assets: 0,
+      });
+      // Without an answer the image may exist, so a later run looks for it.
+      assertEquals([destroyed, image.state], [[], "started"]);
+      const [error] = report.errors;
+      assertEquals(
+        [error.phase, error.outcome, error.note, error.message],
+        [
+          "upload",
+          "failed",
+          between === "nothing" ? "confirmed" : "unconfirmed",
+          "Cloudinary upload failed",
+        ],
+      );
+    }));
+}
 
 async function reobserveAssetSource(
   sql: Sql,
