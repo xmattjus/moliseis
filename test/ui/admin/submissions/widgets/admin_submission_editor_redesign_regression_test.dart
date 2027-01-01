@@ -2,7 +2,6 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_location_editor.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
@@ -98,10 +97,7 @@ void main() {
     (tester) async {
       harness = AdminSaveRouteHarness();
       harness.repository.getByIdResults[1] = Result.success(
-        sampleAdminSubmission(
-          modifiedAtToken: '2026-08-20T00:00:00.123456Z',
-          targetEventId: 42,
-        ),
+        sampleAdminSubmission(modifiedAtToken: '2026-08-20T00:00:00.123456Z'),
       );
       await tester.binding.setSurfaceSize(const Size(600, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -129,7 +125,7 @@ void main() {
       expect(harness.repository.updateInputs, isEmpty);
       expect(harness.owner.startCalendarDate, EventCalendarDate(2026, 3, 29));
       expect(harness.owner.startClockTime, isNull);
-      expect(find.text('Collega a evento'), findsNothing);
+      expect(harness.repository.promoteCalls, isEmpty);
       expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
       expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('admin_validation_feedback')));
@@ -263,167 +259,6 @@ void main() {
     expect(harness.repository.updateInputs, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
-  for (final width in [320.0, 1200.0]) {
-    testOwnerUI(
-      'overwrite warning and review action remain hit-testable at $width',
-      (tester) async {
-        harness = AdminSaveRouteHarness();
-        final longValue = List.filled(
-          40,
-          'proposta lunga da verificare',
-        ).join(' ');
-        harness.repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            modifiedAtToken: '2026-08-20T00:00:00.123456Z',
-            startDate: DateTime.utc(2026, 3, 29, 0, 30),
-            externalEvent: AdminExternalEvent(
-              recordId: 12,
-              snapshotHash: 'source-hash',
-              snapshotVersion: 1,
-              snapshot: const {'name': 'Proposta non pubblicata'},
-              mode: AdminExternalEventMode.update,
-              eventId: 42,
-            ),
-            targetEventId: 42,
-          ),
-        );
-        harness.repository.previewResult = Result.success(
-          AdminEventMergePreview(
-            targetEventId: 42,
-            submissionVersionToken: 'opaque-submission',
-            eventVersionToken: 'opaque-event',
-            groups: [
-              AdminEventMergeGroup(
-                name: 'description',
-                providerChanged: true,
-                moderatorChanged: false,
-                apply: true,
-                overwrite: true,
-                base: {'description': 'base'},
-                source: {'description': longValue},
-                moderated: {'description': longValue},
-                current: {'description': 'current $longValue'},
-              ),
-            ],
-          ),
-        );
-        await tester.binding.setSurfaceSize(Size(width, 600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        await harness.openEditor(tester, target: 1);
-        expect(
-          harness.owner.requestPreview(activation: harness.owner.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-
-        expect(
-          find.byKey(const ValueKey('admin_overwrite_warning')).hitTestable(),
-          findsOneWidget,
-        );
-        expect(
-          find.text('Esamina sovrascritture').hitTestable(),
-          findsOneWidget,
-        );
-        expect(
-          find.text('Applica aggiornamento').hitTestable(),
-          findsOneWidget,
-        );
-        expect(harness.repository.applyCalls, isEmpty);
-        final obsoleteReview = tester
-            .widget<TextButton>(
-              find.widgetWithText(TextButton, 'Esamina sovrascritture'),
-            )
-            .onPressed!;
-        final obsoleteApply = tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Applica aggiornamento'),
-            )
-            .onPressed!;
-        await tester.tap(find.text('Esamina sovrascritture'));
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Sovrascrive modifiche').hitTestable(),
-          findsOneWidget,
-        );
-        final proposed = find.text(longValue, skipOffstage: false);
-        final current = find.text('current $longValue', skipOffstage: false);
-        expect(proposed, findsOneWidget);
-        expect(current, findsOneWidget);
-        await tester.ensureVisible(current);
-        await tester.pumpAndSettle();
-        final contentBounds = tester.getRect(
-          find.byKey(const ValueKey('admin_submission_editor_scroll')),
-        );
-        expect(
-          tester.getTopLeft(current).dy,
-          inInclusiveRange(contentBounds.top, contentBounds.bottom),
-        );
-        Scrollable.ensureVisible(tester.element(current), alignment: 1);
-        await tester.pumpAndSettle();
-        expect(
-          tester.getBottomRight(current).dy,
-          lessThanOrEqualTo(contentBounds.bottom + 1),
-        );
-        expect(harness.repository.applyCalls, isEmpty);
-        final body =
-            tester
-                .state<ScrollableState>(
-                  find
-                      .descendant(
-                        of: find.byKey(
-                          const ValueKey('admin_submission_editor_scroll'),
-                        ),
-                        matching: find.byType(Scrollable),
-                      )
-                      .first,
-                )
-                .position
-              ..jumpTo(0);
-        await tester.pumpAndSettle();
-        harness.repository.previewResult = Result.success(
-          AdminEventMergePreview(
-            targetEventId: 42,
-            submissionVersionToken: 'new-submission',
-            eventVersionToken: 'new-event',
-            groups: [
-              AdminEventMergeGroup(
-                name: 'name',
-                providerChanged: false,
-                moderatorChanged: false,
-                apply: false,
-                overwrite: false,
-                base: const {'name': 'base'},
-                source: const {'name': 'source'},
-                moderated: const {'name': 'proposal'},
-                current: const {'name': 'Public current'},
-              ),
-            ],
-          ),
-        );
-        expect(
-          harness.owner.requestPreview(activation: harness.owner.activation),
-          isTrue,
-        );
-        await pumpCommandTurns(tester);
-        await tester.pumpAndSettle();
-        expect(body.pixels, 0);
-        expect(
-          find.byKey(const ValueKey('admin_overwrite_warning')),
-          findsNothing,
-        );
-        expect(find.text('Esamina sovrascritture'), findsNothing);
-        obsoleteReview();
-        obsoleteApply();
-        await tester.pumpAndSettle();
-        expect(body.pixels, 0);
-        expect(harness.repository.applyCalls, isEmpty);
-        expect(harness.repository.updateInputs, isEmpty);
-      },
-      disposeOwners: () => harness.dispose(),
-    );
-  }
-
   testOwnerUI('scaled decision panel falls back and save remains reachable', (
     tester,
   ) async {
@@ -446,128 +281,6 @@ void main() {
     expect(tester.widget<Flex>(layout).direction, Axis.vertical);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
-  for (final width in [600.0, 1200.0]) {
-    testOwnerUI(
-      'stale source navigation is explicit and revision bound at $width',
-      (tester) async {
-        harness = AdminSaveRouteHarness();
-        final external = AdminExternalEvent(
-          recordId: 12,
-          snapshotHash: 'h1',
-          snapshotVersion: 1,
-          snapshot: const {'name': 'Original private source'},
-          mode: AdminExternalEventMode.update,
-          eventId: 42,
-          currentHash: 'h2',
-          currentSnapshot: const {'name': 'Private source h2'},
-        );
-        harness.repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            modifiedAtToken: '2026-08-20T00:00:00.123456Z',
-            description: null,
-            startDate: DateTime.utc(2026, 3, 29, 0, 30),
-            externalEvent: external,
-            targetEventId: 42,
-          ),
-        );
-        await tester.binding.setSurfaceSize(Size(width, 800));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-        await harness.openEditor(tester, target: 1);
-        final review = find.widgetWithText(
-          TextButton,
-          'Esamina fonte aggiornata',
-        );
-        expect(review.hitTestable(), findsOneWidget);
-        final obsoleteReview = tester.widget<TextButton>(review).onPressed!;
-        final oldCheckbox = tester
-            .widget<CheckboxListTile>(
-              find.byKey(
-                const ValueKey('admin_acknowledge_current_source'),
-                skipOffstage: false,
-              ),
-            )
-            .onChanged!;
-        await tester.tap(review);
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Versione corrente della fonte').hitTestable(),
-          findsOneWidget,
-        );
-        expect(harness.owner.acknowledgeCurrentSource, isFalse);
-        expect(harness.repository.applyCalls, isEmpty);
-        expect(harness.repository.updateInputs, isEmpty);
-        expect(find.text('Nome: Private source h2'), findsOneWidget);
-        final current = AdminExternalEvent(
-          recordId: 12,
-          snapshotHash: 'h1',
-          snapshotVersion: 1,
-          snapshot: external.snapshot,
-          mode: AdminExternalEventMode.update,
-          eventId: 42,
-          currentHash: 'h3',
-          currentSnapshot: const {'name': 'Private source h3'},
-        );
-        harness.repository.getByIdResults[1] = Result.success(
-          sampleAdminSubmission(
-            modifiedAtToken: '2026-08-20T00:00:00.123456Z',
-            description: null,
-            startDate: DateTime.utc(2026, 3, 29, 0, 30),
-            externalEvent: current,
-            targetEventId: 42,
-          ),
-        );
-        expect(
-          harness.owner.requestLoad(activation: harness.owner.activation),
-          isTrue,
-        );
-        await tester.pumpAndSettle();
-        final body =
-            tester
-                .state<ScrollableState>(
-                  find
-                      .descendant(
-                        of: find.byKey(
-                          const ValueKey('admin_submission_editor_scroll'),
-                        ),
-                        matching: find.byType(Scrollable),
-                      )
-                      .first,
-                )
-                .position
-              ..jumpTo(0);
-        await tester.pumpAndSettle();
-        obsoleteReview();
-        oldCheckbox(true);
-        await tester.pumpAndSettle();
-        expect(body.pixels, 0);
-        expect(harness.owner.acknowledgeCurrentSource, isFalse);
-        await tester.tap(review);
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Nome: Private source h3').hitTestable(),
-          findsOneWidget,
-        );
-        expect(
-          find.text('Nome: Private source h2', skipOffstage: false),
-          findsNothing,
-        );
-        expect(harness.owner.acknowledgeCurrentSource, isFalse);
-        await revealAdminEditorWidget(
-          tester,
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.tap(
-          find.byKey(const ValueKey('admin_acknowledge_current_source')),
-        );
-        await tester.pumpAndSettle();
-        expect(harness.owner.acknowledgeCurrentSource, isTrue);
-        expect(harness.repository.applyCalls, isEmpty);
-        expect(harness.repository.updateInputs, isEmpty);
-      },
-      disposeOwners: () => harness.dispose(),
-    );
-  }
-
   testOwnerUI('invalid off-screen content reveals its field without Save', (
     tester,
   ) async {

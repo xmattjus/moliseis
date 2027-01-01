@@ -1,16 +1,4 @@
-import {
-  calendarDateInRome,
-  normalizeDedupText,
-} from "../_shared/external_event_candidates.ts";
-export {
-  calendarDateInRome,
-  normalizeDedupText,
-} from "../_shared/external_event_candidates.ts";
-import {
-  canonicalizeExternalEvent,
-  type NormalizedExternalEvent,
-} from "../_shared/external_event_normalization.ts";
-import type { Json } from "../_shared/database.types.ts";
+import { normalizeDedupText } from "../_shared/external_event_candidates.ts";
 import { validateSubmissionDates } from "../_shared/submission_dates.ts";
 import type { EventiMoliseEvent } from "./eventimolise.ts";
 
@@ -23,9 +11,6 @@ export type PreparedExternalEvent = {
   provider: "eventimolise";
   externalId: string;
   occurrenceKey: string | null;
-  normalized: NormalizedExternalEvent;
-  metadata: Json;
-
   sourceId: number;
   sourceUrl: string;
   name: string;
@@ -35,7 +20,6 @@ export type PreparedExternalEvent = {
   endDate: string | null;
   imageUrl: string | null;
   internalNotes: string;
-  dedupKey: string;
 };
 
 function timeZoneOffsetMinutes(instantMs: number, timeZone: string): number {
@@ -92,18 +76,6 @@ export function zonedDateTimeToIso(
   return new Date(instant).toISOString();
 }
 
-export function buildDedupKey(
-  city: string,
-  name: string,
-  startDateIso: string,
-): string {
-  return [
-    normalizeDedupText(city),
-    normalizeDedupText(name),
-    calendarDateInRome(startDateIso),
-  ].join("\u001f");
-}
-
 export function addDaysToCalendarDate(date: string, days: number): string {
   const [year, month, day] = date.split("-").map(Number);
   const result = new Date(Date.UTC(year, month - 1, day + days));
@@ -119,7 +91,8 @@ function uniqueLocations(locations: string[]): string[] {
   const result: string[] = [];
 
   for (
-    const location of locations.map((value) => value.trim()).filter(Boolean)
+    const location of locations.map((value) => value.normalize("NFC").trim())
+      .filter(Boolean)
   ) {
     const key = normalizeDedupText(location);
     if (!seen.has(key)) {
@@ -142,7 +115,7 @@ export function prepareEvent(
 ): PreparedExternalEvent {
   const warnings: string[] = [];
 
-  let name = event.title.trim();
+  let name = event.title.normalize("NFC").trim();
   if (!name) {
     name = FALLBACK_VALUE;
     warnings.push("missing source title; name fallback applied");
@@ -213,18 +186,6 @@ export function prepareEvent(
     throw new Error("Invalid prepared EventiMolise dates");
   }
 
-  const normalized = canonicalizeExternalEvent({
-    name,
-    city,
-    category: "unknown",
-    description: null,
-    description_delta: null,
-    latitude: null,
-    longitude: null,
-    all_day: false,
-    start_date: temporal.value.start_date,
-    end_date: temporal.value.end_date,
-  });
   if (!Number.isSafeInteger(event.id) || event.id <= 0) {
     throw new Error("Invalid external Event identity");
   }
@@ -232,14 +193,6 @@ export function prepareEvent(
     provider: "eventimolise",
     externalId: String(event.id),
     occurrenceKey: null,
-    normalized,
-    metadata: {
-      categories: event.categories,
-      organizers: event.organizers,
-      locations: event.locations,
-      warnings,
-      internal_notes: notes.join("\n"),
-    },
     allDay: false,
     sourceId: event.id,
     sourceUrl: event.url,
@@ -249,6 +202,5 @@ export function prepareEvent(
     endDate: temporal.value.end_date,
     imageUrl: event.image,
     internalNotes: notes.join("\n"),
-    dedupKey: buildDedupKey(city, name, startDate),
   };
 }

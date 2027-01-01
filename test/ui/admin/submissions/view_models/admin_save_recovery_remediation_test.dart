@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
@@ -1013,13 +1012,7 @@ void main() {
         name: 'Original',
         description: null,
         modifiedAtToken: version,
-        externalEvent: AdminExternalEvent(
-          recordId: 1,
-          snapshotHash: 'source',
-          snapshotVersion: 1,
-          snapshot: const {},
-          mode: AdminExternalEventMode.create,
-        ),
+        imported: true,
       ),
     );
     await settleEditorRequest(

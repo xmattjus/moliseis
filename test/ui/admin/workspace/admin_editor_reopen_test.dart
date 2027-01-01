@@ -33,7 +33,7 @@ void main() {
     await fixture.open(tester, 1);
     await fixture.enter(tester, work);
     fixture.harness.repository.onGetById = null;
-    if (work == EarlierWork.candidates || work == EarlierWork.preview) {
+    if (work == EarlierWork.load) {
       await fixture.leave(tester);
     } else {
       fixture.replaceAuthority();
@@ -54,11 +54,10 @@ void main() {
             await fixture.open(tester, target);
             fixture.expectWaiting(tester);
             expect(fixture.reads, [1]);
-            // Only operations the current rules exclude are refused.
+            // Earlier work excludes the operations of the new page as well.
             if (work == EarlierWork.reject) {
               expect(fixture.owner.canRequestReject, isFalse);
               expect(fixture.owner.canRequestSave, isFalse);
-              expect(fixture.owner.canRequestFindCandidates, isTrue);
             }
 
             // The row current at settlement, not at opening, must be shown.
@@ -87,39 +86,6 @@ void main() {
     expect(fixture.reads, [2]);
     fixture.expectShown(2);
   }, disposeOwners: () => fixture.dispose());
-
-  const work = [
-    EarlierWork.candidates,
-    EarlierWork.preview,
-    EarlierWork.reject,
-  ];
-  for (final order in const [
-    [0, 1, 2],
-    [2, 1, 0],
-    [1, 2, 0],
-  ]) {
-    testOwnerUI('several earlier operations settle in order $order', (
-      tester,
-    ) async {
-      await fixture.start(tester);
-      await fixture.open(tester, 1);
-      // Candidates stay admissible during a mutation; preview does not.
-      await fixture.enter(tester, EarlierWork.preview);
-      await fixture.enter(tester, EarlierWork.reject);
-      await fixture.enter(tester, EarlierWork.candidates);
-      fixture.replaceAuthority();
-      await fixture.frames(tester);
-      await fixture.open(tester, 2);
-      for (final index in order) {
-        fixture.expectWaiting(tester);
-        expect(fixture.reads, [1]);
-        fixture.settle(work[index]);
-        await fixture.frames(tester);
-      }
-      expect(fixture.reads, [1, 2]);
-      fixture.expectShown(2);
-    }, disposeOwners: () => fixture.dispose());
-  }
 
   for (final retirement in ['Back', 'authority loss', 'replacement']) {
     testOwnerUI('an Editor retired by $retirement while waiting never loads', (
@@ -253,7 +219,7 @@ void main() {
   }, disposeOwners: () => fixture.dispose());
 
   testOwnerUI('reentrant notifications admit one Load', (tester) async {
-    await leavePending(tester, EarlierWork.candidates);
+    await leavePending(tester, EarlierWork.load);
     var notifications = 0;
     var accepted = 0;
     void reenter() {
@@ -267,7 +233,7 @@ void main() {
 
     fixture.owner.addListener(reenter);
     await fixture.open(tester, 2);
-    fixture.settle(EarlierWork.candidates);
+    fixture.settle(EarlierWork.load);
     await fixture.frames(tester);
     fixture.owner.removeListener(reenter);
     expect(notifications, greaterThan(2));
@@ -279,7 +245,7 @@ void main() {
   testOwnerUI('work that never settles keeps a usable waiting page', (
     tester,
   ) async {
-    await leavePending(tester, EarlierWork.preview);
+    await leavePending(tester, EarlierWork.load);
     await fixture.open(tester, 2);
     final semantics = tester.getSemantics(find.byType(BackButton));
     expect(semantics.tooltip, isNotEmpty);
@@ -301,12 +267,12 @@ void main() {
   testOwnerUI('a failed first request after waiting needs an explicit Retry', (
     tester,
   ) async {
-    await leavePending(tester, EarlierWork.candidates);
+    await leavePending(tester, EarlierWork.load);
     fixture.harness.repository.getByIdResults[2] = Result.error(
       TestException('offline'),
     );
     await fixture.open(tester, 2);
-    fixture.settle(EarlierWork.candidates);
+    fixture.settle(EarlierWork.load);
     await fixture.frames(tester);
     expect(fixture.reads, [1, 2]);
     await fixture.frames(tester);
@@ -329,7 +295,7 @@ void main() {
   testOwnerUI('a dirty new submission keeps its decision over earlier work', (
     tester,
   ) async {
-    await leavePending(tester, EarlierWork.candidates);
+    await leavePending(tester, EarlierWork.load);
     fixture.harness.pushEditor(tester);
     await fixture.frames(tester);
     expect(AdminEditorReopenFixture.waitingText, findsNothing);
@@ -346,7 +312,7 @@ void main() {
     fixture.harness.back(tester);
     await fixture.frames(tester);
     // Settlement under the open decision neither answers nor dismisses it.
-    fixture.settle(EarlierWork.candidates);
+    fixture.settle(EarlierWork.load);
     await fixture.frames(tester);
     await tester.tap(find.text('Esci senza salvare'));
     await fixture.frames(tester);
@@ -357,7 +323,7 @@ void main() {
   for (final settleFirst in [true, false]) {
     testOwnerUI('Create adoption starts no automatic Load '
         '(earlier work settled first: $settleFirst)', (tester) async {
-      await leavePending(tester, EarlierWork.candidates);
+      await leavePending(tester, EarlierWork.load);
       fixture.harness.repository.createResult = Result.success(
         fixture.detail(7, name: 'Created'),
       );
@@ -366,21 +332,22 @@ void main() {
       final editor = tester.state(find.byType(AdminSubmissionEditorRoute));
       final session = fixture.owner.activation!.owner.sessionId;
       if (settleFirst) {
-        fixture.settle(EarlierWork.candidates);
+        fixture.settle(EarlierWork.load);
         await fixture.frames(tester);
       }
       fixture.owner
         ..setName('Created', activation: fixture.owner.activation)
         ..setCity('Campobasso', activation: fixture.owner.activation);
-      expect(
-        fixture.owner.requestSave(activation: fixture.owner.activation),
-        isTrue,
-      );
-      await fixture.frames(tester);
+      bool save() =>
+          fixture.owner.requestSave(activation: fixture.owner.activation);
       if (!settleFirst) {
-        fixture.settle(EarlierWork.candidates);
+        // Earlier work still holds the one admission.
+        expect(save(), isFalse);
+        fixture.settle(EarlierWork.load);
         await fixture.frames(tester);
       }
+      expect(save(), isTrue);
+      await fixture.frames(tester);
       expect(fixture.harness.repository.createInputs, hasLength(1));
       expect(fixture.owner.activation!.owner.submissionId, 7);
       expect(fixture.owner.activation!.owner.sessionId, session);

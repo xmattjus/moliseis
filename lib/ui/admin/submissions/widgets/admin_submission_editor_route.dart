@@ -264,10 +264,6 @@ class _AdminSubmissionEditorRouteState
       'promote' =>
         execution == owner.promoteExecutionId &&
             owner.promoteSnapshot.completed,
-      'link' =>
-        execution == owner.linkExecutionId && owner.linkSnapshot.completed,
-      'apply' =>
-        execution == owner.applyExecutionId && owner.applySnapshot.completed,
       _ => false,
     };
     if (!valid) return false;

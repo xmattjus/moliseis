@@ -1,4 +1,3 @@
-import { canonicalizeExternalEvent } from "../_shared/external_event_normalization.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import {
   createClient,
@@ -491,17 +490,6 @@ function prepareFixtureSource(source: SourceFixture): PreparedExternalEvent {
     provider: "eventimolise",
     externalId: "1",
     occurrenceKey: null,
-    normalized: canonicalizeExternalEvent({
-      name: "Fixture event",
-      city: "Campobasso",
-      category: "unknown",
-      description: null,
-      description_delta: null,
-      latitude: null,
-      longitude: null,
-      ...temporal.value,
-    }),
-    metadata: {},
     sourceId: 1,
     sourceUrl: "https://fixture.invalid/event",
     city: "Campobasso",
@@ -511,7 +499,6 @@ function prepareFixtureSource(source: SourceFixture): PreparedExternalEvent {
     endDate: temporal.value.end_date,
     imageUrl: null,
     internalNotes: "Source-owned fixture interpretation",
-    dedupKey: "fixture",
   };
 }
 
@@ -522,11 +509,8 @@ class FakeImporterSubmissionClient {
     this.rpcCalls.push({ name, args });
     return Promise.resolve({
       data: [{
-        outcome: "ingested",
-        record_id: 5,
-        event_id: null,
-        pending_submission_id: 17,
-        pending_created: true,
+        submission_id: 17,
+        created: true,
       }],
       error: null,
     });
@@ -587,21 +571,19 @@ for (
     );
     assertEquals(admin.rpcCalls.length, 1);
     assertEquals(admin.rpcCalls[0].name, "ingest_external_event");
-    const args = admin.rpcCalls[0].args;
-    const payload = args.p_normalized as Record<string, unknown>;
-    assertEquals(args.p_importer_user_id, "fixture-user");
-    assertEquals("p_user_email" in args, false);
-    assertEquals("p_user_name" in args, false);
-    assertEquals(payload.all_day, fixture.allDay);
-    assertEquals(
-      payload.start_date,
-      fixture.start.replace(".000Z", ".000000Z"),
-    );
-    assertEquals(payload.end_date, fixture.end);
-    assertEquals(payload.category, "unknown");
-    assertEquals(args.p_normalization_version, 1);
-    assertEquals("start_calendar_date" in payload, false);
-    assertEquals("end_calendar_date" in payload, false);
+    assertEquals(admin.rpcCalls[0].args, {
+      p_provider: "eventimolise",
+      p_external_id: "1",
+      p_occurrence_key: null,
+      p_source_url: "https://fixture.invalid/event",
+      p_name: "Fixture event",
+      p_city: "Campobasso",
+      p_all_day: fixture.allDay,
+      p_start_date: fixture.start,
+      p_end_date: fixture.end,
+      p_internal_notes: "Source-owned fixture interpretation",
+      p_importer_user_id: "fixture-user",
+    });
   });
 }
 
@@ -622,39 +604,20 @@ Deno.test("invalid source civil date rejects before importer write", async () =>
   assertEquals(admin.rpcCalls, []);
 });
 
-Deno.test("ingest transport preserves record, linked Event, existing pending and no-pending outcomes", async () => {
+Deno.test("ingest transport preserves created, still pending and nothing-pending outcomes", async () => {
   const prepared = prepareFixtureSource({
     startDay: "2026-10-02",
     startClock: "12:00",
   });
   for (
     const expected of [
-      {
-        record_id: 5,
-        event_id: null,
-        pending_submission_id: 17,
-        pending_created: true,
-      },
-      {
-        record_id: 5,
-        event_id: 12,
-        pending_submission_id: 17,
-        pending_created: false,
-      },
-      {
-        record_id: 5,
-        event_id: 12,
-        pending_submission_id: null,
-        pending_created: false,
-      },
+      { submission_id: 17, created: true },
+      { submission_id: 17, created: false },
+      { submission_id: null, created: false },
     ]
   ) {
     const admin = {
-      rpc: () =>
-        Promise.resolve({
-          data: [{ outcome: "ingested", ...expected }],
-          error: null,
-        }),
+      rpc: () => Promise.resolve({ data: [expected], error: null }),
     };
     assertEquals(
       await ingestExternalEvent(
@@ -672,40 +635,19 @@ Deno.test("ingest transport rejects failed and malformed RPC outcomes", async ()
     startDay: "2026-10-02",
     startClock: "12:00",
   });
+  const row = { submission_id: 17, created: true };
   for (
     const response of [
       { data: null, error: { message: "database unavailable" } },
+      { data: null, error: null },
       { data: [], error: null },
-      { data: [{ outcome: "normalization_mismatch" }], error: null },
-      {
-        data: [{
-          outcome: "ingested",
-          record_id: null,
-          event_id: null,
-          pending_submission_id: null,
-          pending_created: false,
-        }],
-        error: null,
-      },
-      {
-        data: [{
-          outcome: "ingested",
-          record_id: 5,
-          event_id: null,
-          pending_submission_id: null,
-          pending_created: true,
-        }],
-        error: null,
-      },
-      {
-        data: [{
-          outcome: "ingested",
-          record_id: 5,
-          event_id: null,
-          pending_submission_id: 17,
-        }],
-        error: null,
-      },
+      { data: [row, row], error: null },
+      { data: [null], error: null },
+      { data: [{ submission_id: 17 }], error: null },
+      { data: [{ created: false }], error: null },
+      { data: [{ submission_id: null, created: true }], error: null },
+      { data: [{ submission_id: "17", created: true }], error: null },
+      { data: [{ submission_id: 0, created: false }], error: null },
     ]
   ) {
     const admin = { rpc: () => Promise.resolve(response) };
@@ -722,32 +664,34 @@ Deno.test("ingest transport rejects failed and malformed RPC outcomes", async ()
   }
 });
 
-Deno.test("invalid normalized Event start/chronology/all-day state never invokes ingest RPC", async () => {
-  const prepared = prepareFixtureSource({
-    startDay: "2026-10-02",
-    startClock: "12:00",
-  });
-  for (
-    const patch of [
-      { start_date: null },
-      { start_date: "2026-02-30T10:00:00Z" },
-      { end_date: "2026-10-02T09:59:59.999999Z" },
-      { all_day: true },
-    ]
-  ) {
-    const admin = new FakeImporterSubmissionClient();
-    await assertRejects(() =>
-      ingestExternalEvent(
-        admin as unknown as SupabaseClient<Database>,
-        {
-          ...prepared,
-          normalized: { ...prepared.normalized, ...patch },
-        } as PreparedExternalEvent,
-        "configured-user",
-      )
-    );
-    assertEquals(admin.rpcCalls, []);
-  }
+Deno.test("an observation the database refuses does not stop the following ones", async () => {
+  const base = prepareFixtureSource({ startDay: "2026-10-02" });
+  const calls: unknown[] = [];
+  const admin = {
+    rpc: (_name: string, args: Record<string, unknown>) => {
+      calls.push(args.p_external_id);
+      return Promise.resolve(
+        args.p_external_id === "A"
+          ? { data: null, error: { message: "start_date_required" } }
+          : { data: [{ submission_id: 17, created: true }], error: null },
+      );
+    },
+  } as unknown as SupabaseClient<Database>;
+  const batch = await ingestPreparedObservations(
+    admin,
+    [{ ...base, externalId: "A", sourceId: 1 }, { ...base, externalId: "B" }],
+    "configured-user",
+    2,
+  );
+  assertEquals(calls, ["A", "B"]);
+  assertEquals(batch.created, 1);
+  assertEquals(batch.results.length, 1);
+  assertEquals(batch.errors, [{
+    stage: "ingest_event",
+    sourceId: 1,
+    sourceUrl: base.sourceUrl,
+    message: "External ingest failed: start_date_required",
+  }]);
 });
 
 Deno.test("creation budget reaches later identities on repeated runs and repeated appearances cost no slots", async () => {
@@ -757,26 +701,16 @@ Deno.test("creation budget reaches later identities on repeated runs and repeate
   });
   const a = { ...base, externalId: "A", sourceId: 1 };
   const b = { ...base, externalId: "B", sourceId: 2 };
-  const records = new Map<string, { recordId: number; name: unknown }>();
+  const submissions = new Map<string, number>();
   const calls: string[] = [];
   const admin = {
     rpc: (_name: string, args: Record<string, unknown>) => {
       const id = String(args.p_external_id);
       calls.push(id);
-      const existing = records.get(id);
-      const recordId = existing?.recordId ?? records.size + 1;
-      records.set(id, {
-        recordId,
-        name: (args.p_normalized as Record<string, unknown>).name,
-      });
+      const created = !submissions.has(id);
+      if (created) submissions.set(id, submissions.size + 11);
       return Promise.resolve({
-        data: [{
-          outcome: "ingested",
-          record_id: recordId,
-          event_id: null,
-          pending_submission_id: recordId + 10,
-          pending_created: !existing,
-        }],
+        data: [{ submission_id: submissions.get(id), created }],
         error: null,
       });
     },
@@ -800,20 +734,15 @@ Deno.test("creation budget reaches later identities on repeated runs and repeate
   assertEquals(calls, ["A", "A", "B"]);
   assertEquals(second.created, 1);
   assertEquals(second.limitReached, false);
-  assertEquals(records.size, 2);
+  assertEquals(submissions.size, 2);
   calls.length = 0;
-  const updatedB = {
-    ...b,
-    normalized: { ...b.normalized, name: "Later updated B" },
-  };
   const third = await ingestPreparedObservations(
     admin,
-    [a, a, updatedB],
+    [a, a, b],
     "configured-user",
     1,
   );
   assertEquals(calls, ["A", "A", "B"]);
-  assertEquals(records.get("B")?.name, "Later updated B");
   assertEquals(third.created, 0);
   assertEquals(third.limitReached, false);
 });
@@ -835,10 +764,8 @@ class ClaimImporterClient {
   }
 }
 const sourceAssetObservation = {
-  record_id: 1,
-  event_id: null,
-  pending_submission_id: 7,
-  pending_created: false,
+  submission_id: 7,
+  created: false,
 };
 const sourceAssetImage =
   "https://eventimolise.it/wp-content/uploads/fixture.png";
@@ -872,15 +799,14 @@ Deno.test("Edge eligible current image claims existing pending before upload and
     "add_submission_assets",
   ]);
 });
-Deno.test("Edge no image/ineligible image/linked/no pending never claims or uploads; nonwinner skips", async () => {
+Deno.test("Edge no image/ineligible image/no pending never claims or uploads; nonwinner skips", async () => {
   for (
     const [imageUrl, observation] of [
       [null, sourceAssetObservation],
       ["https://other.example.test/image.png", sourceAssetObservation],
-      [sourceAssetImage, { ...sourceAssetObservation, event_id: 19 }],
       [sourceAssetImage, {
         ...sourceAssetObservation,
-        pending_submission_id: null,
+        submission_id: null,
       }],
     ] as const
   ) {
@@ -933,7 +859,7 @@ function observedAsset(id: number, image = true) {
         ? `https://eventimolise.it/wp-content/uploads/${id}.png`
         : null,
     },
-    observation: { ...sourceAssetObservation, pending_submission_id: id },
+    observation: { ...sourceAssetObservation, submission_id: id },
   };
 }
 

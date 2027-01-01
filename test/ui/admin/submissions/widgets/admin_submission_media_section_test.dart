@@ -124,7 +124,6 @@ void main() {
         descriptionDelta: null,
         activation: activation,
       );
-      harness.owner.setCandidateSearch('Query $edit', activation: activation);
       await tester.pump();
     }
     expect(resolutions, 1);
@@ -142,7 +141,7 @@ void main() {
       ),
       isA<Success<void>>(),
     );
-    harness.owner.setCandidateSearch(
+    harness.owner.setName(
       'Notification after receipt',
       activation: harness.owner.activation,
     );
@@ -229,10 +228,7 @@ void main() {
       expect(unavailable, findsOneWidget);
       expect(find.byTooltip('Riprova anteprima foto'), findsNothing);
 
-      harness.owner.setCandidateSearch(
-        'Unrelated',
-        activation: harness.owner.activation,
-      );
+      harness.owner.setName('Unrelated', activation: harness.owner.activation);
       await tester.pump();
       expect(unavailableResolutions, 1);
       final unavailableItem = find.byKey(
@@ -306,7 +302,7 @@ void main() {
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
       final replacement = harness.owner.selectedAssets.single;
-      harness.owner.setCandidateSearch(
+      harness.owner.setName(
         'Replacement',
         activation: harness.owner.activation,
       );

@@ -437,17 +437,11 @@ void main() {
   for (final barrier in [
     'clean',
     'exit decision',
-    'preview',
-    'candidates',
     'hydration',
     'detail read',
     'mutation',
   ]) {
-    final dispatchEligible = const [
-      'preview',
-      'candidates',
-      'mutation',
-    ].contains(barrier);
+    final dispatchEligible = barrier == 'mutation';
     for (final retire in dispatchEligible ? [true, false] : [true]) {
       testOwnerUI(
         'Deferred $barrier observes Auth retirement (retire=$retire)',
@@ -472,10 +466,6 @@ void main() {
             expect(harness.owner.hasLoadedDetail, isTrue);
             expect(harness.owner.isDirty, isFalse);
             expect(harness.owner.startDate, isNotNull);
-            if (barrier == 'preview') {
-              harness.owner.selectTargetEvent(42, activation: activation);
-              expect(harness.owner.targetEventId, 42);
-            }
           } else if (barrier != 'clean') {
             harness.owner.setName(
               'Unsaved at retirement',
@@ -496,36 +486,17 @@ void main() {
               );
             case 'exit decision':
               expect(harness.owner.beginExitDecision(activation), isNotNull);
-            case 'preview':
-              expect(
-                harness.owner.requestPreview(activation: activation),
-                isTrue,
-              );
-            case 'candidates':
-              expect(
-                harness.owner.requestFindCandidates(activation: activation),
-                isTrue,
-              );
           }
 
           if (!retire) {
             await tester.pumpAndSettle();
-            switch (barrier) {
-              case 'preview':
-                expect(harness.repository.previewCalls, [(1, 42)]);
-              case 'candidates':
-                expect(harness.repository.candidateCalls, [(1, null, null)]);
-              case 'mutation':
-                expect(harness.repository.rejectIds, [1]);
-            }
+            expect(harness.repository.rejectIds, [1]);
             return;
           }
           expect(harness.auth.viewModel.requestLogout(), isTrue);
           expect(harness.owner.activation, isNull);
           await tester.pumpAndSettle();
           expect(harness.repository.getByIdIds, detailReads);
-          expect(harness.repository.previewCalls, isEmpty);
-          expect(harness.repository.candidateCalls, isEmpty);
           expect(harness.repository.rejectIds, isEmpty);
         },
         disposeOwners: () => harness.dispose(),

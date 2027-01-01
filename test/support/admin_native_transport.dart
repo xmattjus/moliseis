@@ -155,12 +155,7 @@ final class AdminNativeTransport {
           'create' => json({'submission': _created, 'outcome': 'created'}),
           'getById' ||
           'update' => json({'submission': onCreated ? _created : submission}),
-          'changeStatus' => json({
-            'ok': true,
-            'status': 'rejected',
-            'pending_submission_id': null,
-          }),
-          'listIgnoredSources' => json({'sources': <Object>[]}),
+          'changeStatus' => json({'ok': true, 'status': 'rejected'}),
           _ => throw StateError(
             'Unexpected fixture Admin operation $operation',
           ),

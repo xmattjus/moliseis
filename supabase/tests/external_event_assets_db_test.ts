@@ -1,49 +1,36 @@
-import {
-  createClient,
-  type SupabaseClient,
-} from "npm:@supabase/supabase-js@2.112.3";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Database } from "../functions/_shared/database.types.ts";
 import {
+  importObservedAssets,
   importSourceAssetIfEligible,
   recoverImportedImages,
 } from "../functions/import-external-events/index.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import postgres, { type Sql } from "npm:postgres@3.4.5";
+import type { Row, RowList, Sql } from "npm:postgres@3.4.5";
 import {
-  canonicalizeExternalEvent,
-  hashNormalizedExternalEvent,
-} from "../functions/_shared/external_event_normalization.ts";
-const databaseUrl = Deno.env.get("SUPABASE_DB_URL") ?? "";
-assert(["localhost", "127.0.0.1"].includes(new URL(databaseUrl).hostname));
-const normalized = canonicalizeExternalEvent({
-  name: "Asset fixture",
-  city: "City",
-  description: null,
-  description_delta: null,
-  category: "experience",
-  latitude: 41,
-  longitude: 14,
-  all_day: false,
-  start_date: "2026-10-02T10:00:00.123456Z",
-  end_date: null,
-});
+  committed,
+  connect,
+  type Fixture,
+  ingest,
+  serviceClient as assetClient,
+  type Source,
+  waitForLock as waitForAssetLock,
+} from "./external_event_fixtures.ts";
+const provider = "assets";
 async function fixture(
   run: (
     sql: Sql,
     userId: string,
-    source: Record<string, unknown>,
+    source: Source,
     eventId: string,
   ) => Promise<void>,
 ) {
-  const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+  const sql = connect();
   const userId = crypto.randomUUID();
   await sql`begin`;
   try {
     await sql`insert into auth.users(id,email,raw_user_meta_data) values (${userId},'assets@example.test','{"display_name":"Assets"}')`;
-    const [source] =
-      await sql`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        sql.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
+    const source = await ingest(sql, userId, { provider });
     const [event] =
       await sql`insert into public.events(name,start_date,latitude,longitude) values ('Existing Event','2026-10-02',41,14) returning id`;
     await run(sql, userId, source, String(event.id));
@@ -54,39 +41,37 @@ async function fixture(
 }
 
 Deno.test("moderation never queues a status notification request", () =>
-  fixture(async (sql, userId, source, eventId) => {
+  fixture(async (sql, userId, source) => {
     // Any request queued by this transaction counts, whatever its body.
     const queued = async () =>
       (await sql`select count(*)::int as count from net.http_request_queue`)[0]
         .count;
     const initial = await queued();
-    await sql`select * from public.link_content_submission_to_event(${
-      String(source.pending_submission_id)
-    },${eventId},${userId})`;
-    const [second] =
-      await sql`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        sql.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
-    await sql`select * from public.reject_external_event_submission(${
-      String(second.pending_submission_id)
-    },${userId})`;
+    const rejected = await ingest(sql, userId, { provider });
     const humans =
       await sql`insert into public.content_submissions(user_id,city,name,start_date)
-      select ${userId},'City','Human Event','2026-10-02' from generate_series(1,3) returning id`;
-    await sql`select * from public.link_content_submission_to_event(${
-      humans[0].id
-    },${eventId},${userId})`;
-    await sql`update public.content_submissions set status='accepted' where id=${
-      humans[1].id
-    }`;
-    await sql`update public.content_submissions set status='rejected' where id=${
-      humans[2].id
-    }`;
+      select ${userId},'City','Human Event','2026-10-02' from generate_series(1,2) returning id`;
+    const city = `Notification ${crypto.randomUUID()}`;
+    await sql`insert into public.cities(name) values (${city})`;
+    for (const id of [source.submission_id, humans[0].id]) {
+      await sql`update public.content_submissions set city=${city},category='experience',latitude=41,longitude=14 where id=${id}`;
+      const [promotion] =
+        await sql`select outcome from public.promote_content_submission(${id},'event',${userId})`;
+      assertEquals(promotion.outcome, "created");
+    }
+    for (const id of [rejected.submission_id, humans[1].id]) {
+      await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${id}`;
+    }
     assertEquals(
       (await sql`select status from public.content_submissions where id in ${
-        sql(humans.map((h) => h.id))
+        sql([
+          source.submission_id,
+          rejected.submission_id,
+          humans[0].id,
+          humans[1].id,
+        ])
       } order by id`).map((r) => r.status),
-      ["accepted", "accepted", "rejected"],
+      ["accepted", "rejected", "accepted", "rejected"],
     );
     assertEquals(await queued(), initial);
     assertEquals(
@@ -98,7 +83,7 @@ Deno.test("moderation never queues a status notification request", () =>
 
 Deno.test("M7 claim checks persisted imported/pending/unlinked/zero-assets state and consumes immutable budget", () =>
   fixture(async (sql, userId, source, eventId) => {
-    const id = String(source.pending_submission_id);
+    const id = String(source.submission_id);
     assertEquals(
       (await sql`select * from public.claim_external_event_source_asset(987654321)`)[
         0
@@ -188,7 +173,7 @@ Deno.test("M7 claim checks persisted imported/pending/unlinked/zero-assets state
       ].claimed,
       claimed.claimed,
     );
-    await sql`select * from public.reject_external_event_submission(${id},${userId})`;
+    await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${id}`;
     assertEquals(
       (await sql`select * from public.claim_external_event_source_asset(${id})`)[
         0
@@ -197,46 +182,30 @@ Deno.test("M7 claim checks persisted imported/pending/unlinked/zero-assets state
     );
   }));
 
-async function waitForAssetLock(sql: Sql, pid: number) {
-  const until = Date.now() + 5000;
-  while (Date.now() < until) {
-    if (
-      (await sql`select wait_event_type from pg_stat_activity where pid=${pid}`)[
-        0
-      ]?.wait_event_type === "Lock"
-    ) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Expected real asset-claim lock overlap");
-}
 Deno.test("M7 overlapping claims have exactly one winner with submission→record locks", async () => {
-  const observer = postgres(databaseUrl, { max: 1, onnotice: () => {} }),
-    first = postgres(databaseUrl, { max: 1, onnotice: () => {} }),
-    second = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+  const observer = connect(),
+    first = connect(),
+    second = connect();
   const userId = crypto.randomUUID();
-  let source: Record<string, unknown> | undefined,
+  let source: Source | undefined,
     firstActive = false,
     secondActive = false;
-  let claiming: Promise<postgres.RowList<postgres.Row[]>> | undefined;
+  let claiming: Promise<RowList<Row[]>> | undefined;
   try {
     await observer`insert into auth.users(id,email,raw_user_meta_data) values (${userId},'race@example.test','{"display_name":"Race"}')`;
-    [source] =
-      await observer`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        observer.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
-    assert(source);
+    source = await ingest(observer, userId, { provider });
     await first`begin`;
     firstActive = true;
     assertEquals(
       (await first`select * from public.claim_external_event_source_asset(${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       })`)[0].outcome,
       "claimed",
     );
     for (
       const query of [
         `select id from public.content_submissions where id=${
-          Number(source.pending_submission_id)
+          Number(source.submission_id)
         } for update nowait`,
         `select id from public.external_event_records where id=${
           Number(source.record_id)
@@ -252,7 +221,7 @@ Deno.test("M7 overlapping claims have exactly one winner with submission→recor
     const [{ pid }] = await second`select pg_backend_pid() as pid`;
     claiming = Promise.resolve(
       second`select * from public.claim_external_event_source_asset(${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       })`,
     );
     await waitForAssetLock(observer, pid);
@@ -263,7 +232,7 @@ Deno.test("M7 overlapping claims have exactly one winner with submission→recor
     secondActive = false;
     assert(
       (await observer`select source_asset_import_claimed_at from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0].source_asset_import_claimed_at !== null,
     );
   } finally {
@@ -296,38 +265,24 @@ const uploadedFixture = {
   mimeType: "image/webp",
   publicId: "fixture/source",
 };
-function assetClient(
-  fetchImpl: typeof fetch = fetch,
-): SupabaseClient<Database> {
-  const url = Deno.env.get("API_URL")!;
-  assert(["localhost", "127.0.0.1"].includes(new URL(url).hostname));
-  return createClient<Database>(url, Deno.env.get("SERVICE_ROLE_KEY")!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { fetch: fetchImpl },
-  });
-}
 async function committedAssetFixture(
   run: (
     sql: Sql,
     client: SupabaseClient<Database>,
     userId: string,
-    source: Record<string, unknown>,
+    source: Source,
     eventIds: string[],
     cityIds: string[],
   ) => Promise<void>,
 ) {
-  const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} }),
+  const sql = connect(),
     userId = crypto.randomUUID(),
     eventIds: string[] = [],
     cityIds: string[] = [];
-  let source: Record<string, unknown> | undefined;
+  let source: Source | undefined;
   try {
     await sql`insert into auth.users(id,email,raw_user_meta_data) values (${userId},'image@example.test','{"display_name":"Image"}')`;
-    [source] =
-      await sql`select * from public.ingest_external_event('assets',${crypto.randomUUID()},null,null,${
-        sql.json(normalized)
-      },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`;
-    assert(source);
+    source = await ingest(sql, userId, { provider });
     await run(sql, assetClient(), userId, source, eventIds, cityIds);
   } finally {
     if (source) {
@@ -354,16 +309,14 @@ async function committedAssetFixture(
     await sql.end();
   }
 }
-function assetParams(source: Record<string, unknown>) {
+function assetParams(source: Source) {
   return {
     event: { imageUrl },
     observation: {
-      record_id: Number(source.record_id),
-      event_id: source.event_id === null ? null : Number(source.event_id),
-      pending_submission_id: source.pending_submission_id === null
+      submission_id: source.submission_id === null
         ? null
-        : Number(source.pending_submission_id),
-      pending_created: false,
+        : Number(source.submission_id),
+      created: false,
     },
     cloudinary: cloudinaryFixture,
   };
@@ -384,8 +337,8 @@ for (const promote of [false, true]) {
             const [city] =
               await sql`insert into public.cities(name) values (${cityName}) returning id`;
             cityIds.push(String(city.id));
-            await sql`update public.content_submissions set city=${cityName} where id=${
-              String(source.pending_submission_id)
+            await sql`update public.content_submissions set city=${cityName},category='experience',latitude=41,longitude=14 where id=${
+              String(source.submission_id)
             }`;
           }
           const transport = assetClient(async (input, init) => {
@@ -405,7 +358,7 @@ for (const promote of [false, true]) {
             // This SQL connection is separate from PostgREST's transaction.
             const [asset] =
               await sql`select id,url,width,height from public.submissions_assets where content_submission_id=${
-                String(source.pending_submission_id)
+                String(source.submission_id)
               }`;
             assert(asset);
             associatedId = String(asset.id);
@@ -416,7 +369,7 @@ for (const promote of [false, true]) {
             if (promote) {
               const [promotion] =
                 await sql`select * from public.promote_content_submission(${
-                  String(source.pending_submission_id)
+                  String(source.submission_id)
                 },'event',${userId})`;
               assertEquals(promotion.outcome, "created");
               assertEquals(promotion.target_type, "event");
@@ -458,12 +411,12 @@ for (const promote of [false, true]) {
           assertEquals(destroyed, []);
           const [asset] =
             await sql`select id,url from public.submissions_assets where content_submission_id=${
-              String(source.pending_submission_id)
+              String(source.submission_id)
             }`;
           assertEquals(asset, { id: associatedId, url: uploadedFixture.url });
           const [submission] =
             await sql`select source_asset_import_claimed_at,status,promoted_event_id from public.content_submissions where id=${
-              String(source.pending_submission_id)
+              String(source.submission_id)
             }`;
           assert(submission.source_asset_import_claimed_at !== null);
           assertEquals(submission.status, promote ? "accepted" : "pending");
@@ -478,7 +431,7 @@ for (const promote of [false, true]) {
   );
 }
 Deno.test("lost real finalization rejection remains unknown and retains uploaded object", () =>
-  committedAssetFixture(async (sql, _client, userId, source, eventIds) => {
+  committedAssetFixture(async (sql, _client, userId, source) => {
     const destroyed: string[] = [];
     let associationRequests = 0, rejectionVerified = false;
     const transport = assetClient(async (input, init) => {
@@ -499,7 +452,7 @@ Deno.test("lost real finalization rejection remains unknown and retains uploaded
       }]);
       assertEquals(
         (await sql`select count(*)::int as count from public.submissions_assets where content_submission_id=${
-          String(source.pending_submission_id)
+          String(source.submission_id)
         }`)[0].count,
         0,
       );
@@ -511,14 +464,7 @@ Deno.test("lost real finalization rejection remains unknown and retains uploaded
     const error = await assertRejects(() =>
       importSourceAssetIfEligible(transport, assetParams(source), {
         uploadRemoteImage: async () => {
-          const [event] =
-            await sql`insert into public.events(name,start_date,latitude,longitude) values ('Finalize before lost rejection','2026-10-02',41,14) returning id`;
-          eventIds.push(String(event.id));
-          const [linked] =
-            await sql`select * from public.link_content_submission_to_event(${
-              String(source.pending_submission_id)
-            },${event.id},${userId})`;
-          assertEquals(linked.outcome, "linked");
+          await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${source.submission_id}`;
           return uploadedFixture;
         },
         destroyCloudinaryImage: ({ publicId }) => {
@@ -534,10 +480,10 @@ Deno.test("lost real finalization rejection remains unknown and retains uploaded
     assertEquals(destroyed, []);
     const [submission] =
       await sql`select source_asset_import_claimed_at,status from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     assert(submission.source_asset_import_claimed_at !== null);
-    assertEquals(submission.status, "accepted");
+    assertEquals(submission.status, "rejected");
   }));
 Deno.test("existing unclaimed pending can import its first image after an earlier image-free observation", () =>
   committedAssetFixture(async (sql, client, userId, source) => {
@@ -561,15 +507,15 @@ Deno.test("existing unclaimed pending can import its first image after an earlie
     );
     assertEquals(
       (await sql`select source_asset_import_claimed_at from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0].source_asset_import_claimed_at,
       null,
     );
     const repeated = await reobserveAssetSource(sql, userId, source);
-    assertEquals(repeated.pending_created, false);
+    assertEquals(repeated.created, false);
     assertEquals(
-      Number(repeated.pending_submission_id),
-      Number(source.pending_submission_id),
+      Number(repeated.submission_id),
+      Number(source.submission_id),
     );
     assertEquals(
       await importSourceAssetIfEligible(
@@ -583,12 +529,12 @@ Deno.test("existing unclaimed pending can import its first image after an earlie
     assertEquals(destroyed, 0);
     const [asset] =
       await sql`select url from public.submissions_assets where content_submission_id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     assertEquals(asset, { url: uploadedFixture.url });
     assert(
       (await sql`select source_asset_import_claimed_at from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0].source_asset_import_claimed_at !== null,
     );
   }));
@@ -612,7 +558,7 @@ Deno.test("M7 failed automatic upload consumes real committed claim and later ob
     assertEquals(error.cause, uploadError);
     const [claim] =
       await sql`select source_asset_import_claimed_at::text as value from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     assert(claim.value !== null);
     assertEquals(
@@ -626,24 +572,19 @@ Deno.test("M7 failed automatic upload consumes real committed claim and later ob
     assertEquals(uploads, 1);
     assertEquals(
       (await sql`select source_asset_import_claimed_at::text as value from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0],
       claim,
     );
   }));
 Deno.test("M7 finalization after source upload claim cleans orphan and keeps irreversible budget", () =>
-  committedAssetFixture(async (sql, client, userId, source, eventIds) => {
+  committedAssetFixture(async (sql, client, userId, source) => {
     const destroyed: string[] = [];
     await assertRejects(
       () =>
         importSourceAssetIfEligible(client, assetParams(source), {
           uploadRemoteImage: async () => {
-            const [event] =
-              await sql`insert into public.events(name,start_date,latitude,longitude) values ('Finalize during image upload','2026-10-02',41,14) returning id`;
-            eventIds.push(String(event.id));
-            await sql`select * from public.link_content_submission_to_event(${
-              String(source.pending_submission_id)
-            },${event.id},${userId})`;
+            await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${source.submission_id}`;
             return uploadedFixture;
           },
           destroyCloudinaryImage: ({ publicId }) => {
@@ -657,36 +598,202 @@ Deno.test("M7 finalization after source upload claim cleans orphan and keeps irr
     assertEquals(
       destroyed,
       (await sql`select public_id from public.external_event_image_uploads where state='destroyed' and content_submission_id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`).map((row) => row.public_id),
     );
     assertEquals(destroyed.length, 1);
     const [row] =
       await sql`select source_asset_import_claimed_at,status from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     assert(row.source_asset_import_claimed_at !== null);
-    assertEquals(row.status, "accepted");
+    assertEquals(row.status, "rejected");
     assertEquals(
       (await sql`select count(*)::int as count from public.submissions_assets where content_submission_id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0].count,
       0,
     );
   }));
 
+const imageWarning =
+  "Warning: image import failed; inspect current assets before adding an image manually";
+type Decision = "rejected" | "accepted";
+async function finalize({ sql, userId }: Fixture, id: string, to: Decision) {
+  if (to === "accepted") {
+    const [promotion] =
+      await sql`select outcome from public.promote_content_submission(${id},'event',${userId})`;
+    assertEquals(promotion.outcome, "created");
+  } else {
+    await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${id}`;
+  }
+}
+/**
+ * The whole image step of a run, for a submission whose image fails and for the
+ * next one, whose image must arrive all the same. `afterNoteRead` runs between
+ * the read and the write of the failure note.
+ */
+async function importFailingAsset(
+  { sql, userId, provider, city }: Fixture,
+  steps: {
+    upload: (id: string) => Promise<typeof uploadedFixture>;
+    afterNoteRead?: (id: string) => Promise<unknown>;
+  },
+) {
+  const sources = [
+    await ingest(sql, userId, { provider, city }),
+    await ingest(sql, userId, { provider, city }),
+  ];
+  const [id, nextId] = sources.map((source) => String(source.submission_id));
+  await sql`update public.content_submissions set category='experience',latitude=41,longitude=14 where id=${id}`;
+  const client = assetClient(async (input, init) => {
+    const response = await fetch(input, init);
+    if (
+      init?.method === "GET" &&
+      new URL(String(input)).pathname === "/rest/v1/content_submissions"
+    ) await steps.afterNoteRead?.(id);
+    return response;
+  });
+  const destroyed: string[] = [];
+  let uploads = 0;
+  const report = await importObservedAssets(
+    client,
+    sources.map((source, index) => ({
+      event: {
+        provider: "eventimolise" as const,
+        externalId: source.external_id,
+        occurrenceKey: null,
+        allDay: false,
+        sourceId: index + 1,
+        sourceUrl: "https://eventimolise.it/event",
+        name: "Concerto",
+        city,
+        startDate: "2026-10-02T10:00:00Z",
+        endDate: null,
+        internalNotes: "",
+        imageUrl,
+      },
+      observation: {
+        submission_id: Number(source.submission_id),
+        created: false,
+      },
+    })),
+    cloudinaryFixture,
+    {
+      uploadRemoteImage: () =>
+        uploads++ === 0 ? steps.upload(id) : Promise.resolve(uploadedFixture),
+      destroyCloudinaryImage: ({ publicId }) => {
+        destroyed.push(publicId);
+        return Promise.resolve();
+      },
+    },
+  );
+  const [submission] =
+    await sql`select status, internal_notes, source_asset_import_claimed_at is not null as claimed,
+      (select count(*)::int from public.submissions_assets where content_submission_id=s.id) as assets
+    from public.content_submissions s where id=${id}`;
+  const [image] =
+    await sql`select public_id, state from public.external_event_image_uploads where content_submission_id=${id}`;
+  // The failure of the first image never stops the next one.
+  assertEquals([report.assets_uploaded, report.assets_failed], [1, 1]);
+  assertEquals(
+    (await sql`select count(*)::int as count from public.submissions_assets where content_submission_id=${nextId}`)[
+      0
+    ].count,
+    1,
+  );
+  return { report, submission: { ...submission }, image, destroyed };
+}
+
+for (const decision of ["rejected", "accepted"] as const) {
+  Deno.test(`a submission ${decision} during its image upload gets no failure note`, () =>
+    committed(async (fixture) => {
+      const { report, submission, image, destroyed } = await importFailingAsset(
+        fixture,
+        {
+          upload: async (id) => {
+            await finalize(fixture, id, decision);
+            return uploadedFixture;
+          },
+        },
+      );
+      assertEquals(submission, {
+        status: decision,
+        internal_notes: "Imported fixture",
+        claimed: true,
+        assets: 0,
+      });
+      assertEquals(destroyed, [image.public_id]);
+      assertEquals(image.state, "destroyed");
+      const [error] = report.errors;
+      assertEquals(
+        [error.phase, error.outcome, error.cleanup, error.note, error.message],
+        [
+          "association",
+          "rejected",
+          "confirmed",
+          "unconfirmed",
+          "Asset association rejected: not_pending",
+        ],
+      );
+    }));
+}
+
+for (
+  const between of ["nothing", "another note", "rejected", "accepted"] as const
+) {
+  Deno.test(`a failure note after a failed upload, with ${between} between its read and its write`, () =>
+    committed(async (fixture) => {
+      const { report, submission, image, destroyed } = await importFailingAsset(
+        fixture,
+        {
+          upload: () => Promise.reject(new Error("Source unavailable")),
+          afterNoteRead: async (id) => {
+            if (between === "another note") {
+              await fixture
+                .sql`update public.content_submissions set internal_notes='Written by the operator' where id=${id}`;
+            } else if (between !== "nothing") {
+              await finalize(fixture, id, between);
+            }
+          },
+        },
+      );
+      const final = between === "rejected" || between === "accepted";
+      assertEquals(submission, {
+        status: final ? between : "pending",
+        internal_notes: between === "nothing"
+          ? `Imported fixture\n${imageWarning}`
+          : between === "another note"
+          ? "Written by the operator"
+          : "Imported fixture",
+        claimed: true,
+        assets: 0,
+      });
+      // Without an answer the image may exist, so a later run looks for it.
+      assertEquals([destroyed, image.state], [[], "started"]);
+      const [error] = report.errors;
+      assertEquals(
+        [error.phase, error.outcome, error.note, error.message],
+        [
+          "upload",
+          "failed",
+          between === "nothing" ? "confirmed" : "unconfirmed",
+          "Cloudinary upload failed",
+        ],
+      );
+    }));
+}
+
 async function reobserveAssetSource(
   sql: Sql,
   userId: string,
-  source: Record<string, unknown>,
+  source: Source,
 ) {
-  const [record] =
-    await sql`select external_id from public.external_event_records where id=${
-      String(source.record_id)
-    }`;
-  return (await sql`select * from public.ingest_external_event('assets',${record.external_id},null,null,${
-    sql.json(normalized)
-  },1,${await hashNormalizedExternalEvent(normalized)},'{}',1,${userId})`)[0];
+  return await ingest(sql, userId, {
+    provider,
+    externalId: source.external_id,
+    name: "Changed by the source",
+  });
 }
 Deno.test("M7 overlapping Edge runs upload once; successful moderator removal is permanent across ingest", () =>
   committedAssetFixture(async (sql, client, userId, source) => {
@@ -706,21 +813,21 @@ Deno.test("M7 overlapping Edge runs upload once; successful moderator removal is
     assertEquals(uploads, 1);
     const [asset] =
       await sql`select id from public.submissions_assets where content_submission_id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     assert(asset);
     assertEquals(
       (await client.rpc("delete_submission_asset", {
-        p_submission_id: Number(source.pending_submission_id),
+        p_submission_id: Number(source.submission_id),
         p_asset_id: Number(asset.id),
       })).data,
       "deleted",
     );
     const repeated = await reobserveAssetSource(sql, userId, source);
-    assertEquals(repeated.pending_created, false);
+    assertEquals(repeated.created, false);
     assertEquals(
-      Number(repeated.pending_submission_id),
-      Number(source.pending_submission_id),
+      Number(repeated.submission_id),
+      Number(source.submission_id),
     );
     assertEquals(
       await importSourceAssetIfEligible(
@@ -733,7 +840,7 @@ Deno.test("M7 overlapping Edge runs upload once; successful moderator removal is
     assertEquals(uploads, 1);
     assertEquals(
       (await sql`select count(*)::int as count from public.submissions_assets where content_submission_id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0].count,
       0,
     );
@@ -743,11 +850,11 @@ Deno.test("M7 conservative migrated legacy budget blocks fresh import despite ze
     // Migration-time suppression of a failed/unverifiable prior attempt, never a
     // fabricated historical upload timestamp. M8 owns audited classification.
     await sql`update public.content_submissions set source_asset_import_claimed_at=clock_timestamp() where id=${
-      String(source.pending_submission_id)
+      String(source.submission_id)
     }`;
     const [before] =
       await sql`select source_asset_import_claimed_at::text as value from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`;
     const repeated = await reobserveAssetSource(sql, userId, source);
     let uploads = 0;
@@ -764,57 +871,52 @@ Deno.test("M7 conservative migrated legacy budget blocks fresh import despite ze
     assertEquals(uploads, 0);
     assertEquals(
       (await sql`select source_asset_import_claimed_at::text as value from public.content_submissions where id=${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       }`)[0],
       before,
     );
   }));
-Deno.test("M7 linked source observations never import images for update pending", () =>
+Deno.test("a rejected or published event never gets its image from a later observation", () =>
   committedAssetFixture(async (sql, client, userId, source, eventIds) => {
+    const observeAgain = async () => {
+      const repeated = await reobserveAssetSource(sql, userId, source);
+      assertEquals(repeated.created, false);
+      assertEquals(repeated.submission_id, null);
+      assertEquals(
+        await importSourceAssetIfEligible(client, assetParams(repeated), {
+          uploadRemoteImage: () =>
+            Promise.reject(new Error("A handled event must never upload")),
+          destroyCloudinaryImage: () => Promise.resolve(),
+        }),
+        "skipped",
+      );
+      assertEquals(
+        (await sql`select source_asset_import_claimed_at from public.content_submissions where id=${source.submission_id}`)[
+          0
+        ].source_asset_import_claimed_at,
+        null,
+      );
+    };
+    await sql`update public.content_submissions set status='rejected',handled_by=${userId} where id=${source.submission_id}`;
+    await observeAgain();
     const [event] =
-      await sql`insert into public.events(name,start_date,latitude,longitude) values ('Already linked image target','2026-10-02',41,14) returning id`;
+      await sql`insert into public.events(name,start_date,latitude,longitude) values ('Published','2026-10-02',41,14) returning id`;
     eventIds.push(String(event.id));
-    await sql`select * from public.link_content_submission_to_event(${
-      String(source.pending_submission_id)
-    },${event.id},${userId})`;
-    const [record] =
-      await sql`select external_id from public.external_event_records where id=${
-        String(source.record_id)
-      }`;
-    const changed = { ...normalized, name: "Provider source update" };
-    const [update] =
-      await sql`select * from public.ingest_external_event('assets',${record.external_id},null,null,${
-        sql.json(changed)
-      },1,${await hashNormalizedExternalEvent(changed)},'{}',1,${userId})`;
-    assert(update.pending_submission_id !== null);
-    assertEquals(Number(update.event_id), Number(event.id));
-    assertEquals(
-      await importSourceAssetIfEligible(client, assetParams(update), {
-        uploadRemoteImage: () =>
-          Promise.reject(new Error("Linked update must never upload")),
-        destroyCloudinaryImage: () => Promise.resolve(),
-      }),
-      "skipped",
-    );
-    assertEquals(
-      (await sql`select source_asset_import_claimed_at from public.content_submissions where id=${
-        String(update.pending_submission_id)
-      }`)[0].source_asset_import_claimed_at,
-      null,
-    );
+    await sql`update public.content_submissions set status='accepted',promoted_event_id=${event.id} where id=${source.submission_id}`;
+    await observeAgain();
   }));
 Deno.test("M7 existing-asset writer serializes with claim and denies fresh budget after commit", () =>
   committedAssetFixture(async (sql, _client, _userId, source) => {
-    const writer = postgres(databaseUrl, { max: 1, onnotice: () => {} }),
-      claimer = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+    const writer = connect(),
+      claimer = connect();
     let writerActive = false,
       claimerActive = false,
-      claiming: Promise<postgres.RowList<postgres.Row[]>> | undefined;
+      claiming: Promise<RowList<Row[]>> | undefined;
     try {
       await writer`begin`;
       writerActive = true;
       await writer`select * from public.add_submission_assets(${
-        String(source.pending_submission_id)
+        String(source.submission_id)
       },'[ {"url":"https://res.cloudinary.com/test/image/upload/v1/moderator.png","width":100,"height":100,"mime_type":"image/png","duration_seconds":null} ]')`;
       await claimer`begin`;
       claimerActive = true;
@@ -822,7 +924,7 @@ Deno.test("M7 existing-asset writer serializes with claim and denies fresh budge
       const [{ pid }] = await claimer`select pg_backend_pid() as pid`;
       claiming = Promise.resolve(
         claimer`select * from public.claim_external_event_source_asset(${
-          String(source.pending_submission_id)
+          String(source.submission_id)
         })`,
       );
       await waitForAssetLock(sql, pid);
@@ -833,7 +935,7 @@ Deno.test("M7 existing-asset writer serializes with claim and denies fresh budge
       claimerActive = false;
       assertEquals(
         (await sql`select source_asset_import_claimed_at from public.content_submissions where id=${
-          String(source.pending_submission_id)
+          String(source.submission_id)
         }`)[0].source_asset_import_claimed_at,
         null,
       );
@@ -847,7 +949,7 @@ Deno.test("M7 existing-asset writer serializes with claim and denies fresh budge
 
 Deno.test("a claim and the record of its image commit together, once", () =>
   fixture(async (sql, _userId, source) => {
-    const id = String(source.pending_submission_id);
+    const id = String(source.submission_id);
     const records = () =>
       sql`select public_id, state from public.external_event_image_uploads where content_submission_id=${id}`;
     await sql`set local role service_role`;
@@ -870,7 +972,7 @@ Deno.test("a claim and the record of its image commit together, once", () =>
 
 Deno.test("only images without a reference are recovered, and an uncertain one after a day", () =>
   fixture(async (sql, _userId, source, eventId) => {
-    const id = String(source.pending_submission_id);
+    const id = String(source.submission_id);
     const image = async (state: string, hours: number) => {
       const [row] =
         await sql`insert into public.external_event_image_uploads(state,claimed_at) values (${state},now()-make_interval(hours=>${hours})) returning public_id`;

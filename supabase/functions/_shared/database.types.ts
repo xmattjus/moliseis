@@ -70,9 +70,6 @@ export type Database = {
           description_delta: Json | null;
           end_date: string | null;
           external_event_record_id: number | null;
-          external_moderation_hash: string | null;
-          external_normalization_version: number | null;
-          external_normalized: Json | null;
           handled_at: string | null;
           handled_by: string | null;
           id: number;
@@ -87,7 +84,6 @@ export type Database = {
           source_asset_import_claimed_at: string | null;
           start_date: string | null;
           status: Database["public"]["Enums"]["submission_status"];
-          target_event_id: number | null;
           user_id: string;
         };
         ComputedFields: never;
@@ -102,9 +98,6 @@ export type Database = {
           description_delta?: Json | null;
           end_date?: string | null;
           external_event_record_id?: number | null;
-          external_moderation_hash?: string | null;
-          external_normalization_version?: number | null;
-          external_normalized?: Json | null;
           handled_at?: string | null;
           handled_by?: string | null;
           id?: never;
@@ -119,7 +112,6 @@ export type Database = {
           source_asset_import_claimed_at?: string | null;
           start_date?: string | null;
           status?: Database["public"]["Enums"]["submission_status"];
-          target_event_id?: number | null;
           user_id: string;
         };
         Update: {
@@ -133,9 +125,6 @@ export type Database = {
           description_delta?: Json | null;
           end_date?: string | null;
           external_event_record_id?: number | null;
-          external_moderation_hash?: string | null;
-          external_normalization_version?: number | null;
-          external_normalized?: Json | null;
           handled_at?: string | null;
           handled_by?: string | null;
           id?: never;
@@ -150,7 +139,6 @@ export type Database = {
           source_asset_import_claimed_at?: string | null;
           start_date?: string | null;
           status?: Database["public"]["Enums"]["submission_status"];
-          target_event_id?: number | null;
           user_id?: string;
         };
         Relationships: [
@@ -173,13 +161,6 @@ export type Database = {
             columns: ["promoted_place_id"];
             isOneToOne: true;
             referencedRelation: "places";
-            referencedColumns: ["id"];
-          },
-          {
-            foreignKeyName: "content_submissions_target_event_id_fkey";
-            columns: ["target_event_id"];
-            isOneToOne: false;
-            referencedRelation: "events";
             referencedColumns: ["id"];
           },
         ];
@@ -281,17 +262,8 @@ export type Database = {
           event_id: number | null;
           external_id: string;
           id: number;
-          ignored_at: string | null;
-          metadata: NonNullable<Json>;
-          metadata_version: number;
-          moderation_hash: string;
           modified_at: string;
-          normalization_version: number;
-          normalized: NonNullable<Json>;
           occurrence_key: string | null;
-          proposed_hash: string | null;
-          proposed_normalization_version: number | null;
-          proposed_normalized: Json | null;
           provider: string;
           source_url: string | null;
         };
@@ -301,17 +273,8 @@ export type Database = {
           event_id?: number | null;
           external_id: string;
           id?: never;
-          ignored_at?: string | null;
-          metadata?: NonNullable<Json>;
-          metadata_version: number;
-          moderation_hash: string;
           modified_at?: string;
-          normalization_version: number;
-          normalized: NonNullable<Json>;
           occurrence_key?: string | null;
-          proposed_hash?: string | null;
-          proposed_normalization_version?: number | null;
-          proposed_normalized?: Json | null;
           provider: string;
           source_url?: string | null;
         };
@@ -320,17 +283,8 @@ export type Database = {
           event_id?: number | null;
           external_id?: string;
           id?: never;
-          ignored_at?: string | null;
-          metadata?: NonNullable<Json>;
-          metadata_version?: number;
-          moderation_hash?: string;
           modified_at?: string;
-          normalization_version?: number;
-          normalized?: NonNullable<Json>;
           occurrence_key?: string | null;
-          proposed_hash?: string | null;
-          proposed_normalization_version?: number | null;
-          proposed_normalized?: Json | null;
           provider?: string;
           source_url?: string | null;
         };
@@ -636,23 +590,6 @@ export type Database = {
           submission_id: number;
         }[];
       };
-      apply_external_event_submission: {
-        Args: {
-          p_acknowledge_current_source?: boolean;
-          p_event_version_token: string;
-          p_expected_source_hash?: string;
-          p_groups_to_apply: (string)[];
-          p_handled_by: string;
-          p_submission_id: number;
-          p_submission_version_token: string;
-          p_target_event_id: number;
-        };
-        Returns: {
-          event_id: number;
-          outcome: string;
-          pending_submission_id: number;
-        }[];
-      };
       claim_external_event_source_asset: {
         Args: { p_submission_id: number };
         Returns: {
@@ -687,48 +624,30 @@ export type Database = {
       };
       ingest_external_event: {
         Args: {
+          p_all_day: boolean;
+          p_city: string;
+          p_end_date: string;
           p_external_id: string;
           p_importer_user_id: string;
-          p_metadata: Json;
-          p_metadata_version: number;
-          p_moderation_hash: string;
-          p_normalization_version: number;
-          p_normalized: Json;
+          p_internal_notes: string;
+          p_name: string;
           p_occurrence_key: string;
           p_provider: string;
           p_source_url: string;
+          p_start_date: string;
         };
         Returns: {
-          event_id: number;
-          outcome: string;
-          pending_created: boolean;
-          pending_submission_id: number;
-          record_id: number;
+          created: boolean;
+          submission_id: number;
         }[];
       };
       is_ambiguous_managed_image_url: {
         Args: { p_url: string };
         Returns: boolean;
       };
-      link_content_submission_to_event: {
-        Args: {
-          p_acknowledge_current_source?: boolean;
-          p_expected_source_hash?: string;
-          p_handled_by: string;
-          p_submission_id: number;
-          p_target_event_id: number;
-        };
-        Returns: {
-          event_id: number;
-          outcome: string;
-          pending_submission_id: number;
-        }[];
-      };
       managed_image_public_id: { Args: { p_url: string }; Returns: string };
       promote_content_submission: {
         Args: {
-          p_acknowledge_current_source?: boolean;
-          p_expected_source_hash?: string;
           p_handled_by: string;
           p_submission_id: number;
           p_target: string;
@@ -745,31 +664,11 @@ export type Database = {
           public_id: string;
         }[];
       };
-      reject_external_event_submission: {
-        Args: {
-          p_acknowledge_current_source?: boolean;
-          p_expected_source_hash?: string;
-          p_handled_by: string;
-          p_ignore_source?: boolean;
-          p_submission_id: number;
-        };
-        Returns: {
-          outcome: string;
-          pending_submission_id: number;
-        }[];
-      };
       reserve_submission_copies: {
         Args: { p_images: number; p_user_id: string };
         Returns: {
           outcome: string;
           reservation_id: number;
-        }[];
-      };
-      set_source_ignored: {
-        Args: { p_external_event_record_id: number; p_ignored?: boolean };
-        Returns: {
-          outcome: string;
-          pending_submission_id: number;
         }[];
       };
       submit_content: {

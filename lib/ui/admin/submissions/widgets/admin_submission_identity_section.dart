@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/core/event_time.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 
 /// Leads the editor with its private content identity and public review status.
@@ -11,7 +10,8 @@ class AdminSubmissionIdentitySection extends StatelessWidget {
     required this.city,
     required this.isEvent,
     required this.status,
-    required this.externalEvent,
+    required this.imported,
+    this.publicationLabel,
     super.key,
   });
 
@@ -27,8 +27,11 @@ class AdminSubmissionIdentitySection extends StatelessWidget {
   /// Observed moderation state; null denotes a new contribution.
   final AdminSubmissionStatus? status;
 
-  /// Available source linkage; no provider name or URL is inferred from it.
-  final AdminExternalEvent? externalEvent;
+  /// Whether an external source proposed the content. Information only.
+  final bool imported;
+
+  /// Durable publication linkage of an accepted contribution, when available.
+  final String? publicationLabel;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -49,25 +52,20 @@ class AdminSubmissionIdentitySection extends StatelessWidget {
         if (status == AdminSubmissionStatus.accepted ||
             status == AdminSubmissionStatus.rejected)
           const Text('Contributo concluso · sola lettura'),
-        if (externalEvent case final external?)
-          Text(
-            external.eventId == null
-                ? 'Proposta da fonte esterna'
-                : 'Proposta da fonte esterna · evento #${external.eventId}',
-          ),
+        if (publicationLabel case final label?) Text(label),
+        if (imported) const Text('Proposta da fonte esterna'),
       ],
     ),
   );
 }
 
-/// Keeps technical source evidence in a disclosure.
+/// Keeps identifiers and timestamps in a disclosure.
 class AdminSubmissionMetadataSection extends StatelessWidget {
   /// Contains edit-mode metadata only; administrator account context stays out.
   const AdminSubmissionMetadataSection({
     required this.submissionId,
     required this.createdAt,
     required this.modifiedAt,
-    required this.externalEvent,
     super.key,
   });
 
@@ -80,9 +78,6 @@ class AdminSubmissionMetadataSection extends StatelessWidget {
   /// Modification timestamp, independent of opaque concurrency tokens.
   final DateTime? modifiedAt;
 
-  /// Source metadata stays private even with a published destination.
-  final AdminExternalEvent? externalEvent;
-
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -94,15 +89,6 @@ class AdminSubmissionMetadataSection extends StatelessWidget {
           Text('Creato il ${_formatRomeTimestamp(created)}'),
         if (modifiedAt case final modified?)
           Text('Modificato il ${_formatRomeTimestamp(modified)}'),
-        if (externalEvent case final source?)
-          SelectableText(
-            'Record fonte #${source.recordId} · '
-            'versione ${source.snapshotVersion}\n'
-            'Hash proposta: ${source.snapshotHash}\n'
-            'Hash corrente: ${source.currentHash ?? 'Assente'}\n'
-            'Proposta originale: ${source.snapshot}\n'
-            'Fonte corrente: ${source.currentSnapshot ?? 'Assente'}',
-          ),
       ],
     ),
   );

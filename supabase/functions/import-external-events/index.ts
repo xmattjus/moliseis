@@ -4,11 +4,6 @@ import {
   type SupabaseClient,
 } from "npm:@supabase/supabase-js@2.112.3";
 
-import {
-  canonicalizeExternalEvent,
-  EXTERNAL_EVENT_NORMALIZATION_VERSION,
-  hashNormalizedExternalEvent,
-} from "../_shared/external_event_normalization.ts";
 import type { Database, Json } from "../_shared/database.types.ts";
 import {
   attemptCloudinaryDestroy,
@@ -25,67 +20,52 @@ import {
 import { type PreparedExternalEvent, prepareEvent } from "./import_logic.ts";
 
 export type ExternalEventIngestResult = {
-  record_id: number;
-  event_id: number | null;
-  pending_submission_id: number | null;
-  pending_created: boolean;
+  /** The submission while it is pending, also when an earlier run created it. */
+  submission_id: number | null;
+  created: boolean;
 };
 
-/** One observation, one record-scoped transaction; contributor identity stays in DB. */
+/** One observation, one transaction. Only the first one of an event writes. */
 export async function ingestExternalEvent(
   admin: SupabaseClient<Database>,
   event: PreparedExternalEvent,
   importerUserId: string,
 ): Promise<ExternalEventIngestResult> {
-  const normalized = canonicalizeExternalEvent(event.normalized);
-  const moderationHash = await hashNormalizedExternalEvent(normalized);
   type IngestArgs =
     Database["public"]["Functions"]["ingest_external_event"]["Args"];
-  const args: Omit<IngestArgs, "p_occurrence_key"> & {
+  const args: Omit<IngestArgs, "p_occurrence_key" | "p_end_date"> & {
     p_occurrence_key: string | null;
+    p_end_date: string | null;
   } = {
     p_provider: event.provider,
     p_external_id: event.externalId,
     p_occurrence_key: event.occurrenceKey,
     p_source_url: event.sourceUrl,
-    p_normalized: normalized,
-    p_normalization_version: EXTERNAL_EVENT_NORMALIZATION_VERSION,
-    p_moderation_hash: moderationHash,
-    p_metadata: event.metadata,
-    p_metadata_version: 1,
+    p_name: event.name,
+    p_city: event.city,
+    p_all_day: event.allDay,
+    p_start_date: event.startDate,
+    p_end_date: event.endDate,
+    p_internal_notes: event.internalNotes,
     p_importer_user_id: importerUserId,
   };
   // Generated PostgreSQL argument metadata omits nullable parameter semantics.
-  // The reviewed RPC explicitly accepts NULL occurrence keys (sent unchanged).
+  // The reviewed RPC explicitly accepts these NULLs (sent unchanged).
   const { data, error } = await admin.rpc(
     "ingest_external_event",
     args as IngestArgs,
   );
   if (error) throw new Error(`External ingest failed: ${error.message}`);
-  if (data?.length !== 1 || data[0].outcome !== "ingested") {
-    throw new Error(
-      `External ingest failed: ${data?.[0]?.outcome ?? "invalid_response"}`,
-    );
-  }
-  const row = data[0];
-  const validId = (value: unknown) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  const row = data?.length === 1 ? data[0] : null;
   if (
-    !validId(row.record_id) ||
-    (row.event_id !== null && !validId(row.event_id)) ||
-    (row.pending_submission_id !== null &&
-      !validId(row.pending_submission_id)) ||
-    typeof row.pending_created !== "boolean" ||
-    (row.pending_created && row.pending_submission_id === null)
+    !row || typeof row.created !== "boolean" ||
+    (row.submission_id === null
+      ? row.created
+      : !Number.isSafeInteger(row.submission_id) || row.submission_id <= 0)
   ) {
     throw new Error("External ingest failed: invalid_response");
   }
-  return {
-    record_id: row.record_id,
-    event_id: row.event_id,
-    pending_submission_id: row.pending_submission_id,
-    pending_created: row.pending_created,
-  };
+  return { submission_id: row.submission_id, created: row.created };
 }
 
 /** Creation budget counts new proposals, never observations of existing identity. */
@@ -118,7 +98,7 @@ export async function ingestPreparedObservations(
         importerUserId,
       );
       results.push({ event, observation });
-      if (observation.pending_created) created += 1;
+      if (observation.created) created += 1;
       if (created >= limit) {
         return {
           results,
@@ -358,13 +338,15 @@ export async function recoverImportedImages(
   };
 }
 
+/** For the operator who still has to decide: a final submission is never changed. */
 async function appendAssetFailureNote(
   admin: SupabaseClient<Database>,
   submissionId: number,
 ): Promise<"confirmed" | "unconfirmed"> {
   try {
     const { data, error } = await admin.from("content_submissions")
-      .select("internal_notes").eq("id", submissionId).single().retry(false);
+      .select("internal_notes").eq("id", submissionId).eq("status", "pending")
+      .single().retry(false);
     if (
       error || !data ||
       (data.internal_notes !== null && typeof data.internal_notes !== "string")
@@ -374,9 +356,10 @@ async function appendAssetFailureNote(
     const previous = data.internal_notes;
     const warning =
       "Warning: image import failed; inspect current assets before adding an image manually";
+    // Also on the write: a decision can commit after the read.
     let update = admin.from("content_submissions").update({
       internal_notes: previous ? `${previous}\n${warning}` : warning,
-    }).eq("id", submissionId);
+    }).eq("id", submissionId).eq("status", "pending");
     update = previous === null
       ? update.is("internal_notes", null)
       : update.eq("internal_notes", previous);
@@ -416,14 +399,14 @@ export async function importSourceAssetIfEligible(
   const { event, observation, cloudinary } = params;
   if (
     !event.imageUrl || !isAllowedEventImageUrl(event.imageUrl) ||
-    observation.event_id !== null || observation.pending_submission_id === null
+    observation.submission_id === null
   ) return "skipped";
   let publicId: string;
   try {
     const { data, error } = await admin.rpc(
       "claim_external_event_source_asset",
       {
-        p_submission_id: observation.pending_submission_id,
+        p_submission_id: observation.submission_id,
       },
     );
     if (error) throw error;
@@ -454,7 +437,7 @@ export async function importSourceAssetIfEligible(
   }
 
   await uploadAndPersistImportedAsset(admin, {
-    submissionId: observation.pending_submission_id,
+    submissionId: observation.submission_id,
     sourceUrl: event.imageUrl,
     publicId,
     cloudinary,
@@ -607,14 +590,14 @@ export async function importObservedAssets(
       if (failure.outcome === "unknown") report.assets_unknown++;
       else report.assets_failed++;
       const note = failure.outcome !== "unknown" &&
-          observation.pending_submission_id !== null
-        ? await appendAssetFailureNote(admin, observation.pending_submission_id)
+          observation.submission_id !== null
+        ? await appendAssetFailureNote(admin, observation.submission_id)
         : undefined;
       addError(report.errors, {
         stage: "import_asset",
         sourceId: event.sourceId,
         sourceUrl: event.sourceUrl,
-        submissionId: observation.pending_submission_id ?? undefined,
+        submissionId: observation.submission_id ?? undefined,
         publicId: failure.publicId,
         phase: failure.phase,
         outcome: failure.outcome,

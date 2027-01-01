@@ -45,12 +45,12 @@ void main() {
         harness.owner.dispose();
         await Future<void>.delayed(_teardown);
         // Disposal abandons a native picker, so that operation settles at once.
-        expect(released, hasLength(name == 'Aa' ? 12 : 11));
+        expect(released, hasLength(name == 'Aa' ? 7 : 6));
 
         harness.releaseLane(lane, error: raw ? StateError('late') : null);
         await Future<void>.delayed(_teardown);
-        expect(released, hasLength(12));
-        expect(released.toSet(), hasLength(12));
+        expect(released, hasLength(7));
+        expect(released.toSet(), hasLength(7));
       });
     }
   }

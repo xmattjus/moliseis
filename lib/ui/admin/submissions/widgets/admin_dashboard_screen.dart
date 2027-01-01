@@ -13,7 +13,6 @@ import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/custom_snack_bar.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/utils/extensions/extensions.dart';
-import 'package:moliseis/utils/result_command.dart';
 
 /// Moderation dashboard for loading, filtering, and opening submissions.
 ///
@@ -61,12 +60,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     AdminSubmissionStatus.rejected,
   ];
 
-  (bool, AdminSubmissionStatus?)? _selection;
+  AdminSubmissionStatus? _selection;
   Object? _manualRefresh;
-  // Dismissed reads retain their prior placeholders until safe settlement.
-  final _manualReads =
-      <(AdminSubmissionsViewModel, bool), ({Object token, bool hadError})>{};
-  // Preserve scroll ownership when the selected lane replaces its indicator.
+  // A dismissed read retains its prior placeholder until safe settlement.
+  ({Object token, bool hadError})? _manualRead;
+  // Preserve scroll ownership across the manual-refresh presentation.
   final _scrollKey = GlobalKey<NestedScrollViewState>();
   // One synchronous Editor selection across every opening path.
   Object? _opening;
@@ -75,7 +73,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _selection = (widget.viewModel.showIgnored, widget.viewModel.filter);
+    _selection = widget.viewModel.filter;
     widget.viewModel.addListener(_onSelection);
   }
 
@@ -108,7 +106,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   void _onSelection() {
     if (!mounted) return;
     final owner = widget.viewModel;
-    final selection = (owner.showIgnored, owner.filter);
+    final selection = owner.filter;
     if (selection == _selection && !owner.isDisposed) return;
     _selection = selection;
     // Selection revokes refresh feedback independently of draft eligibility.
@@ -122,14 +120,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Future<void> _openEditor(
     AdminSubmissionsViewModel owner, {
     int? submissionId,
-    bool pending = false,
   }) async {
     if (!_live() || !identical(owner, widget.viewModel) || _opening != null) {
-      return;
-    }
-    if (pending &&
-        (!owner.canOpenPendingSubmission ||
-            owner.unignoredPendingId != submissionId)) {
       return;
     }
     final reservation = Object();
@@ -159,7 +151,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     _opening = null;
     // Retirement never refreshes; only a normal return under live ownership.
     if (!_live()) return;
-    unawaited(widget.viewModel.refreshAfterEditorChange());
+    // Best effort: a busy read may refuse it, and stale rows stay refreshable.
+    unawaited(widget.viewModel.refreshSubmissions());
   }
 
   Future<void> _refreshSubmissions(AdminSubmissionsViewModel owner) {
@@ -169,28 +162,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return owner.refreshSubmissions();
   }
 
-  Future<void> _refreshIgnoredSources(AdminSubmissionsViewModel owner) {
-    if (!_live() || !identical(owner, widget.viewModel)) {
-      return Future<void>.value();
-    }
-    return owner.refreshIgnoredSources();
-  }
-
   Future<void> _refreshVisible(AdminSubmissionsViewModel owner) async {
     if (!_live() || !identical(owner, widget.viewModel)) return;
-    final readKey = (owner, owner.showIgnored);
-    final hadError = owner.showIgnored
-        ? owner.loadIgnoredSnapshot.hasFailure
-        : owner.error;
-    final operation = owner.startSelectedLaneRefresh();
+    final hadError = owner.error;
+    final operation = owner.startRefresh();
     if (operation == null) return;
     final progress = Object();
-    _manualReads[readKey] = (token: progress, hadError: hadError);
+    _manualRead = (token: progress, hadError: hadError);
     setState(() => _manualRefresh = progress);
     final outcome = await operation.settled;
     if (!mounted || !_active()) return;
-    if (identical(_manualReads[readKey]?.token, progress)) {
-      setState(() => _manualReads.remove(readKey));
+    if (identical(_manualRead?.token, progress)) {
+      setState(() => _manualRead = null);
     }
     if (!identical(_manualRefresh, progress)) return;
     setState(() => _manualRefresh = null);
@@ -223,7 +206,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     AdminSubmissionsViewModel owner,
     AdminAuthViewModel auth,
   ) {
-    final refresh = owner.canRefreshSelectedLane
+    final refresh = owner.canRefresh
         ? () => unawaited(_refreshVisible(owner))
         : null;
     final logout = auth.canLogout ? () => _logout(auth) : null;
@@ -287,7 +270,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     return Scaffold(
       body: RefreshIndicator.noSpinner(
-        key: ValueKey((viewModel, viewModel.showIgnored)),
+        key: ValueKey(viewModel),
         onRefresh: () => _refreshVisible(viewModel),
         notificationPredicate: (notification) {
           return notification.depth == 1;
@@ -345,23 +328,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   ),
                                   isSelected: [
                                     ..._filters.map(
-                                      (status) =>
-                                          !viewModel.showIgnored &&
-                                          viewModel.filter == status,
+                                      (status) => viewModel.filter == status,
                                     ),
-                                    viewModel.showIgnored,
                                   ],
                                   onPressed: (index) {
                                     if (!mounted) return;
                                     if (!_live()) return;
-                                    if (index == _filters.length) {
-                                      viewModel.setIgnoredFilter();
-                                      unawaited(
-                                        _refreshIgnoredSources(viewModel),
-                                      );
-                                    } else {
-                                      viewModel.setFilter(_filters[index]);
-                                    }
+                                    viewModel.setFilter(_filters[index]);
                                   },
                                   children: const [
                                     Padding(
@@ -388,12 +361,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                       ),
                                       child: Text('Rifiutati'),
                                     ),
-                                    Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                      ),
-                                      child: Text('Fonti ignorate'),
-                                    ),
                                   ],
                                 );
                               },
@@ -415,98 +382,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ListenableBuilder(
                       listenable: viewModel,
                       builder: (context, _) {
-                        final manualRead =
-                            _manualReads[(viewModel, viewModel.showIgnored)];
+                        final manualRead = _manualRead;
                         final hasFailure =
-                            manualRead?.hadError ??
-                            (viewModel.showIgnored
-                                ? viewModel.loadIgnoredSnapshot.hasFailure
-                                : viewModel.error);
-                        if (viewModel.showIgnored) {
-                          if (viewModel.loadIgnoredSnapshot.isRunning &&
-                              viewModel.ignoredSources.isEmpty &&
-                              manualRead == null) {
-                            return const SliverFillRemaining(
-                              child: EmptyView.loading(
-                                text: Text('Caricamento fonti ignorate...'),
-                              ),
-                            );
-                          }
-                          return SliverList.list(
-                            children: [
-                              // Keep the action below the pinned filter.
-                              const SizedBox(height: kToolbarHeight + 16),
-                              if (hasFailure)
-                                ListTile(
-                                  title: const Text(
-                                    'Impossibile caricare le fonti ignorate',
-                                  ),
-                                  trailing: TextButton(
-                                    onPressed: () =>
-                                        _refreshIgnoredSources(viewModel),
-                                    child: const Text('Riprova'),
-                                  ),
-                                ),
-                              if (viewModel.unIgnoreSnapshot.hasFailure)
-                                const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Text(
-                                    'Impossibile riattivare la fonte. Riprova.',
-                                  ),
-                                ),
-                              if (viewModel.unIgnoreSnapshot.completed)
-                                const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Text('Fonte riattivata'),
-                                ),
-                              if (viewModel.unignoredPendingId
-                                  case final pending?
-                                  when viewModel.canOpenPendingSubmission)
-                                TextButton(
-                                  onPressed: () => _openEditor(
-                                    viewModel,
-                                    submissionId: pending,
-                                    pending: true,
-                                  ),
-                                  child: const Text('Apri revisione in attesa'),
-                                ),
-                              if (viewModel.ignoredSources.isEmpty &&
-                                  !hasFailure)
-                                const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Text('Nessuna fonte ignorata'),
-                                ),
-                              for (final source in viewModel.ignoredSources)
-                                ListTile(
-                                  key: ValueKey(
-                                    'admin_ignored_source_${source.id}',
-                                  ),
-                                  title: Text(source.name),
-                                  subtitle: Text(
-                                    [
-                                      source.provider,
-                                      source.externalId,
-                                      if (source.occurrenceKey != null)
-                                        source.occurrenceKey,
-                                      source.ignoredAt,
-                                    ].join(' · '),
-                                  ),
-                                  trailing: TextButton(
-                                    onPressed: viewModel.canUnIgnore
-                                        ? () {
-                                            if (!mounted) return;
-                                            if (!_live()) return;
-                                            viewModel.requestUnIgnore(
-                                              source.id,
-                                            );
-                                          }
-                                        : null,
-                                    child: const Text('Riattiva fonte'),
-                                  ),
-                                ),
-                            ],
-                          );
-                        }
+                            manualRead?.hadError ?? viewModel.error;
                         if (viewModel.loading &&
                             !viewModel.hasData &&
                             manualRead == null) {

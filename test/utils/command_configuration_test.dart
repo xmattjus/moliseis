@@ -66,7 +66,7 @@ void main() {
       expect(safeCommandDebugName(name), name, reason: name);
     }
     expect(literalNames, isNotEmpty);
-    expect(editorSuffixes, hasLength(12));
+    expect(editorSuffixes, hasLength(7));
     expect(
       safeCommandDebugName('admin_submission_editor_unreviewed'),
       'command',

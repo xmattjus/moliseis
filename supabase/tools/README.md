@@ -1,124 +1,273 @@
-# External Event migration tools
+# Operator tools
 
-These tools prepare and test audited migration data. No production audit,
-backfill, freeze or cut-over has been executed by this implementation.
+Nothing here runs by itself. A command that reads or changes production needs the
+owner's authorization, each time. Keep exports and reports private and out of the
+repository, and never print credentials, Vault values or request headers.
 
-`audit_external_events.ts` consumes a JSON export with `submissions` (complete
-database rows) and `observations` (parsed `EventiMoliseEvent` values from the
-existing production provider adapter). `mismatch_evidence` optionally supplies
-explicit operator classifications and evidence references. Capture raw provider
-responses alongside this export so its interpretation can be reproduced.
+## Daily import of EventiMolise
 
-Export only known historical technical importer rows, selected using the audited
-legacy importer UUID, including accepted/rejected/pending history. Include
-malformed notes in that population so failures are visible. Do not include human
-submissions or select only successfully parsed notes. The UUID identifies
-candidate history; source notes establish identity only, never immutable content
-or image-attempt evidence. Keep exports private: submission rows contain
-contributor identity.
+`import-external-events` proposes each event of the source once, as a pending
+submission. A cron job calls it every day. The job is managed by the operator:
+no migration creates it, so a new database has none. The function answers only
+to requests with the secret `x-import-secret`, and `EXTERNAL_EVENTS_IMPORTER_USER_ID`
+names the account that owns the submissions.
 
-```sh
-deno run --allow-read supabase/tools/audit_external_events.ts audit-export.json
-deno test --allow-read supabase/tools/external_event_migration_test.ts
+The job runs at 22:00 and 23:00 UTC, to cover daylight saving time. With
+`mode = scheduled` the function works only in the run that falls between 00:00
+and 00:59 in Rome, and skips the other. A missed day is recovered by the next one.
+
+**Activate or update.** Run it as the privileged database role that schedules
+jobs. A job with the same name replaces the one of the same role, and the guard
+refuses a second one that belongs to another role:
+
+```sql
+-- daily import: activate
+begin;
+
+do $$
+begin
+  if exists (
+    select 1 from cron.job
+    where jobname = 'import-external-events-eventimolise-provenance'
+      and username <> current_user
+  ) then
+    raise exception 'Use the role that already schedules the daily import';
+  end if;
+end;
+$$;
+
+select cron.schedule_in_database(
+  'import-external-events-eventimolise-provenance',
+  '0 22,23 * * *',
+  $import_command$
+    select net.http_post(
+      url := (
+        select decrypted_secret from vault.decrypted_secrets
+        where name = 'import_external_events_function_url'
+        limit 1
+      ),
+      headers := jsonb_build_object(
+        'Content-Type', 'application/json',
+        'x-import-secret', (
+          select decrypted_secret from vault.decrypted_secrets
+          where name = 'import_external_events_cron_secret'
+          limit 1
+        )
+      ),
+      body := jsonb_build_object(
+        'source', 'eventimolise',
+        'dry_run', false,
+        'limit', 20,
+        'mode', 'scheduled'
+      ),
+      timeout_milliseconds := 120000
+    ) as request_id;
+  $import_command$,
+  'postgres',
+  null,
+  true
+);
+
+commit;
 ```
 
-The audit reports historical identity repetition separately from duplicate
-current observations. Multiple historical revisions can be legitimate; multiple
-canonical Event links remain a conflict. Handled ordering follows
-`handled_at DESC NULLS
-LAST, id DESC`, after UTC timestamp normalization,
-retaining microseconds. Shadow comparison canonicalizes the moderated row only
-for diagnostics. It never uses that row as an immutable source snapshot. Missing
-observations, invalid rows, conflicting source observations and unexplained
-differences remain unresolved.
+**Check.** Exactly one active job, with the schedule `0 22,23 * * *`:
 
-The backfill drift baseline MUST be the SQL JSONB export from
-`export_external_event_history.sql`, not a PostgREST export. The latter can
-round coordinates differently from the direct SQL connection. Supply the audited
-legacy UUID through psql's `legacy_importer_user_id` variable; save the JSON
-privately and add the provider `observations` array and evidence manifest. SQL
-JSONB preserves raw six-digit timestamps and double values. Backfill revalidates
-all exported columns under locks, normalizing only named timestamp columns for
-transport offset equivalence. Plaintext is never interpreted as a timestamp.
-
-`planVerifiedBackfill` accepts closed classifications with evidence references,
-per-submission source captures and separate mismatch explanations. A missing
-observation only means unknown to the audit. A verified-absence classification
-requires an explicit provider discovery/availability evidence reference. Pending
-without its own capture, failed notes/adapter observations, contradictory
-captures, accepted Place history or conflicting canonical Event links block the
-gate.
-
-`backfillVerifiedPlans` is privileged one-shot direct SQL tooling, not a public
-RPC. It locks all submissions, then records, then Events; revalidates the
-export; populates only verified provenance; preserves moderated
-content/resolution; and calls the existing private enqueue primitive. Each batch
-is atomic. Set `rollback: true` for local/dry-run verification. No production
-invocation is included in this implementation. Replay validates existing record
-snapshots and tuples instead of rewriting them. Legacy pending image budgets
-consume the explicit migration timestamp unless a positive never-attempted
-evidence reference is supplied; zero assets is not proof.
-
-Migration manifest fields:
-
-- `submissions`, `observations`: the complete SQL JSONB history and production
-  adapter observations described above;
-- `captures`: each verified source capture has submission ID, strong identity,
-  `origin: verified_source_capture`, normalized v1 value and `evidence_ref`;
-- `decisions`: one closed classification per audited identity, with the specific
-  evidence/authorization references enforced by `planVerifiedBackfill`;
-- `mismatch_evidence`: explicit mismatch classifications, never a percentage;
-- `proposal_explanations`: exact strong identity, pending source hash and
-  reference proving that source state remains unhandled;
-- `never_attempted`: only positively verified pending submission IDs and
-  evidence references; use an empty list for conservative image-budget
-  consumption;
-- `migration_timestamp`: explicit six-digit timestamp for budget consumption;
-  The configured technical UUID comes only from the existing
-  `EXTERNAL_EVENTS_IMPORTER_USER_ID` environment variable and is passed only to
-  the real ingest RPC during dry-run. A manifest `importer_user_id` is rejected.
-  Local `--plan` needs no importer environment; historical identity is never
-  rewritten.
-
-```sh
-# Local JSON planning; no database access.
-deno run --allow-read supabase/tools/migrate_external_events.ts manifest.json --plan
-# Supply the privileged connection privately in MIGRATION_DB_URL. Never log it.
-deno run --allow-read --allow-env --allow-net supabase/tools/migrate_external_events.ts manifest.json --dry-run
-# ONLY after M9 release gates and operator authorization, not during implementation:
-deno run --allow-read --allow-env --allow-net supabase/tools/migrate_external_events.ts manifest.json --apply
+```sql
+-- daily import: check
+select jobid, jobname, schedule, active
+from cron.job
+where jobname like 'import-external-events-%';
 ```
 
-`--apply` additionally requires nonempty `release_gates` evidence references for
-`additive_schema_notifications`, `compatible_admin_backend`,
-`updated_admin_client`, `legacy_writer_frozen`, `queued_inflight_drained`,
-`writer_quiescent`, `reviewed_audit_manifest`, and quiescent `t0` on the current
-Europe/Rome date. These are auditable operator assertions, not an invented
-runtime freeze API. The command runs the production-contract dry-run before
-backfill and reports backfill separately from **NOT_EXECUTED** production
-cut-over. It does not schedule, unschedule, deploy, fetch provider data,
-activate ingest or retire the legacy writer. M9 owns those operational steps.
-Keep the writer frozen throughout.
+**Stop.** It can be repeated. It also removes the job of before October 2026,
+which only an old backup can bring back. Requests already sent still run, for at
+most 400 seconds:
 
-The new importer already uses only `ingestPreparedObservations` →
-`ingest_external_event`; city/name/day similarity is advisory only. Preparing
-that code does not authorize activation. Deploy/activate the provenance-aware
-importer only at rollout step 8, after explicit cut-over and permanent legacy
-retirement.
+```sql
+-- daily import: stop
+select cron.unschedule(jobid)
+from cron.job
+where jobname in (
+  'import-external-events-eventimolise',
+  'import-external-events-eventimolise-provenance'
+);
+```
 
-Apply checks the original quiescent T0 date before dry-run, again after dry-run,
-and inside the committing backfill transaction immediately before completion.
-Crossing Rome midnight rolls back; a fresh audit/T0 is required before cut-over.
+## Release of the import that proposes once
 
-`--plan` delivers the exported-data gate report: exact unresolved counts, closed
-classifications and evidence references. Dataset kind and population evidence
-must be explicit. The tool does not claim live production readiness from JSON
-inputs. `--dry-run` adds `ROLLED_BACK_VERIFIED` only after the real production
-RPC contract passes; an unexplained proposal fails the transaction. No mismatch
-percentage is accepted. Populate `external_event_cutover_report.template.json`
-with actual production evidence under M9: its counts are initially unknown and
-production audit/backfill/cut-over remain **NOT_EXECUTED** in this
-implementation.
+These are the steps for `20261231100000_propose_external_events_once.sql` in
+production. It **removes columns, and production has no managed backup and no
+point-in-time recovery**: after it, the export of step 3 is the only copy of their
+values. The migration checks that export by itself, and stops without it.
+
+**Before the merge**, the owner checks that the Supabase GitHub integration does
+not deploy `main` to production: it would not follow this order. The migration
+would stop, but the functions could be deployed without it.
+
+The steps need Bash, `jq`, the Supabase CLI 3.8.0 with a login, and a checkout of
+`main` that contains the migration. Every command takes its target from
+`release_project_ref` and from nothing else. Check that the name next to that
+reference is the one of production:
+
+```bash
+# release: target
+umask 077
+release_project_ref='' # the reference of the production project
+release_dir=''         # a new private folder outside the repository, for each attempt
+mkdir "${release_dir:?}"
+supabase projects list
+```
+
+1. **Install the app first**, in a build that contains this change. It works with
+   the old server too. The app of before cannot use the new server for all it
+   offers, because the new server refuses the removed operations.
+
+2. **Choose the time and stop the writers.** Stay outside 22:00-23:59 UTC, when
+   the daily import runs. From now to the end of step 5 nobody uses the Admin or
+   imports by hand. An import that was already sent can still write for 400
+   seconds: wait for them before step 3. From step 4 to the end of step 5 the Admin
+   and the importer fail. Contributors and readers notice nothing, because their
+   functions use none of these objects.
+
+3. **Export the columns that go away**, with the ID of their row and nothing else
+   of the submissions. One query reads both tables and the counts, so they are of
+   the same moment:
+
+   ```bash
+   # release: export
+   release_sql() {
+     supabase db query --agent no -o json --remote="${release_project_ref:?}" "$@"
+   }
+   release_counts='select
+     (select count(*)::int from public.external_event_records) as records,
+     (select count(*)::int from public.external_event_records where event_id is not null) as linked_records,
+     (select count(*)::int from public.content_submissions) as submissions,
+     (select count(*)::int from public.content_submissions where external_event_record_id is not null) as imported_submissions'
+   release_export() (
+     set -euo pipefail
+     cd "${release_dir:?}"
+     test ! -e export.json # an earlier attempt: use a new folder
+     result="$(release_sql --read-only "$release_counts, jsonb_build_object(
+       'external_event_records', (
+         select coalesce(jsonb_agg(to_jsonb(r) order by r.id), '[]') from (
+           select id, normalized, normalization_version, moderation_hash,
+             proposed_normalized, proposed_normalization_version, proposed_hash,
+             metadata, metadata_version, ignored_at
+           from public.external_event_records
+         ) as r
+       ),
+       'content_submissions', (
+         select coalesce(jsonb_agg(to_jsonb(s) order by s.id), '[]') from (
+           select id, external_normalized, external_normalization_version,
+             external_moderation_hash, target_event_id
+           from public.content_submissions
+           where num_nonnulls(external_normalized, external_normalization_version,
+             external_moderation_hash, target_event_id) > 0
+         ) as s
+       )
+     )::text as export")"
+     jq -j '.[0].export' <<< "$result" > export.json
+     jq '.[0] | del(.export)' <<< "$result" | tee counts.json
+     jq -e --slurpfile counts counts.json '
+       (.external_event_records | length) == $counts[0].records and
+       (.content_submissions | length) == $counts[0].imported_submissions' export.json
+     sha256sum export.json | tee export.sha256
+   )
+   release_export
+   ```
+
+   Go on only if it prints the four counts, `true` and the checksum. Open
+   the file and read a few rows: `jq . "$release_dir/export.json" | less`. Then keep a second
+   copy of the folder, encrypted. The owner deletes the export when the change
+   `simplify-admin-moderation` is archived.
+
+4. **Apply the migration.** First leave the receipt, which is the checksum of the
+   saved file, in the database. Then list what would be applied, and go on only if
+   it is this migration alone. Before a change the CLI names its target and asks:
+
+   ```bash
+   # release: receipt
+   (cd "${release_dir:?}" && sha256sum --check export.sha256) &&
+     supabase db query --remote="${release_project_ref:?}" \
+       "comment on column public.external_event_records.normalized
+         is 'export $(cut -c 1-64 "$release_dir/export.sha256")'" &&
+     supabase db push --remote="${release_project_ref:?}" --skip-vault --dry-run
+   ```
+
+   ```bash
+   # release: migrate
+   supabase db push --remote="${release_project_ref:?}" --skip-vault
+   ```
+
+   With both tables locked, the migration makes the export again and compares its
+   checksum with the receipt. It stops, and changes nothing, with one of these
+   messages. Then nothing has to be deployed: the old functions go on working, and
+   the cause must be understood before trying again.
+
+   | Message | Meaning |
+   | --- | --- |
+   | `an external event record is ignored` | A source was ignored, and no function would remember it |
+   | `a submission has a link target` | A submission was linked to an existing event |
+   | `an external event record has two submissions` | The new unique index would refuse one of them |
+   | `a pending submission has a linked record` | It proposed a change to a published event, and could not be published |
+   | `no export of the values as they are now` | This database has no receipt, the saved file is not complete, or something wrote after the export. Find the writer, then repeat from step 2 with a new folder |
+
+   Count again: **the four numbers must be the same** as in `counts.json`. Only
+   `submissions` can have grown, if a contributor sent one in the meantime. If
+   anything else differs, go on with step 5, because the old functions no longer
+   work, and find out why before the next import.
+
+   ```bash
+   # release: count
+   release_sql --read-only "$release_counts"
+   ```
+
+5. **Deploy both functions at once**, and no other:
+
+   ```bash
+   supabase functions deploy admin-content-submissions import-external-events --remote="${release_project_ref:?}"
+   ```
+
+6. **Check in the app**: the list of submissions opens; an imported one opens and
+   shows its origin; Save works on it, also without changes to publish. Then import
+   by hand with the smallest limit. The secret is typed, not written:
+
+   ```bash
+   read -rsp 'Import secret: ' import_secret; echo
+   curl --silent --show-error --max-time 400 \
+     --header 'Content-Type: application/json' \
+     --header @<(printf 'x-import-secret: %s' "$import_secret") \
+     --data '{"source":"eventimolise","dry_run":false,"limit":1}' \
+     "https://${release_project_ref:?}.supabase.co/functions/v1/import-external-events" \
+     > "$release_dir/manual-import.json"
+   unset import_secret
+   ```
+
+   In the report `errors` must have no `ingest_event`, and `inserted` is 0, or 1 if
+   the source has an event that was never seen. In `release: count`, `records` and
+   `imported_submissions` must grow by exactly `inserted`.
+
+7. **After the next daily import**, run `daily import: check` and `release: count`.
+   In a new shell, first set `release_project_ref` again and repeat the definitions
+   of `release_sql` and `release_counts` from step 3.
+   New events are expected: `records` and `imported_submissions` must have grown by
+   exactly `inserted` in the report of the run, which `net._http_response` keeps
+   for six hours:
+
+   ```sql
+   -- release: last report
+   select created, status_code,
+     content::jsonb ->> 'inserted' as inserted, content::jsonb -> 'errors' as errors
+   from net._http_response
+   where content like '%"source":"eventimolise"%' and content like '%"inserted"%'
+   order by created desc limit 1;
+   ```
+
+**Going back.** Before step 4, install the earlier app: nothing else changed.
+After step 4, correct forward. The old functions need columns that no longer
+exist, so going back to them takes a new migration that adds the columns and
+fills them from the export. Never deploy the old functions alone.
 
 ## Personal metadata audit of referenced images
 

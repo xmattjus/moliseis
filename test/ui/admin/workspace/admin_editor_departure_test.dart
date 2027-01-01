@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
-import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/utils/result.dart';
@@ -46,13 +45,12 @@ void main() {
     await fixture.frames(tester);
   }, disposeOwners: () => fixture.dispose());
 
-  for (final read in ['first load', 'retry', 'reload', 'moderation refresh']) {
+  for (final read in ['first load', 'retry', 'reload']) {
     for (final outcome in WorkOutcome.values) {
       testOwnerUI('a $read that ended (${outcome.name}) never refuses Back', (
         tester,
       ) async {
-        final refresh = read == 'moderation refresh';
-        await fixture.start(tester, external: refresh);
+        await fixture.start(tester);
         final repository = fixture.harness.repository;
         if (read == 'retry') {
           repository.getByIdResults[1] = Result.error(TestException('offline'));
@@ -63,15 +61,6 @@ void main() {
         switch (read) {
           case 'first load':
             await fixture.open(tester, 1);
-          case 'moderation refresh':
-            repository.rejectResult = const Result.error(
-              AdminContentSubmissionApiException(
-                statusCode: 409,
-                code: 'SOURCE_CHANGED',
-                message: 'Changed.',
-              ),
-            );
-            expect(fixture.owner.requestReject(activation: activation), isTrue);
           default:
             expect(fixture.owner.requestLoad(activation: activation), isTrue);
         }
@@ -83,11 +72,7 @@ void main() {
         expect(fixture.owner.canRequestExit, first);
         expect(canPop(tester), first);
 
-        AdminEditorReopenFixture.complete(
-          request,
-          outcome,
-          fixture.detail(1, external: refresh),
-        );
+        AdminEditorReopenFixture.complete(request, outcome, fixture.detail(1));
         await fixture.frames(tester);
         fixture.expectReported(outcome);
         expect(fixture.local.state!.hydrationPending, isFalse);

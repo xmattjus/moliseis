@@ -9,7 +9,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_external_event.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
@@ -39,11 +38,6 @@ typedef _SaveDraft = ({
   AdminRemoteBaseline? baseline,
   int? remoteRevision,
   AdminEditorActivation? activation,
-});
-typedef _SourceAcknowledgment = ({
-  bool? acknowledge,
-  String? hash,
-  bool? ignore,
 });
 typedef _RejectedFieldWrite = ({
   AdminFieldWriteIntent intent,
@@ -122,15 +116,7 @@ final class _InstalledEditorContext {
   /// Fixed at admission: publication precedes the release of its reservation.
   bool firstRead = false;
 
-  String candidateSearch = '';
-  AdminEventCandidates? candidates;
-  bool acknowledgeCurrentSource = false;
-  String? acknowledgedSourceHash;
-  bool ignoreSource = false;
-  AdminSubmission? followupSubmission;
-  AdminExternalEvent? externalEvent;
-  int? targetEventId;
-  AdminEventMergePreview? mergePreview;
+  bool imported = false;
   _SaveDraft? lastSaveAttempt;
   String? retryableUpdateAttempt;
   String? correctableCreateAttempt;
@@ -191,13 +177,8 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _recoveryLane = _createLane('reconcile');
     _rejectLane = _createLane('reject');
     _promoteLane = _createLane('promote');
-    _linkLane = _createLane('link');
-    _applyLane = _createLane('apply');
-    _keepLane = _createLane('keep_current');
     _addLane = _createLane('add_asset');
     _deleteLane = _createLane('delete_asset');
-    _previewLane = _createLane('preview');
-    _candidatesLane = _createLane('find_candidates');
     // Subscribes directly so revocation precedes deferred Provider rebuilds.
     auth.addListener(_onAuthChanged);
     _onAuthChanged();
@@ -332,7 +313,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _editorSession.state?.hasDiscardableWork ?? false;
 
   /// A selected photo can be removed only by its current editing context.
-  bool get canRemoveSelectedPhoto => _canAdmit(_deleteLane.command);
+  bool get canRemoveSelectedPhoto => _canAdmit;
 
   /// Whether [command] is reserved by the current opening. Retired work keeps
   /// its reservation against admission but cannot hold a successor open.
@@ -455,7 +436,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     required bool acceptRemote,
   }) =>
       identical(recoveryObservation, observation) &&
-      _canAdmit(_recoveryLane.command) &&
+      _canAdmit &&
       _editorSession.state?.fieldWriteIntent == null &&
       _context.recoveryState != AdminEditorRecoveryState.denied &&
       (acceptRemote ||
@@ -498,16 +479,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         _context.requiresFieldDecision = false;
         // The protected-load failure was resolved, not a new remote read.
         _loadLane.clear();
-        _publishDetail(observation.detail, replaceSelection: true);
+        _publishDetail(observation.detail);
         _context.remoteUnavailable =
             observation.detail.status != AdminSubmissionStatus.pending;
         _context.recoveryState = _context.remoteUnavailable
             ? AdminEditorRecoveryState.finalized
             : AdminEditorRecoveryState.none;
         _savePhase = AdminSavePhase.idle;
-        _context.acknowledgeCurrentSource = false;
-        _context.acknowledgedSourceHash = null;
-        _context.ignoreSource = false;
         if (acceptRemote) _hydrationRevision++;
         _notifyListeners();
       }
@@ -576,11 +554,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   late final _Lane<void> _saveLane;
   late final _Lane<void> _rejectLane;
   late final _Lane<AdminSubmissionPromotion> _promoteLane;
-  late final _Lane<AdminEventResolution> _linkLane;
-  late final _Lane<void> _previewLane;
-  late final _Lane<void> _candidatesLane;
-  late final _Lane<AdminEventResolution> _applyLane;
-  late final _Lane<void> _keepLane;
   late final _Lane<void> _addLane;
   late final _Lane<void> _deleteLane;
   int _nextEffectId = 0;
@@ -594,13 +567,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   final _completionObservers =
       Map<commands.Command<dynamic, dynamic>, VoidCallback>.identity();
   int _editorRevision = 0;
-  int _candidateRevision = 0;
-
-  /// Candidate discovery is advisory and never changes moderation readiness.
-  AdminEventCandidates? get candidates => _context.candidates;
-
-  /// Desired candidate input, independent of a physically pending search.
-  String get candidateSearch => _context.candidateSearch;
 
   /// Current editor context for correlating dialog confirmations.
   int get editorRevision => _editorRevision;
@@ -608,60 +574,14 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Whether this owner has revoked admission and publication authority.
   bool get isDisposed => _disposed;
 
-  /// Only the currently displayed stale source revision can be acknowledged.
-  bool get isSourceStale => _context.externalEvent?.stale ?? false;
-  bool get acknowledgeCurrentSource => _context.acknowledgeCurrentSource;
-  bool get ignoreSource => _context.ignoreSource;
-  AdminSubmission? get followupSubmission => _context.followupSubmission;
-
-  void setAcknowledgeCurrentSource({
-    required bool selected,
-    required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeContext) return;
-    _context.acknowledgeCurrentSource = selected && isSourceStale;
-    _context.acknowledgedSourceHash = _context.acknowledgeCurrentSource
-        ? _context.externalEvent?.currentHash
-        : null;
-    _notifyListeners();
-  }
-
-  void setIgnoreSource({
-    required bool ignored,
-    required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeContext) return;
-    _context.ignoreSource = ignored && _context.externalEvent != null;
-    _notifyListeners();
-  }
-
-  int _previewGeneration = 0;
   int _hydrationRevision = 0;
 
-  /// Only explicit backend reload or keep-current replaces field widget state.
+  /// Only an explicit backend reload replaces field widget state.
   int get hydrationRevision => _hydrationRevision;
 
-  AdminExternalEvent? get externalEvent => _context.externalEvent;
-  bool get isExternalUpdate =>
-      _context.externalEvent?.mode == AdminExternalEventMode.update;
-  int? get targetEventId => _context.targetEventId;
-  AdminEventMergePreview? get mergePreview => _context.mergePreview;
-
-  /// Selecting a different target invalidates its preview.
-  void selectTargetEvent(
-    int? id, {
-    required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeContext) return;
-    _context.targetEventId = id;
-    _editorRevision++;
-    _invalidatePreview();
-    _invalidateCandidates();
-    _notifyListeners();
-  }
+  /// Whether an external source proposed this submission. It locks the event
+  /// type and adds no condition to Save, Publish or Reject.
+  bool get isImported => _context.imported;
 
   /// Whether this route edits an existing persisted submission.
   bool get isEditMode => submissionId != null;
@@ -783,19 +703,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _recoveryLane.command,
     _rejectLane.command,
     _promoteLane.command,
-    _linkLane.command,
-    _applyLane.command,
-    _keepLane.command,
     _addLane.command,
     _deleteLane.command,
   ];
 
-  bool get _canChangeContext =>
-      !_disposed &&
-      !_revoked &&
-      _exitReview == null &&
-      !loading &&
-      !operationRunning;
   bool get _canChangeFields =>
       !_disposed &&
       !_revoked &&
@@ -806,25 +717,14 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             !identical(command, _recoveryLane.command),
       ));
 
-  bool _canAdmit(commands.Command<dynamic, dynamic> command) {
-    if (_disposed ||
-        _revoked ||
-        _exitReview != null ||
-        activation == null ||
-        _stopped ||
-        _reserved.contains(command) ||
-        loading) {
-      return false;
-    }
-    if (identical(command, _loadLane.command)) {
-      return _reserved.isEmpty;
-    }
-    if (identical(command, _candidatesLane.command)) return true;
-    if (identical(command, _previewLane.command)) return !operationRunning;
-    return !operationRunning &&
-        (!identical(command, _keepLane.command) ||
-            !_reserved.contains(_previewLane.command));
-  }
+  /// Every operation is exclusive with all the others.
+  bool get _canAdmit =>
+      !_disposed &&
+      !_revoked &&
+      _exitReview == null &&
+      activation != null &&
+      !_stopped &&
+      _reserved.isEmpty;
 
   /// Updates the selected category and marks the editor dirty.
   void setCategory(
@@ -884,7 +784,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   }) {
     if (!_authority(activation)) return;
     if (!_canChangeFields) return;
-    if (_context.externalEvent != null && !enabled) return;
+    if (_context.imported && !enabled) return;
     _eventDates = enabled
         ? _eventTimePolicy.enable(_eventDates)
         : _eventTimePolicy.disable(_eventDates);
@@ -996,19 +896,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _markDirty();
   }
 
-  /// Changes desired query and invalidates older results without starting I/O.
-  void setCandidateSearch(
-    String value, {
-    required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (_disposed || value == _context.candidateSearch) return;
-    _context.candidateSearch = value;
-    _candidateRevision++;
-    _invalidateCandidates();
-    _notifyListeners();
-  }
-
   /// Last authorized load state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<void>?> get loadSnapshot =>
       _loadLane.snapshot;
@@ -1017,7 +904,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? get loadExecutionId => _loadLane.executionId;
 
   /// Whether load can synchronously reserve its operation.
-  bool get canRequestLoad => _canAdmit(_loadLane.command);
+  bool get canRequestLoad => _canAdmit;
 
   /// Last authorized save state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<void>?> get saveSnapshot =>
@@ -1028,7 +915,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Whether save can synchronously reserve its operation.
   bool get canRequestSave =>
-      _canAdmit(_saveLane.command) &&
+      _canAdmit &&
       !_context.remoteUnavailable &&
       (_editorSession.state?.fieldWriteIntent?.kind !=
               AdminFieldWriteKind.update ||
@@ -1037,7 +924,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Whether explicit continuation can retain captured fields and images.
   bool get canResumeCapturedSave {
     final pending = _editorSession.state?.fieldWriteIntent;
-    if (_canAdmit(_saveLane.command) &&
+    if (_canAdmit &&
         !_context.remoteUnavailable &&
         pending?.kind == AdminFieldWriteKind.update &&
         pending?.attemptId == _context.retryableUpdateAttempt) {
@@ -1105,7 +992,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Explicit observation is the only recovery for unresolved Update intent.
   bool get canRequestSaveReadBack =>
-      _canAdmit(_loadLane.command) &&
+      _canAdmit &&
       _editorSession.state?.fieldWriteIntent?.kind ==
           AdminFieldWriteKind.update;
 
@@ -1130,7 +1017,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? get rejectExecutionId => _rejectLane.executionId;
 
   /// Whether reject can synchronously reserve its operation.
-  bool get canRequestReject => _canAdmit(_rejectLane.command);
+  bool get canRequestReject => _canAdmit;
 
   /// Last authorized promote state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<AdminSubmissionPromotion>?>
@@ -1140,57 +1027,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? get promoteExecutionId => _promoteLane.executionId;
 
   /// Whether promote can synchronously reserve its operation.
-  bool get canRequestPromote => _canAdmit(_promoteLane.command);
-
-  /// Last authorized link state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<AdminEventResolution>?>
-  get linkSnapshot => _linkLane.snapshot;
-
-  /// Identity of the last admitted link execution.
-  int? get linkExecutionId => _linkLane.executionId;
-
-  /// Whether link can synchronously reserve its operation.
-  bool get canRequestLink => _canAdmit(_linkLane.command);
-
-  /// Last authorized preview state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get previewSnapshot =>
-      _previewLane.snapshot;
-
-  /// Identity of the last admitted preview execution.
-  int? get previewExecutionId => _previewLane.executionId;
-
-  /// Whether preview can synchronously reserve its operation.
-  bool get canRequestPreview => _canAdmit(_previewLane.command);
-
-  /// Last authorized findCandidates state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get findCandidatesSnapshot =>
-      _candidatesLane.snapshot;
-
-  /// Identity of the last admitted findCandidates execution.
-  int? get findCandidatesExecutionId => _candidatesLane.executionId;
-
-  /// Whether findCandidates can synchronously reserve its operation.
-  bool get canRequestFindCandidates => _canAdmit(_candidatesLane.command);
-
-  /// Last authorized apply state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<AdminEventResolution>?>
-  get applySnapshot => _applyLane.snapshot;
-
-  /// Identity of the last admitted apply execution.
-  int? get applyExecutionId => _applyLane.executionId;
-
-  /// Whether apply can synchronously reserve its operation.
-  bool get canRequestApply => _canAdmit(_applyLane.command);
-
-  /// Last authorized keepCurrent state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get keepCurrentSnapshot =>
-      _keepLane.snapshot;
-
-  /// Identity of the last admitted keepCurrent execution.
-  int? get keepCurrentExecutionId => _keepLane.executionId;
-
-  /// Whether keepCurrent can synchronously reserve its operation.
-  bool get canRequestKeepCurrent => _canAdmit(_keepLane.command);
+  bool get canRequestPromote => _canAdmit;
 
   /// Last authorized addAsset state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<void>?> get addAssetSnapshot =>
@@ -1200,7 +1037,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? get addAssetExecutionId => _addLane.executionId;
 
   /// Whether addAsset can synchronously reserve its operation.
-  bool get canRequestAddAsset => _canAdmit(_addLane.command);
+  bool get canRequestAddAsset => _canAdmit;
 
   /// Last authorized deleteAsset state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<void>?> get deleteAssetSnapshot =>
@@ -1210,7 +1047,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   int? get deleteAssetExecutionId => _deleteLane.executionId;
 
   /// Whether deleteAsset can synchronously reserve its operation.
-  bool get canRequestDeleteAsset => _canAdmit(_deleteLane.command);
+  bool get canRequestDeleteAsset => _canAdmit;
 
   /// Reserves an exclusive initial or explicit detail refresh.
   bool requestLoad({
@@ -1259,13 +1096,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     );
   }
 
-  /// Reserves rejection with immutable source acknowledgment.
+  /// Reserves rejection of the clean, pending submission.
   bool requestReject({required AdminEditorActivation? activation}) {
     if (!_authority(activation)) return false;
     if (!canRequestReject) return false;
     final guard = _moderationGuardError();
-    final source = _sourceAcknowledgment;
-    return _admit(_rejectLane, () => _reject(guard, source));
+    return _admit(_rejectLane, () => _reject(guard));
   }
 
   /// Reserves publication to the explicitly selected target.
@@ -1292,91 +1128,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         );
       }
     }
-    final source = _sourceAcknowledgment;
     return _admit(_promoteLane, () {
       if (!_disposed && issue != null) {
         _eventTimeIssue = issue;
         _notifyListeners();
       }
-      return _promote(target, guard, source);
+      return _promote(target, guard);
     });
-  }
-
-  /// Reserves a link without copying canonical Event fields or media.
-  bool requestLink(int target, {required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return false;
-    if (!canRequestLink) return false;
-    final guard =
-        _moderationGuardError() ??
-        (startDate == null
-            ? Exception('Imposta una data di inizio per collegare un evento.')
-            : null);
-    final source = _sourceAcknowledgment;
-    return _admit(_linkLane, () => _link(target, guard, source));
-  }
-
-  /// Captures current target and generation for an explicit preview.
-  bool requestPreview({required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return false;
-    if (!canRequestPreview) return false;
-    final target = _context.targetEventId;
-    final generation = _previewGeneration;
-    final eligible = submissionId != null && target != null && !isDirty;
-    return _admit(
-      _previewLane,
-      () => _preview(target, generation, eligible: eligible),
-    );
-  }
-
-  /// Searches desired input; refusal has no observable side effects.
-  bool requestFindCandidates({required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return false;
-    if (!canRequestFindCandidates) return false;
-    final search = _context.candidateSearch.trim();
-    final revision = _candidateRevision;
-    final context = _editorRevision;
-    final eligible = submissionId != null && startDate != null;
-    return _admit(
-      _candidatesLane,
-      () => _findCandidates(search, eligible, revision, context),
-    );
-  }
-
-  /// Captures opaque preview tokens and source acknowledgment unchanged.
-  bool requestApply({required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return false;
-    if (!canRequestApply) return false;
-    final guard = _moderationGuardError();
-    final value = _context.mergePreview;
-    final external = isExternalUpdate;
-    final source = _sourceAcknowledgment;
-    return _admit(_applyLane, () => _apply(value, external, guard, source));
-  }
-
-  /// Owns one complete copy, private persistence and private preview chain.
-  bool requestKeepCurrent(
-    AdminEventMergeGroup group, {
-    required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return false;
-    if (!canRequestKeepCurrent) return false;
-    final preview = _context.mergePreview;
-    final target = _context.targetEventId;
-    final generation = _previewGeneration;
-    final eligible =
-        isEditable &&
-        !isDirty &&
-        preview?.groups.any((value) => identical(value, group)) == true;
-    return _admit(
-      _keepLane,
-      () => _keepCurrent(
-        group,
-        eligible,
-        target: target,
-        generation: generation,
-        preview: preview,
-      ),
-    );
   }
 
   /// Reserves picker, upload and persisted association as one attempt.
@@ -1405,12 +1163,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             : null);
     return _admit(_deleteLane, () => _deleteAsset(assetId, guard));
   }
-
-  _SourceAcknowledgment get _sourceAcknowledgment => (
-    acknowledge: _context.acknowledgeCurrentSource ? true : null,
-    hash: _context.acknowledgedSourceHash,
-    ignore: _context.ignoreSource ? true : null,
-  );
 
   AdminEditorSnapshot _snapshotFor(AdminSubmission submission) {
     final start = submission.startDate?.toUtc();
@@ -1445,18 +1197,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         modifiedAtToken: detail.modifiedAtToken,
       );
 
-  void _publishDetail(
-    AdminSubmission detail, {
-    bool completeAssets = true,
-    bool replaceSelection = false,
-  }) {
+  void _publishDetail(AdminSubmission detail, {bool completeAssets = true}) {
     _context.status = detail.status;
     _context.promotion = detail.promotion;
-    _context.externalEvent = detail.externalEvent;
-    if (replaceSelection) {
-      _context.targetEventId =
-          detail.externalEvent?.eventId ?? detail.targetEventId;
-    }
+    _context.imported = detail.imported;
     _context.createdAt = detail.createdAt;
     _context.modifiedAt = detail.modifiedAt;
     _context.modifiedAtToken = detail.modifiedAtToken;
@@ -1468,8 +1212,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     }
     _context.hasLoadedDetail = true;
     _editorRevision++;
-    _invalidateCandidates();
-    _invalidatePreview();
   }
 
   void _recordRecoveryFailure(Exception error) {
@@ -1485,12 +1227,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _ => AdminEditorRecoveryState.retryable,
     };
     if (_context.recoveryState == AdminEditorRecoveryState.denied) {
-      _context.acknowledgeCurrentSource = false;
-      _context.acknowledgedSourceHash = null;
-      _context.ignoreSource = false;
       _editorRevision++;
-      _invalidateCandidates();
-      _invalidatePreview();
     }
   }
 
@@ -1571,7 +1308,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (!applied && observation == null) return _unavailable();
     _context.remoteUnavailable =
         !applied || detail.status != AdminSubmissionStatus.pending;
-    _publishDetail(detail, replaceSelection: true);
+    _publishDetail(detail);
     _context.recoveryState = detail.status != AdminSubmissionStatus.pending
         ? AdminEditorRecoveryState.finalized
         : (session.state?.fieldWriteIntent != null
@@ -1728,7 +1465,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final compatible =
         detail.status == AdminSubmissionStatus.pending &&
         detail.modifiedAtToken != null &&
-        !(detail.externalEvent != null &&
+        !(detail.imported &&
             intent!.snapshot.eventDates.startInstantUtc == null);
     final matches = intent!.snapshot.sameRemoteProjection(_snapshotFor(detail));
     if (detail.status != AdminSubmissionStatus.pending) {
@@ -2388,22 +2125,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     return null;
   }
 
-  Future<Result<void>> _reject(
-    Exception? guard,
-    _SourceAcknowledgment source,
-  ) async {
+  Future<Result<void>> _reject(Exception? guard) async {
     final ownerGeneration = _generation;
     if (guard != null) return Result.error(guard);
-    final result = await _repository.reject(
-      submissionId!,
-      ignoreSource: source.ignore,
-      acknowledgeCurrentSource: source.acknowledge,
-      expectedSourceHash: source.hash,
-    );
+    final result = await _repository.reject(submissionId!);
     if (_obsolete(ownerGeneration)) return _unavailable();
-    await _refreshAfterResolution(result);
     return result.map((_) {
-      if (_obsolete(ownerGeneration)) return;
       _context.status = AdminSubmissionStatus.rejected;
       _contextCommitted();
     });
@@ -2412,256 +2139,17 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   Future<Result<AdminSubmissionPromotion>> _promote(
     AdminPromotionTarget target,
     Exception? guard,
-    _SourceAcknowledgment source,
   ) async {
     final ownerGeneration = _generation;
     if (guard != null) return Result.error(guard);
-    final result = await _repository.promote(
-      submissionId!,
-      target,
-      acknowledgeCurrentSource: source.acknowledge,
-      expectedSourceHash: source.hash,
-    );
+    final result = await _repository.promote(submissionId!, target);
     if (_obsolete(ownerGeneration)) return _unavailable();
-    await _refreshAfterResolution(result);
     return result.map((promotion) {
-      if (!_obsolete(ownerGeneration)) {
-        _context.status = AdminSubmissionStatus.accepted;
-        _context.promotion = promotion;
-        _contextCommitted();
-      }
+      _context.status = AdminSubmissionStatus.accepted;
+      _context.promotion = promotion;
+      _contextCommitted();
       return promotion;
     });
-  }
-
-  Future<Result<AdminEventResolution>> _link(
-    int target,
-    Exception? guard,
-    _SourceAcknowledgment source,
-  ) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    final result = await _repository.link(
-      submissionId!,
-      target,
-      acknowledgeCurrentSource: source.acknowledge,
-      expectedSourceHash: source.hash,
-    );
-    if (_obsolete(ownerGeneration)) return _unavailable();
-    await _refreshAfterResolution(result);
-    return result.map((resolution) {
-      if (!_obsolete(ownerGeneration)) {
-        _context.status = AdminSubmissionStatus.accepted;
-        _context.targetEventId = resolution.eventId;
-        _contextCommitted();
-      }
-      return resolution;
-    });
-  }
-
-  Future<Result<void>> _findCandidates(
-    String search,
-    bool eligible,
-    int revision,
-    int context,
-  ) async {
-    final ownerGeneration = _generation;
-    if (!eligible) {
-      return Result.error(
-        Exception('Carica un contributo evento prima di cercare.'),
-      );
-    }
-    final result = await _repository.eventCandidates(
-      submissionId!,
-      searchName: search.isEmpty ? null : search,
-    );
-    return result.map((value) {
-      if (_obsolete(ownerGeneration) ||
-          revision != _candidateRevision ||
-          context != _editorRevision) {
-        return;
-      }
-      _context.candidates = value;
-      _notifyListeners();
-    });
-  }
-
-  Future<Result<void>> _preview(
-    int? target,
-    int generation, {
-    required bool eligible,
-  }) async {
-    final ownerGeneration = _generation;
-    if (!eligible) {
-      return Result.error(
-        Exception(
-          'Seleziona un evento e salva le modifiche prima dell’anteprima.',
-        ),
-      );
-    }
-    final result = await _repository.mergePreview(submissionId!, target!);
-    return result.map((value) {
-      if (_obsolete(ownerGeneration) ||
-          isDirty ||
-          _context.targetEventId != target ||
-          _previewGeneration != generation) {
-        return;
-      }
-      _context.mergePreview = value;
-      final external = _context.externalEvent;
-      if (external != null && value.currentSourceHash != null) {
-        if (external.currentHash != value.currentSourceHash) {
-          _context.acknowledgeCurrentSource = false;
-          _context.acknowledgedSourceHash = null;
-          _editorRevision++;
-          _invalidateCandidates();
-        }
-        _context.externalEvent = AdminExternalEvent(
-          recordId: external.recordId,
-          snapshotHash: external.snapshotHash,
-          snapshotVersion: external.snapshotVersion,
-          snapshot: external.snapshot,
-          mode: external.mode,
-          eventId: external.eventId,
-          currentHash: value.currentSourceHash,
-          currentSnapshot: value.currentSourceSnapshot,
-        );
-      }
-      _notifyListeners();
-    });
-  }
-
-  Future<Result<void>> _keepCurrent(
-    AdminEventMergeGroup group,
-    bool eligible, {
-    required int? target,
-    required int generation,
-    required AdminEventMergePreview? preview,
-  }) async {
-    final ownerGeneration = _generation;
-    // Mutation admission itself invalidates the old preview once.
-    if (!eligible ||
-        preview == null ||
-        _context.targetEventId != target ||
-        _previewGeneration != generation + 1) {
-      return Result.error(Exception('Attendi e carica una nuova anteprima.'));
-    }
-    final values = group.current;
-    switch (group.name) {
-      case 'name':
-        _name = values['name'] as String;
-      case 'category':
-        _category = ContentCategory.values.byName(values['category'] as String);
-      case 'description':
-        _description = values['description'] as String?;
-        _descriptionDelta = (values['description_delta'] as List?)
-            ?.map((value) => Map<String, dynamic>.from(value as Map))
-            .toList();
-      case 'location':
-        _city = values['city'] as String?;
-        _latitudeText = values['latitude']?.toString() ?? '';
-        _longitudeText = values['longitude']?.toString() ?? '';
-      case 'schedule':
-        final start = DateTime.parse(values['start_date'] as String).toUtc();
-        final end = values['end_date'] == null
-            ? null
-            : DateTime.parse(values['end_date'] as String).toUtc();
-        _eventDates = EventDateDraft.exact(
-          startCalendarDate: _eventTimePolicy.calendarDateForUtc(start),
-          startInstantUtc: start,
-          endInstantUtc: end,
-          allDay: values['all_day'] as bool,
-        );
-        _eventTimeIssue = null;
-    }
-    _hydrationRevision++;
-    _markDirty();
-    if (_obsolete(ownerGeneration)) return _unavailable();
-    final result = await _save(_captureSave());
-    if (_obsolete(ownerGeneration)) return _unavailable();
-    if (result is Success<void> && isDirty) {
-      return Result.error(
-        Exception('Salva le nuove modifiche prima dell’anteprima.'),
-      );
-    }
-    if (_context.targetEventId != target) {
-      return Result.error(Exception('Carica una nuova anteprima.'));
-    }
-    return await result.asyncFlatMap(
-      (_) => _preview(
-        target,
-        _previewGeneration,
-        eligible:
-            submissionId != null && _context.targetEventId != null && !isDirty,
-      ),
-    );
-  }
-
-  Future<Result<AdminEventResolution>> _apply(
-    AdminEventMergePreview? preview,
-    bool external,
-    Exception? guard,
-    _SourceAcknowledgment source,
-  ) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    if (!external || preview == null) {
-      return Result.error(
-        Exception('Carica una nuova anteprima prima di applicare.'),
-      );
-    }
-    final result = await _repository.apply(
-      submissionId!,
-      preview,
-      acknowledgeCurrentSource: source.acknowledge,
-      expectedSourceHash: source.hash,
-    );
-    if (result case Error(
-      :final AdminContentSubmissionApiException error,
-    ) when !_obsolete(ownerGeneration)) {
-      if (error.code == 'EVENT_CHANGED' || error.code == 'SUBMISSION_CHANGED') {
-        _editorRevision++;
-        _invalidatePreview();
-        _notifyListeners();
-      }
-    }
-    if (_obsolete(ownerGeneration)) return _unavailable();
-    await _refreshAfterResolution(result);
-    return result.map((resolution) {
-      if (!_obsolete(ownerGeneration)) {
-        _context.status = AdminSubmissionStatus.accepted;
-        _context.targetEventId = resolution.eventId;
-        _contextCommitted();
-      }
-      return resolution;
-    });
-  }
-
-  Future<void> _refreshAfterResolution<T>(Result<T> result) async {
-    final ownerGeneration = _generation;
-    if (_obsolete(ownerGeneration) || _context.externalEvent == null) return;
-    final sourceChanged = switch (result) {
-      Error(:final AdminContentSubmissionApiException error) =>
-        error.code == 'SOURCE_CHANGED',
-      _ => false,
-    };
-    if (result is Error && !sourceChanged) return;
-    _context.acknowledgeCurrentSource = false;
-    _context.acknowledgedSourceHash = null;
-    _contextCommitted();
-    if (_obsolete(ownerGeneration)) return;
-    await _loadDetail();
-    if (_obsolete(ownerGeneration)) return;
-    final pending = switch (result) {
-      Success(:final AdminEventResolution value) => value.pendingId,
-      _ => null,
-    };
-    if (pending != null) {
-      final followup = await _repository.getById(pending);
-      if (_obsolete(ownerGeneration)) return;
-      followup.map((value) => _context.followupSubmission = value);
-      _notifyListeners();
-    }
   }
 
   /// Remote associations and unfinished files.
@@ -2895,28 +2383,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   void _contextCommitted() {
     _editorRevision++;
-    _invalidateCandidates();
-    _invalidatePreview();
     _notifyListeners();
-  }
-
-  void _invalidateCandidates() {
-    _candidateRevision++;
-    _context.candidates = null;
-    _candidatesLane.clear();
-  }
-
-  void _invalidatePreview() {
-    _previewGeneration++;
-    _context.mergePreview = null;
-    _previewLane.clear();
   }
 
   void _markDirty() {
     _context.recoveryObservation = null;
     _editorRevision++;
-    _invalidatePreview();
-    _invalidateCandidates();
     _notifyListeners();
   }
 
@@ -2993,11 +2465,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       if (_mutations.contains(command)) {
         _editorSession.invalidateRecoveryObservations();
       }
-    }
-    if (_mutations.contains(command)) {
-      _invalidateCandidates();
-      // Apply already captured its committed tokens in the request closure.
-      _invalidatePreview();
     }
     _notifyListeners();
     if (_disposed) {
