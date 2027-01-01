@@ -44,7 +44,6 @@ void main() {
             await pumpEventQueue(times: 4);
             expect(harness.repository.addAssetCalls, [(1, asset)]);
           }
-          final assets = harness.owner.assets.toList();
           harness.owner.dispose();
           await pumpEventQueue(times: 4);
           expect(upload.cancelCallCount, phase == 'picker' ? 0 : 1);
@@ -63,7 +62,7 @@ void main() {
             );
           }
           await pumpEventQueue(times: 4);
-          expect(harness.owner.assets, assets);
+          expect(harness.owner.assets, isEmpty);
           expect(
             harness.repository.addAssetCalls,
             phase == 'association' ? [(1, asset)] : isEmpty,

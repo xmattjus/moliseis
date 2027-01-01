@@ -19,7 +19,7 @@ import '../../../../support/mock_logger.dart';
 
 typedef _LiveFields = ({
   AdminEditorSnapshot snapshot,
-  AdminRemoteBaseline remoteBaseline,
+  AdminSubmission remote,
   AdminFieldWriteIntent? fieldWriteIntent,
 });
 
@@ -57,7 +57,7 @@ void main() {
   late ControllableAdminAuth auth;
   late _LiveFields unresolved;
   _LiveFields? seed;
-  late AdminRemoteBaseline baseline;
+  late AdminSubmission original;
 
   setUp(() async {
     addTearDown(installCommandTestReporting(MockLogger()));
@@ -66,29 +66,18 @@ void main() {
     await auth.settle();
     remote = FakeAdminContentSubmissionRepository();
     content = FakeContentSubmissionRepository();
-    baseline = AdminRemoteBaseline(
-      snapshot: a.copyWith(name: 'Original'),
-      status: AdminSubmissionStatus.pending,
-      modifiedAt: DateTime.utc(2026, 10, 27),
+    original = sampleAdminSubmission(
+      name: 'Original',
+      description: null,
       modifiedAtToken: version,
     );
     seed = (
-      snapshot: baseline.snapshot,
-      remoteBaseline: baseline,
+      snapshot: AdminEditorSnapshot.fromSubmission(original),
+      remote: original,
       fieldWriteIntent: null,
     );
-    unresolved = (
-      snapshot: b,
-      remoteBaseline: baseline,
-      fieldWriteIntent: intent,
-    );
-    remote.getByIdResults[1] = Result.success(
-      sampleAdminSubmission(
-        name: 'Original',
-        description: null,
-        modifiedAtToken: version,
-      ),
-    );
+    unresolved = (snapshot: b, remote: original, fieldWriteIntent: intent);
+    remote.getByIdResults[1] = Result.success(original);
     vm = AdminSubmissionEditorViewModel(
       repository: remote,
       contentSubmissionRepository: content,
@@ -110,11 +99,7 @@ void main() {
     final fields = seed;
     if (fields == null) return result;
     final token = local.session.admitHydration()!;
-    local.session.acceptHydration(
-      token,
-      fields.remoteBaseline,
-      associatedCount: 0,
-    );
+    local.session.acceptHydration(token, fields.remote);
     final pending = fields.fieldWriteIntent;
     if (pending != null) {
       local.session.beginFieldWrite(pending, activation: activation);
@@ -221,7 +206,7 @@ void main() {
 
   group('explicit stale recovery', () {
     setUp(() {
-      seed = (snapshot: a, remoteBaseline: baseline, fieldWriteIntent: null);
+      seed = (snapshot: a, remote: original, fieldWriteIntent: null);
       remote.getByIdResults[1] = Result.success(
         sampleAdminSubmission(
           name: 'Remote W',
@@ -1029,10 +1014,10 @@ void main() {
     final noOp = AdminFieldWriteIntent(
       kind: AdminFieldWriteKind.update,
       attemptId: attempt,
-      snapshot: baseline.snapshot,
+      snapshot: AdminEditorSnapshot.fromSubmission(original),
       expectedModifiedAt: version,
     );
-    seed = (snapshot: a, remoteBaseline: baseline, fieldWriteIntent: noOp);
+    seed = (snapshot: a, remote: original, fieldWriteIntent: noOp);
     await openExisting();
     final activation = vm.activation;
     await settleEditorRequest(

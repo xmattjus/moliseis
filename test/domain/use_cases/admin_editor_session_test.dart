@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
-import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/utils/result.dart';
+
+import '../../support/fake_repositories.dart';
+import '../../support/submission_image_fixtures.dart';
 
 const _account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const _session = '11111111-1111-4111-8111-111111111111';
@@ -19,12 +22,11 @@ AdminEditorOwner _owner({int? submissionId, String account = _account}) =>
       submissionId: submissionId,
     );
 
-AdminRemoteBaseline _remote(String name, {String token = 'v1'}) =>
-    AdminRemoteBaseline(
-      snapshot: AdminEditorSnapshot(name: name),
-      status: AdminSubmissionStatus.pending,
-      modifiedAt: DateTime.utc(2025),
+AdminSubmission _remote(String name, {String token = 'v1', int photos = 0}) =>
+    sampleAdminSubmission(
+      name: name,
       modifiedAtToken: token,
+      assets: [for (var id = 1; id <= photos; id++) submissionCopy(id)],
     );
 
 void main() {
@@ -70,18 +72,9 @@ void main() {
       final session = AdminEditorSession()..activate(_owner(submissionId: 7));
       final read = session.admitHydration()!;
       session
-        ..acceptHydration(
-          read,
-          _remote('remote'),
-          associatedCount: 0,
-          requireReconciliation: true,
-        )
+        ..acceptHydration(read, _remote('remote'), requireReconciliation: true)
         ..settleHydration(read);
-      final observation = session.captureRecoveryObservation(
-        read,
-        _remote('remote'),
-        associatedCount: 0,
-      );
+      final observation = session.captureRecoveryObservation(read);
       expect(session.isRecoveryObservationCurrent(observation), isTrue);
     });
 
@@ -187,18 +180,21 @@ void main() {
             AdminEditorSnapshot(name: 'later typing'),
             activation: activation,
           );
-        final baseline = _remote('submitted', token: 'v2');
+        final detail = _remote('submitted', token: 'v2', photos: 2);
         expect(
           session.confirmFieldWrite(
             activation: activation,
             attemptId: intent.attemptId,
-            baseline: baseline,
-            associatedCount: 2,
+            detail: detail,
+            photosRead: true,
           ),
           isA<Success<void>>(),
         );
         expect(session.state!.current.name, 'later typing');
-        expect(session.state!.effective, baseline.snapshot);
+        expect(
+          session.state!.effective,
+          AdminEditorSnapshot.fromSubmission(detail),
+        );
         expect(session.state!.fieldWriteIntent, isNull);
         expect(session.state!.hasDiscardableWork, isTrue);
       },
@@ -248,17 +244,12 @@ void main() {
         expect(
           session.acceptHydration(
             token,
-            _remote('server'),
-            associatedCount: 3,
+            _remote('server', photos: 3),
             requireReconciliation: true,
           ),
           const Result<bool>.success(false),
         );
-        final observation = session.captureRecoveryObservation(
-          token,
-          _remote('server'),
-          associatedCount: 3,
-        )!;
+        final observation = session.captureRecoveryObservation(token)!;
         expect(session.isRecoveryObservationCurrent(observation), isTrue);
         expect(
           session.reconcile(observation, acceptRemote: false),
@@ -283,15 +274,10 @@ void main() {
         final token = session.admitHydration()!;
         session.acceptHydration(
           token,
-          _remote('server'),
-          associatedCount: 1,
+          _remote('server', photos: 1),
           requireReconciliation: true,
         );
-        final observation = session.captureRecoveryObservation(
-          token,
-          _remote('server'),
-          associatedCount: 1,
-        )!;
+        final observation = session.captureRecoveryObservation(token)!;
         expect(
           session.reconcile(observation, acceptRemote: true),
           isA<Success<void>>(),
@@ -314,20 +300,15 @@ void main() {
         final stale = session.admitHydration()!;
         final current = session.admitHydration()!;
         expect(
-          session.acceptHydration(stale, _remote('stale'), associatedCount: 0),
+          session.acceptHydration(stale, _remote('stale')),
           const Result<bool>.success(false),
         );
         session.acceptHydration(
           current,
-          _remote('remote'),
-          associatedCount: 1,
+          _remote('remote', photos: 1),
           requireReconciliation: true,
         );
-        final observation = session.captureRecoveryObservation(
-          current,
-          _remote('remote'),
-          associatedCount: 1,
-        )!;
+        final observation = session.captureRecoveryObservation(current)!;
         session.setSnapshot(
           AdminEditorSnapshot(name: 'edited'),
           activation: activation,
@@ -350,11 +331,11 @@ void main() {
       expect(session.capacityContext, isNull);
       final retry = session.admitHydration()!;
       expect(
-        session.acceptHydration(retry, _remote('fresh'), associatedCount: 2),
+        session.acceptHydration(retry, _remote('fresh', photos: 2)),
         const Result<bool>.success(true),
       );
       expect(
-        session.acceptHydration(retry, _remote('stale'), associatedCount: 4),
+        session.acceptHydration(retry, _remote('stale', photos: 4)),
         const Result<bool>.success(false),
       );
       expect(session.capacityContext!.associatedCount, 2);
@@ -443,7 +424,7 @@ void main() {
         isA<Error<AdminSelectedAsset>>(),
       );
       final token = session.admitHydration()!;
-      session.acceptHydration(token, _remote('server'), associatedCount: 4);
+      session.acceptHydration(token, _remote('server', photos: 4));
       for (var index = 0; index < 5; index++) {
         final file = File('${directory.path}/$index')
           ..writeAsBytesSync([index]);
@@ -472,7 +453,7 @@ void main() {
         final session = AdminEditorSession()..activate(_owner(submissionId: 7));
         final activation = session.captureActivation()!;
         final token = session.admitHydration()!;
-        session.acceptHydration(token, _remote('server'), associatedCount: 4);
+        session.acceptHydration(token, _remote('server', photos: 4));
         final existing = session
             .acquire(
               File('${directory.path}/associated')..writeAsBytesSync([1]),
@@ -540,14 +521,11 @@ void main() {
               digest: '9' * 40,
             )
             .getOrNull()!;
-        final baseline = _remote('new');
         expect(
           session.adoptRemoteIdentity(
             activation: activation,
             attemptId: create.attemptId,
-            submissionId: 99,
-            baseline: baseline,
-            associatedCount: 0,
+            detail: sampleAdminSubmission(id: 99, name: 'new'),
           ),
           isA<Success<void>>(),
         );

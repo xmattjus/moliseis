@@ -1,22 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/utils/result.dart';
+
+import '../../support/fake_repositories.dart';
+import '../../support/submission_image_fixtures.dart';
 
 AdminEditorOwner _owner({int? submissionId}) => AdminEditorOwner(
   accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   sessionId: '11111111-1111-4111-8111-111111111111',
   submissionId: submissionId,
 );
-
-AdminRemoteBaseline _baseline(String name, String version) =>
-    AdminRemoteBaseline(
-      snapshot: AdminEditorSnapshot(name: name),
-      status: AdminSubmissionStatus.pending,
-      modifiedAt: DateTime.utc(2025),
-      modifiedAtToken: version,
-    );
 
 void main() {
   test(
@@ -30,15 +24,17 @@ void main() {
         snapshot: AdminEditorSnapshot(name: 'captured Create'),
       );
       session.beginFieldWrite(intent, activation: activation);
-      final baseline = _baseline('server accepted Create', 'v1');
+      final created = sampleAdminSubmission(
+        id: 55,
+        name: 'server accepted Create',
+      );
+      final baseline = AdminRemoteBaseline.fromSubmission(created);
 
       expect(
         session.adoptRemoteIdentity(
           activation: activation,
           attemptId: intent.attemptId,
-          submissionId: 55,
-          baseline: baseline,
-          associatedCount: 0,
+          detail: created,
         ),
         isA<Success<void>>(),
       );
@@ -69,19 +65,27 @@ void main() {
           AdminEditorSnapshot(name: 'typed while saving'),
           activation: activation,
         );
-      final accepted = _baseline('captured Update', 'v2');
+      final accepted = sampleAdminSubmission(
+        id: 55,
+        name: 'captured Update',
+        modifiedAtToken: 'v2',
+        assets: [submissionCopy(1)],
+      );
       expect(
         session.confirmFieldWrite(
           activation: activation,
           attemptId: intent.attemptId,
-          baseline: accepted,
-          associatedCount: 1,
+          detail: accepted,
+          photosRead: true,
         ),
         isA<Success<void>>(),
       );
       expect(session.state!.current.name, 'typed while saving');
       expect(session.state!.effective.name, 'captured Update');
-      expect(session.state!.remoteBaseline, accepted);
+      expect(
+        session.state!.remoteBaseline,
+        AdminRemoteBaseline.fromSubmission(accepted),
+      );
       expect(session.state!.hasDiscardableWork, isTrue);
     },
   );
@@ -96,22 +100,18 @@ void main() {
         activation: activation,
       );
       final token = session.admitHydration()!;
-      final observed = _baseline('the reviewed server fields', 'v2');
-      session.acceptHydration(
-        token,
-        observed,
-        associatedCount: 2,
-        requireReconciliation: true,
+      final observed = sampleAdminSubmission(
+        id: 55,
+        name: 'the reviewed server fields',
+        modifiedAtToken: 'v2',
+        assets: [submissionCopy(1), submissionCopy(2)],
       );
-      final choice = session.captureRecoveryObservation(
-        token,
-        observed,
-        associatedCount: 2,
-      )!;
+      session.acceptHydration(token, observed, requireReconciliation: true);
+      final choice = session.captureRecoveryObservation(token)!;
       session.reconcile(choice, acceptRemote: false);
 
       expect(session.state!.current.name, 'mine');
-      expect(session.state!.effective.name, observed.snapshot.name);
+      expect(session.state!.effective.name, observed.name);
       expect(session.state!.remoteBaseline!.modifiedAtToken, 'v2');
       expect(session.state!.fieldWriteIntent, isNull);
       expect(session.capacityContext!.associatedCount, 2);

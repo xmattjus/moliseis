@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection' show UnmodifiableListView;
 import 'dart:io' show File;
 
 import 'package:command_it/command_it.dart' as commands;
@@ -97,26 +96,17 @@ final class _InstalledEditorContext {
 
   final AdminEditorActivation? activation;
   final AdminAuthority? authority;
-  AdminSubmissionStatus? status;
-  AdminSubmissionPromotion? promotion;
-  DateTime? createdAt;
-  DateTime? modifiedAt;
-  String? modifiedAtToken;
   bool remoteUnavailable = false;
   AdminEditorRecoveryState recoveryState = AdminEditorRecoveryState.none;
   AdminEditorRecoveryObservation? recoveryObservation;
   bool requiresFieldDecision = false;
-  List<AdminSubmissionAsset>? completeAssetObservation;
   ({AdminFieldWriteIntent intent, AdminSubmission detail, bool replayed})?
   confirmedFields;
-  final assets = <AdminSubmissionAsset>[];
-  bool hasLoadedDetail = false;
 
   /// Whether the last admitted Load started without any available detail.
   /// Fixed at admission: publication precedes the release of its reservation.
   bool firstRead = false;
 
-  bool imported = false;
   _SaveDraft? lastSaveAttempt;
   String? retryableUpdateAttempt;
   String? correctableCreateAttempt;
@@ -479,7 +469,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         _context.requiresFieldDecision = false;
         // The protected-load failure was resolved, not a new remote read.
         _loadLane.clear();
-        _publishDetail(observation.detail);
+        _editorRevision++;
         _context.remoteUnavailable =
             observation.detail.status != AdminSubmissionStatus.pending;
         _context.recoveryState = _context.remoteUnavailable
@@ -497,7 +487,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   bool isSelectedAssociationUnavailable(AdminSelectedAsset asset) {
     final association = asset.progress?.association;
     if (association == null) return false;
-    return _context.completeAssetObservation?.contains(association) != true;
+    return !assets.contains(association);
   }
 
   AdminSavePhase _savePhase = AdminSavePhase.idle;
@@ -581,7 +571,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// Whether an external source proposed this submission. It locks the event
   /// type and adds no condition to Save, Publish or Reject.
-  bool get isImported => _context.imported;
+  bool get isImported => _detail?.imported ?? false;
 
   /// Whether this route edits an existing persisted submission.
   bool get isEditMode => submissionId != null;
@@ -647,35 +637,31 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   String get longitudeText => _longitudeText;
 
   /// Current moderation state for an existing submission.
-  AdminSubmissionStatus? get status => _context.status;
+  AdminSubmissionStatus? get status => _detail?.status;
 
   /// Durable promotion linkage of the loaded submission, when promoted.
-  AdminSubmissionPromotion? get promotion => _context.promotion;
+  AdminSubmissionPromotion? get promotion => _detail?.promotion;
 
   /// Whether this editor's content can currently be modified at all.
   ///
   /// Create mode is always editable; an existing submission stays editable
   /// only while it is pending. Accepted and rejected rows are read-only.
   bool get isEditable =>
-      !_revoked &&
-      (!isEditMode ||
-          _context.status == AdminSubmissionStatus.pending ||
-          (_context.status == null &&
-              _editorSession.state?.remoteBaseline?.status ==
-                  AdminSubmissionStatus.pending));
+      !_revoked && (!isEditMode || status == AdminSubmissionStatus.pending);
 
   /// Timestamp at which the loaded submission was created.
-  DateTime? get createdAt => _context.createdAt;
+  DateTime? get createdAt => _detail?.createdAt;
 
   /// Timestamp at which the loaded submission was last modified.
-  DateTime? get modifiedAt => _context.modifiedAt;
+  DateTime? get modifiedAt => _detail?.modifiedAt;
+
+  AdminSubmission? get _detail => _editorSession.state?.detail;
 
   /// Persisted assets from the loaded detail and confirmed asset mutations.
-  UnmodifiableListView<AdminSubmissionAsset> get assets =>
-      UnmodifiableListView<AdminSubmissionAsset>(_context.assets);
+  List<AdminSubmissionAsset> get assets => _detail?.assets ?? const [];
 
   /// Whether edit-mode detail data has successfully loaded.
-  bool get hasLoadedDetail => _context.hasLoadedDetail;
+  bool get hasLoadedDetail => _detail != null;
 
   /// Whether a detail request is in progress.
   bool get loading => _reserved.contains(_loadLane.command);
@@ -784,7 +770,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   }) {
     if (!_authority(activation)) return;
     if (!_canChangeFields) return;
-    if (_context.imported && !enabled) return;
+    if (isImported && !enabled) return;
     _eventDates = enabled
         ? _eventTimePolicy.enable(_eventDates)
         : _eventTimePolicy.disable(_eventDates);
@@ -941,7 +927,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       final captured = previous.assets.map((item) => item.digest).toSet();
       return selectedAssets.any((item) => captured.contains(item.digest));
     }
-    return _context.hasLoadedDetail &&
+    return hasLoadedDetail &&
         selectedAssets.isNotEmpty &&
         _editorSession.state?.remoteBaseline?.modifiedAtToken != null;
   }
@@ -1056,7 +1042,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   }) {
     if (ownerValid?.call() == false || !_authority(activation)) return false;
     if (!canRequestLoad) return false;
-    _context.firstRead = !_context.hasLoadedDetail;
+    _context.firstRead = !hasLoadedDetail;
     return _admit(_loadLane, () => _loadDetail(ownerValid: ownerValid));
   }
 
@@ -1158,60 +1144,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (!canRequestDeleteAsset) return false;
     final guard =
         _assetGuard(add: false) ??
-        (!_context.assets.any((asset) => asset.id == assetId)
+        (!assets.any((asset) => asset.id == assetId)
             ? Exception('La foto non appartiene al contributo.')
             : null);
     return _admit(_deleteLane, () => _deleteAsset(assetId, guard));
-  }
-
-  AdminEditorSnapshot _snapshotFor(AdminSubmission submission) {
-    final start = submission.startDate?.toUtc();
-    final end = submission.endDate?.toUtc();
-    final dates = switch ((start, end)) {
-      (final start?, final end) => EventDateDraft.exact(
-        startCalendarDate: _eventTimePolicy.calendarDateForUtc(start),
-        startInstantUtc: start,
-        endInstantUtc: end,
-        allDay: submission.allDay,
-      ),
-      (null, null) => const EventDateDraft.disabled(),
-      _ => throw StateError('Persisted end date without start date.'),
-    };
-    return AdminEditorSnapshot(
-      category: submission.category,
-      city: submission.city,
-      name: submission.name,
-      description: submission.description,
-      descriptionDelta: submission.descriptionDelta,
-      eventDates: dates,
-      latitudeText: submission.latitude?.toString() ?? '',
-      longitudeText: submission.longitude?.toString() ?? '',
-    );
-  }
-
-  AdminRemoteBaseline _baselineFor(AdminSubmission detail) =>
-      AdminRemoteBaseline(
-        snapshot: _snapshotFor(detail),
-        status: detail.status,
-        modifiedAt: detail.modifiedAt,
-        modifiedAtToken: detail.modifiedAtToken,
-      );
-
-  void _publishDetail(AdminSubmission detail, {bool completeAssets = true}) {
-    _context.status = detail.status;
-    _context.promotion = detail.promotion;
-    _context.imported = detail.imported;
-    _context.createdAt = detail.createdAt;
-    _context.modifiedAt = detail.modifiedAt;
-    _context.modifiedAtToken = detail.modifiedAtToken;
-    if (completeAssets) {
-      _context.completeAssetObservation = List.unmodifiable(detail.assets);
-      _context.assets
-        ..clear()
-        ..addAll(detail.assets);
-    }
-    _context.hasLoadedDetail = true;
-    _editorRevision++;
   }
 
   void _recordRecoveryFailure(Exception error) {
@@ -1283,12 +1219,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _notifyListeners();
       return const Result.error(error);
     }
-    final baseline = _baselineFor(detail);
     final previousBaseline = session.state?.remoteBaseline;
     final accepted = session.acceptHydration(
       token,
-      baseline,
-      associatedCount: detail.assets.length,
+      detail,
       requireReconciliation: _context.requiresFieldDecision,
       ownerValid: () => !obsolete(),
     );
@@ -1300,15 +1234,11 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final applied = (accepted as Success<bool>).value;
     final observation = applied
         ? null
-        : session.captureRecoveryObservation(
-            token,
-            baseline,
-            associatedCount: detail.assets.length,
-          );
+        : session.captureRecoveryObservation(token);
     if (!applied && observation == null) return _unavailable();
     _context.remoteUnavailable =
         !applied || detail.status != AdminSubmissionStatus.pending;
-    _publishDetail(detail);
+    _editorRevision++;
     _context.recoveryState = detail.status != AdminSubmissionStatus.pending
         ? AdminEditorRecoveryState.finalized
         : (session.state?.fieldWriteIntent != null
@@ -1320,11 +1250,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _context.requiresFieldDecision =
           _context.requiresFieldDecision ||
           previousBaseline == null ||
-          !previousBaseline.snapshot.sameRemoteProjection(baseline.snapshot);
+          !previousBaseline.snapshot.sameRemoteProjection(
+            observation.baseline.snapshot,
+          );
       _context.recoveryObservation = AdminEditorRecoveryObservation._(
         detail,
         _fields,
-        baseline.snapshot,
+        observation.baseline.snapshot,
         observation,
       );
       _savePhase = AdminSavePhase.conflict;
@@ -1384,7 +1316,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     _context.lastSaveAttempt = null;
     _context.correctableCreateAttempt = null;
     if (rejected.intent.kind == AdminFieldWriteKind.update) {
-      _context.modifiedAtToken = null;
       _context.remoteUnavailable = true;
       _context.recoveryState = switch (rejected.error) {
         AdminUpdateNotDispatched() => AdminEditorRecoveryState.retryable,
@@ -1394,8 +1325,8 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         ) =>
           AdminEditorRecoveryState.missing,
         _
-            when _context.status == AdminSubmissionStatus.accepted ||
-                _context.status == AdminSubmissionStatus.rejected =>
+            when status == AdminSubmissionStatus.accepted ||
+                status == AdminSubmissionStatus.rejected =>
           AdminEditorRecoveryState.finalized,
         _ => AdminEditorRecoveryState.conflict,
       };
@@ -1461,13 +1392,16 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _recordRecoveryFailure(error);
       return const Result.error(error);
     }
-    _publishDetail(detail);
+    session.observeDetail(detail);
+    _editorRevision++;
     final compatible =
         detail.status == AdminSubmissionStatus.pending &&
         detail.modifiedAtToken != null &&
         !(detail.imported &&
             intent!.snapshot.eventDates.startInstantUtc == null);
-    final matches = intent!.snapshot.sameRemoteProjection(_snapshotFor(detail));
+    final matches = intent!.snapshot.sameRemoteProjection(
+      AdminEditorSnapshot.fromSubmission(detail),
+    );
     if (detail.status != AdminSubmissionStatus.pending) {
       _context.remoteUnavailable = true;
       _context.recoveryState = AdminEditorRecoveryState.finalized;
@@ -1509,28 +1443,22 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       }
       final read = session.admitHydration();
       if (read == null) return _unavailable();
-      final baseline = _baselineFor(detail);
       session.acceptHydration(
         read,
-        baseline,
-        associatedCount: detail.assets.length,
+        detail,
         requireReconciliation: true,
         ownerValid: () => !_obsolete(ownerGeneration) && _authority(token),
       );
       if (_obsolete(ownerGeneration) || !_authority(token)) {
         return _unavailable();
       }
-      final observation = session.captureRecoveryObservation(
-        read,
-        baseline,
-        associatedCount: detail.assets.length,
-      );
+      final observation = session.captureRecoveryObservation(read);
       if (observation != null) {
         _context.requiresFieldDecision = true;
         _context.recoveryObservation = AdminEditorRecoveryObservation._(
           detail,
           _fields,
-          baseline.snapshot,
+          observation.baseline.snapshot,
           observation,
         );
         _notifyListeners();
@@ -1540,8 +1468,8 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final confirmed = session.confirmFieldWrite(
       activation: token,
       attemptId: intent.attemptId,
-      baseline: _baselineFor(detail),
-      associatedCount: detail.assets.length,
+      detail: detail,
+      photosRead: true,
     );
     if (_obsolete(ownerGeneration)) return _unavailable();
     if (confirmed is Success<void>) {
@@ -1560,7 +1488,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   _SaveDraft _captureSave() {
     Exception? error;
-    if (isEditMode && _context.status != AdminSubmissionStatus.pending) {
+    if (isEditMode && status != AdminSubmissionStatus.pending) {
       error = Exception(
         'I contributi pubblicati o rifiutati non sono modificabili.',
       );
@@ -1698,7 +1626,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       if (intent == null) {
         final id = submissionId;
         if (id != null &&
-            (!_context.hasLoadedDetail || baseline?.modifiedAtToken == null)) {
+            (!hasLoadedDetail || baseline?.modifiedAtToken == null)) {
           _phase(AdminSavePhase.failed);
           return Result.error(
             Exception('Ricarica il contributo prima di salvare.'),
@@ -1796,7 +1724,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       }
       final detail = confirmation.detail;
       final compatible =
-          intent.snapshot.sameRemoteProjection(_snapshotFor(detail)) &&
+          intent.snapshot.sameRemoteProjection(
+            AdminEditorSnapshot.fromSubmission(detail),
+          ) &&
           detail.status == AdminSubmissionStatus.pending;
       _phase(AdminSavePhase.adoption);
       if (_obsolete(ownerGeneration) || !_authority(token)) {
@@ -1806,14 +1736,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           ? session.adoptRemoteIdentity(
               activation: token,
               attemptId: intent.attemptId,
-              submissionId: detail.id,
-              baseline: _baselineFor(detail),
-              associatedCount: detail.assets.length,
+              detail: detail,
             )
           : session.confirmFieldWrite(
               activation: token,
               attemptId: intent.attemptId,
-              baseline: _baselineFor(detail),
+              detail: detail,
+              photosRead: false,
             );
       if (_obsolete(ownerGeneration)) return _unavailable();
       if (settled is Error<void>) {
@@ -1833,10 +1762,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       token = activation;
       if (token == null) return _unavailable();
       _context.confirmedFields = null;
-      _publishDetail(
-        detail,
-        completeAssets: intent.kind == AdminFieldWriteKind.create,
-      );
+      _editorRevision++;
       if (!compatible) {
         _context.requiresFieldDecision = true;
         _context.remoteUnavailable = true;
@@ -1853,22 +1779,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           !draft.snapshot.sameRemoteProjection(intent.snapshot)) {
         // Replay of Create establishes the same target. The separate fields
         // captured at this Save admission now require a conditional Update.
-        final observed = _baselineFor(detail);
-        final installed = session.confirmAssociatedContext(
-          activation: token,
-          baseline: observed,
-          associatedCount: detail.assets.length,
-        );
-        if (_obsolete(ownerGeneration) || !_authority(token)) {
-          return _unavailable();
-        }
-        if (installed is Error<void>) return installed;
         return await _save((
           input: draft.input,
           error: null,
           snapshot: draft.snapshot,
           assets: draft.assets,
-          baseline: observed,
+          baseline: session.state?.remoteBaseline,
           remoteRevision: session.state?.acceptedRemoteRevision,
           activation: token,
         ));
@@ -1995,11 +1911,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           return Result.error(error);
         }
         final remote = (associated as Success<AdminSubmissionAsset>).value;
-        // A confirmed addition does not revoke known absence of another ID.
-        _context.completeAssetObservation = _context.completeAssetObservation
-            ?.where((item) => item.id != remote.id)
-            .followedBy([remote])
-            .toList(growable: false);
+        session.recordPhoto(remote);
         progress = AdminSelectedAssetProgress(
           upload: progress.upload,
           association: remote,
@@ -2015,9 +1927,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         if (recorded is Error<void>) {
           _phase(AdminSavePhase.partialFailure);
           return recorded;
-        }
-        if (!_context.assets.any((item) => item.id == remote.id)) {
-          _context.assets.add(remote);
         }
       }
       asset = selectedAssets.firstWhere((item) => item.digest == digest);
@@ -2046,13 +1955,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _phase(AdminSavePhase.conflict);
       return const Result.error(error);
     }
-    final capacity = session.confirmAssociatedContext(
-      activation: token,
-      baseline: _baselineFor(complete),
-      associatedCount: complete.assets.length,
-    );
+    final capacity = session.confirmSavedDetail(complete, activation: token);
     if (_obsolete(ownerGeneration) || !_authority(token)) return _unavailable();
-    _publishDetail(complete);
+    _editorRevision++;
     if (capacity is Error<void>) {
       _context.remoteUnavailable = true;
       _phase(AdminSavePhase.conflict);
@@ -2113,13 +2018,13 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (submissionId == null) {
       return Exception('Non puoi moderare un nuovo contributo.');
     }
-    if (!_context.hasLoadedDetail || _context.remoteUnavailable) {
+    if (!hasLoadedDetail || _context.remoteUnavailable) {
       return Exception('Carica il contributo prima di moderarlo.');
     }
     if (isDirty) {
       return Exception('Salva le modifiche prima di pubblicare o rifiutare.');
     }
-    if (_context.status != AdminSubmissionStatus.pending) {
+    if (status != AdminSubmissionStatus.pending) {
       return Exception('Questo contributo è già stato moderato.');
     }
     return null;
@@ -2131,7 +2036,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final result = await _repository.reject(submissionId!);
     if (_obsolete(ownerGeneration)) return _unavailable();
     return result.map((_) {
-      _context.status = AdminSubmissionStatus.rejected;
+      _editorSession.recordDecision(AdminSubmissionStatus.rejected);
       _contextCommitted();
     });
   }
@@ -2145,8 +2050,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final result = await _repository.promote(submissionId!, target);
     if (_obsolete(ownerGeneration)) return _unavailable();
     return result.map((promotion) {
-      _context.status = AdminSubmissionStatus.accepted;
-      _context.promotion = promotion;
+      _editorSession.recordDecision(AdminSubmissionStatus.accepted, promotion);
       _contextCommitted();
       return promotion;
     });
@@ -2156,7 +2060,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   ///
   /// Each confirmed receipt occupies one capacity slot.
   int get imageCount {
-    final associatedIds = _context.assets.map((asset) => asset.id).toSet();
+    final associatedIds = assets.map((asset) => asset.id).toSet();
     var unconfirmedCount = 0;
     for (final asset in selectedAssets) {
       final associationId = asset.progress?.associationId;
@@ -2191,14 +2095,14 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         'Verifica il salvataggio remoto prima di modificare le foto.',
       );
     }
-    if (!_context.hasLoadedDetail) {
+    if (!hasLoadedDetail) {
       return Exception(
         add
             ? 'Carica il contributo prima di aggiungere foto.'
             : 'Carica il contributo prima di rimuovere foto.',
       );
     }
-    if (_context.status != AdminSubmissionStatus.pending) {
+    if (status != AdminSubmissionStatus.pending) {
       return Exception(
         'Puoi modificare le foto solo dei contributi in attesa.',
       );
@@ -2316,15 +2220,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             return _unavailable();
           }
           return persisted.flatMap((asset) {
-            _context.assets
-              ..removeWhere((item) => item.id == asset.id)
-              ..add(asset);
-            _context.completeAssetObservation = _context
-                .completeAssetObservation
-                ?.where((item) => item.id != asset.id)
-                .followedBy([asset])
-                .toList(growable: false);
-            _updateQualifiedAssetCount();
+            session.recordPhoto(asset);
             if (!current()) return _unavailable();
             _contextCommitted();
             return const Result.success(null);
@@ -2349,36 +2245,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     final result = await _repository.deleteAsset(submissionId!, assetId);
     return result.flatMap((_) {
       if (_obsolete(ownerGeneration)) return _unavailable();
-      _context.assets.removeWhere((asset) => asset.id == assetId);
-      _context.completeAssetObservation = _context.completeAssetObservation
-          ?.where((asset) => asset.id != assetId)
-          .toList(growable: false);
-      _updateQualifiedAssetCount();
-      if (_obsolete(ownerGeneration)) return _unavailable();
+      _editorSession.recordPhotoRemoval(assetId);
       _contextCommitted();
       return const Result.success(null);
     });
-  }
-
-  void _updateQualifiedAssetCount() {
-    final session = _editorSession;
-    final token = activation;
-    final baseline = session.state?.remoteBaseline;
-    final complete = _context.completeAssetObservation;
-    if (token == null ||
-        baseline == null ||
-        complete == null ||
-        session.capacityContext == null) {
-      return;
-    }
-    final result = session.confirmAssociatedContext(
-      activation: token,
-      baseline: baseline,
-      associatedCount: complete.length,
-    );
-    if (_authority(token) && result is Error<void>) {
-      _recordRecoveryFailure(result.error);
-    }
   }
 
   void _contextCommitted() {

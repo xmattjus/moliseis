@@ -1,8 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/utils/result.dart';
+
+import '../../support/fake_repositories.dart';
 
 AdminEditorOwner _owner({int? submissionId = 7}) => AdminEditorOwner(
   accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -94,17 +95,17 @@ void main() {
           AdminEditorSnapshot(name: 'later'),
           activation: activation,
         );
-      final accepted = AdminRemoteBaseline(
-        snapshot: AdminEditorSnapshot(name: 'sent'),
-        status: AdminSubmissionStatus.pending,
-        modifiedAt: DateTime.utc(2025),
+      final accepted = sampleAdminSubmission(
+        id: 7,
+        name: 'sent',
         modifiedAtToken: 'version-B',
       );
       expect(
         session.confirmFieldWrite(
           activation: activation,
           attemptId: intent.attemptId,
-          baseline: accepted,
+          detail: accepted,
+          photosRead: false,
         ),
         isA<Success<void>>(),
       );

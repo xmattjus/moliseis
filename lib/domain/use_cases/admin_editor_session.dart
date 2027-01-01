@@ -2,6 +2,9 @@ import 'dart:io' show File;
 
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/utils/result.dart';
 
@@ -15,7 +18,7 @@ final class AdminEditorSessionState {
     this.hydrationPending = false,
     this.hydrationError,
     this.acceptedRemoteRevision,
-    this.associatedCount,
+    this.detail,
     this.fieldRevision = 0,
     this.fieldWriteIntent,
     List<AdminSelectedAsset> assets = const [],
@@ -28,7 +31,10 @@ final class AdminEditorSessionState {
   final bool hydrationPending;
   final Exception? hydrationError;
   final int? acceptedRemoteRevision;
-  final int? associatedCount;
+
+  /// The last remote detail read, also when its fields were not accepted.
+  /// Confirmed decisions and photo changes are part of it.
+  final AdminSubmission? detail;
   final int fieldRevision;
   final AdminFieldWriteIntent? fieldWriteIntent;
   final List<AdminSelectedAsset> assets;
@@ -46,7 +52,7 @@ final class AdminEditorSessionState {
     bool? hydrationPending,
     Object? hydrationError = _unset,
     Object? acceptedRemoteRevision = _unset,
-    Object? associatedCount = _unset,
+    AdminSubmission? detail,
     int? fieldRevision,
     Object? fieldWriteIntent = _unset,
     List<AdminSelectedAsset>? assets,
@@ -64,9 +70,7 @@ final class AdminEditorSessionState {
     acceptedRemoteRevision: identical(acceptedRemoteRevision, _unset)
         ? this.acceptedRemoteRevision
         : acceptedRemoteRevision as int?,
-    associatedCount: identical(associatedCount, _unset)
-        ? this.associatedCount
-        : associatedCount as int?,
+    detail: detail ?? this.detail,
     fieldRevision: fieldRevision ?? this.fieldRevision,
     fieldWriteIntent: identical(fieldWriteIntent, _unset)
         ? this.fieldWriteIntent
@@ -107,13 +111,11 @@ final class AdminRecoveryObservation {
     this._session,
     this._token,
     this.baseline,
-    this.associatedCount,
     this.fieldRevision,
   );
   final AdminEditorSession _session;
   final AdminHydrationToken _token;
   final AdminRemoteBaseline baseline;
-  final int associatedCount;
   final int fieldRevision;
 }
 
@@ -263,21 +265,23 @@ final class AdminEditorSession {
     return const Result.success(null);
   }
 
+  /// Records a saved Update. Its reply, unlike a read, does not prove which
+  /// photos the submission has.
   Result<void> confirmFieldWrite({
     required AdminEditorActivation activation,
     required String attemptId,
-    required AdminRemoteBaseline baseline,
-    int? associatedCount,
+    required AdminSubmission detail,
+    required bool photosRead,
   }) {
     final intent = _state?.fieldWriteIntent;
     if (!_validActivation(activation) ||
         intent?.kind != AdminFieldWriteKind.update ||
         intent?.attemptId != attemptId ||
-        (associatedCount != null &&
-            (associatedCount < 0 || associatedCount > 5))) {
+        (photosRead && detail.assets.length > 5)) {
       return _unavailable();
     }
     final state = _state!;
+    final baseline = AdminRemoteBaseline.fromSubmission(detail);
     _activeHydration = null;
     _state = state._copy(
       fieldWriteIntent: null,
@@ -285,37 +289,36 @@ final class AdminEditorSession {
       effective: intent!.snapshot.sameRemoteProjection(baseline.snapshot)
           ? intent.snapshot
           : baseline.snapshot,
-      acceptedRemoteRevision: associatedCount == null
-          ? null
-          : ++_hydrationRevision,
-      associatedCount: associatedCount,
+      acceptedRemoteRevision: photosRead ? ++_hydrationRevision : null,
+      detail: photosRead
+          ? detail
+          : detail.copyWith(assets: state.detail?.assets ?? const []),
       hydrationPending: false,
       hydrationError: null,
     );
     return const Result.success(null);
   }
 
+  /// Moves this editor, with its files and newer typing, to the created row.
   Result<void> adoptRemoteIdentity({
     required AdminEditorActivation activation,
     required String attemptId,
-    required int submissionId,
-    required AdminRemoteBaseline baseline,
-    int? associatedCount,
+    required AdminSubmission detail,
   }) {
     final intent = _state?.fieldWriteIntent;
     if (!_validActivation(activation) ||
-        submissionId <= 0 ||
+        detail.id <= 0 ||
         intent?.kind != AdminFieldWriteKind.create ||
         intent?.attemptId != attemptId ||
-        (associatedCount != null &&
-            (associatedCount < 0 || associatedCount > 5))) {
+        detail.assets.length > 5) {
       return _unavailable();
     }
     final state = _state!;
+    final baseline = AdminRemoteBaseline.fromSubmission(detail);
     final newOwner = AdminEditorOwner(
       accountId: state.owner.accountId,
       sessionId: state.owner.sessionId,
-      submissionId: submissionId,
+      submissionId: detail.id,
     );
     _generation++;
     _hydrationRevision = 0;
@@ -327,10 +330,8 @@ final class AdminEditorSession {
       effective: intent!.snapshot.sameRemoteProjection(baseline.snapshot)
           ? intent.snapshot
           : baseline.snapshot,
-      acceptedRemoteRevision: associatedCount == null
-          ? null
-          : ++_hydrationRevision,
-      associatedCount: associatedCount,
+      acceptedRemoteRevision: ++_hydrationRevision,
+      detail: detail,
       hydrationPending: false,
       hydrationError: null,
       assets: state.assets
@@ -342,16 +343,40 @@ final class AdminEditorSession {
     return const Result.success(null);
   }
 
-  Result<void> confirmAssociatedContext({
+  /// Records a detail that is not a baseline for the fields yet.
+  void observeDetail(AdminSubmission detail) =>
+      _state = _state?._copy(detail: detail);
+
+  /// Records a confirmed moderation decision.
+  void recordDecision(
+    AdminSubmissionStatus status, [
+    AdminSubmissionPromotion? promotion,
+  ]) => _state = _state?._copy(
+    detail: _state?.detail?.copyWith(status: status, promotion: promotion),
+  );
+
+  /// Adds or replaces one confirmed photo. Other absences stay known.
+  void recordPhoto(AdminSubmissionAsset photo) => _setPhotos([
+    ...?_state?.detail?.assets.where((item) => item.id != photo.id),
+    photo,
+  ]);
+
+  void recordPhotoRemoval(int id) =>
+      _setPhotos([...?_state?.detail?.assets.where((item) => item.id != id)]);
+
+  void _setPhotos(List<AdminSubmissionAsset> photos) =>
+      _state = _state?._copy(detail: _state?.detail?.copyWith(assets: photos));
+
+  /// Accepts the photos of the read that follows a Save, if the fields are
+  /// still the saved ones. Current fields are never replaced.
+  Result<void> confirmSavedDetail(
+    AdminSubmission detail, {
     required AdminEditorActivation activation,
-    required AdminRemoteBaseline baseline,
-    required int associatedCount,
   }) {
-    if (!_validActivation(activation) ||
-        associatedCount < 0 ||
-        associatedCount > 5) {
-      return _unavailable();
-    }
+    if (!_validActivation(activation)) return _unavailable();
+    observeDetail(detail);
+    if (detail.assets.length > 5) return _unavailable();
+    final baseline = AdminRemoteBaseline.fromSubmission(detail);
     final accepted = _state!.remoteBaseline;
     if (accepted == null ||
         accepted.modifiedAtToken != baseline.modifiedAtToken ||
@@ -362,7 +387,6 @@ final class AdminEditorSession {
     _activeHydration = null;
     _state = _state!._copy(
       acceptedRemoteRevision: ++_hydrationRevision,
-      associatedCount: associatedCount,
       hydrationPending: false,
       hydrationError: null,
     );
@@ -430,7 +454,6 @@ final class AdminEditorSession {
       hydrationPending: true,
       hydrationError: null,
       acceptedRemoteRevision: null,
-      associatedCount: null,
     );
     return token;
   }
@@ -444,22 +467,18 @@ final class AdminEditorSession {
 
   AdminRecoveryObservation? captureRecoveryObservation(
     AdminHydrationToken token,
-    AdminRemoteBaseline baseline, {
-    required int associatedCount,
-  }) {
+  ) {
+    final detail = _state?.detail;
     if (!_authoritative(token) ||
         _state!.hydrationPending ||
         _state!.hydrationError != null ||
-        associatedCount < 0 ||
-        associatedCount > 5 ||
-        baseline.modifiedAtToken == null) {
+        detail?.modifiedAtToken == null) {
       return null;
     }
     return AdminRecoveryObservation._(
       this,
       token,
-      baseline,
-      associatedCount,
+      AdminRemoteBaseline.fromSubmission(detail!),
       _state!.fieldRevision,
     );
   }
@@ -498,9 +517,6 @@ final class AdminEditorSession {
       acceptedRemoteRevision: same
           ? observation._token.revision
           : captured.acceptedRemoteRevision,
-      associatedCount: same
-          ? observation.associatedCount
-          : captured.associatedCount,
     );
     return const Result.success(null);
   }
@@ -527,8 +543,7 @@ final class AdminEditorSession {
 
   Result<bool> acceptHydration(
     AdminHydrationToken token,
-    AdminRemoteBaseline baseline, {
-    required int associatedCount,
+    AdminSubmission detail, {
     bool requireReconciliation = false,
     bool Function()? ownerValid,
   }) {
@@ -537,11 +552,13 @@ final class AdminEditorSession {
       return const Result.success(false);
     }
     if (!_authoritative(token)) return const Result.success(false);
-    if (associatedCount < 0 || associatedCount > 5) {
+    if (detail.assets.length > 5) {
       final error = Exception('Unavailable associated capacity.');
       _state = _state!._copy(hydrationPending: false, hydrationError: error);
       return Result.error(error);
     }
+    final baseline = AdminRemoteBaseline.fromSubmission(detail);
+    observeDetail(detail);
     final current = _state!;
     final hasEdits = current.current != current.effective;
     final compatible =
@@ -563,7 +580,6 @@ final class AdminEditorSession {
       hydrationPending: false,
       hydrationError: null,
       acceptedRemoteRevision: token.revision,
-      associatedCount: associatedCount,
     );
     _activeHydration = null;
     return const Result.success(true);
@@ -586,16 +602,17 @@ final class AdminEditorSession {
         acceptedRemoteRevision: null,
       );
     }
+    final detail = current.detail;
     if (current.hydrationPending ||
         current.hydrationError != null ||
         current.acceptedRemoteRevision == null ||
-        current.associatedCount == null) {
+        detail == null) {
       return null;
     }
     return (
       owner: current.owner,
       generation: _generation,
-      associatedCount: current.associatedCount!,
+      associatedCount: detail.assets.length,
       acceptedRemoteRevision: current.acceptedRemoteRevision,
     );
   }
