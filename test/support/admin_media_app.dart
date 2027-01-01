@@ -11,11 +11,11 @@ Widget adminMediaApp(AdminSubmissionEditorViewModel owner) => MaterialApp(
         final activation = owner.activation;
         return AdminSubmissionMediaSection(
           viewModel: owner,
-          onAdd: () => owner.requestAddAsset(activation: activation),
+          onAdd: () => owner.photos.requestAdd(activation: activation),
           onRemoveSelected: (asset) =>
-              owner.requestRemoveSelectedAsset(asset, activation: activation),
+              owner.photos.requestRemoveSelected(asset, activation: activation),
           onRemoveAsset: (id) =>
-              owner.requestDeleteAsset(id, activation: activation),
+              owner.photos.requestDelete(id, activation: activation),
         );
       },
     ),

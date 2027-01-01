@@ -34,9 +34,9 @@ final class AdminServerCopyHarness {
     editor.activate(accountId: accountId);
     final activation = editor.activation;
     editor
-      ..setName(_name, activation: activation)
-      ..setCity('Campobasso', activation: activation)
-      ..setCategory(ContentCategory.history, activation: activation);
+      ..fields.setName(_name, activation: activation)
+      ..fields.setCity('Campobasso', activation: activation)
+      ..fields.setCategory(ContentCategory.history, activation: activation);
     for (final photo in photos) {
       await pick(photo);
     }
@@ -54,7 +54,7 @@ final class AdminServerCopyHarness {
       ]);
 
   Future<void> save() => settleEditorRequest(
-    admitted: editor.requestSave(activation: editor.activation),
+    admitted: editor.save.request(activation: editor.activation),
   );
 
   Result<AdminSubmission> _submissionWith(List<AdminSubmissionAsset> assets) =>

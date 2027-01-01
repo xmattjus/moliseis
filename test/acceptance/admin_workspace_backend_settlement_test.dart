@@ -209,7 +209,7 @@ void main() {
           final updated = 'Confirmed remote outcome ${original.id}';
           await tester.enterText(name, updated);
           await until(
-            () => owner.name == updated && owner.canRequestSave,
+            () => owner.fields.name == updated && owner.save.canRequest,
             'Editor accepted changed fields',
           );
           FocusManager.instance.primaryFocus?.unfocus();
@@ -260,7 +260,7 @@ void main() {
               'Current server denial removed private presentation',
             );
             expect(hasDeniedUpdate(), isTrue);
-            expect(owner.requestSave(activation: activation), isFalse);
+            expect(owner.save.request(activation: activation), isFalse);
             expect(
               await repository.list(),
               isA<Error<List<AdminSubmission>>>(),
@@ -314,7 +314,7 @@ void main() {
             () => successorRow.hitTestable().evaluate().isNotEmpty,
             'Successor Dashboard loaded the independently confirmed result',
           );
-          expect(owner.isSaveRunning, isTrue);
+          expect(owner.operations.save.isRunning, isTrue);
           final successorDashboard = tester.element(dashboard);
           final invocations = transport.privilegedInvocations;
           transport.releaseFunctionResponse!.complete();
@@ -337,7 +337,7 @@ void main() {
             );
           }
           await until(
-            () => !owner.isSaveRunning,
+            () => !owner.operations.save.isRunning,
             'Originating Save command settled',
           );
           await tester.pump(const Duration(milliseconds: 500));

@@ -138,14 +138,14 @@ final class AdminEditorReopenFixture {
     switch (work) {
       case EarlierWork.deletePhoto:
         repository.pendingDeleteAsset = deletePhoto;
-        expect(owner.requestDeleteAsset(7, activation: activation), isTrue);
+        expect(owner.photos.requestDelete(7, activation: activation), isTrue);
       case EarlierWork.reject:
         repository.pendingReject = reject;
-        expect(owner.requestReject(activation: activation), isTrue);
+        expect(owner.moderation.requestReject(activation: activation), isTrue);
       case EarlierWork.publish:
         repository.pendingPromote = publish;
         expect(
-          owner.requestPromote(
+          owner.moderation.requestPromote(
             AdminPromotionTarget.event,
             activation: activation,
           ),
@@ -230,7 +230,7 @@ final class AdminEditorReopenFixture {
       findsNothing,
     );
     expect(find.byType(BackButton).hitTestable(), findsOneWidget);
-    expect(owner.canRequestLoad, isFalse);
+    expect(owner.operations.canAdmit, isFalse);
     expect(owner.canRequestExit, isTrue);
   }
 
@@ -240,7 +240,7 @@ final class AdminEditorReopenFixture {
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(owner.submissionId, id);
     expect(owner.hasLoadedDetail, isTrue);
-    expect(owner.name, name ?? 'Detail $id');
+    expect(owner.fields.name, name ?? 'Detail $id');
     expect(owner.hasDiscardableWork, isFalse);
   }
 

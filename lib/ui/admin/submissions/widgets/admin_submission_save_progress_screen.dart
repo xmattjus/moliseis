@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_editor_block.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/core/ui/empty_box.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
@@ -78,10 +79,10 @@ class _AdminSubmissionSaveProgressScreenState
           sessionId != null &&
           sessionId == viewModel.sessionId &&
           attemptId != null &&
-          attemptId == viewModel.saveExecutionId;
-      final running = matches && viewModel.isSaveRunning;
+          attemptId == viewModel.operations.save.executionId;
+      final running = matches && viewModel.operations.save.isRunning;
       final progress = matches
-          ? viewModel.saveProgress
+          ? viewModel.save.progress
           : AdminSaveProgress.notStarted;
       final activation = viewModel.activation;
       final terminal = !running;
@@ -92,10 +93,12 @@ class _AdminSubmissionSaveProgressScreenState
           sessionId != null &&
           sessionId == viewModel.sessionId &&
           _attemptId != null &&
-          _attemptId == viewModel.saveExecutionId &&
+          _attemptId == viewModel.operations.save.executionId &&
           viewModel.isActivationCurrent(activation);
       void returnToEditor() {
-        if (!mounted || !widget.originActive() || viewModel.isSaveRunning) {
+        if (!mounted ||
+            !widget.originActive() ||
+            viewModel.operations.save.isRunning) {
           return;
         }
         if (ModalRoute.of(context)?.isCurrent != true) return;
@@ -104,7 +107,7 @@ class _AdminSubmissionSaveProgressScreenState
 
       void rebind() {
         if (mounted && viewModel.isActivationCurrent(activation)) {
-          setState(() => _attemptId = viewModel.saveExecutionId);
+          setState(() => _attemptId = viewModel.operations.save.executionId);
         }
       }
 
@@ -123,7 +126,7 @@ class _AdminSubmissionSaveProgressScreenState
             text: Text(
               matches &&
                       !running &&
-                      viewModel.saveSnapshot.unexpectedError != null
+                      viewModel.operations.save.snapshot.unexpectedError != null
                   ? 'Errore imprevisto. Le modifiche restano nell’editor.'
                   : _message(progress, viewModel),
             ),
@@ -131,11 +134,11 @@ class _AdminSubmissionSaveProgressScreenState
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (matches && viewModel.canRequestSaveReadBack)
+                      if (matches && viewModel.save.canRequestReadBack)
                         TextButton(
                           onPressed: () {
                             if (ownsPresentation()) {
-                              viewModel.requestSaveReadBack(
+                              viewModel.save.requestReadBack(
                                 activation: activation,
                               );
                             }
@@ -146,15 +149,14 @@ class _AdminSubmissionSaveProgressScreenState
                       // A new operation gets a new presentation identity.
                       if (matches &&
                           progress != AdminSaveProgress.completed &&
-                          (viewModel.canRequestSave ||
-                              viewModel.canResumeCapturedSave))
+                          (viewModel.save.canRequest ||
+                              viewModel.save.canResume))
                         TextButton(
                           onPressed: () {
                             if (!ownsPresentation() ||
-                                !viewModel.requestSave(
+                                !viewModel.save.request(
                                   activation: activation,
-                                  resumeCaptured:
-                                      viewModel.canResumeCapturedSave,
+                                  resumeCaptured: viewModel.save.canResume,
                                 )) {
                               return;
                             }

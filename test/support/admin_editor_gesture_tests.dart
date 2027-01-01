@@ -64,10 +64,10 @@ void firstLoadGestureTests(TargetPlatform platform) {
             await tester.pump();
             if (response == 'published') {
               expect(fixture.owner.hasLoadedDetail, isTrue);
-              expect(fixture.owner.loading, isTrue);
+              expect(fixture.owner.operations.load.isRunning, isTrue);
             } else {
               await pumpCommandTurns(tester);
-              expect(fixture.owner.loading, isFalse);
+              expect(fixture.owner.operations.load.isRunning, isFalse);
             }
           }
           fixture.owner.removeListener(observe);
@@ -106,7 +106,7 @@ void firstLoadGestureTests(TargetPlatform platform) {
           if (!commit) {
             expect(route.isCurrent, isTrue);
             if (response == 'none') {
-              expect(fixture.owner.loading, isTrue);
+              expect(fixture.owner.operations.load.isRunning, isTrue);
               read.complete(Result.success(fixture.detail(1)));
               await fixture.frames(tester);
             }

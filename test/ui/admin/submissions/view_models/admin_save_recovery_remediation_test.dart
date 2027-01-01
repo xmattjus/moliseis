@@ -8,6 +8,7 @@ import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 
@@ -120,12 +121,12 @@ void main() {
         await settleEditorRequest(
           admitted: vm.requestLoad(activation: vm.activation),
         );
-        vm.setName('New fields', activation: vm.activation);
+        vm.fields.setName('New fields', activation: vm.activation);
         remote.updateResult = Result.error(error);
-        expect(vm.requestSave(activation: vm.activation), isTrue);
+        expect(vm.save.request(activation: vm.activation), isTrue);
         await settleEditorRequest(admitted: true);
         expect(vm.block, isA<AdminEditorUnknownOutcome>());
-        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(vm.save.canRequestReadBack, isTrue);
         expect(remote.updateIds, [1]);
         expect(
           local.session.state!.fieldWriteIntent!.snapshot.name,
@@ -139,20 +140,20 @@ void main() {
       () async {
         seed = unresolved;
         await openExisting();
-        expect(vm.requestSaveReadBack(activation: vm.activation), isTrue);
+        expect(vm.save.requestReadBack(activation: vm.activation), isTrue);
         await settleEditorRequest(admitted: true);
-        expect(vm.canResumeCapturedSave, isTrue);
+        expect(vm.save.canResume, isTrue);
         remote.updateResult = const Result.error(refusal);
         expect(
-          vm.requestSave(activation: vm.activation, resumeCaptured: true),
+          vm.save.request(activation: vm.activation, resumeCaptured: true),
           isTrue,
         );
         await settleEditorRequest(admitted: true);
         expect(vm.block, isA<AdminEditorUnknownOutcome>());
-        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(vm.save.canRequestReadBack, isTrue);
         expect(remote.updateIds, [1]);
         expect(local.session.state!.fieldWriteIntent, intent);
-        expect(vm.name, b.name);
+        expect(vm.fields.name, b.name);
       },
     );
   });
@@ -166,7 +167,7 @@ void main() {
         admitted: vm.requestLoad(activation: activation),
       );
       final original = local.session.state!;
-      expect(vm.canRequestSave, isTrue);
+      expect(vm.save.canRequest, isTrue);
       expect(original.acceptedRemoteRevision, isNotNull);
       final entered = Completer<void>();
       final read = Completer<Result<AdminSubmission>>();
@@ -192,17 +193,17 @@ void main() {
       await settleEditorRequest(admitted: true);
       expect(await openExisting(), isA<Success<void>>());
       expect(vm.activation, same(activation));
-      expect(vm.name, original.current.name);
+      expect(vm.fields.name, original.current.name);
       expect(vm.block?.comparison, isNull);
       expect(local.session.state!.acceptedRemoteRevision, isNull);
-      expect(vm.canRequestSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
       expect(vm.block, isA<AdminEditorUnread>());
-      expect(vm.canRequestLoad, isTrue);
+      expect(vm.operations.canAdmit, isTrue);
       remote.onGetById = null;
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: activation),
       );
-      expect(vm.canRequestSave, isTrue);
+      expect(vm.save.canRequest, isTrue);
     },
   );
 
@@ -226,7 +227,7 @@ void main() {
           admitted: vm.requestLoad(activation: vm.activation),
         );
         final observation = vm.block!.comparison!;
-        expect(vm.canRequestSave, isFalse);
+        expect(vm.save.canRequest, isFalse);
         expect(
           vm.requestReconcile(
             observation,
@@ -252,7 +253,7 @@ void main() {
         );
         remote.getByIdResults[1] = remote.updateResult;
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: vm.activation),
+          admitted: vm.save.request(activation: vm.activation),
         );
         expect(remote.updateExpectedModifiedAt, [nextVersion]);
         expect(remote.updateInputs.single.name, a.name);
@@ -276,13 +277,13 @@ void main() {
           ),
           isFalse,
         );
-        expect(vm.requestSave(activation: vm.activation), isFalse);
+        expect(vm.save.request(activation: vm.activation), isFalse);
         expect(remote.updateIds, isEmpty);
         await settleEditorRequest(
-          admitted: vm.requestSaveReadBack(activation: vm.activation),
+          admitted: vm.save.requestReadBack(activation: vm.activation),
         );
         expect(local.session.state!.fieldWriteIntent, isNull);
-        expect(vm.canRequestSave, isFalse);
+        expect(vm.save.canRequest, isFalse);
       },
     );
 
@@ -294,7 +295,7 @@ void main() {
       );
       final first = vm.block!.comparison!;
       final activation = vm.activation;
-      vm.setName('new local', activation: activation);
+      vm.fields.setName('new local', activation: activation);
       expect(
         vm.requestReconcile(first, acceptRemote: true, activation: activation),
         isFalse,
@@ -306,7 +307,7 @@ void main() {
         vm.requestReconcile(first, acceptRemote: true, activation: activation),
         isFalse,
       );
-      expect(vm.name, 'new local');
+      expect(vm.fields.name, 'new local');
     });
 
     test(
@@ -325,11 +326,11 @@ void main() {
         );
         remote.updateResult = const Result.error(changed);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: vm.activation),
+          admitted: vm.save.request(activation: vm.activation),
         );
         expect(remote.updateExpectedModifiedAt, [nextVersion]);
-        expect(vm.name, a.name);
-        expect(vm.canRequestSave, isFalse);
+        expect(vm.fields.name, a.name);
+        expect(vm.save.canRequest, isFalse);
         expect(local.session.state!.current, a);
       },
     );
@@ -346,11 +347,11 @@ void main() {
           activation: vm.activation,
         ),
       );
-      final admitted = vm.requestSave(activation: vm.activation);
+      final admitted = vm.save.request(activation: vm.activation);
       expect(admitted, isTrue);
       await settleEditorRequest(admitted: admitted);
-      expect(vm.saveSnapshot.data, isA<Success<void>>());
-      expect(vm.saveProgress, AdminSaveProgress.completed);
+      expect(vm.operations.save.snapshot.data, isA<Success<void>>());
+      expect(vm.save.progress, AdminSaveProgress.completed);
       expect(remote.updateIds, isEmpty);
       expect(local.session.state!.current.name, 'Remote W');
     });
@@ -377,8 +378,8 @@ void main() {
         read.complete(Result.error(Exception('offline')));
         await settleEditorRequest(admitted: true);
         expect(vm.block?.comparison, isNull);
-        expect(vm.canRequestSave, isFalse);
-        expect(vm.name, a.name);
+        expect(vm.save.canRequest, isFalse);
+        expect(vm.fields.name, a.name);
         expect(remote.updateIds, isEmpty);
       },
     );
@@ -399,7 +400,7 @@ void main() {
         );
         var revoked = false;
         void supersede() {
-          if (!revoked && vm.isSaveRunning) {
+          if (!revoked && vm.operations.save.isRunning) {
             revoked = true;
             local.session.admitHydration();
           }
@@ -407,12 +408,12 @@ void main() {
 
         vm.addListener(supersede);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: vm.activation),
+          admitted: vm.save.request(activation: vm.activation),
         );
         vm.removeListener(supersede);
         expect(revoked, isTrue);
         expect(remote.updateIds, isEmpty);
-        expect(vm.name, a.name);
+        expect(vm.fields.name, a.name);
       },
     );
 
@@ -422,20 +423,20 @@ void main() {
       vm.activate(accountId: account);
       final activation = vm.activation;
       vm
-        ..setName(a.name, activation: activation)
-        ..setCity(a.city, activation: activation);
+        ..fields.setName(a.name, activation: activation)
+        ..fields.setCity(a.city, activation: activation);
       remote.createResult = remote.getByIdResults[1]!;
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation),
+        admitted: vm.save.request(activation: activation),
       );
       expect(vm.submissionId, 1);
-      expect(vm.name, a.name);
-      expect(vm.canRequestSave, isFalse);
+      expect(vm.fields.name, a.name);
+      expect(vm.save.canRequest, isFalse);
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: vm.activation),
       );
       expect(vm.block?.comparison, isNotNull);
-      expect(vm.canRequestSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
       expect(remote.createInputs, hasLength(1));
       expect(remote.updateIds, isEmpty);
       await settleEditorRequest(
@@ -445,7 +446,7 @@ void main() {
           activation: vm.activation,
         ),
       );
-      expect(vm.canRequestSave, isTrue);
+      expect(vm.save.canRequest, isTrue);
       expect(local.session.state!.remoteBaseline!.modifiedAtToken, nextVersion);
     });
 
@@ -467,8 +468,8 @@ void main() {
           );
           expect(vm.block?.comparison, isNull);
           expect(vm.block, isA<AdminEditorDetailUnusable>());
-          expect(vm.canRequestSave, isFalse);
-          expect(vm.name, a.name);
+          expect(vm.save.canRequest, isFalse);
+          expect(vm.fields.name, a.name);
           expect(remote.updateIds, isEmpty);
         },
       );
@@ -496,15 +497,15 @@ void main() {
           ),
         );
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: vm.activation),
+          admitted: vm.save.request(activation: vm.activation),
         );
         final original = local.session.state!.fieldWriteIntent;
         expect(original, isNotNull);
         expect(original!.expectedModifiedAt, nextVersion);
         expect(vm.block, isA<AdminEditorAccessDenied>());
-        expect(vm.canRequestSave, isFalse);
+        expect(vm.save.canRequest, isFalse);
         await settleEditorRequest(
-          admitted: vm.requestSaveReadBack(activation: vm.activation),
+          admitted: vm.save.requestReadBack(activation: vm.activation),
         );
         expect(vm.block, isA<AdminEditorUnknownOutcome>());
         expect(local.session.state!.fieldWriteIntent, original);
@@ -533,9 +534,9 @@ void main() {
               ? isA<AdminEditorRemoteMissing>()
               : isA<AdminEditorAccessDenied>(),
         );
-        expect(vm.canRequestSave, isFalse);
+        expect(vm.save.canRequest, isFalse);
         expect(local.session.state!.fieldWriteIntent, intent);
-        expect(vm.name, b.name);
+        expect(vm.fields.name, b.name);
         expect(remote.updateIds, isEmpty);
       });
     }
@@ -549,14 +550,14 @@ void main() {
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: activation),
       );
-      vm.setName(a.name, activation: activation);
+      vm.fields.setName(a.name, activation: activation);
       final request = Completer<Result<AdminSubmission>>();
       remote.pendingUpdate = request;
-      expect(vm.requestSave(activation: activation), isTrue);
+      expect(vm.save.request(activation: activation), isTrue);
       await settleEditorRequest(admitted: true);
       vm
-        ..setName(b.name, activation: activation)
-        ..setLatitudeText(b.latitudeText, activation: activation);
+        ..fields.setName(b.name, activation: activation)
+        ..fields.setLatitudeText(b.latitudeText, activation: activation);
 
       request.complete(const Result.error(changed));
       await settleEditorRequest(admitted: true);
@@ -565,9 +566,9 @@ void main() {
       expect(local.session.state!.current, b);
       expect(local.session.state!.remoteBaseline!.modifiedAtToken, version);
       expect(vm.block, isA<AdminEditorRemoteChanged>());
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
-      expect(vm.requestSave(activation: activation), isFalse);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
+      expect(vm.save.request(activation: activation), isFalse);
       expect(remote.updateExpectedModifiedAt, [version]);
 
       // Compatible fresh authority, rather than settlement, permits later B.
@@ -582,9 +583,9 @@ void main() {
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: activation),
       );
-      expect(vm.name, b.name);
-      expect(vm.canRequestSave, isTrue);
-      vm.setLatitudeText('', activation: activation);
+      expect(vm.fields.name, b.name);
+      expect(vm.save.canRequest, isTrue);
+      vm.fields.setLatitudeText('', activation: activation);
       final savedB = sampleAdminSubmission(
         name: b.name!,
         description: null,
@@ -593,7 +594,7 @@ void main() {
       remote.updateResult = Result.success(savedB);
       remote.getByIdResults[1] = Result.success(savedB);
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation),
+        admitted: vm.save.request(activation: activation),
       );
       expect(remote.updateInputs.map((input) => input.name), [a.name, b.name]);
       expect(remote.updateExpectedModifiedAt, [version, nextVersion]);
@@ -624,16 +625,16 @@ void main() {
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: activation),
       );
-      vm.setName(a.name, activation: activation);
+      vm.fields.setName(a.name, activation: activation);
       remote.updateResult = Result.error(failure);
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation),
+        admitted: vm.save.request(activation: activation),
       );
       expect(local.session.state!.fieldWriteIntent, isNull);
-      expect(vm.name, a.name);
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
-      expect(vm.requestSave(activation: activation), isFalse);
+      expect(vm.fields.name, a.name);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
+      expect(vm.save.request(activation: activation), isFalse);
       expect(remote.updateIds, [1]);
     });
   }
@@ -654,18 +655,18 @@ void main() {
         final activation = vm.activation;
         final uuid = vm.sessionId;
         vm
-          ..setName(a.name, activation: activation)
-          ..setCity(a.city, activation: activation)
-          ..setCategory(a.category, activation: activation);
+          ..fields.setName(a.name, activation: activation)
+          ..fields.setCity(a.city, activation: activation)
+          ..fields.setCategory(a.category, activation: activation);
         remote.createResult = Result.error(failure);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: activation),
+          admitted: vm.save.request(activation: activation),
         );
         expect(local.session.state!.fieldWriteIntent, isNull);
-        expect(vm.canRequestSave, isTrue);
-        expect(vm.canResumeCapturedSave, isFalse);
+        expect(vm.save.canRequest, isTrue);
+        expect(vm.save.canResume, isFalse);
         expect(vm.sessionId, uuid);
-        vm.setName('Corrected B', activation: activation);
+        vm.fields.setName('Corrected B', activation: activation);
         final saved = sampleAdminSubmission(
           name: 'Corrected B',
           description: null,
@@ -674,7 +675,7 @@ void main() {
         remote.createResult = Result.success(saved);
         remote.getByIdResults[1] = Result.success(saved);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: activation),
+          admitted: vm.save.request(activation: activation),
         );
         expect(remote.createClientSubmissionIds, [uuid, uuid]);
         expect(remote.createInputs.map((input) => input.name), [
@@ -682,7 +683,7 @@ void main() {
           'Corrected B',
         ]);
         expect(vm.submissionId, 1);
-        expect(vm.saveProgress, AdminSaveProgress.completed);
+        expect(vm.save.progress, AdminSaveProgress.completed);
       },
     );
   }
@@ -691,9 +692,11 @@ void main() {
     await openExisting();
     final activation = vm.activation;
     await settleEditorRequest(admitted: vm.requestLoad(activation: activation));
-    vm.setName(a.name, activation: activation);
+    vm.fields.setName(a.name, activation: activation);
     remote.updateResult = const Result.error(changed);
-    await settleEditorRequest(admitted: vm.requestSave(activation: activation));
+    await settleEditorRequest(
+      admitted: vm.save.request(activation: activation),
+    );
     expect(local.session.state!.fieldWriteIntent, isNull);
     vm.dispose();
     local = AdminEditorSessionHarness();
@@ -705,12 +708,12 @@ void main() {
     );
     await openExisting();
     expect(local.session.state!.fieldWriteIntent, isNull);
-    expect(vm.canResumeCapturedSave, isFalse);
+    expect(vm.save.canResume, isFalse);
     expect(remote.updateIds, [1]);
     await settleEditorRequest(
       admitted: vm.requestLoad(activation: vm.activation),
     );
-    expect(vm.name, 'Original');
+    expect(vm.fields.name, 'Original');
   });
 
   for (final failure in <Exception>[
@@ -741,10 +744,10 @@ void main() {
         await settleEditorRequest(
           admitted: vm.requestLoad(activation: activation),
         );
-        vm.setName(a.name, activation: activation);
+        vm.fields.setName(a.name, activation: activation);
         remote.updateResult = Result.error(failure);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: activation),
+          admitted: vm.save.request(activation: activation),
         );
         expect(local.session.state!.fieldWriteIntent!.snapshot, a);
         expect(
@@ -752,8 +755,8 @@ void main() {
           version,
         );
         expect(vm.block, isA<AdminEditorUnknownOutcome>());
-        expect(vm.canRequestSave, isFalse);
-        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(vm.save.canRequest, isFalse);
+        expect(vm.save.canRequestReadBack, isTrue);
       },
     );
   }
@@ -765,17 +768,17 @@ void main() {
       await openExisting();
       final activation = vm.activation;
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: activation),
+        admitted: vm.save.requestReadBack(activation: activation),
       );
-      expect(vm.canResumeCapturedSave, isTrue);
+      expect(vm.save.canResume, isTrue);
       remote.updateResult = Result.error(failure);
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation, resumeCaptured: true),
+        admitted: vm.save.request(activation: activation, resumeCaptured: true),
       );
       expect(local.session.state!.fieldWriteIntent, intent);
       expect(local.session.state!.current, b);
-      expect(vm.canRequestSaveReadBack, isTrue);
-      expect(vm.canResumeCapturedSave, isFalse);
+      expect(vm.save.canRequestReadBack, isTrue);
+      expect(vm.save.canResume, isFalse);
       expect(vm.block, isA<AdminEditorUnknownOutcome>());
     });
   }
@@ -786,18 +789,20 @@ void main() {
     final activation = vm.activation;
     final uuid = vm.sessionId;
     vm
-      ..setName(a.name, activation: activation)
-      ..setCity(a.city, activation: activation)
-      ..setCategory(a.category, activation: activation);
+      ..fields.setName(a.name, activation: activation)
+      ..fields.setCity(a.city, activation: activation)
+      ..fields.setCategory(a.category, activation: activation);
     remote.createResult = Result.error(
       TimeoutException('response may be lost'),
     );
-    await settleEditorRequest(admitted: vm.requestSave(activation: activation));
+    await settleEditorRequest(
+      admitted: vm.save.request(activation: activation),
+    );
     final pending = local.session.state!.fieldWriteIntent;
     expect(pending, isNotNull);
     vm
-      ..setName(b.name, activation: activation)
-      ..setLatitudeText('-', activation: activation);
+      ..fields.setName(b.name, activation: activation)
+      ..fields.setLatitudeText('-', activation: activation);
 
     final savedA = sampleAdminSubmission(
       name: a.name!,
@@ -807,12 +812,12 @@ void main() {
     remote.createResult = Result.success(savedA);
     remote.getByIdResults[1] = Result.success(savedA);
     await settleEditorRequest(
-      admitted: vm.requestSave(activation: activation, resumeCaptured: true),
+      admitted: vm.save.request(activation: activation, resumeCaptured: true),
     );
     expect(remote.createClientSubmissionIds, [uuid, uuid]);
     expect(remote.createInputs.map((input) => input.name), [a.name, a.name]);
-    expect(vm.name, b.name);
-    expect(vm.latitudeText, '-');
+    expect(vm.fields.name, b.name);
+    expect(vm.fields.latitudeText, '-');
     expect(vm.submissionId, 1);
   });
 
@@ -823,14 +828,14 @@ void main() {
       await openExisting();
       final activation = vm.activation;
       expect(remote.updateIds, isEmpty);
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: activation),
+        admitted: vm.save.requestReadBack(activation: activation),
       );
       expect(remote.updateIds, isEmpty);
-      expect(vm.canResumeCapturedSave, isTrue);
-      expect(vm.requestSave(activation: activation), isFalse);
+      expect(vm.save.canResume, isTrue);
+      expect(vm.save.request(activation: activation), isFalse);
       final savedA = sampleAdminSubmission(
         name: a.name!,
         description: null,
@@ -839,11 +844,11 @@ void main() {
       remote.updateResult = Result.success(savedA);
       remote.getByIdResults[1] = Result.success(savedA);
       expect(
-        vm.requestSave(activation: activation, resumeCaptured: true),
+        vm.save.request(activation: activation, resumeCaptured: true),
         isTrue,
       );
       expect(
-        vm.requestSave(activation: activation, resumeCaptured: true),
+        vm.save.request(activation: activation, resumeCaptured: true),
         isFalse,
       );
       await settleEditorRequest(admitted: true);
@@ -852,7 +857,7 @@ void main() {
       expect(local.session.state!.current, b);
       expect(local.session.state!.fieldWriteIntent, isNull);
       expect(local.session.state!.remoteBaseline!.modifiedAtToken, nextVersion);
-      expect(vm.saveProgress, AdminSaveProgress.completed);
+      expect(vm.save.progress, AdminSaveProgress.completed);
     },
   );
 
@@ -863,11 +868,11 @@ void main() {
       await openExisting();
       final activation = vm.activation;
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: activation),
+        admitted: vm.save.requestReadBack(activation: activation),
       );
       remote.updateResult = const Result.error(changed);
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation, resumeCaptured: true),
+        admitted: vm.save.request(activation: activation, resumeCaptured: true),
       );
       expect(local.session.state!.fieldWriteIntent, intent);
       remote.getByIdResults[1] = Result.success(
@@ -878,13 +883,13 @@ void main() {
         ),
       );
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: activation),
+        admitted: vm.save.requestReadBack(activation: activation),
       );
       expect(remote.updateIds, [1]);
       expect(remote.updateExpectedModifiedAt, [version]);
       expect(local.session.state!.fieldWriteIntent, isNull);
       expect(local.session.state!.current, b);
-      expect(vm.name, b.name);
+      expect(vm.fields.name, b.name);
       expect(local.session.state!.remoteBaseline!.snapshot, a);
       expect(local.session.state!.remoteBaseline!.modifiedAtToken, nextVersion);
     },
@@ -901,7 +906,7 @@ void main() {
       ),
     );
     await settleEditorRequest(
-      admitted: vm.requestSaveReadBack(activation: vm.activation),
+      admitted: vm.save.requestReadBack(activation: vm.activation),
     );
     expect(local.session.state!.current, b);
     expect(local.session.state!.current, b);
@@ -923,13 +928,13 @@ void main() {
       ),
     );
     await settleEditorRequest(
-      admitted: vm.requestSaveReadBack(activation: activation),
+      admitted: vm.save.requestReadBack(activation: activation),
     );
     expect(local.session.state!.fieldWriteIntent, isNull);
-    expect(vm.canRequestSave, isFalse);
-    expect(vm.canResumeCapturedSave, isFalse);
+    expect(vm.save.canRequest, isFalse);
+    expect(vm.save.canResume, isFalse);
     expect(vm.block, isA<AdminEditorRemoteChanged>());
-    expect(vm.name, b.name);
+    expect(vm.fields.name, b.name);
 
     expect(local.session.state!.current, b);
     expect(remote.updateIds, isEmpty);
@@ -952,12 +957,12 @@ void main() {
         ),
       );
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: activation),
+        admitted: vm.save.requestReadBack(activation: activation),
       );
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
       expect(local.session.state!.fieldWriteIntent, intent);
-      expect(vm.name, b.name);
+      expect(vm.fields.name, b.name);
       expect(remote.updateIds, isEmpty);
     });
   }
@@ -975,11 +980,11 @@ void main() {
       await openExisting();
       remote.getByIdResults[1] = Result.error(failure);
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: vm.activation),
+        admitted: vm.save.requestReadBack(activation: vm.activation),
       );
       expect(local.session.state!.fieldWriteIntent, intent);
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
       expect(
         vm.block,
         failure is AdminContentSubmissionApiException
@@ -1003,11 +1008,11 @@ void main() {
       ),
     );
     await settleEditorRequest(
-      admitted: vm.requestSaveReadBack(activation: vm.activation),
+      admitted: vm.save.requestReadBack(activation: vm.activation),
     );
     expect(local.session.state!.fieldWriteIntent, intent);
-    expect(vm.canResumeCapturedSave, isFalse);
-    expect(vm.canRequestSave, isFalse);
+    expect(vm.save.canResume, isFalse);
+    expect(vm.save.canRequest, isFalse);
     expect(vm.block, isA<AdminEditorDetailUnusable>());
     expect(remote.updateIds, isEmpty);
   });
@@ -1023,14 +1028,14 @@ void main() {
     await openExisting();
     final activation = vm.activation;
     await settleEditorRequest(
-      admitted: vm.requestSaveReadBack(activation: activation),
+      admitted: vm.save.requestReadBack(activation: activation),
     );
     expect(local.session.state!.fieldWriteIntent, noOp);
     expect(local.session.state!.remoteBaseline!.modifiedAtToken, version);
     expect(vm.block, isA<AdminEditorUnknownOutcome>());
-    expect(vm.canRequestSave, isFalse);
-    expect(vm.requestSave(activation: activation), isFalse);
-    expect(vm.canResumeCapturedSave, isTrue);
+    expect(vm.save.canRequest, isFalse);
+    expect(vm.save.request(activation: activation), isFalse);
+    expect(vm.save.canResume, isTrue);
     expect(remote.updateIds, isEmpty);
   });
 
@@ -1040,9 +1045,9 @@ void main() {
       seed = unresolved;
       await openExisting();
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: vm.activation),
+        admitted: vm.save.requestReadBack(activation: vm.activation),
       );
-      expect(vm.canResumeCapturedSave, isTrue);
+      expect(vm.save.canResume, isTrue);
       vm.dispose();
       vm = AdminSubmissionEditorViewModel(
         repository: remote,
@@ -1051,8 +1056,8 @@ void main() {
         auth: auth.viewModel,
       );
       await openExisting();
-      expect(vm.canRequestSave, isFalse);
-      expect(vm.canResumeCapturedSave, isFalse);
+      expect(vm.save.canRequest, isFalse);
+      expect(vm.save.canResume, isFalse);
       expect(remote.updateIds, isEmpty);
       expect(local.session.state!.fieldWriteIntent, intent);
     },
@@ -1066,24 +1071,24 @@ void main() {
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: activation),
       );
-      vm.setName(a.name, activation: activation);
+      vm.fields.setName(a.name, activation: activation);
       final original = Completer<Result<AdminSubmission>>();
       remote.pendingUpdate = original;
       await settleEditorRequest(
-        admitted: vm.requestSave(activation: activation),
+        admitted: vm.save.request(activation: activation),
       );
       vm
-        ..setName(b.name, activation: activation)
-        ..setLatitudeText(b.latitudeText, activation: activation);
+        ..fields.setName(b.name, activation: activation)
+        ..fields.setLatitudeText(b.latitudeText, activation: activation);
 
       // The client times out while the original request can still commit.
       original.complete(Result.error(TimeoutException('response lost')));
       await settleEditorRequest(admitted: true);
       final resumed = activation;
       await settleEditorRequest(
-        admitted: vm.requestSaveReadBack(activation: resumed),
+        admitted: vm.save.requestReadBack(activation: resumed),
       );
-      expect(vm.canResumeCapturedSave, isTrue);
+      expect(vm.save.canResume, isTrue);
       final appliedA = sampleAdminSubmission(
         name: a.name!,
         description: null,
@@ -1093,18 +1098,18 @@ void main() {
       if (originalWins) {
         remote.updateResult = const Result.error(changed);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: resumed, resumeCaptured: true),
+          admitted: vm.save.request(activation: resumed, resumeCaptured: true),
         );
-        expect(vm.canRequestSaveReadBack, isTrue);
+        expect(vm.save.canRequestReadBack, isTrue);
         remote.getByIdResults[1] = Result.success(appliedA);
         await settleEditorRequest(
-          admitted: vm.requestSaveReadBack(activation: resumed),
+          admitted: vm.save.requestReadBack(activation: resumed),
         );
       } else {
         remote.updateResult = Result.success(appliedA);
         remote.getByIdResults[1] = Result.success(appliedA);
         await settleEditorRequest(
-          admitted: vm.requestSave(activation: resumed, resumeCaptured: true),
+          admitted: vm.save.request(activation: resumed, resumeCaptured: true),
         );
       }
       // The repository fake models delivery order only. Real PostgreSQL
@@ -1115,7 +1120,7 @@ void main() {
       expect(local.session.state!.fieldWriteIntent, isNull);
       expect(local.session.state!.remoteBaseline!.modifiedAtToken, nextVersion);
       expect(vm.isActivationCurrent(resumed), isTrue);
-      expect(vm.saveProgress, AdminSaveProgress.completed);
+      expect(vm.save.progress, AdminSaveProgress.completed);
     });
   }
 }

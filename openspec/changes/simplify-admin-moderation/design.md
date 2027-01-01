@@ -97,6 +97,12 @@ It also stops if a database with source records has no receipt of a current expo
 
 The parts are plain classes. They share the session, the operations and one notification callback. A part does not call another part, with one exception: Save asks the fields for the captured request. Only the operations class knows about reservations. Only the ViewModel knows how authority begins and ends, and it gives the parts one check, "is this work still current".
 
+Three details were decided during the work:
+
+- Save and a photo added directly share `AdminEditorUpload`, which holds the last upload so that revocation can cancel it. Publish needs the event time check of the fields and gets it from the ViewModel, like the "still current" check.
+- The operations class publishes what an operation changed before its reservation ends, and keeps whether the editor may close during a load. Both were repeated in every operation before.
+- The step that a Save reached decides how it ends: an error while the fields are written is failed, a later one is partial. Therefore an unexpected error while a photo is sent is now partial, since the fields are saved.
+
 *Alternative:* several ViewModels, each with its own listeners. It is the usual answer, and it would be right if the parts were independent. Here Save, photos and moderation exclude each other, lose authority together, and the decision area needs all of them in the same frame. Separate notifiers would need a fourth object to keep them consistent. The parts give the same division of the code with one notification.
 
 *Alternative:* Dart `part` files or mixins. Refused: they divide the file and leave one class with all the private state.
@@ -133,7 +139,7 @@ What the implementation decided:
 
 ### 8. The tests move with their part
 
-The behavior does not change, so the assertions do not change, except for the wording of block messages where the spec adds one. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
+The behavior does not change, so the assertions do not change, except for the wording of block messages where the spec adds one. Suites that cover several parts together, such as recovery and live Save, keep their files. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
 
 ### 9. Remove the cut-over tools
 

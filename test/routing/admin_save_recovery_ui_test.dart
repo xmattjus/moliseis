@@ -27,7 +27,7 @@ void main() {
     String remote = 'Remote fields',
   }) async {
     await harness.openEditor(tester, target: 1);
-    harness.owner.setName(local, activation: harness.owner.activation);
+    harness.owner.fields.setName(local, activation: harness.owner.activation);
     harness.repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(
         name: remote,
@@ -60,16 +60,16 @@ void main() {
     await revealAdminEditorWidget(tester, accept);
     await tester.tap(accept);
     await tester.pumpAndSettle();
-    expect(harness.owner.name, 'Remote fields');
+    expect(harness.owner.fields.name, 'Remote fields');
     expect(harness.owner.hasDiscardableWork, isFalse);
     expect(harness.repository.rejectIds, isEmpty);
     await harness.reopen(tester, target: 1);
     expect(harness.owner.sessionId, isNot(first));
-    expect(harness.owner.name, 'Remote fields');
+    expect(harness.owner.fields.name, 'Remote fields');
     await harness.reopen(tester, target: 2);
     expect(harness.owner.submissionId, 2);
     await harness.reopen(tester, target: 1);
-    expect(harness.owner.name, 'Remote fields');
+    expect(harness.owner.fields.name, 'Remote fields');
     expect(harness.repository.updateIds, isEmpty);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
@@ -85,8 +85,8 @@ void main() {
     old();
     await tester.pumpAndSettle();
     expect(harness.owner.activation, isNull);
-    expect(harness.owner.reconcileExecutionId, isNull);
-    expect(harness.owner.reconcileSnapshot.data, isNull);
+    expect(harness.owner.operations.reconcile.executionId, isNull);
+    expect(harness.owner.operations.reconcile.snapshot.data, isNull);
     expect(find.byType(AdminSubmissionEditorScreen), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
   }, disposeOwners: () => harness.dispose());
@@ -101,7 +101,7 @@ void main() {
     expect(find.text('Mantieni i miei campi'), findsOneWidget);
     await tester.tap(keep);
     await tester.pumpAndSettle();
-    expect(harness.owner.name, 'Retained local');
+    expect(harness.owner.fields.name, 'Retained local');
     expect(
       harness.local.session.state!.remoteBaseline!.modifiedAtToken,
       nextVersion,
@@ -109,7 +109,7 @@ void main() {
     expect(harness.repository.updateIds, isEmpty);
     obsoleteAccept();
     await tester.pumpAndSettle();
-    expect(harness.owner.name, 'Retained local');
+    expect(harness.owner.fields.name, 'Retained local');
 
     final saved = sampleAdminSubmission(
       name: 'Retained local',
@@ -132,7 +132,7 @@ void main() {
     await harness.reopen(tester, target: 1);
     obsoleteAccept();
     await tester.pumpAndSettle();
-    expect(harness.owner.name, 'Retained local');
+    expect(harness.owner.fields.name, 'Retained local');
     expect(harness.repository.updateIds, [1]);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
@@ -188,7 +188,7 @@ void main() {
         findsOneWidget,
       );
       expect(reload, findsOneWidget);
-      expect(harness.owner.canRequestSave, isFalse);
+      expect(harness.owner.save.canRequest, isFalse);
       final reads = harness.repository.getByIdIds.length;
       harness.repository.getByIdResults[1] = Result.success(
         sampleAdminSubmission(
@@ -220,7 +220,10 @@ void main() {
         harness = AdminSaveRouteHarness(persistedTargets: [1]);
         await harness.openEditor(tester, target: 1);
         final activation = harness.owner.activation!;
-        harness.owner.setName('Local unfinished', activation: activation);
+        harness.owner.fields.setName(
+          'Local unfinished',
+          activation: activation,
+        );
         final files = TestImageFiles.create();
         addTearDown(files.dispose);
         final session = harness.local.session;
@@ -244,8 +247,8 @@ void main() {
         expect(harness.owner.requestLoad(activation: activation), isTrue);
         await tester.pumpAndSettle();
         expect(find.text('Stato remoto: ${status.label}'), findsOneWidget);
-        expect(harness.owner.name, 'Local unfinished');
-        expect(harness.owner.canRequestSave, isFalse);
+        expect(harness.owner.fields.name, 'Local unfinished');
+        expect(harness.owner.save.canRequest, isFalse);
         expect(
           tester
               .widget<OutlinedButton>(
@@ -266,9 +269,9 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(harness.owner.selectedAssets, isEmpty);
+        expect(harness.owner.photos.selected, isEmpty);
         expect(harness.repository.deleteAssetCalls, isEmpty);
-        expect(harness.owner.name, 'Local unfinished');
+        expect(harness.owner.fields.name, 'Local unfinished');
         expect(tester.takeException(), isNull);
       },
       disposeOwners: () => harness.dispose(),
@@ -289,7 +292,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Rifiuta'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
-    harness.owner.setName('Later local', activation: harness.owner.activation);
+    harness.owner.fields.setName(
+      'Later local',
+      activation: harness.owner.activation,
+    );
     harness.repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(
         name: 'Remote changed',
@@ -309,7 +315,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
     await tester.pumpAndSettle();
     expect(harness.repository.rejectIds, isEmpty);
-    expect(harness.owner.name, 'Remote changed');
+    expect(harness.owner.fields.name, 'Remote changed');
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
@@ -321,7 +327,7 @@ void main() {
     await harness.openEditor(tester, target: 1);
     final activation = harness.owner.activation;
     final session = harness.owner.sessionId;
-    harness.owner.setName('Captured A', activation: activation);
+    harness.owner.fields.setName('Captured A', activation: activation);
     harness.repository.updateResult = Result.error(
       TimeoutException('response lost'),
     );
@@ -333,17 +339,17 @@ void main() {
     await tester.tap(find.text('Torna all’editor'));
     await tester.pumpAndSettle();
     harness.owner
-      ..setName('Newer B', activation: activation)
-      ..setLatitudeText('-', activation: activation);
+      ..fields.setName('Newer B', activation: activation)
+      ..fields.setLatitudeText('-', activation: activation);
     await tester.pumpAndSettle();
     expect(harness.repository.updateIds, [1]);
-    expect(harness.owner.canRequestSave, isFalse);
+    expect(harness.owner.save.canRequest, isFalse);
     final readBack = find.text('Verifica esito remoto');
     await revealAdminEditorWidget(tester, readBack);
     await tester.tap(readBack);
     await tester.pumpAndSettle();
     expect(harness.repository.updateIds, [1]);
-    expect(harness.owner.canRequestSave, isFalse);
+    expect(harness.owner.save.canRequest, isFalse);
     final retry = find.text('Riprendi salvataggio');
     expect(retry, findsOneWidget);
     final pending = Completer<Result<AdminSubmission>>();
@@ -356,7 +362,7 @@ void main() {
       find.byType(AdminSubmissionSaveProgressScreen),
     );
     expect(progress.sessionId, session);
-    expect(progress.attemptId, harness.owner.saveExecutionId);
+    expect(progress.attemptId, harness.owner.operations.save.executionId);
     expect(harness.repository.updateIds, [1, 1]);
     expect(harness.repository.updateInputs.map((input) => input.name), [
       'Captured A',
@@ -383,7 +389,10 @@ void main() {
     (tester) async {
       harness = AdminSaveRouteHarness(persistedTargets: [1]);
       await harness.openEditor(tester, target: 1);
-      harness.owner.setName('Changed A', activation: harness.owner.activation);
+      harness.owner.fields.setName(
+        'Changed A',
+        activation: harness.owner.activation,
+      );
       harness.repository.updateResult = const Result.error(
         AdminContentSubmissionApiException(
           statusCode: 409,
@@ -401,7 +410,7 @@ void main() {
       expect(find.text('Verifica esito remoto'), findsNothing);
       expect(harness.repository.updateIds, [1]);
       expect(harness.local.session.state!.fieldWriteIntent, isNull);
-      expect(harness.owner.canRequestSave, isFalse);
+      expect(harness.owner.save.canRequest, isFalse);
       await tester.tap(find.text('Torna all’editor'));
       await tester.pumpAndSettle();
       final reload = find.text('Ricarica stato remoto');
@@ -415,12 +424,12 @@ void main() {
       );
       await tester.tap(reload);
       await tester.pumpAndSettle();
-      expect(harness.owner.canRequestSave, isTrue);
+      expect(harness.owner.save.canRequest, isTrue);
       expect(
         harness.local.session.state!.remoteBaseline!.modifiedAtToken,
         nextVersion,
       );
-      expect(harness.owner.name, 'Changed A');
+      expect(harness.owner.fields.name, 'Changed A');
       expect(harness.repository.updateIds, [1]);
       expect(tester.takeException(), isNull);
     },

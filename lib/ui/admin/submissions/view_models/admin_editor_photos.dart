@@ -35,7 +35,7 @@ final class AdminEditorUpload {
 }
 
 /// Picking, adding and removing photos, and how many still fit.
-final class AdminEditorPhotos {
+class AdminEditorPhotos {
   /// Works on the photos of [session] for the presentation that [isCurrent].
   AdminEditorPhotos({
     required AdminEditorSession session,

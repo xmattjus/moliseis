@@ -329,7 +329,7 @@ void main() {
             'No moderation action: status=${owner.status}, '
             'edit=${owner.isEditMode}, dirty=${owner.isDirty}, '
             'loaded=${owner.hasLoadedDetail}, '
-            'canReject=${owner.canRequestReject}',
+            'canReject=${owner.operations.canAdmit}',
           );
         }
         await tap(reject);

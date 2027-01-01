@@ -1,18 +1,12 @@
 import 'dart:async' show scheduleMicrotask;
-import 'dart:io' show File;
 
-import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
-import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
-import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
@@ -23,9 +17,6 @@ import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operation
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_photos.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/utils/result.dart';
-
-export 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart'
-    show AdminSaveProgress;
 
 /// Application-owned Admin editor, composed with the exact-owner local session.
 ///
@@ -377,239 +368,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       _editorSession.settleHydration(token);
     }
   }
-
-  /// Last reconciliation result still owned by its originating presentation.
-  commands.CommandResult<void, Result<void>?> get reconcileSnapshot =>
-      operations.reconcile.snapshot;
-
-  /// Identity of the most recently admitted local reconciliation.
-  int? get reconcileExecutionId => operations.reconcile.executionId;
-
-  List<AdminSelectedAsset> get selectedAssets => photos.selected;
-  bool get pickerWaiting => photos.pickerWaiting;
-  void retirePickerPresentation(Object source) => photos.retirePickerOf(source);
-  Future<Result<File>> selectedAssetFile(AdminSelectedAsset asset) =>
-      photos.selectedFile(asset);
-  bool requestRemoveSelectedAsset(
-    AdminSelectedAsset asset, {
-    required AdminEditorActivation? activation,
-  }) => photos.requestRemoveSelected(asset, activation: activation);
-
-  /// Whether an assertion ended all admission until the app restarts.
-  bool get admissionStopped => operations.stopped;
-
-  /// Selected content category, which is normalized on save when absent.
-  ContentCategory? get category => fields.category;
-
-  /// Whether the persisted category is concrete enough for publication.
-  bool get hasPublishableCategory => fields.hasPublishableCategory;
-
-  /// Editable municipality value.
-  String? get city => fields.city;
-
-  /// Editable place or event name.
-  String? get name => fields.name;
-
-  /// Editable plain-text description projection.
-  String? get description => fields.description;
-
-  /// Editable rich-text Delta projection.
-  List<Map<String, dynamic>>? get descriptionDelta => fields.descriptionDelta;
-
-  /// Event temporal state shared with the public editor.
-  EventDateDraft get eventDates => fields.eventDates;
-
-  /// Exact UTC event start used at the save boundary.
-  DateTime? get startDate => fields.startDate;
-
-  /// Exact UTC event end used at the save boundary.
-  DateTime? get endDate => fields.endDate;
-
-  /// Whether the controlled temporal draft identifies an event.
-  bool get isEvent => fields.isEvent;
-
-  /// Selected Rome calendar day for the event start.
-  EventCalendarDate? get startCalendarDate => fields.startCalendarDate;
-
-  /// Whether the event has no meaningful initial clock.
-  bool get allDay => fields.allDay;
-
-  /// Selected meaningful Rome start clock time when resolved.
-  EventClockTime? get startClockTime => fields.startClockTime;
-
-  /// Selected Rome calendar day for the inclusive event end.
-  EventCalendarDate? get endCalendarDate => fields.endCalendarDate;
-
-  /// Transient validation issue from an attempted temporal edit.
-  EventTimeIssue? get eventTimeIssue => fields.eventTimeIssue;
-
-  /// Raw editable latitude draft text.
-  ///
-  /// May be empty, partial, or invalid while the user types; validation
-  /// happens at save time and in the location widget.
-  String get latitudeText => fields.latitudeText;
-
-  /// Raw editable longitude draft text.
-  String get longitudeText => fields.longitudeText;
-
-  List<AdminSubmissionAsset> get assets => photos.remote;
-
-  /// Whether a detail request is in progress.
-  bool get loading => operations.load.isRunning;
-
-  /// Whether an asset add or delete operation is in progress.
-  bool get assetMutationRunning =>
-      operations.addAsset.isRunning || operations.deleteAsset.isRunning;
-
-  /// Whether an admitted operation can mutate the editor or its submission.
-  bool get operationRunning => operations.mutationRunning;
-
-  void setCategory(
-    ContentCategory? category, {
-    required AdminEditorActivation? activation,
-  }) => fields.setCategory(category, activation: activation);
-  void setCity(String? city, {required AdminEditorActivation? activation}) =>
-      fields.setCity(city, activation: activation);
-  void setName(String? name, {required AdminEditorActivation? activation}) =>
-      fields.setName(name, activation: activation);
-  void setDescription({
-    required String? description,
-    required List<Map<String, dynamic>>? descriptionDelta,
-    required AdminEditorActivation? activation,
-  }) => fields.setDescription(
-    description: description,
-    descriptionDelta: descriptionDelta,
-    activation: activation,
-  );
-  void setAllDay({
-    required bool allDay,
-    required AdminEditorActivation? activation,
-  }) => fields.setAllDay(allDay: allDay, activation: activation);
-  void setEventEnabled({
-    required bool enabled,
-    required AdminEditorActivation? activation,
-  }) => fields.setEventEnabled(enabled: enabled, activation: activation);
-  void setStartCalendarDate(
-    EventCalendarDate date, {
-    required AdminEditorActivation? activation,
-  }) => fields.setStartCalendarDate(date, activation: activation);
-  void setStartClockTime(
-    EventClockTime time, {
-    required AdminEditorActivation? activation,
-  }) => fields.setStartClockTime(time, activation: activation);
-  void setEndCalendarDate(
-    EventCalendarDate date, {
-    required AdminEditorActivation? activation,
-  }) => fields.setEndCalendarDate(date, activation: activation);
-  bool validateEventTimeForSave() => fields.validateEventTime();
-  void setLatitudeText(
-    String value, {
-    required AdminEditorActivation? activation,
-  }) => fields.setLatitudeText(value, activation: activation);
-  void setLongitudeText(
-    String value, {
-    required AdminEditorActivation? activation,
-  }) => fields.setLongitudeText(value, activation: activation);
-  void setCoordinates(
-    double latitude,
-    double longitude, {
-    required AdminEditorActivation? activation,
-  }) => fields.setCoordinates(latitude, longitude, activation: activation);
-
-  /// Last authorized load state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get loadSnapshot =>
-      operations.load.snapshot;
-
-  /// Identity of the last admitted load execution.
-  int? get loadExecutionId => operations.load.executionId;
-
-  /// Last authorized save state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get saveSnapshot =>
-      operations.save.snapshot;
-
-  /// Identity of the last admitted save execution.
-  int? get saveExecutionId => operations.save.executionId;
-
-  /// Physical Save reservation, including its synchronous admission turn.
-  bool get isSaveRunning => operations.save.isRunning;
-
-  /// Last authorized reject state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get rejectSnapshot =>
-      operations.reject.snapshot;
-
-  /// Identity of the last admitted reject execution.
-  int? get rejectExecutionId => operations.reject.executionId;
-
-  /// Whether reject can synchronously reserve its operation.
-  bool get canRequestReject => operations.canAdmit;
-
-  /// Last authorized promote state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<AdminSubmissionPromotion>?>
-  get promoteSnapshot => operations.promote.snapshot;
-
-  /// Identity of the last admitted promote execution.
-  int? get promoteExecutionId => operations.promote.executionId;
-
-  /// Whether promote can synchronously reserve its operation.
-  bool get canRequestPromote => operations.canAdmit;
-
-  /// Last authorized addAsset state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get addAssetSnapshot =>
-      operations.addAsset.snapshot;
-
-  /// Identity of the last admitted addAsset execution.
-  int? get addAssetExecutionId => operations.addAsset.executionId;
-
-  /// Whether addAsset can synchronously reserve its operation.
-  bool get canRequestAddAsset => operations.canAdmit;
-
-  /// Last authorized deleteAsset state, frozen when the owner is revoked.
-  commands.CommandResult<void, Result<void>?> get deleteAssetSnapshot =>
-      operations.deleteAsset.snapshot;
-
-  /// Identity of the last admitted deleteAsset execution.
-  int? get deleteAssetExecutionId => operations.deleteAsset.executionId;
-
-  /// Whether deleteAsset can synchronously reserve its operation.
-  bool get canRequestDeleteAsset => operations.canAdmit;
-
-  bool requestReject({required AdminEditorActivation? activation}) =>
-      moderation.requestReject(activation: activation);
-  bool requestPromote(
-    AdminPromotionTarget target, {
-    required AdminEditorActivation? activation,
-  }) => moderation.requestPromote(target, activation: activation);
-  bool requestAddAsset({
-    required AdminEditorActivation? activation,
-    Object? source,
-    bool Function()? ownerValid,
-  }) => photos.requestAdd(
-    activation: activation,
-    source: source,
-    ownerValid: ownerValid,
-  );
-  bool requestDeleteAsset(
-    int assetId, {
-    required AdminEditorActivation? activation,
-  }) => photos.requestDelete(assetId, activation: activation);
-
-  int get imageCount => photos.count;
-  bool? get hasPhotoCapacity => photos.hasCapacity;
-
-  bool get canRequestLoad => operations.canAdmit;
-  bool get canRemoveSelectedPhoto => operations.canAdmit;
-  AdminSaveProgress get saveProgress => save.progress;
-  bool get canRequestSave => save.canRequest;
-  bool get canResumeCapturedSave => save.canResume;
-  bool get canRequestSaveReadBack => save.canRequestReadBack;
-  bool requestSaveReadBack({required AdminEditorActivation? activation}) =>
-      save.requestReadBack(activation: activation);
-  bool requestSave({
-    required AdminEditorActivation? activation,
-    bool resumeCaptured = false,
-  }) => save.request(activation: activation, resumeCaptured: resumeCaptured);
-  bool isSelectedAssociationUnavailable(AdminSelectedAsset asset) =>
-      photos.isAssociationMissing(asset);
 
   int _notifyDepth = 0;
   void _notifyListeners() {

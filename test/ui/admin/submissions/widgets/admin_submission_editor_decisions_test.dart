@@ -58,7 +58,7 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await harness.openEditor(tester, target: 1);
         if (dirty) {
-          harness.owner.setName(
+          harness.owner.fields.setName(
             'Unsaved work',
             activation: harness.owner.activation,
           );
@@ -145,13 +145,16 @@ void main() {
         ),
       );
       await harness.openEditor(tester, target: 1);
-      harness.owner.setStartClockTime(
+      harness.owner.fields.setStartClockTime(
         EventClockTime(2, 30),
         activation: harness.owner.activation,
       );
       await tester.pumpAndSettle();
-      expect(harness.owner.eventTimeIssue, EventTimeIssue.nonexistentLocalTime);
-      expect(harness.owner.startDate, originalStart);
+      expect(
+        harness.owner.fields.eventTimeIssue,
+        EventTimeIssue.nonexistentLocalTime,
+      );
+      expect(harness.owner.fields.startDate, originalStart);
       expect(harness.owner.isDirty, isFalse);
       await showAdminEditorActions(tester);
       final reject = find.widgetWithText(FilledButton, 'Rifiuta');
@@ -179,7 +182,10 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(320, 600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await harness.openEditor(tester, target: 1);
-      harness.owner.setName('Saved once', activation: harness.owner.activation);
+      harness.owner.fields.setName(
+        'Saved once',
+        activation: harness.owner.activation,
+      );
       await tester.pumpAndSettle();
       if (offscreenSection == 'content') {
         final scrollable = find
@@ -226,7 +232,7 @@ void main() {
     expect(find.text('Titolo da inserire'), findsOneWidget);
     expect(find.text('Comune da indicare'), findsOneWidget);
     expect(find.text('Luogo · Nuovo contributo'), findsOneWidget);
-    harness.owner.setName(
+    harness.owner.fields.setName(
       'Private identity',
       activation: harness.owner.activation,
     );
@@ -290,7 +296,7 @@ void main() {
           }
         }
         expect(harness.owner.isDirty, isFalse);
-        expect(harness.owner.category, ContentCategory.history);
+        expect(harness.owner.fields.category, ContentCategory.history);
         expect(find.text('Salva modifiche'), findsNothing);
         expect(find.text('Rifiuta'), findsNothing);
         expect(harness.repository.updateIds, isEmpty);

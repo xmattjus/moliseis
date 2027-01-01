@@ -37,13 +37,13 @@ void main() {
       expect(vm.activate(accountId: account), isA<Success<void>>());
       final activation = vm.activation!;
       vm
-        ..setName('Authorized name', activation: activation)
-        ..setCity('Campobasso', activation: activation)
-        ..setCategory(ContentCategory.history, activation: activation);
+        ..fields.setName('Authorized name', activation: activation)
+        ..fields.setCity('Campobasso', activation: activation)
+        ..fields.setCategory(ContentCategory.history, activation: activation);
       final before = local.session.state!;
       expect(before.current.name, 'Authorized name');
       expect(before.hasDiscardableWork, isTrue);
-      expect(vm.canRequestSave, isTrue);
+      expect(vm.save.canRequest, isTrue);
       expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
       var notifications = 0;
       auth.viewModel.addListener(() => notifications++);
@@ -58,18 +58,18 @@ void main() {
       expect(vm.activation, same(activation));
       expect(vm.isActivationCurrent(activation), isTrue);
 
-      vm.setName('Obsolete name', activation: activation);
-      final admitted = vm.requestSave(activation: activation);
+      vm.fields.setName('Obsolete name', activation: activation);
+      final admitted = vm.save.request(activation: activation);
       expect(
-        (admitted, vm.name),
+        (admitted, vm.fields.name),
         (false, 'Authorized name'),
         reason:
             'the installed activation cannot admit Save or local typing '
             'once its Auth interval has retired',
       );
       expect(local.session.state, same(before));
-      expect(vm.saveExecutionId, isNull);
-      expect(vm.isSaveRunning, isFalse);
+      expect(vm.operations.save.executionId, isNull);
+      expect(vm.operations.save.isRunning, isFalse);
       expect(notifications, 0);
       expect(remote.createInputs, isEmpty);
 
@@ -78,7 +78,7 @@ void main() {
       expect(notifications, 1);
       expect(vm.isActivationCurrent(activation), isFalse);
       expect(vm.activation, isNull);
-      expect(vm.name, isNull);
+      expect(vm.fields.name, isNull);
       expect(local.session.state, isNull);
       expect(remote.createInputs, isEmpty);
     } finally {
@@ -105,7 +105,7 @@ void main() {
         final interval = auth.viewModel.authority!;
         expect(vm.activate(accountId: account), isA<Success<void>>());
         final activation = vm.activation!;
-        vm.setName('Original unsaved name', activation: activation);
+        vm.fields.setName('Original unsaved name', activation: activation);
         expect(vm.hasDiscardableWork, isTrue);
         expect(vm.canRequestExit, isTrue);
         expect(auth.viewModel.ownsLiveAuthority(interval), isTrue);
@@ -161,24 +161,24 @@ void main() {
         );
         expect(vm.activation, isNull);
         expect(local.session.state, isNull);
-        expect(vm.name, isNull);
-        expect(vm.requestSave(activation: activation), isFalse);
+        expect(vm.fields.name, isNull);
+        expect(vm.save.request(activation: activation), isFalse);
         expect(
           vm.activate(accountId: account, submissionId: 8),
           isA<Success<void>>(),
         );
         final next = vm.activation!;
         expect(next.owner, isNot(activation.owner));
-        expect(vm.name, isNull);
+        expect(vm.fields.name, isNull);
         expect(local.session.state!.fieldWriteIntent, isNull);
         expect(local.session.state!.effective.name, isNull);
-        expect(vm.saveExecutionId, isNull);
-        expect(vm.operationRunning, isFalse);
+        expect(vm.operations.save.executionId, isNull);
+        expect(vm.operations.mutationRunning, isFalse);
         vm
-          ..setName('Successor name', activation: next)
-          ..setName('Obsolete name', activation: activation);
-        expect(vm.requestSave(activation: activation), isFalse);
-        expect(vm.name, 'Successor name');
+          ..fields.setName('Successor name', activation: next)
+          ..fields.setName('Obsolete name', activation: activation);
+        expect(vm.save.request(activation: activation), isFalse);
+        expect(vm.fields.name, 'Successor name');
         final nextState = local.session.state;
         final notificationsBeforeFrame = notifiedAuthorities.length;
 

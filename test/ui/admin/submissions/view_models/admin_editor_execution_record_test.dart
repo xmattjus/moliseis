@@ -21,10 +21,13 @@ void main() {
     addTearDown(owner.dispose);
   });
 
-  List<int?> ids() => [...harness.executionIds, owner.reconcileExecutionId];
+  List<int?> ids() => [
+    ...harness.executionIds,
+    owner.operations.reconcile.executionId,
+  ];
   List<commands.CommandResult<void, Result<dynamic>?>> results() => [
     ...harness.snapshots,
-    owner.reconcileSnapshot,
+    owner.operations.reconcile.snapshot,
   ];
 
   void expectNothingShown() {
@@ -61,7 +64,7 @@ void main() {
       expectNothingShown();
     }
     expect(harness.requests.first(), isTrue);
-    expect(owner.loadExecutionId, greaterThan(highest));
+    expect(owner.operations.load.executionId, greaterThan(highest));
     await settleEditorRequest(admitted: true);
   });
 
@@ -92,7 +95,7 @@ void main() {
       await settleEditorRequest(admitted: true);
       expectNothingShown();
       expect(harness.requests.first(), isTrue);
-      expect(owner.loadExecutionId, greaterThan(pendingId));
+      expect(owner.operations.load.executionId, greaterThan(pendingId));
       harness.release();
       await settleEditorRequest(admitted: true);
     });
@@ -102,14 +105,15 @@ void main() {
       'without a new Load', () async {
     await harness.initialize();
     final observation = await harness.compare();
-    final loadId = owner.loadExecutionId;
+    final loadId = owner.operations.load.executionId;
     expect(owner.block?.comparison, same(observation));
     final seen = <commands.CommandResult<void, Result<void>?>>[];
     int? firstId;
     owner.addListener(() {
-      firstId ??= owner.reconcileExecutionId;
-      if (seen.isEmpty || !identical(seen.last, owner.reconcileSnapshot)) {
-        seen.add(owner.reconcileSnapshot);
+      firstId ??= owner.operations.reconcile.executionId;
+      if (seen.isEmpty ||
+          !identical(seen.last, owner.operations.reconcile.snapshot)) {
+        seen.add(owner.operations.reconcile.snapshot);
       }
     });
     await settleEditorRequest(
@@ -122,10 +126,10 @@ void main() {
     expect(seen, hasLength(2));
     expect(seen.first.isRunning, isTrue);
     expect(seen.last.completed, isTrue);
-    expect(firstId, owner.reconcileExecutionId);
+    expect(firstId, owner.operations.reconcile.executionId);
     expect(firstId, greaterThan(loadId!));
     expect(owner.block, isNull);
-    expect(owner.loadExecutionId, loadId);
+    expect(owner.operations.load.executionId, loadId);
   });
 
   test(
@@ -141,19 +145,19 @@ void main() {
         ownerValid: () => live,
       );
       expect(admitted, isTrue);
-      expect(owner.reconcileSnapshot.isRunning, isTrue);
+      expect(owner.operations.reconcile.snapshot.isRunning, isTrue);
       live = false;
       await settleEditorRequest(admitted: admitted);
-      expect(owner.reconcileSnapshot.data, isNull);
-      expect(owner.reconcileSnapshot.error, isNull);
-      expect(owner.name, 'Mine');
-      expect(owner.operationRunning, isFalse);
+      expect(owner.operations.reconcile.snapshot.data, isNull);
+      expect(owner.operations.reconcile.snapshot.error, isNull);
+      expect(owner.fields.name, 'Mine');
+      expect(owner.operations.mutationRunning, isFalse);
     },
   );
 
   test('without an installed editor nothing is admitted', () async {
     await harness.initialize();
-    expect(owner.canRequestSave, isTrue);
+    expect(owner.save.canRequest, isTrue);
     final before = harness.calls;
     owner.revoke();
     for (final request in harness.requests) {
@@ -163,7 +167,7 @@ void main() {
     expect(harness.calls, before);
     expectNothingShown();
     expect(owner.isDirty, isFalse);
-    expect(owner.name, isNull);
+    expect(owner.fields.name, isNull);
   });
 
   test(
@@ -172,9 +176,9 @@ void main() {
       harness.pickerGate.complete(null);
       await harness.open();
       await settleEditorRequest(
-        admitted: owner.requestAddAsset(activation: harness.activation),
+        admitted: owner.photos.requestAdd(activation: harness.activation),
       );
-      expect(owner.addAssetSnapshot.domainError, isNotNull);
+      expect(owner.operations.addAsset.snapshot.domainError, isNotNull);
       expect(harness.picker.pickImageSources, isEmpty);
 
       owner.revoke();
@@ -183,9 +187,9 @@ void main() {
         isA<Success<void>>(),
       );
       await settleEditorRequest(
-        admitted: owner.requestAddAsset(activation: owner.activation),
+        admitted: owner.photos.requestAdd(activation: owner.activation),
       );
-      expect(owner.addAssetSnapshot.completed, isTrue);
+      expect(owner.operations.addAsset.snapshot.completed, isTrue);
     },
   );
 }

@@ -17,6 +17,7 @@ import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/logging/logging.dart';
 import 'package:moliseis/utils/result.dart';
@@ -148,7 +149,7 @@ void main() {
           'submission': {...submission, 'modified_at': exactToken},
         });
         expect(editor.requestLoad(activation: editor.activation), isTrue);
-        await untilSettled(() => editor.loading);
+        await untilSettled(() => editor.operations.load.isRunning);
         expect(editor.hasLoadedDetail, isTrue);
         expect(httpClient.requests, hasLength(1));
 
@@ -161,12 +162,12 @@ void main() {
           refreshToken: 'held-refresh',
         );
         await authClient.setInitialSession(jsonEncode(expired.toJson()));
-        editor.setName('Captured A', activation: editor.activation);
-        expect(editor.requestSave(activation: editor.activation), isTrue);
+        editor.fields.setName('Captured A', activation: editor.activation);
+        expect(editor.save.request(activation: editor.activation), isTrue);
         await refreshEntered.future;
         final captured = local.session.state!.fieldWriteIntent!;
         expect(captured.snapshot.name, 'Captured A');
-        editor.setName('Newer B', activation: editor.activation);
+        editor.fields.setName('Newer B', activation: editor.activation);
         if (retireDuringRefresh) {
           await authClient.setInitialSession(
             jsonEncode(makeAuthSession(user).toJson()),
@@ -175,7 +176,7 @@ void main() {
           expect(editor.activation, isNull);
         }
         refresh.complete(http.Response('[]', 200));
-        await untilSettled(() => editor.isSaveRunning);
+        await untilSettled(() => editor.operations.save.isRunning);
         expect(
           httpClient.requests,
           hasLength(1),
@@ -185,10 +186,10 @@ void main() {
           expect(local.session.state, isNull);
           return;
         }
-        expect(editor.saveProgress, AdminSaveProgress.failed);
+        expect(editor.save.progress, AdminSaveProgress.failed);
         expect(editor.block, isA<AdminEditorUnread>());
         expect(
-          editor.saveSnapshot.data,
+          editor.operations.save.snapshot.data,
           isA<Error<void>>().having(
             (result) => result.error,
             'error',
@@ -201,18 +202,18 @@ void main() {
         );
         expect(local.session.state!.fieldWriteIntent, isNull);
         expect(local.session.state!.current.name, 'Newer B');
-        expect(editor.name, 'Newer B');
-        expect(editor.canRequestSave, isFalse);
-        expect(editor.canRequestSaveReadBack, isFalse);
+        expect(editor.fields.name, 'Newer B');
+        expect(editor.save.canRequest, isFalse);
+        expect(editor.save.canRequestReadBack, isFalse);
         await authClient.setInitialSession(jsonEncode(fresh.toJson()));
         httpClient.queueJson({
           'submission': {...submission, 'modified_at': exactToken},
         });
         expect(editor.requestLoad(activation: editor.activation), isTrue);
-        await untilSettled(() => editor.loading);
-        expect(editor.name, 'Newer B');
+        await untilSettled(() => editor.operations.load.isRunning);
+        expect(editor.fields.name, 'Newer B');
         expect(editor.block?.comparison, isNull);
-        expect(editor.canRequestSave, isTrue);
+        expect(editor.save.canRequest, isTrue);
         final updatedDetail = {
           ...submission,
           'name': 'Newer B',
@@ -221,9 +222,9 @@ void main() {
         httpClient
           ..queueJson({'submission': updatedDetail})
           ..queueJson({'submission': updatedDetail});
-        expect(editor.requestSave(activation: editor.activation), isTrue);
-        await untilSettled(() => editor.isSaveRunning);
-        expect(editor.saveProgress, AdminSaveProgress.completed);
+        expect(editor.save.request(activation: editor.activation), isTrue);
+        await untilSettled(() => editor.operations.save.isRunning);
+        expect(editor.save.progress, AdminSaveProgress.completed);
         expect(httpClient.requests, hasLength(4));
         final updated = httpClient.requests[2].body! as Map;
         expect(updated['operation'], 'update');

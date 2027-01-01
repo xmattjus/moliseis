@@ -137,13 +137,14 @@ final class AdminEditorOperations {
   /// Whether nothing is reserved, by this opening or an earlier one.
   bool get isIdle => _reserved.isEmpty;
 
-  Iterable<AdminEditorOperation<dynamic>> get _mutations => _all.skip(1);
+  /// The operations that can change the editor or its submission.
+  Iterable<AdminEditorOperation<dynamic>> get mutations => _all.skip(1);
 
-  /// Whether an admitted operation can change the editor or its submission.
-  bool get mutationRunning => _mutations.any((item) => item.isRunning);
+  /// Whether one of the [mutations] is running.
+  bool get mutationRunning => mutations.any((item) => item.isRunning);
 
   /// Like [mutationRunning], but only for work of the editor open now.
-  bool get mutationOwned => _mutations.any((item) => item.isOwned);
+  bool get mutationOwned => mutations.any((item) => item.isOwned);
 
   /// Typing may go on during a Save and a choice, which keep what they use.
   bool get fieldsLocked =>

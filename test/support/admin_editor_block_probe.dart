@@ -70,7 +70,7 @@ final class AdminEditorBlockProbe {
   }
 
   Future<void> type(String name) async {
-    harness.owner.setName(name, activation: harness.owner.activation);
+    harness.owner.fields.setName(name, activation: harness.owner.activation);
     await tester.pumpAndSettle();
   }
 
@@ -85,7 +85,10 @@ final class AdminEditorBlockProbe {
         text,
       );
     }
-    harness.owner.setCategory(ContentCategory.history, activation: activation);
+    harness.owner.fields.setCategory(
+      ContentCategory.history,
+      activation: activation,
+    );
     remote.createResult = Result.success(submission(name: saved));
     answerRead(Result.success(submission(name: saved, photos: photo ? 1 : 0)));
     if (photo) {
@@ -106,7 +109,7 @@ final class AdminEditorBlockProbe {
 
   /// Keeps a confirmed photo that later reads do not contain.
   void associateSelected() => harness.local.session.saveAssetProgress(
-    harness.owner.selectedAssets.single,
+    harness.owner.photos.selected.single,
     AdminSelectedAssetProgress(
       upload: submissionUpload(1),
       association: submissionCopy(1),
@@ -167,7 +170,9 @@ final class AdminEditorBlockProbe {
   /// Whether a rejection asked now reaches the server.
   Future<bool> rejects() async {
     final before = remote.rejectIds.length;
-    harness.owner.requestReject(activation: harness.owner.activation);
+    harness.owner.moderation.requestReject(
+      activation: harness.owner.activation,
+    );
     await pumpCommandTurns(tester);
     return remote.rejectIds.length > before;
   }
@@ -177,7 +182,7 @@ final class AdminEditorBlockProbe {
     int calls() =>
         _picker.pickImageSources.length + _picker.pickMultiImageLimits.length;
     final before = calls();
-    harness.owner.requestAddAsset(activation: harness.owner.activation);
+    harness.owner.photos.requestAdd(activation: harness.owner.activation);
     await pumpCommandTurns(tester);
     return calls() > before;
   }

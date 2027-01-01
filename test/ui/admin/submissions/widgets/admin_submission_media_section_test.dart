@@ -5,7 +5,10 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
+import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_photos.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_section.dart';
 import 'package:moliseis/ui/core/ui/media/bounded_cover_image.dart';
@@ -64,11 +67,11 @@ Future<AdminSelectedAsset> _pickLiveAsset(
   final owner = harness.owner;
   await requestAndPump(
     tester,
-    () => owner.requestAddAsset(activation: owner.activation),
-    () => owner.addAssetSnapshot.isRunning,
+    () => owner.photos.requestAdd(activation: owner.activation),
+    () => owner.operations.addAsset.snapshot.isRunning,
   );
   await tester.pump();
-  return owner.selectedAssets.single;
+  return owner.photos.selected.single;
 }
 
 class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
@@ -83,9 +86,58 @@ class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
 
   final Future<Result<File>> Function(AdminSelectedAsset) resolve;
 
+  late final _previews = _PreviewingPhotos(super.photos, resolve);
+
   @override
-  Future<Result<File>> selectedAssetFile(AdminSelectedAsset asset) =>
-      resolve(asset);
+  AdminEditorPhotos get photos => _previews;
+}
+
+/// The real photos of the editor, with a controlled preview file.
+class _PreviewingPhotos implements AdminEditorPhotos {
+  _PreviewingPhotos(this._photos, this._resolve);
+
+  final AdminEditorPhotos _photos;
+  final Future<Result<File>> Function(AdminSelectedAsset) _resolve;
+
+  @override
+  Future<Result<File>> selectedFile(AdminSelectedAsset asset) =>
+      _resolve(asset);
+
+  @override
+  List<AdminSubmissionAsset> get remote => _photos.remote;
+  @override
+  List<AdminSelectedAsset> get selected => _photos.selected;
+  @override
+  int get count => _photos.count;
+  @override
+  bool? get hasCapacity => _photos.hasCapacity;
+  @override
+  bool get pickerWaiting => _photos.pickerWaiting;
+  @override
+  void retirePickerOf(Object source) => _photos.retirePickerOf(source);
+  @override
+  void abandonPicker() => _photos.abandonPicker();
+  @override
+  bool isAssociationMissing(AdminSelectedAsset asset) =>
+      _photos.isAssociationMissing(asset);
+  @override
+  bool requestRemoveSelected(
+    AdminSelectedAsset asset, {
+    required AdminEditorActivation? activation,
+  }) => _photos.requestRemoveSelected(asset, activation: activation);
+  @override
+  bool requestDelete(int id, {required AdminEditorActivation? activation}) =>
+      _photos.requestDelete(id, activation: activation);
+  @override
+  bool requestAdd({
+    required AdminEditorActivation? activation,
+    Object? source,
+    bool Function()? ownerValid,
+  }) => _photos.requestAdd(
+    activation: activation,
+    source: source,
+    ownerValid: ownerValid,
+  );
 }
 
 void main() {
@@ -117,9 +169,9 @@ void main() {
     expect(image, findsOneWidget);
     for (var edit = 0; edit < 3; edit++) {
       final activation = harness.owner.activation;
-      harness.owner.setName('Title $edit', activation: activation);
-      harness.owner.setCity('City $edit', activation: activation);
-      harness.owner.setDescription(
+      harness.owner.fields.setName('Title $edit', activation: activation);
+      harness.owner.fields.setCity('City $edit', activation: activation);
+      harness.owner.fields.setDescription(
         description: 'Description $edit',
         descriptionDelta: null,
         activation: activation,
@@ -141,12 +193,12 @@ void main() {
       ),
       isA<Success<void>>(),
     );
-    harness.owner.setName(
+    harness.owner.fields.setName(
       'Notification after receipt',
       activation: harness.owner.activation,
     );
     await tester.pump();
-    expect(harness.owner.selectedAssets.single.progress, isNotNull);
+    expect(harness.owner.photos.selected.single.progress, isNotNull);
     expect(resolutions, 1);
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
@@ -220,7 +272,7 @@ void main() {
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
       expect(
-        harness.owner.selectedAssets.map((asset) => asset.digest),
+        harness.owner.photos.selected.map((asset) => asset.digest),
         digests.take(kMaximumSubmissionAssetCount),
       );
       expect(add, findsNothing);
@@ -228,7 +280,10 @@ void main() {
       expect(unavailable, findsOneWidget);
       expect(find.byTooltip('Riprova anteprima foto'), findsNothing);
 
-      harness.owner.setName('Unrelated', activation: harness.owner.activation);
+      harness.owner.fields.setName(
+        'Unrelated',
+        activation: harness.owner.activation,
+      );
       await tester.pump();
       expect(unavailableResolutions, 1);
       final unavailableItem = find.byKey(
@@ -251,7 +306,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(picker.pickMultiImageLimits, hasLength(2));
       expect(
-        harness.owner.selectedAssets.map((asset) => asset.digest),
+        harness.owner.photos.selected.map((asset) => asset.digest),
         digests.skip(1),
       );
       expect(find.byType(Image), findsNWidgets(kMaximumSubmissionAssetCount));
@@ -288,7 +343,7 @@ void main() {
       final asset = await _pickLiveAsset(tester, harness);
       await tester.pump();
       expect(
-        harness.owner.requestRemoveSelectedAsset(
+        harness.owner.photos.requestRemoveSelected(
           asset,
           activation: harness.owner.activation,
         ),
@@ -296,13 +351,13 @@ void main() {
       );
       await pumpCommandTurns(tester);
       expect(
-        harness.owner.requestAddAsset(activation: harness.owner.activation),
+        harness.owner.photos.requestAdd(activation: harness.owner.activation),
         isTrue,
       );
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
-      final replacement = harness.owner.selectedAssets.single;
-      harness.owner.setName(
+      final replacement = harness.owner.photos.selected.single;
+      harness.owner.fields.setName(
         'Replacement',
         activation: harness.owner.activation,
       );

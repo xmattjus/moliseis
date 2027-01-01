@@ -13,10 +13,10 @@ void expectExclusive(
   AdminRemoteComparison? observation,
 ]) {
   final owner = harness.owner;
-  final ids = [...harness.executionIds, owner.reconcileExecutionId];
-  final snapshots = [...harness.snapshots, owner.reconcileSnapshot];
+  final ids = [...harness.executionIds, owner.operations.reconcile.executionId];
+  final snapshots = [...harness.snapshots, owner.operations.reconcile.snapshot];
   final calls = harness.calls;
-  final name = owner.name;
+  final name = owner.fields.name;
   var notifications = 0;
   void count() => notifications++;
   owner.addListener(count);
@@ -32,13 +32,16 @@ void expectExclusive(
     expect(request(), isFalse);
   }
   owner.removeListener(count);
-  expect([...harness.executionIds, owner.reconcileExecutionId], ids);
-  final after = [...harness.snapshots, owner.reconcileSnapshot];
+  expect([
+    ...harness.executionIds,
+    owner.operations.reconcile.executionId,
+  ], ids);
+  final after = [...harness.snapshots, owner.operations.reconcile.snapshot];
   for (var lane = 0; lane < after.length; lane++) {
     expect(after[lane], same(snapshots[lane]));
   }
   expect(harness.calls, calls);
-  expect(owner.name, name);
+  expect(owner.fields.name, name);
   expect(notifications, 0);
 }
 
@@ -66,7 +69,7 @@ void main() {
           harness.releaseLane(row);
           await pumpEventQueue(times: 4);
           expect(harness.snapshots[row].isRunning, isFalse);
-          expect(owner.canRequestLoad, isTrue);
+          expect(owner.operations.canAdmit, isTrue);
         } finally {
           owner.dispose();
           harness.release();
@@ -114,11 +117,11 @@ void main() {
         ),
         isTrue,
       );
-      expect(owner.reconcileSnapshot.isRunning, isTrue);
+      expect(owner.operations.reconcile.snapshot.isRunning, isTrue);
       expectExclusive(harness, observation);
       await pumpEventQueue(times: 4);
-      expect(owner.reconcileSnapshot.completed, isTrue);
-      expect(owner.canRequestLoad, isTrue);
+      expect(owner.operations.reconcile.snapshot.completed, isTrue);
+      expect(owner.operations.canAdmit, isTrue);
     } finally {
       owner.dispose();
       harness.release();
@@ -132,9 +135,9 @@ void main() {
     try {
       await harness.initialize();
       harness.hold();
-      owner.setName('Changed', activation: harness.activation);
-      expect(owner.requestSave(activation: harness.activation), isTrue);
-      final saveId = owner.saveExecutionId;
+      owner.fields.setName('Changed', activation: harness.activation);
+      expect(owner.save.request(activation: harness.activation), isTrue);
+      final saveId = owner.operations.save.executionId;
       await pumpEventQueue(times: 4);
 
       expect(harness.repository.updateIds, [1]);
@@ -162,25 +165,25 @@ void main() {
       owner.removeListener(count);
       final runs = <bool>[];
       owner.addListener(() {
-        final running = owner.saveSnapshot.isRunning;
+        final running = owner.operations.save.snapshot.isRunning;
         if (runs.isEmpty || runs.last != running) runs.add(running);
       });
       harness.updateGate.complete(Result.success(harness.submission));
       await pumpEventQueue(times: 4);
       expect(harness.saveRefreshes, 1);
-      expect(owner.saveSnapshot.isRunning, isTrue);
+      expect(owner.operations.save.snapshot.isRunning, isTrue);
       harness.refreshGate.complete(harness.repository.getByIdResults[1]!);
       await pumpEventQueue(times: 4);
-      expect(owner.saveSnapshot.completed, isTrue);
-      expect(owner.saveExecutionId, saveId);
+      expect(owner.operations.save.snapshot.completed, isTrue);
+      expect(owner.operations.save.executionId, saveId);
       expect(runs.last, isFalse);
       expect(runs.where((running) => !running), hasLength(1));
       expect(harness.saveRefreshes, 1);
       expect(harness.repository.updateIds, [1]);
       expect(owner.isDirty, isFalse);
 
-      expect(owner.requestSave(activation: harness.activation), isTrue);
-      expect(owner.saveExecutionId, greaterThan(saveId!));
+      expect(owner.save.request(activation: harness.activation), isTrue);
+      expect(owner.operations.save.executionId, greaterThan(saveId!));
     } finally {
       owner.dispose();
       harness.release();
