@@ -1781,6 +1781,10 @@ void main() {
             'Imposta coordinate valide e salva prima di pubblicare.',
           ),
           (
+            'PROMOTION_INVALID_COORDINATES',
+            'Imposta coordinate valide e salva prima di pubblicare.',
+          ),
+          (
             'PROMOTION_CITY_NOT_FOUND',
             'La città non corrisponde a una località disponibile. '
                 'Correggila e salva.',

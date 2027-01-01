@@ -354,10 +354,7 @@ class _AdminSubmissionEditorScreenState
   String? _moderationErrorMessage(String? code) => switch (code) {
     'ADMIN_PROFILE_INCOMPLETE' =>
       "Il profilo amministratore richiede un nome e un'email validi.",
-    'COORDINATES_REQUIRED' ||
-    'INVALID_COORDINATES' ||
-    'PROMOTION_COORDINATES_REQUIRED' ||
-    'PROMOTION_INVALID_COORDINATES' =>
+    'PROMOTION_COORDINATES_REQUIRED' || 'PROMOTION_INVALID_COORDINATES' =>
       'Imposta coordinate valide e salva prima di pubblicare.',
     'PROMOTION_CITY_NOT_FOUND' =>
       'La città non corrisponde a una località disponibile. '
