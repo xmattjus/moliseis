@@ -491,6 +491,27 @@ Follow these steps in order, with `provenance.json`, also long after the closure
 
    Between the start of the database and this statement, clients can read rows
    with old URLs. Report that time, do not deny it.
+
+   Then check that the restored database can run steps 3 to 5. They use two
+   functions and a column that `20261227100000_add_submission_image_copies.sql`
+   creates, and the schema is brought up to date only in step 6:
+
+   ```sql
+   -- restored database: image support
+   select to_regprocedure('public.managed_image_public_id(text)') is not null
+     and to_regprocedure('public.is_ambiguous_managed_image_url(text)') is not null
+     and exists (
+       select 1 from information_schema.columns
+       where table_schema = 'public' and table_name = 'submissions_assets'
+         and column_name = 'source_receipt'
+     ) as can_recover;
+   ```
+
+   **Without `can_recover`, stop.** This runbook does not recover a backup from
+   before that migration, and nobody has tried to apply its migrations before
+   step 4. Keep the database isolated, the two function secrets changed, and the
+   Admin closed. The owner must first rehearse the recovery on an isolated copy,
+   or choose a later backup.
 3. **Find.** List the account, then connect to the restored database:
 
    ```sh
@@ -753,7 +774,8 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    importer gets its new secret, with the first block and then steps 3 to 5 of
    [its release](README.md#release-of-the-import-that-proposes-once), which also
    say why it can stop. Here the list of step 4 can also hold earlier migrations
-   that the backup did not have: they are applied first, by the same command. A
+   that the backup did not have, all later than the one of the check in step 2:
+   they are applied first, by the same command. A
    separate database that only gives back its rows does not need it.
 7. **Resume the cleanup** only with `cleanup_may_resume`. Otherwise the copy of a
    photo can still exist without a reference, and the cleanup would destroy it:
