@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/core/event_time.dart';
 import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
@@ -334,6 +335,49 @@ void main() {
         expect(local.session.state!.current, a);
       },
     );
+
+    test('Accept forgets the time error of the replaced fields', () async {
+      await openExisting();
+      vm
+        ..fields.setStartCalendarDate(
+          EventCalendarDate(2026, 8, 25),
+          activation: vm.activation,
+        )
+        ..fields.setEndCalendarDate(
+          EventCalendarDate(2026, 8, 24),
+          activation: vm.activation,
+        );
+      expect(vm.fields.eventTimeIssue, isNotNull);
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      await settleEditorRequest(
+        admitted: vm.requestReconcile(
+          vm.block!.comparison!,
+          acceptRemote: true,
+          activation: vm.activation,
+        ),
+      );
+      expect(vm.fields.eventTimeIssue, isNull);
+      expect(vm.save.canRequest, isTrue);
+    });
+
+    test('a choice ends the explanation and the block in one update', () async {
+      await openExisting();
+      await settleEditorRequest(
+        admitted: vm.requestLoad(activation: vm.activation),
+      );
+      final updates = <(bool explained, bool blocked)>[];
+      vm.addListener(() => updates.add((vm.block != null, vm.changesBlocked)));
+      await settleEditorRequest(
+        admitted: vm.requestReconcile(
+          vm.block!.comparison!,
+          acceptRemote: true,
+          activation: vm.activation,
+        ),
+      );
+      expect(updates.toSet(), {(true, true), (false, false)});
+    });
 
     test('Accept then no-op Save skips field Update', () async {
       await openExisting();

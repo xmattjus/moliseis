@@ -48,6 +48,8 @@ const _uncounted =
     'Il numero di foto non è verificato. '
     'Salva di nuovo per aggiungerne altre.';
 const _messages = <String>[
+  // The decision area must not ask for a reload that the page does not.
+  'Ricarica lo stato remoto prima di proseguire.',
   _uncounted, _unread, _unreadAfterSave, _compare, _changed, _final, //
   _missing, _denied, _unusable, _unknown,
 ];

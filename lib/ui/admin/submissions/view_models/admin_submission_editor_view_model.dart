@@ -272,7 +272,10 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         comparison,
         acceptRemote: acceptRemote,
       );
-      if (result is Success<void> && acceptRemote) _hydrationRevision++;
+      if (result is Success<void> && acceptRemote) {
+        _hydrationRevision++;
+        fields.clearEventTimeIssue();
+      }
       return result;
     }, ownerValid: current);
   }

@@ -761,8 +761,6 @@ class _AdminSubmissionEditorScreenState
     final recoverySummary = viewModel.save.canResume
         ? 'Puoi riprendere il salvataggio acquisito. '
               'Le modifiche successive restano conservate.'
-        : mustReload && viewModel.operations.canAdmit
-        ? 'Ricarica lo stato remoto prima di proseguire.'
         : block == null
         ? null
         : _blockMessage(block);

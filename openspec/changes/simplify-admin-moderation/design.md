@@ -136,6 +136,10 @@ What the implementation decided:
 - The reply to an Update does not prove which photos the submission has. If a photo then fails, the count stays unverified. The editor says so, and the next Save reads it.
 - A Save can now be retried in that state. Before, it required a verified photo count that only a completed Save could give, so the retry was refused forever.
 - One message changes outside the table: an imported submission whose unknown Update had no start date, read back at the same version, now says that the detail is not usable. The editor cannot send such an Update.
+- The decision area repeats the message of the block. Before, it asked for a reload also during a comparison, where a reload only brings the same choice back.
+- Accepting the remote fields also forgets the time error of the fields that they replace.
+- If the last read of a Save returns an unreadable detail, the editor says so instead of reporting a failed read.
+- After a denied Create, Add photo is refused like every other change. An unexpected error while an unknown Save is read back no longer withdraws a retry that an earlier read allowed: the Update still goes through only on the same version.
 
 ### 8. The tests move with their part
 

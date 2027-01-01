@@ -57,7 +57,6 @@ void main() {
             // Earlier work excludes the operations of the new page as well.
             final owner = fixture.owner;
             expect(owner.operations.canAdmit, isFalse);
-            expect(owner.operations.canAdmit, isFalse);
             expect(owner.save.canRequest, isFalse);
 
             // The row current at settlement, not at opening, must be shown.
