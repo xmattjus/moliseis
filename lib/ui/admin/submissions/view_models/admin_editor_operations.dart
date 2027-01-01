@@ -4,7 +4,9 @@ import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/models/admin_editor_block.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
+import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
@@ -26,6 +28,24 @@ AdminEditorBlock editorBlockFor(Exception error) => switch (error) {
   _ => const AdminEditorUnread(),
 };
 
+/// Reads submission [id], and refuses a detail that cannot be a baseline.
+Future<Result<AdminSubmission>> readEditorDetail(
+  AdminContentSubmissionRepository repository,
+  int id,
+) async => (await repository.getById(id)).flatMap(
+  (detail) => detail.id == id && _isVersion(detail.modifiedAtToken)
+      ? Result.success(detail)
+      : const Result.error(
+          FormatException('Remote recovery context unavailable.'),
+        ),
+);
+
+bool _isVersion(String? token) =>
+    token != null &&
+    RegExp(
+      r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$',
+    ).hasMatch(token);
+
 /// One operation with its last admitted execution and result.
 final class AdminEditorOperation<T> {
   AdminEditorOperation._(this._operations, this._command);
@@ -34,6 +54,7 @@ final class AdminEditorOperation<T> {
   final ResultCommand<_Action<T>, T> _command;
   int? _opening;
   int? _executionId;
+  bool _closable = false;
   bool Function()? _ownerValid;
   commands.CommandResult<void, Result<T>?> _snapshot =
       const commands.CommandResult(null, null, null, false);
@@ -52,6 +73,9 @@ final class AdminEditorOperation<T> {
   /// Work of an earlier opening still excludes new work, but it cannot keep
   /// this editor from closing.
   bool get isOwned => isRunning && _opening == _operations._opening;
+
+  /// Fixed at admission: a result is shown before its reservation ends.
+  bool get isClosable => _closable;
 
   void _reset() {
     _executionId = null;
@@ -136,10 +160,12 @@ final class AdminEditorOperations {
   /// Reserves [operation] and starts [action] when nothing else is admitted.
   ///
   /// [ownerValid] narrows publication to the presentation that asked for it.
+  /// [closable] work has nothing to lose if the editor closes meanwhile.
   bool admit<T>(
     AdminEditorOperation<T> operation,
     Future<Result<T>> Function() action, {
     bool Function()? ownerValid,
+    bool closable = false,
   }) {
     if (!canAdmit) return false;
     final opening = _opening;
@@ -148,6 +174,7 @@ final class AdminEditorOperations {
       .._opening = opening
       .._executionId = ++_nextExecutionId
       .._ownerValid = ownerValid
+      .._closable = closable
       .._snapshot = const commands.CommandResult.isLoading();
     _reserved.add(command);
     _notify();
@@ -172,6 +199,8 @@ final class AdminEditorOperations {
       final block = editorBlockFor(error);
       if (block is AdminEditorAccessDenied) _session.blockChanges(block);
     }
+    // Shows what the action changed. The reservation ends one turn later.
+    if (opening == _opening) _notify();
     return result;
   }
 
