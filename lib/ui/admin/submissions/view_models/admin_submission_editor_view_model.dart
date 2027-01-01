@@ -22,6 +22,7 @@ import 'package:moliseis/domain/repositories/admin_content_submission_repository
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_fields.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operations.dart';
 import 'package:moliseis/utils/constants.dart';
 import 'package:moliseis/utils/result.dart';
@@ -90,6 +91,12 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
           !_revoked && activation != null && _exitReview == null,
       notify: _notifyListeners,
     );
+    fields = AdminEditorFields(
+      session: _editorSession,
+      operations: operations,
+      isCurrent: _authority,
+      notify: _notifyListeners,
+    );
     // Subscribes directly so revocation precedes deferred Provider rebuilds.
     auth.addListener(_onAuthChanged);
     _onAuthChanged();
@@ -101,6 +108,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   /// The seven operations, one at a time.
   late final AdminEditorOperations operations;
+
+  /// The editable fields and their rules.
+  late final AdminEditorFields fields;
 
   final AdminEditorSession _editorSession;
   final AdminAuthViewModel _auth;
@@ -212,7 +222,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   void _clearPresentation() {
     _exitReview = null;
-    _eventTimeIssue = null;
+    fields.clearEventTimeIssue();
     _saveProgress = AdminSaveProgress.notStarted;
     operations.retire();
   }
@@ -274,38 +284,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Rechecks reviewed field and baseline facts before a local exit action.
   bool isExitReviewCurrent(AdminEditorExitReview review) =>
       _ownsExitDecision(review) && _editorSession.isExitReviewCurrent(review);
-
-  AdminEditorSnapshot get _fields =>
-      _editorSession.state?.current ?? AdminEditorSnapshot();
-  void _writeFields(AdminEditorSnapshot value) {
-    final token = activation;
-    if (token != null) _editorSession.setSnapshot(value, activation: token);
-  }
-
-  ContentCategory? get _category => _fields.category;
-  set _category(ContentCategory? value) =>
-      _writeFields(_fields.copyWith(category: value));
-  String? get _city => _fields.city;
-  set _city(String? value) => _writeFields(_fields.copyWith(city: value));
-  String? get _name => _fields.name;
-  set _name(String? value) => _writeFields(_fields.copyWith(name: value));
-  String? get _description => _fields.description;
-  set _description(String? value) =>
-      _writeFields(_fields.copyWith(description: value));
-  List<Map<String, dynamic>>? get _descriptionDelta => _fields.descriptionDelta;
-  set _descriptionDelta(List<Map<String, dynamic>>? value) =>
-      _writeFields(_fields.copyWith(descriptionDelta: value));
-  EventDateDraft get _eventDates => _fields.eventDates;
-  set _eventDates(EventDateDraft value) =>
-      _writeFields(_fields.copyWith(eventDates: value));
-  String get _latitudeText => _fields.latitudeText;
-  set _latitudeText(String value) =>
-      _writeFields(_fields.copyWith(latitudeText: value));
-  String get _longitudeText => _fields.longitudeText;
-  set _longitudeText(String value) =>
-      _writeFields(_fields.copyWith(longitudeText: value));
-  final EventTimePolicy _eventTimePolicy = EventTimePolicy();
-  EventTimeIssue? _eventTimeIssue;
 
   /// Last reconciliation result still owned by its originating presentation.
   commands.CommandResult<void, Result<void>?> get reconcileSnapshot =>
@@ -443,64 +421,58 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   bool get isEditMode => submissionId != null;
 
   /// Selected content category, which is normalized on save when absent.
-  ContentCategory? get category => _category;
+  ContentCategory? get category => fields.category;
 
   /// Whether the persisted category is concrete enough for publication.
-  bool get hasPublishableCategory =>
-      _category != null && _category != ContentCategory.unknown;
+  bool get hasPublishableCategory => fields.hasPublishableCategory;
 
   /// Editable municipality value.
-  String? get city => _city;
+  String? get city => fields.city;
 
   /// Editable place or event name.
-  String? get name => _name;
+  String? get name => fields.name;
 
   /// Editable plain-text description projection.
-  String? get description => _description;
+  String? get description => fields.description;
 
   /// Editable rich-text Delta projection.
-  List<Map<String, dynamic>>? get descriptionDelta => _descriptionDelta;
+  List<Map<String, dynamic>>? get descriptionDelta => fields.descriptionDelta;
 
   /// Event temporal state shared with the public editor.
-  EventDateDraft get eventDates => _eventDates;
+  EventDateDraft get eventDates => fields.eventDates;
 
   /// Exact UTC event start used at the save boundary.
-  DateTime? get startDate => _eventDates.startInstantUtc;
+  DateTime? get startDate => fields.startDate;
 
   /// Exact UTC event end used at the save boundary.
-  DateTime? get endDate => _eventDates.endInstantUtc;
+  DateTime? get endDate => fields.endDate;
 
   /// Whether the controlled temporal draft identifies an event.
-  bool get isEvent => _eventDates.enabled;
+  bool get isEvent => fields.isEvent;
 
   /// Selected Rome calendar day for the event start.
-  EventCalendarDate? get startCalendarDate => _eventDates.startCalendarDate;
+  EventCalendarDate? get startCalendarDate => fields.startCalendarDate;
 
   /// Whether the event has no meaningful initial clock.
-  bool get allDay => _eventDates.allDay;
+  bool get allDay => fields.allDay;
 
   /// Selected meaningful Rome start clock time when resolved.
-  EventClockTime? get startClockTime {
-    final start = _eventDates.startInstantUtc;
-    return allDay || start == null
-        ? null
-        : _eventTimePolicy.clockTimeForUtc(start);
-  }
+  EventClockTime? get startClockTime => fields.startClockTime;
 
   /// Selected Rome calendar day for the inclusive event end.
-  EventCalendarDate? get endCalendarDate => _eventDates.endCalendarDate;
+  EventCalendarDate? get endCalendarDate => fields.endCalendarDate;
 
   /// Transient validation issue from an attempted temporal edit.
-  EventTimeIssue? get eventTimeIssue => _eventTimeIssue;
+  EventTimeIssue? get eventTimeIssue => fields.eventTimeIssue;
 
   /// Raw editable latitude draft text.
   ///
   /// May be empty, partial, or invalid while the user types; validation
   /// happens at save time and in the location widget.
-  String get latitudeText => _latitudeText;
+  String get latitudeText => fields.latitudeText;
 
   /// Raw editable longitude draft text.
-  String get longitudeText => _longitudeText;
+  String get longitudeText => fields.longitudeText;
 
   /// Current moderation state for an existing submission.
   AdminSubmissionStatus? get status => _detail?.status;
@@ -549,180 +521,59 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   /// Whether an admitted operation can mutate the editor or its submission.
   bool get operationRunning => operations.mutationRunning;
 
-  bool get _canChangeFields =>
-      !_disposed && !_revoked && !operations.fieldsLocked;
-
   bool get _canAdmit => operations.canAdmit;
 
-  /// Updates the selected category and marks the editor dirty.
   void setCategory(
     ContentCategory? category, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _category = category;
-    _notifyListeners();
-  }
-
-  /// Updates the city and marks the editor dirty.
-  void setCity(String? city, {required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _city = city;
-    _notifyListeners();
-  }
-
-  /// Updates the place or event name and marks the editor dirty.
-  void setName(String? name, {required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _name = name;
-    _notifyListeners();
-  }
-
-  /// Updates matching plain-text and rich-text description projections.
+  }) => fields.setCategory(category, activation: activation);
+  void setCity(String? city, {required AdminEditorActivation? activation}) =>
+      fields.setCity(city, activation: activation);
+  void setName(String? name, {required AdminEditorActivation? activation}) =>
+      fields.setName(name, activation: activation);
   void setDescription({
     required String? description,
     required List<Map<String, dynamic>>? descriptionDelta,
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _description = description;
-    _descriptionDelta = descriptionDelta;
-    _notifyListeners();
-  }
-
-  /// Enables or disables event mode without inventing an instant.
-  /// Changes precision without restoring an old or technical clock.
+  }) => fields.setDescription(
+    description: description,
+    descriptionDelta: descriptionDelta,
+    activation: activation,
+  );
   void setAllDay({
     required bool allDay,
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    _applyTemporalEdit(
-      _eventTimePolicy.changeAllDay(_eventDates, allDay: allDay),
-    );
-  }
-
+  }) => fields.setAllDay(allDay: allDay, activation: activation);
   void setEventEnabled({
     required bool enabled,
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    if (isImported && !enabled) return;
-    _eventDates = enabled
-        ? _eventTimePolicy.enable(_eventDates)
-        : _eventTimePolicy.disable(_eventDates);
-    _eventTimeIssue = null;
-    _notifyListeners();
-  }
-
-  /// Changes the start's Rome calendar day while preserving exact precision.
+  }) => fields.setEventEnabled(enabled: enabled, activation: activation);
   void setStartCalendarDate(
     EventCalendarDate date, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    _applyTemporalEdit(
-      _eventTimePolicy.changeStartCalendarDate(
-        _eventTimePolicy.enable(_eventDates),
-        date,
-      ),
-    );
-  }
-
-  /// Changes the start's Rome clock time while preserving sub-minute precision.
+  }) => fields.setStartCalendarDate(date, activation: activation);
   void setStartClockTime(
     EventClockTime time, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    final draft = _eventTimePolicy.enable(_eventDates);
-    _applyTemporalEdit(_eventTimePolicy.changeStartClockTime(draft, time));
-  }
-
-  /// Changes the inclusive Rome calendar day for the event end.
+  }) => fields.setStartClockTime(time, activation: activation);
   void setEndCalendarDate(
     EventCalendarDate date, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    _applyTemporalEdit(
-      _eventTimePolicy.changeEndCalendarDate(
-        _eventTimePolicy.enable(_eventDates),
-        date,
-      ),
-    );
-  }
-
-  void _applyTemporalEdit(EventTimeEditResult result) {
-    if (!_canChangeFields) return;
-    _eventDates = result.draft;
-    _eventTimeIssue = result.issue;
-    _notifyListeners();
-  }
-
-  /// Publishes a persistence-blocking event-time issue for the controlled UI.
-  ///
-  /// Returns whether the current temporal draft is eligible for saving. The
-  /// issue is transient and is cleared by the next valid temporal edit.
-  bool validateEventTimeForSave({EventDateDraft? draft}) {
-    if (_disposed) return false;
-    final issue =
-        _eventTimeIssue ??
-        _eventTimePolicy.validateForPersistence(draft ?? _eventDates);
-    if (issue == null) return true;
-
-    if (_eventTimeIssue != issue) {
-      _eventTimeIssue = issue;
-      _notifyListeners();
-    }
-    return false;
-  }
-
-  /// Updates the raw latitude draft and marks the editor dirty.
-  ///
-  /// Invalid or partial text is kept as-is so it stays visible and blocks
-  /// Save until corrected.
+  }) => fields.setEndCalendarDate(date, activation: activation);
+  bool validateEventTimeForSave() => fields.validateEventTime();
   void setLatitudeText(
     String value, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _latitudeText = value;
-    _notifyListeners();
-  }
-
-  /// Updates the raw longitude draft and marks the editor dirty.
+  }) => fields.setLatitudeText(value, activation: activation);
   void setLongitudeText(
     String value, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _longitudeText = value;
-    _notifyListeners();
-  }
-
-  /// Updates both coordinate drafts from one map selection.
-  ///
-  /// This is one logical change: both drafts are written with six-decimal
-  /// formatting and the editor is marked dirty exactly once.
+  }) => fields.setLongitudeText(value, activation: activation);
   void setCoordinates(
     double latitude,
     double longitude, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return;
-    if (!_canChangeFields) return;
-    _latitudeText = latitude.toStringAsFixed(6);
-    _longitudeText = longitude.toStringAsFixed(6);
-    _notifyListeners();
-  }
+  }) => fields.setCoordinates(latitude, longitude, activation: activation);
 
   /// Last authorized load state, frozen when the owner is revoked.
   commands.CommandResult<void, Result<void>?> get loadSnapshot =>
@@ -776,7 +627,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         .toList(growable: false);
     if (intent != null) {
       return (
-        input: _inputFor(intent.snapshot),
+        input: fields.requestFor(intent.snapshot),
         error: null,
         snapshot: intent.snapshot,
         assets: captured ?? current.assets,
@@ -798,7 +649,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     }
     final baseline = _editorSession.state!.remoteBaseline!;
     return (
-      input: _inputFor(baseline.snapshot),
+      input: fields.requestFor(baseline.snapshot),
       error: null,
       snapshot: baseline.snapshot,
       assets: current.assets,
@@ -939,26 +790,16 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (!_authority(activation)) return false;
     if (!canRequestPromote) return false;
     var guard = _moderationGuardError();
-    EventTimeIssue? issue;
     if (guard == null && !hasPublishableCategory) {
       guard = Exception('Seleziona una categoria e salva prima di pubblicare.');
     }
-    if (guard == null && target == AdminPromotionTarget.event) {
-      issue =
-          _eventTimeIssue ??
-          _eventTimePolicy.validateForPersistence(
-            _eventTimePolicy.enable(_eventDates),
-          );
-      if (issue != null) {
+    return operations.admit(operations.promote, () {
+      if (guard == null &&
+          target == AdminPromotionTarget.event &&
+          !fields.validateEventTime(asEvent: true)) {
         guard = Exception(
           'Completa i dati temporali prima di pubblicare l’evento.',
         );
-      }
-    }
-    return operations.admit(operations.promote, () {
-      if (!_disposed && issue != null) {
-        _eventTimeIssue = issue;
-        _notifyListeners();
       }
       return _promote(target, guard);
     });
@@ -1051,7 +892,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       );
     }
     _hydrationRevision++;
-    _eventTimeIssue = null;
+    fields.clearEventTimeIssue();
     _notifyListeners();
     return const Result.success(null);
   }
@@ -1220,63 +1061,15 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         'I contributi pubblicati o rifiutati non sono modificabili.',
       );
     }
-    final city = _city;
-    final name = _name;
-    if (city == null ||
-        city.trim().isEmpty ||
-        name == null ||
-        name.trim().isEmpty) {
-      error ??= Exception('Compila i campi obbligatori.');
-    }
-    final issue =
-        _eventTimeIssue ?? _eventTimePolicy.validateForPersistence(_eventDates);
-    if (issue != null) {
-      error ??= Exception('Inserisci un intervallo di date valido.');
-    }
-    final coordinates = _parsedCoordinates();
-    if (coordinates == null) {
-      error ??= Exception('Inserisci coordinate valide.');
-    }
-    final input = error == null
-        ? AdminSubmissionInput(
-            category: _category ?? ContentCategory.unknown,
-            city: city!,
-            name: name!,
-            description: _description,
-            descriptionDelta: _descriptionDelta,
-            allDay: _eventDates.allDay,
-            startDate: _eventDates.startInstantUtc,
-            endDate: _eventDates.endInstantUtc,
-            latitude: coordinates!.$1,
-            longitude: coordinates.$2,
-          )
-        : null;
+    error ??= fields.saveError;
     return (
-      input: input,
+      input: error == null ? fields.requestFor(fields.current) : null,
       error: error,
-      snapshot: _fields,
+      snapshot: fields.current,
       assets: List.unmodifiable(selectedAssets),
       baseline: _editorSession.state?.remoteBaseline,
       remoteRevision: _editorSession.state?.acceptedRemoteRevision,
       activation: activation,
-    );
-  }
-
-  AdminSubmissionInput _inputFor(AdminEditorSnapshot fields) {
-    double? coordinate(String value) => value.trim().isEmpty
-        ? null
-        : double.parse(value.trim().replaceFirst(',', '.'));
-    return AdminSubmissionInput(
-      category: fields.category ?? ContentCategory.unknown,
-      city: fields.city!,
-      name: fields.name!,
-      description: fields.description,
-      descriptionDelta: fields.descriptionDelta,
-      allDay: fields.eventDates.allDay,
-      startDate: fields.eventDates.startInstantUtc,
-      endDate: fields.eventDates.endInstantUtc,
-      latitude: coordinate(fields.latitudeText),
-      longitude: coordinate(fields.longitudeText),
     );
   }
 
@@ -1394,7 +1187,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       late final AdminSubmission detail;
       if (intent.kind == AdminFieldWriteKind.create) {
         final created = await _repository.create(
-          _inputFor(intent.snapshot),
+          fields.requestFor(intent.snapshot),
           clientSubmissionId: token.owner.sessionId,
         );
         if (_obsolete(ownerGeneration) || !_authority(token)) {
@@ -1416,7 +1209,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
         }
         final updated = await _repository.update(
           id!,
-          _inputFor(intent.snapshot),
+          fields.requestFor(intent.snapshot),
           expectedModifiedAt: intent.expectedModifiedAt,
         );
         if (_obsolete(ownerGeneration) || !_authority(token)) {
@@ -1665,52 +1458,6 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     }
     _progress(AdminSaveProgress.completed);
     return const Result.success(null);
-  }
-
-  /// Parses the coordinate drafts into a nullable pair at the save boundary.
-  ///
-  /// Returns `null` when the draft is not a valid optional pair: both blank is
-  /// valid `(null, null)`; a half-pair, unparsable text, non-finite spellings,
-  /// or out-of-range values are all invalid.
-  (double?, double?)? _parsedCoordinates() {
-    final latitude = _parseCoordinateDraft(
-      _latitudeText,
-      minimum: -90,
-      maximum: 90,
-    );
-    if (latitude == null && _latitudeText.trim().isNotEmpty) {
-      return null;
-    }
-    final longitude = _parseCoordinateDraft(
-      _longitudeText,
-      minimum: -180,
-      maximum: 180,
-    );
-    if (longitude == null && _longitudeText.trim().isNotEmpty) {
-      return null;
-    }
-    if ((latitude == null) != (longitude == null)) {
-      return null;
-    }
-    return (latitude, longitude);
-  }
-
-  /// Parses one trimmed draft with narrow decimal-comma support.
-  ///
-  /// Returns `null` for blank input or any invalid value; blankness must be
-  /// distinguished by the caller.
-  double? _parseCoordinateDraft(
-    String raw, {
-    required double minimum,
-    required double maximum,
-  }) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return null;
-    if (','.allMatches(trimmed).length > 1) return null;
-    final value = double.tryParse(trimmed.replaceFirst(',', '.'));
-    if (value == null || !value.isFinite) return null;
-    if (value < minimum || value > maximum) return null;
-    return value;
   }
 
   /// Domain eligibility is captured before reserving the operation itself.
