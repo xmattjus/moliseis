@@ -142,6 +142,7 @@ final class AdminEditorSession {
   int _revision = 0;
   int _generation = 0;
   int _hydrationRevision = 0;
+  AdminEditorActivation? _activation;
   AdminHydrationToken? _activeHydration;
   final Map<String, File> _filesByDigest = {};
 
@@ -157,8 +158,7 @@ final class AdminEditorSession {
   int get revision => _revision;
   bool get hasPendingLocalWork => _state?.hydrationPending ?? true;
 
-  Result<void> activate(AdminEditorOwner owner, {bool Function()? ownerValid}) {
-    if (ownerValid?.call() == false) return _unavailable();
+  Result<void> activate(AdminEditorOwner owner) {
     if (_state?.owner == owner) return const Result.success(null);
     if (_state?.hasDiscardableWork == true) {
       return _unavailable('Local work must settle before switching.');
@@ -180,11 +180,14 @@ final class AdminEditorSession {
     );
   }
 
+  /// The same token for as long as this activation lasts.
   AdminEditorActivation? captureActivation() {
     final owner = _state?.owner;
-    return owner == null
-        ? null
-        : AdminEditorActivation._(this, owner, _generation);
+    if (owner == null) return null;
+    final current = _activation;
+    return current != null && _validActivation(current)
+        ? current
+        : _activation = AdminEditorActivation._(this, owner, _generation);
   }
 
   bool isActivationCurrent(AdminEditorActivation? activation) =>
