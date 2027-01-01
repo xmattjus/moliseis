@@ -137,8 +137,9 @@ Each opening of an existing submission SHALL admit at most one automatic detail 
 - **THEN** its detail request is admitted at once without an operator action, and enters the repository once unless the editor is retired before entry
 
 #### Scenario: Several earlier operations are pending
-- **WHEN** more than one operation of an earlier editor is still pending and they settle in any order while the new editor remains current and the execution owner has not stopped
-- **THEN** the detail request is admitted only after the last of them settles, and only once
+- **WHEN** several editors were opened one after another before the operation admitted by the first one settled, and the last editor remains current and the execution owner has not stopped
+- **THEN** only that operation is pending, because one operation is admitted at a time, also across openings
+- **AND** the last editor's detail request is admitted after it settles, and only once. The editors in between never request theirs
 
 #### Scenario: Earlier work never settles
 - **WHEN** the earlier work stays pending indefinitely while the editor remains current and the execution owner has not stopped
