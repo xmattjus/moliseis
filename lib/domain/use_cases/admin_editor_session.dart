@@ -60,6 +60,20 @@ final class AdminEditorSessionState {
   bool get hasDiscardableWork =>
       current != effective || fieldWriteIntent != null || assets.isNotEmpty;
 
+  /// Whether anything still has to be saved remotely.
+  bool get isDirty =>
+      remoteBaseline == null ||
+      !current.sameRemoteProjection(remoteBaseline!.snapshot) ||
+      assets.isNotEmpty ||
+      fieldWriteIntent != null;
+
+  /// Whether the server no longer lists a photo that was already associated.
+  bool isAssociationMissing(AdminSelectedAsset asset) {
+    final association = asset.progress?.association;
+    return association != null &&
+        !(detail?.assets.contains(association) ?? false);
+  }
+
   static const _unset = Object();
 
   AdminEditorSessionState _copy({

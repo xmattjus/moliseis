@@ -3,7 +3,6 @@ import 'dart:io' show File;
 
 import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show PlatformException;
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/core/event_time.dart';
@@ -16,17 +15,16 @@ import 'package:moliseis/domain/models/admin_submission_input.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
-import 'package:moliseis/domain/models/image_upload_task.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/domain/repositories/content_submission_repository.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_fields.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_moderation.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operations.dart';
-import 'package:moliseis/utils/constants.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_photos.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:moliseis/utils/submission_image_intake.dart';
 
 typedef _SaveDraft = ({
   AdminSubmissionInput? input,
@@ -82,8 +80,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   }) : _editorSession = editorSession,
        _auth = auth,
        _repository = repository,
-       _contentSubmissionRepository = contentSubmissionRepository,
-       _imagePicker = imagePicker ?? ImagePicker(),
+       _upload = AdminEditorUpload(contentSubmissionRepository),
        _context = _InstalledEditorContext() {
     operations = AdminEditorOperations(
       session: _editorSession,
@@ -97,20 +94,41 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
       isCurrent: _authority,
       notify: _notifyListeners,
     );
+    photos = AdminEditorPhotos(
+      session: _editorSession,
+      operations: operations,
+      repository: _repository,
+      upload: _upload,
+      imagePicker: imagePicker ?? ImagePicker(),
+      isCurrent: _authority,
+      notify: _notifyListeners,
+    );
+    moderation = AdminEditorModeration(
+      session: _editorSession,
+      operations: operations,
+      repository: _repository,
+      isCurrent: _authority,
+      eventTimeReady: () => fields.validateEventTime(asEvent: true),
+    );
     // Subscribes directly so revocation precedes deferred Provider rebuilds.
     auth.addListener(_onAuthChanged);
     _onAuthChanged();
   }
 
   final AdminContentSubmissionRepository _repository;
-  final ContentSubmissionRepository _contentSubmissionRepository;
-  final ImagePicker _imagePicker;
+  final AdminEditorUpload _upload;
 
   /// The seven operations, one at a time.
   late final AdminEditorOperations operations;
 
   /// The editable fields and their rules.
   late final AdminEditorFields fields;
+
+  /// Persisted and selected photos.
+  late final AdminEditorPhotos photos;
+
+  /// Publish and Reject.
+  late final AdminEditorModeration moderation;
 
   final AdminEditorSession _editorSession;
   final AdminAuthViewModel _auth;
@@ -167,8 +185,8 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (_disposed) return;
     _generation++;
     _revoked = true;
-    _abandonPicker();
-    _activeImageUploadTask?.cancel();
+    photos.abandonPicker();
+    _upload.cancel();
     _editorSession.revoke();
     _context = _InstalledEditorContext();
     _clearPresentation();
@@ -344,58 +362,23 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   }
 
   /// Qualifies a known association against the current complete asset list.
-  bool isSelectedAssociationUnavailable(AdminSelectedAsset asset) {
-    final association = asset.progress?.association;
-    if (association == null) return false;
-    return !assets.contains(association);
-  }
+  bool isSelectedAssociationUnavailable(AdminSelectedAsset asset) =>
+      photos.isAssociationMissing(asset);
 
   AdminSaveProgress _saveProgress = AdminSaveProgress.notStarted;
 
   /// How far the last Save went, separate from command admission.
   AdminSaveProgress get saveProgress => _saveProgress;
 
-  /// Live selected files awaiting remote acknowledgement.
-  List<AdminSelectedAsset> get selectedAssets =>
-      _editorSession.state?.assets ?? const [];
-  ImageUploadTask? _activeImageUploadTask;
-  ({Object? source, Completer<void> retired})? _nativePicker;
-
-  /// Whether this Admin request is awaiting its original native callback.
-  bool get pickerWaiting => _nativePicker != null;
-
-  /// Ends the pending native result reservation from a departing presentation.
-  void retirePickerPresentation(Object source) {
-    if (identical(_nativePicker?.source, source)) _abandonPicker();
-  }
-
-  /// Settles only the local reservation. Native work may still finish.
-  void _abandonPicker() {
-    final request = _nativePicker;
-    _nativePicker = null;
-    request?.retired.complete();
-  }
-
-  /// Resolves the picker file for an owner-checked preview.
+  List<AdminSelectedAsset> get selectedAssets => photos.selected;
+  bool get pickerWaiting => photos.pickerWaiting;
+  void retirePickerPresentation(Object source) => photos.retirePickerOf(source);
   Future<Result<File>> selectedAssetFile(AdminSelectedAsset asset) =>
-      Future.value(_editorSession.resolveAssetFile(asset));
-
-  /// Removes only a captured selected image while no mutation owns it.
+      photos.selectedFile(asset);
   bool requestRemoveSelectedAsset(
     AdminSelectedAsset asset, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation) || !canRemoveSelectedPhoto) return false;
-    final ownerGeneration = _generation;
-    return operations.admit(operations.deleteAsset, () async {
-      if (_obsolete(ownerGeneration) || !_authority(activation)) {
-        return editorUnavailable<void>();
-      }
-      final result = _editorSession.remove(asset);
-      if (!_obsolete(ownerGeneration)) _notifyListeners();
-      return result;
-    });
-  }
+  }) => photos.requestRemoveSelected(asset, activation: activation);
 
   var _disposed = false;
 
@@ -495,8 +478,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
 
   AdminSubmission? get _detail => _editorSession.state?.detail;
 
-  /// Persisted assets from the loaded detail and confirmed asset mutations.
-  List<AdminSubmissionAsset> get assets => _detail?.assets ?? const [];
+  List<AdminSubmissionAsset> get assets => photos.remote;
 
   /// Whether edit-mode detail data has successfully loaded.
   bool get hasLoadedDetail => _detail != null;
@@ -505,14 +487,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
   bool get loading => operations.load.isRunning;
 
   /// Whether edits have not yet been saved.
-  bool get isDirty {
-    final state = _editorSession.state;
-    if (state == null) return false;
-    return state.remoteBaseline == null ||
-        !state.current.sameRemoteProjection(state.remoteBaseline!.snapshot) ||
-        state.assets.isNotEmpty ||
-        state.fieldWriteIntent != null;
-  }
+  bool get isDirty => _editorSession.state?.isDirty ?? false;
 
   /// Whether an asset add or delete operation is in progress.
   bool get assetMutationRunning =>
@@ -774,69 +749,25 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     }
   }
 
-  /// Reserves rejection of the clean, pending submission.
-  bool requestReject({required AdminEditorActivation? activation}) {
-    if (!_authority(activation)) return false;
-    if (!canRequestReject) return false;
-    final guard = _moderationGuardError();
-    return operations.admit(operations.reject, () => _reject(guard));
-  }
-
-  /// Reserves publication to the explicitly selected target.
+  bool requestReject({required AdminEditorActivation? activation}) =>
+      moderation.requestReject(activation: activation);
   bool requestPromote(
     AdminPromotionTarget target, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return false;
-    if (!canRequestPromote) return false;
-    var guard = _moderationGuardError();
-    if (guard == null && !hasPublishableCategory) {
-      guard = Exception('Seleziona una categoria e salva prima di pubblicare.');
-    }
-    return operations.admit(operations.promote, () {
-      if (guard == null &&
-          target == AdminPromotionTarget.event &&
-          !fields.validateEventTime(asEvent: true)) {
-        guard = Exception(
-          'Completa i dati temporali prima di pubblicare l’evento.',
-        );
-      }
-      return _promote(target, guard);
-    });
-  }
-
-  /// Reserves picker, upload and persisted association as one attempt.
+  }) => moderation.requestPromote(target, activation: activation);
   bool requestAddAsset({
     required AdminEditorActivation? activation,
     Object? source,
     bool Function()? ownerValid,
-  }) {
-    if (ownerValid?.call() == false || !_authority(activation)) return false;
-    if (!canRequestAddAsset) return false;
-    final guard = _assetGuard(add: true);
-    return operations.admit(
-      operations.addAsset,
-      () => _addAsset(guard, source, ownerValid),
-    );
-  }
-
-  /// Reserves removal of the exact captured persisted association.
+  }) => photos.requestAdd(
+    activation: activation,
+    source: source,
+    ownerValid: ownerValid,
+  );
   bool requestDeleteAsset(
     int assetId, {
     required AdminEditorActivation? activation,
-  }) {
-    if (!_authority(activation)) return false;
-    if (!canRequestDeleteAsset) return false;
-    final guard =
-        _assetGuard(add: false) ??
-        (!assets.any((asset) => asset.id == assetId)
-            ? Exception('La foto non appartiene al contributo.')
-            : null);
-    return operations.admit(
-      operations.deleteAsset,
-      () => _deleteAsset(assetId, guard),
-    );
-  }
+  }) => photos.requestDelete(assetId, activation: activation);
 
   bool _usableDetail(AdminSubmission detail) =>
       detail.id == submissionId &&
@@ -1322,20 +1253,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
             _progress(AdminSaveProgress.partial);
             return Result.error(error);
           }
-          // Admin uploads use the current Admin session, never a guest.
-          final task = _contentSubmissionRepository.uploadImageTask(
-            (file as Success<File>).value,
-            identity: null,
-          );
-          _activeImageUploadTask = task;
-          late final Result<SubmissionAsset> uploaded;
-          try {
-            uploaded = await task.result;
-          } finally {
-            if (identical(_activeImageUploadTask, task)) {
-              _activeImageUploadTask = null;
-            }
-          }
+          final uploaded = await _upload.send((file as Success<File>).value);
           if (_obsolete(ownerGeneration) || !_authority(token)) {
             return editorUnavailable();
           }
@@ -1460,241 +1378,8 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     return const Result.success(null);
   }
 
-  /// Domain eligibility is captured before reserving the operation itself.
-  Exception? _moderationGuardError() {
-    if (submissionId == null) {
-      return Exception('Non puoi moderare un nuovo contributo.');
-    }
-    if (!hasLoadedDetail || changesBlocked) {
-      return Exception('Carica il contributo prima di moderarlo.');
-    }
-    if (isDirty) {
-      return Exception('Salva le modifiche prima di pubblicare o rifiutare.');
-    }
-    if (status != AdminSubmissionStatus.pending) {
-      return Exception('Questo contributo è già stato moderato.');
-    }
-    return null;
-  }
-
-  Future<Result<void>> _reject(Exception? guard) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    final result = await _repository.reject(submissionId!);
-    if (_obsolete(ownerGeneration)) return editorUnavailable();
-    return result.map((_) {
-      _editorSession.recordDecision(AdminSubmissionStatus.rejected);
-      _notifyListeners();
-    });
-  }
-
-  Future<Result<AdminSubmissionPromotion>> _promote(
-    AdminPromotionTarget target,
-    Exception? guard,
-  ) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    final result = await _repository.promote(submissionId!, target);
-    if (_obsolete(ownerGeneration)) return editorUnavailable();
-    return result.map((promotion) {
-      _editorSession.recordDecision(AdminSubmissionStatus.accepted, promotion);
-      _notifyListeners();
-      return promotion;
-    });
-  }
-
-  /// Remote associations and unfinished files.
-  ///
-  /// Each confirmed receipt occupies one capacity slot.
-  int get imageCount {
-    final associatedIds = assets.map((asset) => asset.id).toSet();
-    var unconfirmedCount = 0;
-    for (final asset in selectedAssets) {
-      final associationId = asset.progress?.associationId;
-      if (associationId == null) {
-        unconfirmedCount++;
-      } else {
-        associatedIds.add(associationId);
-      }
-    }
-    return associatedIds.length + unconfirmedCount;
-  }
-
-  /// Whether another photo fits, or null while the remote count is unverified.
-  bool? get hasPhotoCapacity =>
-      changesBlocked || _editorSession.capacityContext == null
-      ? null
-      : imageCount < kMaximumSubmissionAssetCount;
-
-  Exception? _assetGuard({required bool add}) {
-    if (changesBlocked) {
-      return Exception(
-        'Verifica il salvataggio remoto prima di modificare le foto.',
-      );
-    }
-    if (submissionId == null) {
-      if (add) {
-        return selectedAssets.length >= kMaximumSubmissionAssetCount
-            ? Exception('Hai raggiunto il limite di foto.')
-            : null;
-      }
-      return Exception('Contributo non disponibile.');
-    }
-    if (!hasLoadedDetail) {
-      return Exception(
-        add
-            ? 'Carica il contributo prima di aggiungere foto.'
-            : 'Carica il contributo prima di rimuovere foto.',
-      );
-    }
-    if (status != AdminSubmissionStatus.pending) {
-      return Exception(
-        'Puoi modificare le foto solo dei contributi in attesa.',
-      );
-    }
-    if (add && _editorSession.capacityContext == null) {
-      return Exception(
-        'Ricarica il contributo per verificare il numero di foto.',
-      );
-    }
-    if (add && imageCount >= kMaximumSubmissionAssetCount) {
-      return Exception('Hai raggiunto il limite di foto.');
-    }
-    return null;
-  }
-
-  Future<Result<void>> _addAsset(
-    Exception? guard,
-    Object? source,
-    bool Function()? ownerValid,
-  ) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    final session = _editorSession;
-    final token = activation;
-    bool current() =>
-        ownerValid?.call() != false &&
-        !_obsolete(ownerGeneration) &&
-        _authority(token);
-    if (!current()) return editorUnavailable();
-    final id = submissionId;
-    final capacity = session.capacityContext;
-    if (token == null || capacity == null) return editorUnavailable();
-    final abandoned = Completer<void>();
-    _nativePicker = (source: source, retired: abandoned);
-    _notifyListeners();
-    try {
-      if (!current() || !identical(_nativePicker?.retired, abandoned)) {
-        return editorUnavailable();
-      }
-      final selectionRequest = id == null
-          ? _imagePicker.pickMultiImage(limit: kMaximumSubmissionAssetCount)
-          : _imagePicker
-                .pickImage(source: ImageSource.gallery)
-                .then((image) => <XFile>[?image]);
-      final selected = await Future.any<List<XFile>?>([
-        selectionRequest,
-        abandoned.future.then((_) => null),
-      ]);
-      if (selected == null ||
-          !current() ||
-          !identical(_nativePicker?.retired, abandoned)) {
-        return editorUnavailable();
-      }
-      _nativePicker = null;
-      _notifyListeners();
-      if (!current()) return editorUnavailable();
-      if (selected.isEmpty) return const Result.success(null);
-      if (session.capacityContext != capacity) {
-        return editorUnavailable();
-      }
-      final inspected = await intakeSubmissionImages(
-        candidates: selected,
-        existingDigests: selectedAssets.map((asset) => asset.digest),
-        availableCapacity: kMaximumSubmissionAssetCount - imageCount,
-        isCurrent: current,
-      );
-      if (!current() ||
-          inspected == null ||
-          session.capacityContext != capacity) {
-        return editorUnavailable();
-      }
-      if (inspected case Error<SubmissionImageIntakeResult>(:final error)) {
-        return Result.error(error);
-      }
-      final selection =
-          (inspected as Success<SubmissionImageIntakeResult>).value;
-      if (id == null) {
-        for (final candidate in selection.accepted) {
-          final admitted = session.acquire(
-            File(candidate.file.path),
-            digest: candidate.digest,
-            activation: token,
-            capacity: capacity,
-          );
-          if (!current()) return editorUnavailable();
-          if (admitted case Error<AdminSelectedAsset>(:final error)) {
-            return Result.error(error);
-          }
-        }
-      }
-      if (selection.fileError case final error?) return Result.error(error);
-      if (selection.oversizedNames.isNotEmpty) {
-        return Result.error(Exception('Una foto supera il limite di 10 MiB.'));
-      }
-      if (selection.rejectedForCapacityCount != 0) {
-        return Result.error(Exception('Hai raggiunto il limite di foto.'));
-      }
-      if (id == null || selection.accepted.isEmpty) {
-        return const Result.success(null);
-      }
-      final file = File(selection.accepted.single.file.path);
-      final task = _contentSubmissionRepository.uploadImageTask(
-        file,
-        identity: null,
-      );
-      _activeImageUploadTask = task;
-      try {
-        final upload = await task.result;
-        if (!current()) {
-          return editorUnavailable();
-        }
-        return await upload.asyncFlatMap((uploaded) async {
-          final persisted = await _repository.addAsset(id, uploaded);
-          if (!current()) {
-            return editorUnavailable();
-          }
-          return persisted.flatMap((asset) {
-            session.recordPhoto(asset);
-            if (!current()) return editorUnavailable();
-            _notifyListeners();
-            return const Result.success(null);
-          });
-        });
-      } finally {
-        if (identical(_activeImageUploadTask, task)) {
-          _activeImageUploadTask = null;
-        }
-      }
-    } on PlatformException catch (error) {
-      return current() ? Result.error(error) : editorUnavailable();
-    } finally {
-      if (identical(_nativePicker?.retired, abandoned)) _nativePicker = null;
-      if (!_obsolete(ownerGeneration)) _notifyListeners();
-    }
-  }
-
-  Future<Result<void>> _deleteAsset(int assetId, Exception? guard) async {
-    final ownerGeneration = _generation;
-    if (guard != null) return Result.error(guard);
-    final result = await _repository.deleteAsset(submissionId!, assetId);
-    return result.flatMap((_) {
-      if (_obsolete(ownerGeneration)) return editorUnavailable();
-      _editorSession.recordPhotoRemoval(assetId);
-      _notifyListeners();
-      return const Result.success(null);
-    });
-  }
+  int get imageCount => photos.count;
+  bool? get hasPhotoCapacity => photos.hasCapacity;
 
   int _notifyDepth = 0;
   bool _superDisposeQueued = false;
@@ -1713,10 +1398,9 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _auth.removeListener(_onAuthChanged);
-    _abandonPicker();
+    photos.abandonPicker();
     _editorSession.revoke();
-    _activeImageUploadTask?.cancel();
-    _activeImageUploadTask = null;
+    _upload.cancel();
     operations.dispose();
     if (_notifyDepth == 0) {
       super.dispose();

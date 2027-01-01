@@ -41,7 +41,7 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 
 - [x] 6.1 Extract `AdminEditorOperations`. Verify that the admission, execution record, revocation and disposal tests pass, and that no other class uses a command or a reservation directly.
 - [x] 6.2 Extract `AdminEditorFields`. Verify that the field, event time, coordinate and validation tests pass.
-- [ ] 6.3 Extract `AdminEditorPhotos` and `AdminEditorModeration`. Verify that the picker, upload cancellation, capacity, publication and rejection tests pass.
+- [x] 6.3 Extract `AdminEditorPhotos` and `AdminEditorModeration`. Verify that the picker, upload cancellation, capacity, publication and rejection tests pass.
 - [ ] 6.4 Extract `AdminEditorSave`. Divide its long function by step: write the fields, adopt or confirm them, send the photos, read again. Verify that the Save, recovery, live Save and server copy tests pass with unchanged assertions.
 - [ ] 6.5 Make the widgets call the parts, and move the tests to one file per part. Verify that the ViewModel has no method that only calls a part, that no part calls another except as design decision 6 allows, and that the production lines of the feature are fewer than before the change. Record both counts in the pull request.
 
