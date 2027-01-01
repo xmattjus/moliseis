@@ -53,6 +53,14 @@ jobs:
       - name: Build Android Debug APK
         run: flutter build apk --debug --no-pub
 
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: moliseis-debug-02473322
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
       # Policy: no Sentry profiling metadata, whatever its value; the SDK
       # applies io.sentry metadata even when Flutter initializes it. Other
       # Sentry entries are only listed. This is the Debug merged manifest, not
