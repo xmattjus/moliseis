@@ -55,22 +55,34 @@ void main() {
             fixture.expectWaiting(tester);
             expect(fixture.reads, [1]);
             // Earlier work excludes the operations of the new page as well.
-            if (work == EarlierWork.reject) {
-              expect(fixture.owner.canRequestReject, isFalse);
-              expect(fixture.owner.canRequestSave, isFalse);
-            }
+            final owner = fixture.owner;
+            expect(owner.canRequestReject, isFalse);
+            expect(owner.canRequestPromote, isFalse);
+            expect(owner.canRequestSave, isFalse);
 
             // The row current at settlement, not at opening, must be shown.
             fixture.harness.repository.getByIdResults[target] = Result.success(
               fixture.detail(target, name: 'Current $target'),
             );
+            // A private outcome never passes through the successor's state.
+            final published = <Object?>{};
+            void observe() => published.addAll([owner.status, owner.promotion]);
+
+            owner.addListener(observe);
             fixture.settle(work, outcome);
             await fixture.frames(tester);
+            owner.removeListener(observe);
 
+            expect(published, {null, AdminSubmissionStatus.pending});
             expect(fixture.reads, [1, target]);
             fixture
               ..expectShown(target, name: 'Current $target')
               ..expectReported(outcome);
+            if (work != EarlierWork.load) fixture.expectEnteredOnce(work);
+            expect(owner.rejectSnapshot.idle, isTrue);
+            expect(owner.promoteSnapshot.idle, isTrue);
+            expect(owner.canRequestPromote, isTrue);
+            expect(find.byType(SnackBar), findsNothing);
             await fixture.frames(tester);
             expect(fixture.reads, [1, target]);
           },
