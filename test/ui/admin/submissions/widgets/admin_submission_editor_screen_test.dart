@@ -1736,13 +1736,6 @@ void main() {
             editorSession: session,
             assetCount: assetCount,
           );
-          // An unsettled read makes the last known count unreliable.
-          if (readPending) expect(session.admitHydration(), isNotNull);
-          expect(
-            viewModel.hasPhotoCapacity,
-            readPending ? isNull : assetCount < kMaximumSubmissionAssetCount,
-          );
-          expect(viewModel.assets, hasLength(assetCount));
           repository.promoteResults
             ..clear()
             ..add(
@@ -1761,6 +1754,13 @@ void main() {
             ),
             isTrue,
           );
+          // An unsettled read makes the last known count unreliable.
+          if (readPending) expect(session.admitHydration(), isNotNull);
+          expect(
+            viewModel.hasPhotoCapacity,
+            readPending ? isNull : assetCount < kMaximumSubmissionAssetCount,
+          );
+          expect(viewModel.assets, hasLength(assetCount));
           await pumpCommandTurns(tester);
           await tester.pump();
 

@@ -395,9 +395,9 @@ void main() {
         );
         expect(shown.sessionId, owner.sessionId);
         expect(shown.attemptId, owner.saveExecutionId);
-        expect(owner.savePhase, AdminSavePhase.completed);
-        expect(owner.recoveryState, AdminEditorRecoveryState.none);
-        expect(owner.recoveryObservation, isNull);
+        expect(owner.saveProgress, AdminSaveProgress.completed);
+        expect(owner.block, isNull);
+        expect(owner.block?.comparison, isNull);
         return shown.attemptId!;
       }
 

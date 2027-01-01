@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
@@ -115,7 +116,7 @@ final class AdminEditorCommandHarness {
   }
 
   /// Leaves a comparison between a local name and a different remote one.
-  Future<AdminEditorRecoveryObservation> compare() async {
+  Future<AdminRemoteComparison> compare() async {
     owner.setName('Mine', activation: activation);
     repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Other'),
@@ -124,7 +125,7 @@ final class AdminEditorCommandHarness {
       admitted: owner.requestLoad(activation: activation),
     );
     expect(owner.loadSnapshot.hasFailure, isTrue);
-    return owner.recoveryObservation!;
+    return owner.block!.comparison!;
   }
 
   List<bool Function()> get requests => [

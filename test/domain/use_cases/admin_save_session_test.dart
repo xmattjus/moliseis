@@ -107,7 +107,7 @@ void main() {
         assets: [submissionCopy(1), submissionCopy(2)],
       );
       session.acceptHydration(token, observed, requireReconciliation: true);
-      final choice = session.captureRecoveryObservation(token)!;
+      final choice = session.state!.block!.comparison!;
       session.reconcile(choice, acceptRemote: false);
 
       expect(session.state!.current.name, 'mine');

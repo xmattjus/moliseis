@@ -1,5 +1,6 @@
 import 'dart:io' show File;
 
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
@@ -16,9 +17,10 @@ final class AdminEditorSessionState {
     required this.effective,
     this.remoteBaseline,
     this.hydrationPending = false,
-    this.hydrationError,
     this.acceptedRemoteRevision,
     this.detail,
+    this.block,
+    this.choiceDue = false,
     this.fieldRevision = 0,
     this.fieldWriteIntent,
     List<AdminSelectedAsset> assets = const [],
@@ -29,15 +31,31 @@ final class AdminEditorSessionState {
   final AdminEditorSnapshot effective;
   final AdminRemoteBaseline? remoteBaseline;
   final bool hydrationPending;
-  final Exception? hydrationError;
   final int? acceptedRemoteRevision;
 
   /// The last remote detail read, also when its fields were not accepted.
   /// Confirmed decisions and photo changes are part of it.
   final AdminSubmission? detail;
+
+  /// Why remote changes are not allowed, or null. Only the session writes it.
+  final AdminEditorBlock? block;
+
+  /// A choice between local and remote fields is due. It outlives a failed
+  /// read, which must not turn an undecided version into write authority.
+  final bool choiceDue;
   final int fieldRevision;
   final AdminFieldWriteIntent? fieldWriteIntent;
   final List<AdminSelectedAsset> assets;
+
+  /// Whether Save, photos and moderation must wait.
+  ///
+  /// An unresolved Create is not in the way of its own correction or replay.
+  bool get changesBlocked => switch (fieldWriteIntent?.kind) {
+    AdminFieldWriteKind.update => true,
+    AdminFieldWriteKind.create =>
+      block != null && block is! AdminEditorUnknownOutcome,
+    null => block != null,
+  };
 
   bool get hasDiscardableWork =>
       current != effective || fieldWriteIntent != null || assets.isNotEmpty;
@@ -50,9 +68,10 @@ final class AdminEditorSessionState {
     AdminEditorSnapshot? effective,
     Object? remoteBaseline = _unset,
     bool? hydrationPending,
-    Object? hydrationError = _unset,
     Object? acceptedRemoteRevision = _unset,
     AdminSubmission? detail,
+    Object? block = _unset,
+    bool? choiceDue,
     int? fieldRevision,
     Object? fieldWriteIntent = _unset,
     List<AdminSelectedAsset>? assets,
@@ -64,13 +83,12 @@ final class AdminEditorSessionState {
         ? this.remoteBaseline
         : remoteBaseline as AdminRemoteBaseline?,
     hydrationPending: hydrationPending ?? this.hydrationPending,
-    hydrationError: identical(hydrationError, _unset)
-        ? this.hydrationError
-        : hydrationError as Exception?,
     acceptedRemoteRevision: identical(acceptedRemoteRevision, _unset)
         ? this.acceptedRemoteRevision
         : acceptedRemoteRevision as int?,
     detail: detail ?? this.detail,
+    block: identical(block, _unset) ? this.block : block as AdminEditorBlock?,
+    choiceDue: choiceDue ?? this.choiceDue,
     fieldRevision: fieldRevision ?? this.fieldRevision,
     fieldWriteIntent: identical(fieldWriteIntent, _unset)
         ? this.fieldWriteIntent
@@ -105,20 +123,6 @@ final class AdminHydrationToken {
   final int revision;
 }
 
-/// One remote observation qualified against the exact local field revision.
-final class AdminRecoveryObservation {
-  AdminRecoveryObservation._(
-    this._session,
-    this._token,
-    this.baseline,
-    this.fieldRevision,
-  );
-  final AdminEditorSession _session;
-  final AdminHydrationToken _token;
-  final AdminRemoteBaseline baseline;
-  final int fieldRevision;
-}
-
 typedef AdminAssetCapacityContext = ({
   AdminEditorOwner owner,
   int generation,
@@ -134,13 +138,23 @@ typedef AdminAssetCapacityContext = ({
 final class AdminEditorSession {
   AdminEditorSession();
 
-  AdminEditorSessionState? _state;
+  AdminEditorSessionState? _value;
+  int _revision = 0;
   int _generation = 0;
   int _hydrationRevision = 0;
   AdminHydrationToken? _activeHydration;
   final Map<String, File> _filesByDigest = {};
 
+  AdminEditorSessionState? get _state => _value;
+  set _state(AdminEditorSessionState? value) {
+    _value = value;
+    _revision++;
+  }
+
   AdminEditorSessionState? get state => _state;
+
+  /// Changes with every fact of this session, to expire open confirmations.
+  int get revision => _revision;
   bool get hasPendingLocalWork => _state?.hydrationPending ?? true;
 
   Result<void> activate(AdminEditorOwner owner, {bool Function()? ownerValid}) {
@@ -196,8 +210,9 @@ final class AdminEditorSession {
       _state = _state!._copy(
         current: snapshot,
         fieldRevision: _state!.fieldRevision + 1,
+        block: _blockWithoutComparison,
       );
-      invalidateRecoveryObservations();
+      _activeHydration = null;
     }
     return const Result.success(null);
   }
@@ -223,26 +238,48 @@ final class AdminEditorSession {
         (_state!.owner.submissionId == null)) {
       return _unavailable();
     }
-    _state = _state!._copy(fieldWriteIntent: intent);
-    invalidateRecoveryObservations();
+    _state = _state!._copy(
+      fieldWriteIntent: intent,
+      // The permission to send the same Update again is used once.
+      block: intent.kind == AdminFieldWriteKind.update && _state!.block != null
+          ? const AdminEditorUnknownOutcome()
+          : _blockWithoutComparison,
+    );
+    _activeHydration = null;
     return const Result.success(null);
   }
 
+  /// Records why remote changes are not allowed.
+  void blockChanges(AdminEditorBlock reason) =>
+      _state = _state?._copy(block: reason);
+
+  /// Keeps a field write without a usable answer. [retryAllowed] never loses
+  /// what an earlier refusal of the same Create proved.
+  void leaveWriteUnknown({bool retryAllowed = false}) {
+    final previous = _state?.block;
+    blockChanges(
+      AdminEditorUnknownOutcome(
+        retryAllowed:
+            retryAllowed ||
+            previous is AdminEditorUnknownOutcome && previous.retryAllowed,
+      ),
+    );
+  }
+
+  /// Ends a refused write, which leaves [block] in place.
   Result<void> settleFieldWriteIntent({
     required AdminEditorActivation activation,
     required String attemptId,
     required AdminFieldWriteKind kind,
-    bool Function()? ownerValid,
+    AdminEditorBlock? block,
   }) {
-    if (ownerValid?.call() == false || !_validActivation(activation)) {
-      return _unavailable();
-    }
+    if (!_validActivation(activation)) return _unavailable();
     final intent = _state!.fieldWriteIntent;
     if (intent == null) return const Result.success(null);
     if (intent.attemptId != attemptId || intent.kind != kind) {
       return _unavailable('Field write settlement authority mismatch.');
     }
-    _state = _state!._copy(fieldWriteIntent: null);
+    _state = _state!._copy(fieldWriteIntent: null, block: block);
     return const Result.success(null);
   }
 
@@ -260,8 +297,11 @@ final class AdminEditorSession {
         replacement.attemptId == attemptId) {
       return _unavailable();
     }
-    _state = _state!._copy(fieldWriteIntent: replacement);
-    invalidateRecoveryObservations();
+    _state = _state!._copy(
+      fieldWriteIntent: replacement,
+      block: const AdminEditorUnknownOutcome(),
+    );
+    _activeHydration = null;
     return const Result.success(null);
   }
 
@@ -282,19 +322,19 @@ final class AdminEditorSession {
     }
     final state = _state!;
     final baseline = AdminRemoteBaseline.fromSubmission(detail);
+    final same = intent!.snapshot.sameRemoteProjection(baseline.snapshot);
     _activeHydration = null;
     _state = state._copy(
       fieldWriteIntent: null,
       remoteBaseline: baseline,
-      effective: intent!.snapshot.sameRemoteProjection(baseline.snapshot)
-          ? intent.snapshot
-          : baseline.snapshot,
+      effective: same ? intent.snapshot : baseline.snapshot,
+      block: _blockAfterWrite(same: same, status: detail.status),
+      choiceDue: !same || detail.status != AdminSubmissionStatus.pending,
       acceptedRemoteRevision: photosRead ? ++_hydrationRevision : null,
       detail: photosRead
           ? detail
           : detail.copyWith(assets: state.detail?.assets ?? const []),
       hydrationPending: false,
-      hydrationError: null,
     );
     return const Result.success(null);
   }
@@ -315,6 +355,7 @@ final class AdminEditorSession {
     }
     final state = _state!;
     final baseline = AdminRemoteBaseline.fromSubmission(detail);
+    final same = intent!.snapshot.sameRemoteProjection(baseline.snapshot);
     final newOwner = AdminEditorOwner(
       accountId: state.owner.accountId,
       sessionId: state.owner.sessionId,
@@ -327,13 +368,12 @@ final class AdminEditorSession {
       owner: newOwner,
       fieldWriteIntent: null,
       remoteBaseline: baseline,
-      effective: intent!.snapshot.sameRemoteProjection(baseline.snapshot)
-          ? intent.snapshot
-          : baseline.snapshot,
+      effective: same ? intent.snapshot : baseline.snapshot,
+      block: _blockAfterWrite(same: same, status: detail.status),
+      choiceDue: !same || detail.status != AdminSubmissionStatus.pending,
       acceptedRemoteRevision: ++_hydrationRevision,
       detail: detail,
       hydrationPending: false,
-      hydrationError: null,
       assets: state.assets
           .map(
             (asset) => _selectedAsset(newOwner, asset.digest, asset.progress),
@@ -342,6 +382,16 @@ final class AdminEditorSession {
     );
     return const Result.success(null);
   }
+
+  /// The server may keep other fields, or answer about a later status.
+  AdminEditorBlock? _blockAfterWrite({
+    required bool same,
+    required AdminSubmissionStatus status,
+  }) => status != AdminSubmissionStatus.pending
+      ? const AdminEditorRemoteFinal()
+      : same
+      ? null
+      : const AdminEditorRemoteChanged();
 
   /// Records a detail that is not a baseline for the fields yet.
   void observeDetail(AdminSubmission detail) =>
@@ -375,20 +425,24 @@ final class AdminEditorSession {
   }) {
     if (!_validActivation(activation)) return _unavailable();
     observeDetail(detail);
-    if (detail.assets.length > 5) return _unavailable();
     final baseline = AdminRemoteBaseline.fromSubmission(detail);
     final accepted = _state!.remoteBaseline;
-    if (accepted == null ||
+    if (detail.assets.length > 5 ||
+        accepted == null ||
         accepted.modifiedAtToken != baseline.modifiedAtToken ||
         accepted.status != baseline.status ||
         !accepted.snapshot.sameRemoteProjection(baseline.snapshot)) {
+      blockChanges(
+        baseline.status == AdminSubmissionStatus.pending
+            ? const AdminEditorRemoteChanged()
+            : const AdminEditorRemoteFinal(),
+      );
       return _unavailable('Remote context changed.');
     }
     _activeHydration = null;
     _state = _state!._copy(
       acceptedRemoteRevision: ++_hydrationRevision,
       hydrationPending: false,
-      hydrationError: null,
     );
     return const Result.success(null);
   }
@@ -452,79 +506,55 @@ final class AdminEditorSession {
     _activeHydration = token;
     _state = current._copy(
       hydrationPending: true,
-      hydrationError: null,
       acceptedRemoteRevision: null,
+      block: const AdminEditorUnread(),
     );
     return token;
   }
 
   bool _authoritative(AdminHydrationToken token) =>
-      identical(_activeHydration, token) &&
+      identical(_activeHydration, token) && _latest(token);
+
+  bool _latest(AdminHydrationToken token) =>
       _matches(token.owner, token.generation) &&
       token.revision == _hydrationRevision;
 
-  void invalidateRecoveryObservations() => _activeHydration = null;
+  /// An edit or a write makes the comparison obsolete, not the block.
+  AdminEditorBlock? get _blockWithoutComparison => switch (_state?.block) {
+    AdminEditorRemoteChanged() => const AdminEditorRemoteChanged(),
+    AdminEditorRemoteFinal() => const AdminEditorRemoteFinal(),
+    AdminEditorUnknownOutcome(:final retryAllowed) => AdminEditorUnknownOutcome(
+      retryAllowed: retryAllowed,
+    ),
+    final other => other,
+  };
 
-  AdminRecoveryObservation? captureRecoveryObservation(
-    AdminHydrationToken token,
-  ) {
-    final detail = _state?.detail;
-    if (!_authoritative(token) ||
-        _state!.hydrationPending ||
-        _state!.hydrationError != null ||
-        detail?.modifiedAtToken == null) {
-      return null;
-    }
-    return AdminRecoveryObservation._(
-      this,
-      token,
-      AdminRemoteBaseline.fromSubmission(detail!),
-      _state!.fieldRevision,
-    );
-  }
+  /// Whether [comparison] still describes these fields and the last read.
+  bool isComparisonCurrent(AdminRemoteComparison comparison) =>
+      identical(_state?.block?.comparison, comparison);
 
-  bool isRecoveryObservationCurrent(AdminRecoveryObservation? observation) =>
-      observation != null &&
-      identical(observation._session, this) &&
-      _authoritative(observation._token) &&
-      !_state!.hydrationPending &&
-      _state!.hydrationError == null &&
-      _state!.fieldRevision == observation.fieldRevision;
-
-  /// Qualifies one local choice against exactly the remote version reviewed.
+  /// Takes one side of the comparison shown, without saving anything.
   Result<void> reconcile(
-    AdminRecoveryObservation observation, {
+    AdminRemoteComparison comparison, {
     required bool acceptRemote,
-    bool Function()? ownerValid,
   }) {
-    if (ownerValid?.call() == false ||
-        !isRecoveryObservationCurrent(observation) ||
+    final remote = comparison.remote;
+    final pending = remote.status == AdminSubmissionStatus.pending;
+    if (!isComparisonCurrent(comparison) ||
         _state!.fieldWriteIntent != null ||
-        (!acceptRemote &&
-            observation.baseline.status != AdminSubmissionStatus.pending)) {
-      return _unavailable('Recovery observation is unavailable.');
+        (!acceptRemote && !pending)) {
+      return _unavailable('The comparison is obsolete.');
     }
-    final captured = _state!;
-    final same = _authoritative(observation._token);
-    final adoptFields =
-        acceptRemote && captured.fieldRevision == observation.fieldRevision;
-    if (same) _activeHydration = null;
-    _state = captured._copy(
-      current: adoptFields ? observation.baseline.snapshot : captured.current,
-      effective: observation.baseline.snapshot,
-      remoteBaseline: observation.baseline,
-      fieldRevision: captured.fieldRevision + (adoptFields ? 1 : 0),
-      acceptedRemoteRevision: same
-          ? observation._token.revision
-          : captured.acceptedRemoteRevision,
+    _state = _state!._copy(
+      current: acceptRemote ? remote.snapshot : null,
+      effective: remote.snapshot,
+      remoteBaseline: remote,
+      fieldRevision: _state!.fieldRevision + (acceptRemote ? 1 : 0),
+      acceptedRemoteRevision: _hydrationRevision,
+      block: pending ? null : const AdminEditorRemoteFinal(),
+      choiceDue: false,
     );
     return const Result.success(null);
-  }
-
-  void abandonHydration(AdminHydrationToken token) {
-    if (!_authoritative(token)) return;
-    _activeHydration = null;
-    _state = _state!._copy(hydrationPending: false);
   }
 
   /// Ends the pending mark of the read that [token] started.
@@ -533,61 +563,71 @@ final class AdminEditorSession {
   /// asks for, grants or removes that authority. Retired and older reads do
   /// not match and change nothing.
   void settleHydration(AdminHydrationToken token) {
-    if (!_matches(token.owner, token.generation) ||
-        token.revision != _hydrationRevision ||
-        !_state!.hydrationPending) {
-      return;
-    }
+    if (!_latest(token) || !_state!.hydrationPending) return;
     _state = _state!._copy(hydrationPending: false);
   }
 
+  /// Applies a read, or leaves it as a comparison when a choice is needed.
   Result<bool> acceptHydration(
     AdminHydrationToken token,
     AdminSubmission detail, {
     bool requireReconciliation = false,
-    bool Function()? ownerValid,
   }) {
-    if (ownerValid?.call() == false) {
-      abandonHydration(token);
-      return const Result.success(false);
-    }
     if (!_authoritative(token)) return const Result.success(false);
+    _activeHydration = null;
     if (detail.assets.length > 5) {
-      final error = Exception('Unavailable associated capacity.');
-      _state = _state!._copy(hydrationPending: false, hydrationError: error);
-      return Result.error(error);
+      _state = _state!._copy(hydrationPending: false);
+      return Result.error(Exception('Unavailable associated capacity.'));
     }
     final baseline = AdminRemoteBaseline.fromSubmission(detail);
-    observeDetail(detail);
-    final current = _state!;
-    final hasEdits = current.current != current.effective;
+    final previous = _state!;
+    final hasEdits = previous.current != previous.effective;
     final compatible =
-        current.remoteBaseline?.snapshot.sameRemoteProjection(
+        previous.remoteBaseline?.snapshot.sameRemoteProjection(
           baseline.snapshot,
         ) ==
         true;
-    if (requireReconciliation ||
-        (hasEdits && !compatible) ||
-        current.fieldWriteIntent != null) {
-      _state = current._copy(hydrationPending: false);
+    final choiceDue = requireReconciliation || previous.choiceDue;
+    final writePending = previous.fieldWriteIntent != null;
+    final finalized = detail.status != AdminSubmissionStatus.pending;
+    if (choiceDue || (hasEdits && !compatible) || writePending) {
+      final comparison = AdminRemoteComparison(
+        local: previous.current,
+        remote: baseline,
+      );
+      _state = previous._copy(
+        hydrationPending: false,
+        detail: detail,
+        block: finalized
+            ? AdminEditorRemoteFinal(comparison)
+            : writePending
+            ? AdminEditorUnknownOutcome(comparison: comparison)
+            : AdminEditorRemoteChanged(comparison),
+        choiceDue: choiceDue || !compatible,
+      );
       return const Result.success(false);
     }
-    _state = current._copy(
-      current: hasEdits ? current.current : baseline.snapshot,
-      effective: hasEdits && compatible ? current.effective : baseline.snapshot,
-      fieldRevision: current.fieldRevision + (hasEdits ? 0 : 1),
+    _state = previous._copy(
+      current: hasEdits ? null : baseline.snapshot,
+      effective: hasEdits ? null : baseline.snapshot,
+      fieldRevision: previous.fieldRevision + (hasEdits ? 0 : 1),
       remoteBaseline: baseline,
+      detail: detail,
       hydrationPending: false,
-      hydrationError: null,
       acceptedRemoteRevision: token.revision,
+      block: finalized ? const AdminEditorRemoteFinal() : null,
     );
-    _activeHydration = null;
     return const Result.success(true);
   }
 
-  Result<bool> rejectHydration(AdminHydrationToken token, Exception error) {
-    if (!_authoritative(token)) return const Result.success(false);
-    _state = _state!._copy(hydrationPending: false, hydrationError: error);
+  /// Ends the last read without a detail. Later edits do not change why.
+  Result<bool> rejectHydration(
+    AdminHydrationToken token,
+    AdminEditorBlock reason,
+  ) {
+    if (!_latest(token)) return const Result.success(false);
+    _activeHydration = null;
+    _state = _state!._copy(hydrationPending: false, block: reason);
     return const Result.success(true);
   }
 
@@ -603,12 +643,7 @@ final class AdminEditorSession {
       );
     }
     final detail = current.detail;
-    if (current.hydrationPending ||
-        current.hydrationError != null ||
-        current.acceptedRemoteRevision == null ||
-        detail == null) {
-      return null;
-    }
+    if (current.acceptedRemoteRevision == null || detail == null) return null;
     return (
       owner: current.owner,
       generation: _generation,

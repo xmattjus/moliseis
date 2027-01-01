@@ -98,11 +98,12 @@ void main() {
     });
   }
 
-  test('a reconciliation runs, publishes once and clears the Load result '
-      'without its id', () async {
+  test('a reconciliation runs, publishes once and ends the block '
+      'without a new Load', () async {
     await harness.initialize();
     final observation = await harness.compare();
     final loadId = owner.loadExecutionId;
+    expect(owner.block?.comparison, same(observation));
     final seen = <commands.CommandResult<void, Result<void>?>>[];
     int? firstId;
     owner.addListener(() {
@@ -123,7 +124,7 @@ void main() {
     expect(seen.last.completed, isTrue);
     expect(firstId, owner.reconcileExecutionId);
     expect(firstId, greaterThan(loadId!));
-    expect(owner.loadSnapshot.idle, isTrue);
+    expect(owner.block, isNull);
     expect(owner.loadExecutionId, loadId);
   });
 

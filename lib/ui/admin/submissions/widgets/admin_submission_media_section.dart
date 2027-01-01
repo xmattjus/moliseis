@@ -57,6 +57,14 @@ class AdminSubmissionMediaSection extends StatelessWidget {
             spacing: 8,
             children: [
               Text('${viewModel.imageCount} / $kMaximumSubmissionAssetCount'),
+              // The reply to an Update does not say which photos there are.
+              if (viewModel.hasPhotoCapacity == null &&
+                  !viewModel.changesBlocked &&
+                  !viewModel.operationRunning)
+                const Text(
+                  'Il numero di foto non è verificato. '
+                  'Salva di nuovo per aggiungerne altre.',
+                ),
               if (viewModel.selectedAssets.any(
                 viewModel.isSelectedAssociationUnavailable,
               ))
@@ -102,18 +110,20 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                       ),
                       removeButtonSize: 48,
                       showRemoveIcon: status == AdminSubmissionStatus.pending,
-                      onRemove: !viewModel.canRequestDeleteAsset
+                      onRemove:
+                          viewModel.changesBlocked ||
+                              !viewModel.canRequestDeleteAsset
                           ? null
                           : () => onRemoveAsset(asset.id),
                     ),
                   ),
                   if ((!viewModel.isEditMode ||
                           status == AdminSubmissionStatus.pending) &&
-                      viewModel.imageCount < kMaximumSubmissionAssetCount &&
+                      viewModel.hasPhotoCapacity == true &&
                       viewModel.canRequestAddAsset)
                     ContentSubmissionAddAssetButton(
                       key: const ValueKey<String>('admin_submission_add_asset'),
-                      onPressed: !viewModel.canRequestAddAsset ? null : onAdd,
+                      onPressed: onAdd,
                     ),
                   if (viewModel.operationRunning)
                     const Padding(

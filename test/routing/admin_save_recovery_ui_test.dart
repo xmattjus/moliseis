@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_save_progress_screen.dart';
 import 'package:moliseis/utils/result.dart';
@@ -205,7 +204,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('admin_recovery_reload')));
       await tester.pumpAndSettle();
       expect(harness.repository.getByIdIds.length, reads + 1);
-      expect(harness.owner.recoveryState, AdminEditorRecoveryState.none);
+      expect(harness.owner.block, isNull);
       expect(harness.repository.updateIds, isEmpty);
       expect(tester.takeException(), isNull);
     }, disposeOwners: () => harness.dispose());
@@ -300,7 +299,7 @@ void main() {
     );
     harness.owner.requestLoad(activation: harness.owner.activation);
     await tester.pumpAndSettle();
-    final observation = harness.owner.recoveryObservation!;
+    final observation = harness.owner.block!.comparison!;
     harness.owner.requestReconcile(
       observation,
       acceptRemote: true,

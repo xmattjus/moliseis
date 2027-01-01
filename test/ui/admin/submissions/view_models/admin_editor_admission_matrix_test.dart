@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
 
@@ -10,7 +10,7 @@ import '../../../../support/fake_repositories.dart';
 /// comparison, given as [observation], has something to reconcile.
 void expectExclusive(
   AdminEditorCommandHarness harness, [
-  AdminEditorRecoveryObservation? observation,
+  AdminRemoteComparison? observation,
 ]) {
   final owner = harness.owner;
   final ids = [...harness.executionIds, owner.reconcileExecutionId];

@@ -44,8 +44,11 @@ const _unknown =
     'L’esito del salvataggio precedente è ancora da verificare. '
     'Le modifiche locali sono conservate: verifica l’esito remoto '
     'prima di un nuovo salvataggio.';
+const _uncounted =
+    'Il numero di foto non è verificato. '
+    'Salva di nuovo per aggiungerne altre.';
 const _messages = <String>[
-  _unread, _unreadAfterSave, _compare, _changed, _final, //
+  _uncounted, _unread, _unreadAfterSave, _compare, _changed, _final, //
   _missing, _denied, _unusable, _unknown,
 ];
 
@@ -142,6 +145,23 @@ Future<void> _createWithPhoto(
   arrange?.call();
   if (read != null) probe.answerRead(read);
   await probe.tap(_create);
+}
+
+/// Saved fields, then other saved fields, with one photo still to send.
+Future<void> _updateWithRefusedPhoto(AdminEditorBlockProbe probe) async {
+  await _createWithPhoto(
+    probe,
+    arrange: () => probe.remote.addAssetResult = refusedAssociation(
+      503,
+      'ASSET_COPY_UNAVAILABLE',
+    ),
+  );
+  await probe.tap('Torna all’editor');
+  await probe.type(AdminEditorBlockProbe.typed);
+  probe.remote.updateResult = Result.success(
+    probe.submission(name: AdminEditorBlockProbe.typed),
+  );
+  await probe.tap(_update);
 }
 
 final Map<String, _Row> _rows = {
@@ -772,26 +792,24 @@ final Map<String, _Row> _rows = {
     photos: true,
     reject: true,
   ),
+  // The reply to an Update does not prove which photos the submission has.
+  'new fields are saved and a photo is refused for now': (
+    reach: _updateWithRefusedPhoto,
+    progress: (_partial, const {_again}),
+    message: _uncounted,
+    steps: const {_resume},
+    save: true,
+    photos: false,
+    reject: false,
+  ),
   'a retry after new fields and a photo refused for now': (
     reach: (probe) async {
-      await _createWithPhoto(
-        probe,
-        arrange: () => probe.remote.addAssetResult = refusedAssociation(
-          503,
-          'ASSET_COPY_UNAVAILABLE',
-        ),
-      );
-      await probe.tap('Torna all’editor');
-      await probe.type(AdminEditorBlockProbe.typed);
-      probe.remote.updateResult = Result.success(
-        probe.submission(name: AdminEditorBlockProbe.typed),
-      );
+      await _updateWithRefusedPhoto(probe);
       probe.answerRead(
         Result.success(
           probe.submission(name: AdminEditorBlockProbe.typed, photos: 1),
         ),
       );
-      await probe.tap(_update);
       probe.remote.addAssetResult = Result.success(submissionCopy(1));
       await probe.tap(_again);
     },

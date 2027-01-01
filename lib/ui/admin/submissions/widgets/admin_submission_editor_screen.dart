@@ -4,6 +4,7 @@ import 'package:command_it/command_it.dart' as commands;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
@@ -746,30 +747,36 @@ class _AdminSubmissionEditorScreenState
     if (execution != null) widget.onSaveAdmitted(activation, execution);
   }
 
-  String _recoveryMessage(AdminEditorRecoveryState state) => switch (state) {
-    AdminEditorRecoveryState.conflict =>
+  String _blockMessage(AdminEditorBlock block) => switch (block) {
+    AdminEditorRemoteChanged(comparison: null) =>
+      'Il contributo remoto è cambiato. Le modifiche locali sono conservate. '
+          'Ricarica lo stato remoto prima di proseguire.',
+    AdminEditorRemoteChanged() =>
       'Il contributo remoto è cambiato. Le modifiche locali sono conservate. '
           'Confronta le versioni prima di proseguire.',
-    AdminEditorRecoveryState.finalized =>
+    AdminEditorRemoteFinal() =>
       'Il contributo non è più in attesa. '
           'Puoi consultarlo o tornare alla lista.',
-    AdminEditorRecoveryState.missing =>
+    AdminEditorRemoteMissing() =>
       'Il contributo remoto non è disponibile. '
           'I campi restano disponibili nell’editor. '
           'Puoi verificarne di nuovo lo stato o tornare alla lista.',
-    AdminEditorRecoveryState.denied =>
+    AdminEditorAccessDenied() =>
       'Accesso al contributo non autorizzato. Il salvataggio remoto è sospeso. '
           'Verifica l’accesso prima di riprovare; '
           'i campi restano disponibili nell’editor.',
-    AdminEditorRecoveryState.incompatible =>
+    AdminEditorDetailUnusable() =>
       'La versione remota non è utilizzabile. '
           'Nessun campo locale è stato sostituito. '
           'Puoi riprovare o tornare alla lista.',
-    AdminEditorRecoveryState.unresolvedIntent =>
+    AdminEditorUnknownOutcome() =>
       'L’esito del salvataggio precedente è ancora da verificare. '
           'Le modifiche locali sono conservate: verifica l’esito remoto '
           'prima di un nuovo salvataggio.',
-    AdminEditorRecoveryState.none || AdminEditorRecoveryState.retryable =>
+    AdminEditorUnread(afterSave: true) =>
+      'Salvataggio parziale. Il lavoro incompleto resta nell’editor. '
+          'Ricarica lo stato remoto prima di proseguire.',
+    AdminEditorUnread() =>
       'Impossibile caricare il contributo. '
           'I campi restano disponibili nell’editor. '
           'Puoi riprovare o tornare alla lista.',
@@ -824,18 +831,19 @@ class _AdminSubmissionEditorScreenState
     bool scrollAll = false,
   }) {
     final pending = viewModel.status == AdminSubmissionStatus.pending;
-    final recovery =
-        viewModel.recoveryState != AdminEditorRecoveryState.none ||
-        viewModel.loadSnapshot.hasFailure ||
-        viewModel.canResumeCapturedSave ||
-        viewModel.canRequestSaveReadBack ||
-        viewModel.canRefreshSaveAuthority;
+    final block = viewModel.block;
+    final recovery = block != null || viewModel.canResumeCapturedSave;
+    // A new submission has nothing to read, an unknown Save has its own check.
+    final mustReload =
+        block != null && viewModel.isEditMode && !viewModel.hasPendingWrite;
     final recoverySummary = viewModel.canResumeCapturedSave
         ? 'Puoi riprendere il salvataggio acquisito. '
               'Le modifiche successive restano conservate.'
-        : viewModel.canRefreshSaveAuthority
+        : mustReload && viewModel.canRequestLoad
         ? 'Ricarica lo stato remoto prima di proseguire.'
-        : _recoveryMessage(viewModel.recoveryState);
+        : block == null
+        ? null
+        : _blockMessage(block);
     final finalized =
         viewModel.status == AdminSubmissionStatus.accepted ||
         viewModel.status == AdminSubmissionStatus.rejected;
@@ -853,6 +861,7 @@ class _AdminSubmissionEditorScreenState
     final publish = FilledButton.tonal(
       onPressed:
           viewModel.isDirty ||
+              viewModel.changesBlocked ||
               !viewModel.canRequestPromote ||
               !viewModel.hasPublishableCategory
           ? null
@@ -880,22 +889,7 @@ class _AdminSubmissionEditorScreenState
               viewModel.requestSaveReadBack(activation: activation),
           child: const Text('Verifica esito remoto'),
         ),
-
-      if (viewModel.canRefreshSaveAuthority)
-        TextButton(
-          key: const ValueKey('admin_recovery_reload'),
-          onPressed: () => _request(
-            viewModel,
-            () => viewModel.requestLoad(
-              activation: activation,
-              ownerValid: () => _owns(viewModel),
-            ),
-          ),
-          child: const Text('Ricarica stato remoto'),
-        ),
-      if ((viewModel.recoveryState != AdminEditorRecoveryState.none ||
-              viewModel.loadSnapshot.hasFailure) &&
-          !viewModel.canRefreshSaveAuthority)
+      if (block != null && viewModel.isEditMode)
         TextButton(
           key: const ValueKey('admin_recovery_reload'),
           onPressed: !viewModel.canRequestLoad
@@ -907,10 +901,9 @@ class _AdminSubmissionEditorScreenState
                     ownerValid: () => _owns(viewModel),
                   ),
                 ),
-          child: const Text('Riprova'),
+          child: Text(mustReload ? 'Ricarica stato remoto' : 'Riprova'),
         ),
-      if (viewModel.recoveryState != AdminEditorRecoveryState.none ||
-          viewModel.loadSnapshot.hasFailure)
+      if (block != null)
         TextButton(
           key: const ValueKey('admin_recovery_return'),
           onPressed: () {
@@ -942,7 +935,10 @@ class _AdminSubmissionEditorScreenState
         if (!identical(primary, publish)) actions.add(publish);
         actions.add(
           FilledButton.tonal(
-            onPressed: viewModel.isDirty || !viewModel.canRequestReject
+            onPressed:
+                viewModel.isDirty ||
+                    viewModel.changesBlocked ||
+                    !viewModel.canRequestReject
                 ? null
                 : () => unawaited(_confirmReject(viewModel)),
             child: const Text('Rifiuta'),
@@ -961,7 +957,7 @@ class _AdminSubmissionEditorScreenState
       actions.addAll(recoveryActions);
     }
     final guidance = <Widget>[
-      if (recovery) Text(recoverySummary),
+      if (recoverySummary != null) Text(recoverySummary),
       if (pending && viewModel.isDirty)
         const Text(
           'Salva le modifiche prima di moderare. Il salvataggio non pubblica.',
@@ -1020,7 +1016,7 @@ class _AdminSubmissionEditorScreenState
         if (!_owns(viewModel)) return const SizedBox.shrink();
         final activation = viewModel.activation;
         final status = viewModel.status;
-        final observation = viewModel.recoveryObservation;
+        final block = viewModel.block;
 
         if (viewModel.isEditMode &&
             viewModel.loading &&
@@ -1064,28 +1060,26 @@ class _AdminSubmissionEditorScreenState
                         _ => null,
                       },
                     ),
-                    if (viewModel.recoveryState !=
-                            AdminEditorRecoveryState.none ||
-                        viewModel.loadSnapshot.hasFailure)
+                    if (block != null)
                       Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Text(_recoveryMessage(viewModel.recoveryState)),
+                        child: Text(_blockMessage(block)),
                       ),
-                    if (observation != null)
+                    if (block?.comparison case final comparison?)
                       AdminSubmissionRecoveryPanel(
-                        local: observation.localSnapshot,
-                        remote: observation.remoteSnapshot,
-                        status: observation.detail.status,
+                        local: comparison.local,
+                        remote: comparison.remote.snapshot,
+                        status: comparison.remote.status,
                         onAccept:
                             !viewModel.canReconcile(
-                              observation,
+                              comparison,
                               acceptRemote: true,
                             )
                             ? null
                             : () => _request(
                                 viewModel,
                                 () => viewModel.requestReconcile(
-                                  observation,
+                                  comparison,
                                   acceptRemote: true,
                                   activation: activation,
                                   ownerValid: () => _owns(viewModel),
@@ -1093,14 +1087,14 @@ class _AdminSubmissionEditorScreenState
                               ),
                         onKeep:
                             !viewModel.canReconcile(
-                              observation,
+                              comparison,
                               acceptRemote: false,
                             )
                             ? null
                             : () => _request(
                                 viewModel,
                                 () => viewModel.requestReconcile(
-                                  observation,
+                                  comparison,
                                   acceptRemote: false,
                                   activation: activation,
                                   ownerValid: () => _owns(viewModel),

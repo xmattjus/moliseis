@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_editor_snapshot.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
@@ -59,8 +60,6 @@ void main() {
         AdminEditorSnapshot(name: 'typed'),
         activation: session.captureActivation()!,
       );
-      // The edit revoked the observation, so abandoning it changes nothing.
-      session.abandonHydration(read);
       expect(session.state!.hydrationPending, isTrue);
       session.settleHydration(read);
       expect(session.state!.hydrationPending, isFalse);
@@ -74,8 +73,8 @@ void main() {
       session
         ..acceptHydration(read, _remote('remote'), requireReconciliation: true)
         ..settleHydration(read);
-      final observation = session.captureRecoveryObservation(read);
-      expect(session.isRecoveryObservationCurrent(observation), isTrue);
+      final observation = session.state!.block!.comparison;
+      expect(session.isComparisonCurrent(observation!), isTrue);
     });
 
     test('older and retired reads cannot end a current one', () {
@@ -249,8 +248,8 @@ void main() {
           ),
           const Result<bool>.success(false),
         );
-        final observation = session.captureRecoveryObservation(token)!;
-        expect(session.isRecoveryObservationCurrent(observation), isTrue);
+        final observation = session.state!.block!.comparison!;
+        expect(session.isComparisonCurrent(observation), isTrue);
         expect(
           session.reconcile(observation, acceptRemote: false),
           isA<Success<void>>(),
@@ -258,7 +257,7 @@ void main() {
         expect(session.state!.current.name, 'local');
         expect(session.state!.effective.name, 'server');
         expect(session.capacityContext!.associatedCount, 3);
-        expect(session.isRecoveryObservationCurrent(observation), isFalse);
+        expect(session.isComparisonCurrent(observation), isFalse);
       },
     );
 
@@ -277,7 +276,7 @@ void main() {
           _remote('server', photos: 1),
           requireReconciliation: true,
         );
-        final observation = session.captureRecoveryObservation(token)!;
+        final observation = session.state!.block!.comparison!;
         expect(
           session.reconcile(observation, acceptRemote: true),
           isA<Success<void>>(),
@@ -308,12 +307,12 @@ void main() {
           _remote('remote', photos: 1),
           requireReconciliation: true,
         );
-        final observation = session.captureRecoveryObservation(current)!;
+        final observation = session.state!.block!.comparison!;
         session.setSnapshot(
           AdminEditorSnapshot(name: 'edited'),
           activation: activation,
         );
-        expect(session.isRecoveryObservationCurrent(observation), isFalse);
+        expect(session.isComparisonCurrent(observation), isFalse);
         expect(
           session.reconcile(observation, acceptRemote: false),
           isA<Error<void>>(),
@@ -325,7 +324,7 @@ void main() {
       final session = AdminEditorSession()..activate(_owner(submissionId: 7));
       final failed = session.admitHydration()!;
       expect(
-        session.rejectHydration(failed, Exception('offline')),
+        session.rejectHydration(failed, const AdminEditorUnread()),
         const Result<bool>.success(true),
       );
       expect(session.capacityContext, isNull);

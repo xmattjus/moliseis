@@ -128,7 +128,7 @@ void main() {
     );
     expect(owner.requestLoad(activation: owner.activation), isTrue);
     await fixture.frames(tester);
-    final observation = owner.recoveryObservation;
+    final observation = owner.block?.comparison;
     expect(observation, isNotNull);
     expect(owner.canRequestExit, isTrue);
     expect(

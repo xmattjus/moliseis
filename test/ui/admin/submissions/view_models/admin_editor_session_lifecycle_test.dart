@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
@@ -17,6 +18,7 @@ import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
+import '../../../../support/submission_image_fixtures.dart';
 
 void main() {
   late FakeAdminContentSubmissionRepository remote;
@@ -113,7 +115,7 @@ void main() {
     expect(remote.createInputs, hasLength(1));
     expect(remote.updateIds, [1]);
     expect(remote.updateExpectedModifiedAt, [token]);
-    expect(editor.savePhase, AdminSavePhase.completed);
+    expect(editor.saveProgress, AdminSaveProgress.completed);
   });
 
   test('server normalization retains raw live editor values', () async {
@@ -134,7 +136,7 @@ void main() {
     await settleEditorRequest(
       admitted: editor.requestSave(activation: activation),
     );
-    expect(editor.savePhase, AdminSavePhase.completed);
+    expect(editor.saveProgress, AdminSaveProgress.completed);
     expect(editor.isDirty, isFalse);
     expect(editor.hasDiscardableWork, isFalse);
     expect(editor.category, isNull);
@@ -153,11 +155,47 @@ void main() {
     editor.setName('B', activation: activation);
     reply.completeError(StateError('unexpected transport failure'));
     await settleEditorRequest(admitted: true);
-    expect(editor.savePhase, AdminSavePhase.unknownOutcome);
+    expect(editor.block, isA<AdminEditorUnknownOutcome>());
     expect(editor.name, 'B');
     expect(editor.hasDiscardableWork, isTrue);
     expect(editor.canRequestSave, isFalse);
     expect(editor.canRequestSaveReadBack, isTrue);
+  });
+
+  // The database refuses a sixth photo, so only a broken reply gets here.
+  test('a Create reply that cannot be adopted is an unknown outcome', () async {
+    editor.activate(accountId: account);
+    final activation = editor.activation;
+    final clientId = editor.sessionId;
+    editor
+      ..setName('A', activation: activation)
+      ..setCity('Campobasso', activation: activation)
+      ..setCategory(ContentCategory.history, activation: activation);
+    AdminSubmission created(int photos) => sampleAdminSubmission(
+      name: 'A',
+      description: null,
+      modifiedAtToken: token,
+      assets: [for (var id = 1; id <= photos; id++) submissionCopy(id)],
+    );
+    remote.createResult = Result.success(created(6));
+    await settleEditorRequest(
+      admitted: editor.requestSave(activation: activation),
+    );
+    expect(editor.block, isA<AdminEditorUnknownOutcome>());
+    expect(editor.submissionId, isNull);
+    expect(editor.name, 'A');
+
+    remote.createResult = Result.success(created(5));
+    remote.getByIdResults[1] = remote.createResult;
+    await settleEditorRequest(
+      admitted: editor.requestSave(
+        activation: activation,
+        resumeCaptured: true,
+      ),
+    );
+    expect(editor.submissionId, 1);
+    expect(editor.saveProgress, AdminSaveProgress.completed);
+    expect(remote.createClientSubmissionIds, [clientId, clientId]);
   });
 
   test('entered Save cannot publish after its owner is revoked', () async {
@@ -256,7 +294,7 @@ void main() {
       );
       var revoked = false;
       editor.addListener(() {
-        if (!revoked && editor.savePhase == AdminSavePhase.fields) {
+        if (!revoked && editor.saveProgress == AdminSaveProgress.fields) {
           revoked = true;
           editor.revoke();
         }
@@ -429,7 +467,7 @@ void main() {
         response.complete(detail(compatible ? 'Original' : 'Other'));
         await settleEditorRequest(admitted: admitted);
         expect(editor.loadSnapshot.completed, compatible);
-        expect(editor.recoveryObservation != null, !compatible);
+        expect(editor.block?.comparison != null, !compatible);
         expect(editor.canRequestSave, compatible);
         expectUnsaved('Mine');
       });
@@ -496,7 +534,7 @@ void main() {
         expect(editor.hasLoadedDetail, isFalse);
         expect(editor.loadSnapshot.data, isNull);
         expect(editor.loadExecutionId, isNull);
-        expect(editor.recoveryState, AdminEditorRecoveryState.none);
+        expect(editor.block, isNull);
       });
     }
   });

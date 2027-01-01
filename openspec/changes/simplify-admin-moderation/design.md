@@ -119,7 +119,17 @@ Two facts stay separate on purpose. A comparison that was required must survive 
 
 The message of the Save progress comes from the block first and from the progress second. "Conflict" and "unknown outcome" are therefore no longer stored twice.
 
-`confirmedFields` covers a remote confirmation that the session refuses to record. It is removed if the tests of task 5.3 show that no supported path reaches it. Otherwise it becomes a case of the unknown write.
+`confirmedFields` covered a remote confirmation that the session refuses to record. The test of task 5.3 reaches it only with a Create reply that has a sixth photo, which the database refuses to store, or no valid ID. The field is removed: such a reply is an unknown outcome, and the retry sends the same client UUID, so it cannot create a second submission.
+
+What the implementation decided:
+
+- The comparison is part of the block and has no other copy. An edit or a new read ends it. The block stays and asks for a reload instead of a comparison that is not there.
+- The editor message comes from the block alone. Only the failed read after a Save needs the progress, so that case carries "the fields are saved" itself.
+- Publish, Reject, Add and Delete photo are not offered while their request would be refused.
+- A new submission has nothing to read, so it never offers a reload that does nothing.
+- The reply to an Update does not prove which photos the submission has. If a photo then fails, the count stays unverified. The editor says so, and the next Save reads it.
+- A Save can now be retried in that state. Before, it required a verified photo count that only a completed Save could give, so the retry was refused forever.
+- One message changes outside the table: an imported submission whose unknown Update had no start date, read back at the same version, now says that the detail is not usable. The editor cannot send such an Update.
 
 ### 8. The tests move with their part
 

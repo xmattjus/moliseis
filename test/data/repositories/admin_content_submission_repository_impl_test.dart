@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_repository_impl.dart';
 import 'package:moliseis/data/services/supabase_auth_admission.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_input.dart';
@@ -184,8 +185,8 @@ void main() {
           expect(local.session.state, isNull);
           return;
         }
-        expect(editor.savePhase, AdminSavePhase.failed);
-        expect(editor.recoveryState, AdminEditorRecoveryState.retryable);
+        expect(editor.saveProgress, AdminSaveProgress.failed);
+        expect(editor.block, isA<AdminEditorUnread>());
         expect(
           editor.saveSnapshot.data,
           isA<Error<void>>().having(
@@ -210,7 +211,7 @@ void main() {
         expect(editor.requestLoad(activation: editor.activation), isTrue);
         await untilSettled(() => editor.loading);
         expect(editor.name, 'Newer B');
-        expect(editor.recoveryObservation, isNull);
+        expect(editor.block?.comparison, isNull);
         expect(editor.canRequestSave, isTrue);
         final updatedDetail = {
           ...submission,
@@ -222,7 +223,7 @@ void main() {
           ..queueJson({'submission': updatedDetail});
         expect(editor.requestSave(activation: editor.activation), isTrue);
         await untilSettled(() => editor.isSaveRunning);
-        expect(editor.savePhase, AdminSavePhase.completed);
+        expect(editor.saveProgress, AdminSaveProgress.completed);
         expect(httpClient.requests, hasLength(4));
         final updated = httpClient.requests[2].body! as Map;
         expect(updated['operation'], 'update');

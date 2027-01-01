@@ -6,6 +6,7 @@ import 'dart:ui' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
@@ -131,7 +132,7 @@ void main() {
               ? editor.requestSaveReadBack(activation: editor.activation)
               : editor.requestLoad(activation: editor.activation),
         );
-        final observation = editor.recoveryObservation!;
+        final observation = editor.block!.comparison!;
         expect(editor.canRequestSave, isFalse);
         final before = remote.updateIds.length;
         await settleEditorRequest(
@@ -169,7 +170,7 @@ void main() {
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: editor.activation),
       );
-      final obsolete = editor.recoveryObservation!;
+      final obsolete = editor.block!.comparison!;
       remote.getByIdResults[1] = Result.error(Exception('offline'));
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: editor.activation),
@@ -192,7 +193,7 @@ void main() {
       expect(editor.name, 'My fields');
       await settleEditorRequest(
         admitted: editor.requestReconcile(
-          editor.recoveryObservation!,
+          editor.block!.comparison!,
           acceptRemote: true,
           activation: editor.activation,
         ),
@@ -308,7 +309,7 @@ void main() {
           resumeCaptured: true,
         ),
       );
-      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(editor.saveProgress, AdminSaveProgress.completed);
       expect(editor.name, 'Edited B');
       expect(editor.hasDiscardableWork, isTrue);
       expect(content.uploadedImages.single.path, first.path);
@@ -336,7 +337,7 @@ void main() {
       await settleEditorRequest(
         admitted: editor.requestSaveReadBack(activation: editor.activation),
       );
-      expect(editor.savePhase, AdminSavePhase.unknownOutcome);
+      expect(editor.block, isA<AdminEditorUnknownOutcome>());
       expect(editor.canRequestSave, isFalse);
       expect(editor.canResumeCapturedSave, isTrue);
       expect(remote.updateExpectedModifiedAt, [_v1]);
@@ -353,7 +354,7 @@ void main() {
       expect(editor.canRequestSave, isFalse);
       expect(editor.canResumeCapturedSave, isFalse);
       expect(editor.name, 'Admitted');
-      expect(editor.recoveryState, AdminEditorRecoveryState.finalized);
+      expect(editor.block, isA<AdminEditorRemoteFinal>());
       expect(remote.updateExpectedModifiedAt, [_v1]);
     },
   );
@@ -697,7 +698,7 @@ void main() {
       remote.addAssetResult = Result.success(submissionCopy(1));
       remote.getByIdResults[1] = Result.error(Exception('offline'));
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.saveProgress, AdminSaveProgress.partial);
       expect(editor.assets, [submissionCopy(1)]);
 
       copies.readBack([submissionCopy(1)]);
@@ -747,8 +748,12 @@ void main() {
         remote.updateResult = remote.getByIdResults[1]!;
         await copies.save();
         expect(
-          editor.savePhase,
-          observed ? AdminSavePhase.completed : AdminSavePhase.conflict,
+          editor.saveProgress,
+          observed ? AdminSaveProgress.completed : AdminSaveProgress.partial,
+        );
+        expect(
+          editor.block,
+          observed ? isNull : isA<AdminEditorRemoteChanged>(),
         );
         expect(content.uploadedImages, isEmpty);
         expect(remote.addAssetCalls, isEmpty);
@@ -776,7 +781,7 @@ void main() {
         submissionCopy(3),
       ]);
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(editor.saveProgress, AdminSaveProgress.completed);
       expect(content.uploadedImages.map((file) => file.path), [
         photos[0].path,
         photos[1].path,
@@ -806,7 +811,7 @@ void main() {
         refusedAssociation(409, 'ASSET_UNAVAILABLE'),
       ]);
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.saveProgress, AdminSaveProgress.partial);
       expect(editor.saveSnapshot.hasFailure, isTrue);
       expect(content.uploadedImages, hasLength(2));
       expect(remote.addAssetCalls, hasLength(2));
@@ -821,7 +826,7 @@ void main() {
       ]);
       copies.readBack([submissionCopy(1)]);
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(editor.saveProgress, AdminSaveProgress.completed);
       expect(content.uploadedImages, hasLength(3));
       expect(remote.addAssetCalls.last, (1, submissionUpload(3)));
       expect(editor.assets, [submissionCopy(1)]);
@@ -834,7 +839,7 @@ void main() {
         refusedAssociation(503, 'ASSET_COPY_UNAVAILABLE'),
       );
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.saveProgress, AdminSaveProgress.partial);
       expect(
         editor.selectedAssets.single.progress?.upload,
         submissionUpload(1),
@@ -844,7 +849,7 @@ void main() {
       remote.addAssetResults.add(Result.success(submissionCopy(1)));
       copies.readBack([submissionCopy(1)]);
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.completed);
+      expect(editor.saveProgress, AdminSaveProgress.completed);
       expect(content.uploadedImages, hasLength(1));
       expect(remote.addAssetCalls, [
         (1, submissionUpload(1)),
@@ -898,7 +903,7 @@ void main() {
       await copies.openCreateWithPhotos([files.createPng()]);
       content.uploadImageTaskResult = refused;
       await copies.save();
-      expect(editor.savePhase, AdminSavePhase.partialFailure);
+      expect(editor.saveProgress, AdminSaveProgress.partial);
       expect(editor.selectedAssets.single.progress, isNull);
       expect(remote.addAssetCalls, isEmpty);
 
