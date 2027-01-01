@@ -367,8 +367,14 @@ void main() {
       await settleEditorRequest(
         admitted: vm.requestLoad(activation: vm.activation),
       );
-      final updates = <(bool explained, bool blocked)>[];
-      vm.addListener(() => updates.add((vm.block != null, vm.changesBlocked)));
+      final updates = <(bool explained, bool blocked, bool canSave)>[];
+      vm.addListener(
+        () => updates.add((
+          vm.block != null,
+          vm.changesBlocked,
+          vm.save.canRequest,
+        )),
+      );
       await settleEditorRequest(
         admitted: vm.requestReconcile(
           vm.block!.comparison!,
@@ -376,7 +382,12 @@ void main() {
           activation: vm.activation,
         ),
       );
-      expect(updates.toSet(), {(true, true), (false, false)});
+      // The choice itself keeps its reservation for one more update.
+      expect(updates, [
+        (true, true, false),
+        (false, false, false),
+        (false, false, true),
+      ]);
     });
 
     test('Accept then no-op Save skips field Update', () async {
