@@ -14,7 +14,10 @@ names the account that owns the submissions.
 
 The job runs at 22:00 and 23:00 UTC, to cover daylight saving time. With
 `mode = scheduled` the function works only in the run that falls between 00:00
-and 00:59 in Rome, and skips the other. A missed day is recovered by the next one.
+and 00:59 in Rome, and skips the other. Production allows up to five new
+submissions per run. Known events do not count toward this limit. A missed
+run or a reached limit can leave events for a later run if the source still
+lists them.
 
 **Activate or update.** Run it as the privileged database role that schedules
 jobs. A job with the same name replaces the one of the same role, and the guard
@@ -57,7 +60,7 @@ select cron.schedule_in_database(
       body := jsonb_build_object(
         'source', 'eventimolise',
         'dry_run', false,
-        'limit', 20,
+        'limit', 5,
         'mode', 'scheduled'
       ),
       timeout_milliseconds := 120000
@@ -71,11 +74,13 @@ select cron.schedule_in_database(
 commit;
 ```
 
-**Check.** Exactly one active job, with the schedule `0 22,23 * * *`:
+**Check.** Expect exactly one active job with the schedule `0 22,23 * * *`
+and `limit_is_five` true. The query checks the job without printing its command:
 
 ```sql
 -- daily import: check
-select jobid, jobname, schedule, active
+select jobid, jobname, schedule, active,
+  command ~ '''limit''[[:space:]]*,[[:space:]]*5([^0-9]|$)' as limit_is_five
 from cron.job
 where jobname like 'import-external-events-%';
 ```
@@ -100,6 +105,15 @@ These are the steps for `20261231100000_propose_external_events_once.sql` in
 production. It **removes columns, and production has no managed backup and no
 point-in-time recovery**: after it, the export of step 3 is the only copy of their
 values. The migration checks that export by itself, and stops without it.
+
+**Production release completed on 1 January 2027.** The owner verified the
+Admin list, the origin of an imported submission and Save on the updated app.
+The migration preserved 331 source records, 22 linked records, 358 submissions
+and 313 imported submissions. The manual import checked 11 events. It and the
+first scheduled import at midnight in Rome on 2 January both returned HTTP 200
+with zero insertions and zero errors. All four counts stayed the same.
+Keep the export private until the change is archived. For an older restored
+database, follow the [recovery runbook](historical_image_replacement_runbook.md).
 
 **Before the merge**, the owner checks that the Supabase GitHub integration does
 not deploy `main` to production: it would not follow this order. The migration
@@ -230,18 +244,20 @@ supabase projects list
    ```
 
 6. **Check in the app**: the list of submissions opens; an imported one opens and
-   shows its origin; Save works on it, also without changes to publish. Then import
+   shows its origin; Save works without editing or publishing it. Then import
    by hand with the smallest limit. The secret is typed, not written:
 
    ```bash
+   (
+   set -e
    read -rsp 'Import secret: ' import_secret; echo
-   curl --silent --show-error --max-time 400 \
+   curl --silent --show-error --fail --max-time 400 \
      --header 'Content-Type: application/json' \
      --header @<(printf 'x-import-secret: %s' "$import_secret") \
      --data '{"source":"eventimolise","dry_run":false,"limit":1}' \
      "https://${release_project_ref:?}.supabase.co/functions/v1/import-external-events" \
      > "$release_dir/manual-import.json"
-   unset import_secret
+   )
    ```
 
    In the report `errors` must have no `ingest_event`, and `inserted` is 0, or 1 if
@@ -251,17 +267,30 @@ supabase projects list
 7. **After the next daily import**, run `daily import: check` and `release: count`.
    In a new shell, first set `release_project_ref` again and repeat the definitions
    of `release_sql` and `release_counts` from step 3.
-   New events are expected: `records` and `imported_submissions` must have grown by
-   exactly `inserted` in the report of the run, which `net._http_response` keeps
-   for six hours:
+   Compare `records` and `imported_submissions` with the counts **after the manual
+   import**. Each increase must equal `inserted`, including zero. Within six
+   hours of the run, replace the example date below with the date of the first
+   midnight in Rome after the release. Require one report with HTTP 200, the
+   expected limit and no ingest errors. A missing report needs investigation.
 
    ```sql
    -- release: last report
-   select created, status_code,
-     content::jsonb ->> 'inserted' as inserted, content::jsonb -> 'errors' as errors
+   with run as (
+     select timestamp '2027-01-02 00:00:00' at time zone 'Europe/Rome' as midnight
+   )
+   select created, status_code, content::jsonb ->> 'limit' as requested_limit,
+     content::jsonb ->> 'inserted' as inserted,
+     jsonb_array_length(content::jsonb -> 'errors') as errors,
+     (select count(*) from jsonb_array_elements(content::jsonb -> 'errors') as e
+       where e ->> 'stage' = 'ingest_event') as ingest_errors
    from net._http_response
-   where content like '%"source":"eventimolise"%' and content like '%"inserted"%'
-   order by created desc limit 1;
+   cross join run
+   where created >= midnight and created < midnight + interval '1 hour'
+     and content like '%eventimolise%'
+     and content::jsonb ->> 'source' = 'eventimolise'
+     and content::jsonb ->> 'mode' = 'scheduled'
+     and content::jsonb ->> 'dry_run' = 'false'
+   order by created;
    ```
 
 **Going back.** Before step 4, install the earlier app: nothing else changed.
