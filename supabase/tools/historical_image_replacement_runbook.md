@@ -475,6 +475,10 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    where started_at > now() - interval '400 seconds';
    ```
 
+   If a restored database does not have this table, it cannot have an open run.
+   It is also from before the check of step 2: follow what that step says without
+   `can_recover`.
+
    The importer has no such table: with its secret changed no run can start, and
    400 seconds are the longest that a function runs.
 
