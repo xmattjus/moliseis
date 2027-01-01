@@ -89,25 +89,29 @@ final class AdminEditorOperation<T> {
 /// Nothing else uses a command or a reservation.
 final class AdminEditorOperations {
   /// Work is admitted only while [admissionOpen], and published by [notify].
+  /// It starts and shows its result only while [ownsAuthority].
   AdminEditorOperations({
     required AdminEditorSession session,
     required bool Function() admissionOpen,
+    required bool Function() ownsAuthority,
     required VoidCallback notify,
   }) : _session = session,
        _admissionOpen = admissionOpen,
+       _ownsAuthority = ownsAuthority,
        _notify = notify {
     // Creation order is also the release order at disposal.
-    load = _create('load');
-    save = _create('save');
-    reconcile = _create('reconcile');
-    reject = _create('reject');
-    promote = _create('promote');
-    addAsset = _create('add_asset');
-    deleteAsset = _create('delete_asset');
+    load = _createLane('load');
+    save = _createLane('save');
+    reconcile = _createLane('reconcile');
+    reject = _createLane('reject');
+    promote = _createLane('promote');
+    addAsset = _createLane('add_asset');
+    deleteAsset = _createLane('delete_asset');
   }
 
   final AdminEditorSession _session;
   final bool Function() _admissionOpen;
+  final bool Function() _ownsAuthority;
   final VoidCallback _notify;
 
   late final AdminEditorOperation<void> load;
@@ -150,6 +154,9 @@ final class AdminEditorOperations {
   bool get fieldsLocked =>
       [reject, promote, addAsset, deleteAsset].any((item) => item.isOwned);
 
+  /// The session can be lost before its event retires the opening.
+  bool _isLive(int? opening) => opening == _opening && _ownsAuthority();
+
   /// Separates earlier work, which still settles, from the next opening.
   void retire() {
     _opening++;
@@ -186,7 +193,7 @@ final class AdminEditorOperations {
       _afterCommandTurn(() => _release(command));
     } else {
       command.run(
-        () => opening == _opening
+        () => _isLive(opening)
             ? _run(action, opening)
             : Future.value(editorUnavailable<T>()),
       );
@@ -196,16 +203,17 @@ final class AdminEditorOperations {
 
   Future<Result<T>> _run<T>(_Action<T> action, int opening) async {
     final result = await action();
-    if (result case Error<T>(:final error) when opening == _opening) {
+    if (!_isLive(opening)) return result;
+    if (result case Error<T>(:final error)) {
       final block = editorBlockFor(error);
       if (block is AdminEditorAccessDenied) _session.blockChanges(block);
     }
     // Shows what the action changed. The reservation ends one turn later.
-    if (opening == _opening) _notify();
+    _notify();
     return result;
   }
 
-  AdminEditorOperation<T> _create<T>(String name) {
+  AdminEditorOperation<T> _createLane<T>(String name) {
     final command = createResultCommand<_Action<T>, T>((action) async {
       if (_disposed) return editorUnavailable<T>();
       return await action();
@@ -224,7 +232,7 @@ final class AdminEditorOperations {
           _release(command);
           return;
         }
-        if (operation._opening == _opening) _settle(operation);
+        if (_isLive(operation._opening)) _settle(operation);
         _notify();
       });
     }

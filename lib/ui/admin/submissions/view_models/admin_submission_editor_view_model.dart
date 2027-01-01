@@ -39,6 +39,7 @@ class AdminSubmissionEditorViewModel extends ChangeNotifier {
     operations = AdminEditorOperations(
       session: editorSession,
       admissionOpen: () => activation != null && _exitReview == null,
+      ownsAuthority: () => _auth.ownsLiveAuthority(_authority),
       notify: _notifyListeners,
     );
     fields = AdminEditorFields(

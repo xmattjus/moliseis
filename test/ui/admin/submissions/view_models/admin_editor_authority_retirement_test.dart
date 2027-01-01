@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show AuthChangeEvent, AuthResponse;
 
+import '../../../../support/admin_editor_command_harness.dart';
 import '../../../../support/admin_editor_session_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/fake_repositories.dart';
@@ -196,4 +198,50 @@ void main() {
     },
     disposeOwners: () => vm.dispose(),
   );
+
+  // The SDK can lose its session before it delivers the Auth event.
+  for (final (lane, name) in AdminEditorCommandHarness.laneNames.indexed) {
+    late AdminEditorCommandHarness harness;
+    testOwnerUI('$name sends nothing once its session is silently lost', (
+      tester,
+    ) async {
+      harness = AdminEditorCommandHarness();
+      await harness.open();
+      expect(harness.requests[0](), isTrue);
+      await pumpCommandTurns(tester);
+      harness
+        ..hold()
+        ..owner.addListener(() => harness.auth.setSession(null));
+
+      expect(harness.requests[lane](), isTrue);
+      await pumpCommandTurns(tester);
+
+      expect(harness.calls, everyElement(0));
+      expect(harness.owner.activation, isNull);
+      expect(harness.owner.operations.isIdle, isTrue);
+    }, disposeOwners: () => harness.owner.dispose());
+
+    testOwnerUI(
+      '$name shows no late failure once its session is silently lost',
+      (tester) async {
+        harness = AdminEditorCommandHarness();
+        await harness.open();
+        expect(harness.requests[0](), isTrue);
+        await pumpCommandTurns(tester);
+        harness.hold();
+        expect(harness.requests[lane](), isTrue);
+        await pumpCommandTurns(tester);
+        expect(harness.calls[lane], 1);
+
+        harness.auth.setSession(null);
+        harness.releaseLane(lane, error: StateError('late original'));
+        await pumpCommandTurns(tester);
+
+        expect(harness.snapshots.any((item) => item.hasFailure), isFalse);
+        expect(harness.owner.activation, isNull);
+        expect(harness.owner.operations.isIdle, isTrue);
+      },
+      disposeOwners: () => harness.owner.dispose(),
+    );
+  }
 }
