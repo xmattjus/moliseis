@@ -70,7 +70,10 @@ final class AdminEditorSave {
   final VoidCallback _notify;
 
   AdminSaveProgress _progress = AdminSaveProgress.notStarted;
-  _Draft? _lastDraft;
+
+  /// Photos of the last valid Save. Its fields are not kept: only a pending
+  /// write may send captured fields again, and the session holds those.
+  Set<String>? _capturedPhotos;
 
   /// How far the last Save went, separate from its admission.
   AdminSaveProgress get progress => _progress;
@@ -78,7 +81,7 @@ final class AdminEditorSave {
   /// Forgets the Save of a closed editor.
   void reset() {
     _progress = AdminSaveProgress.notStarted;
-    _lastDraft = null;
+    _capturedPhotos = null;
   }
 
   AdminFieldWriteIntent? get _pending => _session.state?.fieldWriteIntent;
@@ -101,12 +104,9 @@ final class AdminEditorSave {
     if (!canRequest) return false;
     if (pending != null) return true;
     final state = _session.state!;
-    final captured = _lastDraft?.photos;
-    return captured == null
-        ? state.detail != null &&
-              state.assets.isNotEmpty &&
-              state.remoteBaseline?.modifiedAtToken != null
-        : state.assets.any((photo) => captured.contains(photo.digest));
+    final captured = _capturedPhotos;
+    return state.remoteBaseline?.modifiedAtToken != null &&
+        state.assets.any((photo) => captured?.contains(photo.digest) ?? true);
   }
 
   /// Captures the work to save before notifying or deferred entry.
@@ -138,7 +138,7 @@ final class AdminEditorSave {
         _pending != null &&
         _retryAllowed &&
         draft.error == null;
-    if (draft.error == null) _lastDraft = draft;
+    if (draft.error == null) _capturedPhotos = draft.photos;
     _progress = AdminSaveProgress.fields;
     return _operations.admit(
       _operations.save,
@@ -147,17 +147,17 @@ final class AdminEditorSave {
   }
 
   /// The captured work that is still unfinished, against the current version.
-  _Draft _resumed(_Draft now) {
-    final last = _lastDraft;
-    return (
-      activation: now.activation,
-      fields: _pending?.snapshot ?? last?.fields ?? now.baseline!.snapshot,
-      error: null,
-      photos: last?.photos.intersection(now.photos) ?? now.photos,
-      baseline: now.baseline,
-      remoteRevision: now.remoteRevision,
-    );
-  }
+  ///
+  /// Without a pending write the fields are settled, and the accepted version
+  /// may be a later one. Taking its own fields leaves only photos to send.
+  _Draft _resumed(_Draft now) => (
+    activation: now.activation,
+    fields: _pending?.snapshot ?? now.baseline!.snapshot,
+    error: null,
+    photos: _capturedPhotos?.intersection(now.photos) ?? now.photos,
+    baseline: now.baseline,
+    remoteRevision: now.remoteRevision,
+  );
 
   Future<Result<void>> _run(_Draft draft, {required bool correcting}) async {
     var end = AdminSaveProgress.failed;
@@ -397,7 +397,7 @@ final class AdminEditorSave {
       kind: intent.kind,
       block: block,
     );
-    _lastDraft = null;
+    _capturedPhotos = null;
   }
 
   /// Uploads and associates one captured photo, keeping each receipt.
@@ -591,7 +591,7 @@ final class AdminEditorSave {
       photosRead: true,
     );
     if (confirmed is Success<void>) {
-      _lastDraft = null;
+      _capturedPhotos = null;
       _progress = _session.state!.assets.isEmpty
           ? AdminSaveProgress.completed
           : AdminSaveProgress.partial;
