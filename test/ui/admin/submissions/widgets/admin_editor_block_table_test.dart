@@ -723,6 +723,19 @@ final Map<String, _Row> _rows = {
       photos: false,
       reject: false,
     ),
+  'the final read ends with an unexpected error': (
+    reach: (probe) => _createWithPhoto(
+      probe,
+      arrange: () =>
+          probe.remote.onGetById = (_) async => throw StateError('controlled'),
+    ),
+    progress: (_partial, const {}),
+    message: _unreadAfterSave,
+    steps: const {_reload, _leave},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
   'the final read fails: denied': (
     reach: (probe) => _createWithPhoto(probe, read: _refused(403)),
     progress: (_partial, const {}),

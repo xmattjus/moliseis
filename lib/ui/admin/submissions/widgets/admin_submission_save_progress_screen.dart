@@ -124,8 +124,10 @@ class _AdminSubmissionSaveProgressScreenState
           body: EmptyView(
             icon: running ? const CircularProgressIndicator() : null,
             text: Text(
+              // After the fields are saved, the partial message says more.
               matches &&
                       !running &&
+                      progress == AdminSaveProgress.failed &&
                       viewModel.operations.save.snapshot.unexpectedError != null
                   ? 'Errore imprevisto. Le modifiche restano nell’editor.'
                   : _message(progress, viewModel),

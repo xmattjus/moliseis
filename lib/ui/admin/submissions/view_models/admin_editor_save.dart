@@ -188,6 +188,7 @@ final class AdminEditorSave {
 
   /// Shows [step] and says whether the work may still go on.
   bool _enter(AdminSaveProgress step, AdminEditorActivation activation) {
+    if (!_isCurrent(activation)) return false;
     _progress = step;
     _notify();
     return _isCurrent(activation);
@@ -505,20 +506,28 @@ final class AdminEditorSave {
   /// Confirms the saved version and its photos. Never overwrites fields.
   Future<Result<void>> _readAgain(AdminEditorActivation activation) async {
     if (!_isCurrent(activation)) return editorUnavailable();
-    final read = await readEditorDetail(
-      _repository,
-      activation.owner.submissionId!,
-    );
-    if (!_isCurrent(activation)) return editorUnavailable();
-    switch (read) {
-      case Error<AdminSubmission>(:final error):
-        _session.blockChanges(switch (editorBlockFor(error)) {
-          final AdminEditorDetailUnusable unusable => unusable,
-          _ => const AdminEditorUnread(afterSave: true),
-        });
-        return Result.error(error);
-      case Success<AdminSubmission>(:final value):
-        return _session.confirmSavedDetail(value, activation: activation);
+    try {
+      final read = await readEditorDetail(
+        _repository,
+        activation.owner.submissionId!,
+      );
+      if (!_isCurrent(activation)) return editorUnavailable();
+      switch (read) {
+        case Error<AdminSubmission>(:final error):
+          _session.blockChanges(switch (editorBlockFor(error)) {
+            final AdminEditorDetailUnusable unusable => unusable,
+            _ => const AdminEditorUnread(afterSave: true),
+          });
+          return Result.error(error);
+        case Success<AdminSubmission>(:final value):
+          return _session.confirmSavedDetail(value, activation: activation);
+      }
+    } on Object {
+      // The saved version stays unconfirmed. The error is reported as it is.
+      if (_isCurrent(activation) && _session.state!.block == null) {
+        _session.blockChanges(const AdminEditorUnread(afterSave: true));
+      }
+      rethrow;
     }
   }
 

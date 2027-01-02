@@ -1058,6 +1058,188 @@ void main() {
       },
     );
 
+    /// Saves fields and photo, and ends the final read with a raw [error].
+    Future<void> crashFinalRead(Object error) async {
+      await copies.openCreateWithPhotos([files.createPng()]);
+      copies.queueUploads([submissionUpload(1)]);
+      remote
+        ..addAssetResult = Result.success(submissionCopy(1))
+        ..onGetById = (_) =>
+            Future.error(error, StackTrace.fromString('originalFinalRead:7:3'));
+      await copies.save();
+    }
+
+    for (final error in [StateError('controlled'), TypeError()]) {
+      test('a final read that throws ${error.runtimeType} blocks the editor '
+          'until a reload', () async {
+        final logger = MockLogger();
+        addTearDown(installCommandTestReporting(logger));
+        await crashFinalRead(error);
+
+        expect(editor.operations.save.snapshot.unexpectedError, same(error));
+        expect(logger.calls.single.error, same(error));
+        expect(
+          logger.calls.single.stackTrace.toString(),
+          contains('originalFinalRead'),
+        );
+        expect(editor.save.progress, AdminSaveProgress.partial);
+        expect(
+          editor.block,
+          isA<AdminEditorUnread>().having(
+            (block) => block.afterSave,
+            'afterSave',
+            isTrue,
+          ),
+        );
+        expect(editor.photos.selected, isEmpty);
+        expect(editor.photos.hasCapacity, isNull);
+        expect(editor.save.canRequest, isFalse);
+        expect(editor.save.canResume, isFalse);
+        await settleEditorRequest(
+          admitted: editor.photos.requestDelete(
+            1,
+            activation: editor.activation,
+          ),
+        );
+        await settleEditorRequest(
+          admitted: editor.moderation.requestReject(
+            activation: editor.activation,
+          ),
+        );
+        expect(remote.deleteAssetCalls, isEmpty);
+        expect(remote.rejectIds, isEmpty);
+
+        remote.onGetById = null;
+        copies.readBack([submissionCopy(1)]);
+        await reload();
+        expect(editor.block, isNull);
+        expect(editor.isDirty, isFalse);
+        expect(editor.save.canRequest, isTrue);
+        expect(editor.photos.hasCapacity, isTrue);
+        await settleEditorRequest(
+          admitted: editor.moderation.requestReject(
+            activation: editor.activation,
+          ),
+        );
+        expect(remote.rejectIds, [1]);
+        expect(logger.calls, hasLength(1));
+      });
+    }
+
+    test('a final read that cannot be a baseline blocks the editor', () async {
+      await copies.openCreateWithPhotos([]);
+      // No database row has an end without a start.
+      remote.getByIdResults[1] = Result.success(
+        sampleAdminSubmission(
+          name: 'Create A',
+          description: null,
+          modifiedAtToken: _v1,
+          endDate: DateTime.utc(2026, 10, 2),
+        ),
+      );
+      await copies.save();
+      expect(editor.operations.save.snapshot.unexpectedError, isStateError);
+      expect(editor.block, isA<AdminEditorUnread>());
+      expect(editor.save.canRequest, isFalse);
+    });
+
+    test('a late final read error does not block the next editor', () async {
+      final logger = MockLogger();
+      addTearDown(installCommandTestReporting(logger));
+      await copies.openCreateWithPhotos([]);
+      final read = Completer<Result<AdminSubmission>>();
+      remote.onGetById = (_) => read.future;
+      expect(editor.save.request(activation: editor.activation), isTrue);
+      await _until(() => remote.getByIdIds.length == 1);
+      editor
+        ..revoke()
+        ..activate(accountId: _account, submissionId: 2);
+      final error = StateError('late');
+      read.completeError(error);
+      await _until(() => editor.operations.isIdle);
+      expect(editor.submissionId, 2);
+      expect(editor.block, isNull);
+      expect(editor.save.progress, AdminSaveProgress.notStarted);
+      expect(editor.operations.save.snapshot.idle, isTrue);
+      expect(logger.calls.single.error, same(error));
+
+      remote
+        ..onGetById = null
+        ..getByIdResults[2] = Result.success(
+          sampleAdminSubmission(id: 2, modifiedAtToken: _v1),
+        );
+      await reload();
+      expect(editor.save.canRequest, isTrue);
+    });
+
+    test('a Save retired between two steps shows no progress', () async {
+      // The upload answers, and the editor is lost at each later microtask.
+      final dispatched = <int>{};
+      for (var turn = 0; turn < 4; turn++) {
+        await copies.openCreateWithPhotos([files.createPng()]);
+        final upload = FakeImageUploadTask.pending();
+        content.uploadImageTaskResults.add(upload);
+        remote.pendingAddAsset = Completer();
+        final uploads = content.uploadedImages.length;
+        final before = remote.addAssetCalls.length;
+        expect(editor.save.request(activation: editor.activation), isTrue);
+        await _until(() => content.uploadedImages.length == uploads + 1);
+
+        final late = <AdminSaveProgress>[];
+        void record() => late.add(editor.save.progress);
+        late int associations;
+        var left = turn;
+        void retire() {
+          if (left-- > 0) return scheduleMicrotask(retire);
+          editor.revoke();
+          associations = remote.addAssetCalls.length;
+          editor.addListener(record);
+        }
+
+        upload.complete(Result.success(submissionUpload(1)));
+        retire();
+        await pumpEventQueue(times: 4);
+        dispatched.add(associations - before);
+        expect(late, everyElement(AdminSaveProgress.notStarted));
+        expect(editor.save.progress, AdminSaveProgress.notStarted);
+        expect(remote.addAssetCalls, hasLength(associations));
+        remote.pendingAddAsset!.complete(Result.success(submissionCopy(1)));
+        await _until(() => editor.operations.isIdle);
+        editor.removeListener(record);
+      }
+      // Both sides of the dispatch were reached.
+      expect(dispatched, {0, 1});
+    });
+
+    for (final (step, calls) in [
+      (AdminSaveProgress.fields, (0, 0, 0)),
+      (AdminSaveProgress.adoption, (1, 0, 0)),
+      (AdminSaveProgress.upload, (1, 0, 0)),
+      (AdminSaveProgress.association, (1, 1, 0)),
+    ]) {
+      test('a listener that retires ${step.name} stops the Save', () async {
+        await copies.openCreateWithPhotos([files.createPng()]);
+        copies.queueUploads([submissionUpload(1)]);
+        void retire() {
+          if (editor.save.progress == step) editor.revoke();
+        }
+
+        editor.addListener(retire);
+        await copies.save();
+        editor.removeListener(retire);
+        expect((
+          remote.createInputs.length,
+          content.uploadedImages.length,
+          remote.addAssetCalls.length,
+        ), calls);
+        expect(remote.getByIdIds, isEmpty);
+        expect(editor.save.progress, AdminSaveProgress.notStarted);
+        expect(editor.operations.isIdle, isTrue);
+        await openExisting();
+        expect(editor.save.canRequest, isTrue);
+      });
+    }
+
     for (final duringUpload in [false, true]) {
       for (final revokedBy in ['logout', 'disposal']) {
         test(
