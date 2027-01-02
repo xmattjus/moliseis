@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
@@ -78,7 +77,7 @@ const _progressMessages = <String>[
 
 const _reload = 'Ricarica stato remoto';
 const _again = 'Riprova';
-const _readBack = 'Verifica esito remoto';
+const String _readBack = AdminEditorBlockProbe.readBackLabel;
 const _resume = 'Riprendi salvataggio';
 const _leave = 'Torna alla lista';
 const _accept = 'Usa i campi remoti';
@@ -93,8 +92,8 @@ const _steps = <String>[
   _keep,
 ];
 
-const _update = 'Salva modifiche';
-const _create = 'Crea contributo';
+const String _update = AdminEditorBlockProbe.updateLabel;
+const String _create = AdminEditorBlockProbe.createLabel;
 
 /// One state of the remote submission and of the last Save.
 typedef _Row = ({
@@ -111,65 +110,6 @@ typedef _Row = ({
   bool photos,
   bool reject,
 });
-
-Result<T> _refused<T>(int status, [String code = 'ERROR']) => Result.error(
-  AdminContentSubmissionApiException(
-    statusCode: status,
-    code: code,
-    message: 'Controlled refusal',
-  ),
-);
-
-Future<void> _saveUpdate(
-  AdminEditorBlockProbe probe,
-  Result<AdminSubmission> reply, {
-  Result<AdminSubmission>? read,
-}) async {
-  await probe.openExisting(dirty: true);
-  probe.remote.updateResult = reply;
-  if (read != null) probe.answerRead(read);
-  await probe.tap(_update);
-}
-
-/// An Update that may have been applied, then what reading again finds.
-Future<void> _saveUnknown(
-  AdminEditorBlockProbe probe, {
-  Result<AdminSubmission>? read,
-}) async {
-  await _saveUpdate(probe, Result.error(TimeoutException('lost')));
-  if (read == null) return;
-  probe.answerRead(read);
-  await probe.tap(_readBack);
-}
-
-/// A Create whose photo or final read does not end well.
-Future<void> _createWithPhoto(
-  AdminEditorBlockProbe probe, {
-  Result<AdminSubmission>? read,
-  void Function()? arrange,
-}) async {
-  await probe.openNew(photo: true);
-  arrange?.call();
-  if (read != null) probe.answerRead(read);
-  await probe.tap(_create);
-}
-
-/// Saved fields, then other saved fields, with one photo still to send.
-Future<void> _updateWithRefusedPhoto(AdminEditorBlockProbe probe) async {
-  await _createWithPhoto(
-    probe,
-    arrange: () => probe.remote.addAssetResult = refusedAssociation(
-      503,
-      'ASSET_COPY_UNAVAILABLE',
-    ),
-  );
-  await probe.tap('Torna all’editor');
-  await probe.type(AdminEditorBlockProbe.typed);
-  probe.remote.updateResult = Result.success(
-    probe.submission(name: AdminEditorBlockProbe.typed),
-  );
-  await probe.tap(_update);
-}
 
 final Map<String, _Row> _rows = {
   'nothing is blocked': (
@@ -200,10 +140,10 @@ final Map<String, _Row> _rows = {
     ('a read failed', Result<AdminSubmission>.error(Exception('off')), _unread),
     (
       'a read found nothing',
-      _refused<AdminSubmission>(404, 'NOT_FOUND'),
+      refusedRequest<AdminSubmission>(404, 'NOT_FOUND'),
       _missing,
     ),
-    ('a read was denied', _refused<AdminSubmission>(403), _denied),
+    ('a read was denied', refusedRequest<AdminSubmission>(403), _denied),
   ])
     name: (
       reach: (probe) async {
@@ -221,7 +161,7 @@ final Map<String, _Row> _rows = {
   'a rejection is denied': (
     reach: (probe) async {
       await probe.openExisting();
-      probe.remote.rejectResult = _refused(403);
+      probe.remote.rejectResult = refusedRequest(403);
       expect(await probe.rejects(), isTrue);
       await probe.settle();
     },
@@ -360,7 +300,7 @@ final Map<String, _Row> _rows = {
       final saved = Result.success(
         probe.submission(name: AdminEditorBlockProbe.typed),
       );
-      return _saveUpdate(probe, saved, read: saved);
+      return probe.saveUpdate(saved, read: saved);
     },
     progress: (_done, const {}),
     message: null,
@@ -372,19 +312,19 @@ final Map<String, _Row> _rows = {
   for (final (name, refusal) in [
     (
       'the version changed',
-      _refused<AdminSubmission>(409, 'SUBMISSION_CHANGED'),
+      refusedRequest<AdminSubmission>(409, 'SUBMISSION_CHANGED'),
     ),
     (
       'the status changed',
-      _refused<AdminSubmission>(409, 'INVALID_STATUS_TRANSITION'),
+      refusedRequest<AdminSubmission>(409, 'INVALID_STATUS_TRANSITION'),
     ),
     (
       'the fields are invalid',
-      _refused<AdminSubmission>(400, 'VALIDATION_ERROR'),
+      refusedRequest<AdminSubmission>(400, 'VALIDATION_ERROR'),
     ),
   ])
     'an Update is refused: $name': (
-      reach: (probe) => _saveUpdate(probe, refusal),
+      reach: (probe) => probe.saveUpdate(refusal),
       progress: (_conflict, const {}),
       message: _changed,
       steps: const {_reload, _leave},
@@ -393,7 +333,7 @@ final Map<String, _Row> _rows = {
       reject: false,
     ),
   'an Update is refused: missing': (
-    reach: (probe) => _saveUpdate(probe, _refused(404, 'NOT_FOUND')),
+    reach: (probe) => probe.saveUpdate(refusedRequest(404, 'NOT_FOUND')),
     progress: (_conflict, const {}),
     message: _missing,
     steps: const {_reload, _leave},
@@ -402,8 +342,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'an Update is not sent': (
-    reach: (probe) => _saveUpdate(
-      probe,
+    reach: (probe) => probe.saveUpdate(
       Result.error(AdminUpdateNotDispatched(Exception('credential'))),
     ),
     progress: (_failed, const {}),
@@ -414,7 +353,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'an Update is denied': (
-    reach: (probe) => _saveUpdate(probe, _refused(403)),
+    reach: (probe) => probe.saveUpdate(refusedRequest(403)),
     progress: (_verify, const {_readBack}),
     message: _denied,
     steps: const {_readBack, _again, _leave},
@@ -423,7 +362,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'an Update has an unknown outcome': (
-    reach: _saveUnknown,
+    reach: (probe) => probe.saveUnknown(),
     progress: (_verify, const {_readBack}),
     message: _unknown,
     steps: const {_readBack, _again, _leave},
@@ -434,11 +373,7 @@ final Map<String, _Row> _rows = {
   'an Update ends with an unexpected error': (
     reach: (probe) async {
       await probe.openExisting(dirty: true);
-      final reply = probe.remote.pendingUpdate = Completer();
-      await probe.tester.tap(find.text(_update));
-      await pumpCommandTurns(probe.tester);
-      reply.completeError(StateError('controlled'));
-      await probe.settle();
+      await probe.crashUpdate();
     },
     progress: (_crashed, const {_readBack}),
     message: _unknown,
@@ -449,7 +384,7 @@ final Map<String, _Row> _rows = {
   ),
   'an Update is saved with other fields': (
     reach: (probe) =>
-        _saveUpdate(probe, Result.success(probe.submission(name: 'Altro'))),
+        probe.saveUpdate(Result.success(probe.submission(name: 'Altro'))),
     progress: (_conflict, const {}),
     message: _changed,
     steps: const {_reload, _leave},
@@ -458,8 +393,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'an Update is saved on a final submission': (
-    reach: (probe) => _saveUpdate(
-      probe,
+    reach: (probe) => probe.saveUpdate(
       Result.success(
         probe.submission(
           name: AdminEditorBlockProbe.typed,
@@ -475,8 +409,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the unknown Update was not applied': (
-    reach: (probe) => _saveUnknown(
-      probe,
+    reach: (probe) => probe.saveUnknown(
       read: Result.success(
         probe.submission(token: '2026-08-20T00:00:00.123456Z'),
       ),
@@ -490,8 +423,7 @@ final Map<String, _Row> _rows = {
   ),
   'the unknown Update was not applied, and is sent again': (
     reach: (probe) async {
-      await _saveUnknown(
-        probe,
+      await probe.saveUnknown(
         read: Result.success(
           probe.submission(token: '2026-08-20T00:00:00.123456Z'),
         ),
@@ -511,8 +443,7 @@ final Map<String, _Row> _rows = {
     reject: true,
   ),
   'the unknown Update was applied': (
-    reach: (probe) => _saveUnknown(
-      probe,
+    reach: (probe) => probe.saveUnknown(
       read: Result.success(probe.submission(name: AdminEditorBlockProbe.typed)),
     ),
     progress: (_done, const {}),
@@ -523,8 +454,7 @@ final Map<String, _Row> _rows = {
     reject: true,
   ),
   'the unknown Update lost to another change': (
-    reach: (probe) => _saveUnknown(
-      probe,
+    reach: (probe) => probe.saveUnknown(
       read: Result.success(probe.submission(name: 'Altro')),
     ),
     progress: (_conflict, const {}),
@@ -543,14 +473,19 @@ final Map<String, _Row> _rows = {
     ),
     (
       'nothing was found',
-      _refused<AdminSubmission>(404, 'NOT_FOUND'),
+      refusedRequest<AdminSubmission>(404, 'NOT_FOUND'),
       _conflict,
       _missing,
     ),
-    ('the read was denied', _refused<AdminSubmission>(403), _verify, _denied),
+    (
+      'the read was denied',
+      refusedRequest<AdminSubmission>(403),
+      _verify,
+      _denied,
+    ),
   ])
     'the unknown Update stays unknown: $name': (
-      reach: (probe) => _saveUnknown(probe, read: answer),
+      reach: (probe) => probe.saveUnknown(read: answer),
       progress: (progress, const {_readBack}),
       message: message,
       steps: const {_readBack, _again, _leave},
@@ -559,10 +494,8 @@ final Map<String, _Row> _rows = {
       reject: false,
     ),
   'the unknown Update stays unknown: no version': (
-    reach: (probe) => _saveUnknown(
-      probe,
-      read: Result.success(probe.submission(token: null)),
-    ),
+    reach: (probe) =>
+        probe.saveUnknown(read: Result.success(probe.submission(token: null))),
     progress: (_verify, const {_readBack}),
     message: _unusable,
     steps: const {_readBack, _again, _leave},
@@ -571,8 +504,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the unknown Update stays unknown: final': (
-    reach: (probe) => _saveUnknown(
-      probe,
+    reach: (probe) => probe.saveUnknown(
       read: Result.success(
         probe.submission(status: AdminSubmissionStatus.rejected),
       ),
@@ -586,7 +518,7 @@ final Map<String, _Row> _rows = {
   ),
   'an ordinary read cannot settle the unknown Update': (
     reach: (probe) async {
-      await _saveUnknown(probe);
+      await probe.saveUnknown();
       await probe.tap('Torna all’editor');
       await probe.tap(_again);
     },
@@ -598,7 +530,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'a Create is saved': (
-    reach: _createWithPhoto,
+    reach: (probe) => probe.createWithPhoto(),
     progress: (_done, const {}),
     message: null,
     steps: const {},
@@ -609,7 +541,7 @@ final Map<String, _Row> _rows = {
   'a Create is refused before it is sent': (
     reach: (probe) async {
       await probe.openNew();
-      probe.remote.createResult = _refused(400, 'VALIDATION_ERROR');
+      probe.remote.createResult = refusedRequest(400, 'VALIDATION_ERROR');
       await probe.tap(_create);
     },
     progress: (_failed, const {_again}),
@@ -627,7 +559,7 @@ final Map<String, _Row> _rows = {
         probe.remote.createResult = Result.error(TimeoutException('lost'));
         await probe.tap(_create);
         if (!corrected) return;
-        probe.remote.createResult = _refused(400, 'VALIDATION_ERROR');
+        probe.remote.createResult = refusedRequest(400, 'VALIDATION_ERROR');
         await probe.tap(_again);
       },
       progress: (_verify, const {_again}),
@@ -640,7 +572,7 @@ final Map<String, _Row> _rows = {
   'a Create is denied': (
     reach: (probe) async {
       await probe.openNew();
-      probe.remote.createResult = _refused(403);
+      probe.remote.createResult = refusedRequest(403);
       await probe.tap(_create);
     },
     progress: (_verify, const {}),
@@ -657,8 +589,7 @@ final Map<String, _Row> _rows = {
     'ASSET_METADATA_CONFLICT',
   ])
     'a photo is refused for good: $code': (
-      reach: (probe) => _createWithPhoto(
-        probe,
+      reach: (probe) => probe.createWithPhoto(
         arrange: () =>
             probe.remote.addAssetResult = refusedAssociation(409, code),
       ),
@@ -670,8 +601,7 @@ final Map<String, _Row> _rows = {
       reject: false,
     ),
   'a photo is denied': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       arrange: () => probe.remote.addAssetResult = refusedAssociation(403, 'X'),
     ),
     progress: (_partial, const {}),
@@ -682,8 +612,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'a photo is refused for now': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       arrange: () => probe.remote.addAssetResult = refusedAssociation(
         503,
         'ASSET_COPY_UNAVAILABLE',
@@ -698,8 +627,7 @@ final Map<String, _Row> _rows = {
   ),
   'a confirmed photo is not in the submission': (
     reach: (probe) async {
-      await _createWithPhoto(
-        probe,
+      await probe.createWithPhoto(
         arrange: () => probe.remote.addAssetResult = refusedAssociation(
           503,
           'ASSET_COPY_UNAVAILABLE',
@@ -717,10 +645,10 @@ final Map<String, _Row> _rows = {
   ),
   for (final (name, answer) in [
     ('offline', Result<AdminSubmission>.error(Exception('offline'))),
-    ('missing', _refused<AdminSubmission>(404, 'NOT_FOUND')),
+    ('missing', refusedRequest<AdminSubmission>(404, 'NOT_FOUND')),
   ])
     'the final read fails: $name': (
-      reach: (probe) => _createWithPhoto(probe, read: answer),
+      reach: (probe) => probe.createWithPhoto(read: answer),
       progress: (_partial, const {}),
       message: _unreadAfterSave,
       steps: const {_reload, _leave},
@@ -729,8 +657,7 @@ final Map<String, _Row> _rows = {
       reject: false,
     ),
   'the final read ends with an unexpected error': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       arrange: () =>
           probe.remote.onGetById = (_) async => throw StateError('controlled'),
     ),
@@ -742,7 +669,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the final read fails: denied': (
-    reach: (probe) => _createWithPhoto(probe, read: _refused(403)),
+    reach: (probe) => probe.createWithPhoto(read: refusedRequest(403)),
     progress: (_partial, const {}),
     message: _denied,
     steps: const {_reload, _leave},
@@ -751,8 +678,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the final read has no version': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       read: Result.success(
         probe.submission(name: AdminEditorBlockProbe.saved, token: null),
       ),
@@ -765,8 +691,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the final read has other fields': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       read: Result.success(probe.submission(name: 'Altro', photos: 1)),
     ),
     progress: (_conflict, const {}),
@@ -777,8 +702,7 @@ final Map<String, _Row> _rows = {
     reject: false,
   ),
   'the final read is final': (
-    reach: (probe) => _createWithPhoto(
-      probe,
+    reach: (probe) => probe.createWithPhoto(
       read: Result.success(
         probe.submission(
           name: AdminEditorBlockProbe.saved,
@@ -796,7 +720,7 @@ final Map<String, _Row> _rows = {
   ),
   'the reload after a failed final read': (
     reach: (probe) async {
-      await _createWithPhoto(probe, read: Result.error(Exception('offline')));
+      await probe.createWithPhoto(read: Result.error(Exception('offline')));
       await probe.tap('Torna all’editor');
       probe.answerRead(
         Result.success(
@@ -814,7 +738,7 @@ final Map<String, _Row> _rows = {
   ),
   // The reply to an Update does not prove which photos the submission has.
   'new fields are saved and a photo is refused for now': (
-    reach: _updateWithRefusedPhoto,
+    reach: (probe) => probe.updateWithRefusedPhoto(),
     progress: (_partial, const {_again}),
     message: _uncounted,
     steps: const {_resume},
@@ -824,7 +748,7 @@ final Map<String, _Row> _rows = {
   ),
   'a retry after new fields and a photo refused for now': (
     reach: (probe) async {
-      await _updateWithRefusedPhoto(probe);
+      await probe.updateWithRefusedPhoto();
       probe.answerRead(
         Result.success(
           probe.submission(name: AdminEditorBlockProbe.typed, photos: 1),
@@ -843,8 +767,7 @@ final Map<String, _Row> _rows = {
   // A resumed Save does not send the fields that the operator kept.
   'a resumed Save after the local fields are kept': (
     reach: (probe) async {
-      await _createWithPhoto(
-        probe,
+      await probe.createWithPhoto(
         arrange: () => probe.remote.addAssetResult = refusedAssociation(
           503,
           'ASSET_COPY_UNAVAILABLE',

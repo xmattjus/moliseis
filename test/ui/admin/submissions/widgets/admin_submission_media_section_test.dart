@@ -5,9 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
-import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
-import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_photos.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_media_section.dart';
@@ -21,6 +19,7 @@ import '../../../../support/admin_save_route_harness.dart';
 import '../../../../support/command_test_support.dart';
 import '../../../../support/content_submission_command_harness.dart';
 import '../../../../support/fake_image_picker.dart';
+import '../../../../support/previewing_photos.dart';
 import '../../../../support/test_image_files.dart';
 
 AdminSaveRouteHarness _previewHarness({
@@ -86,58 +85,10 @@ class _PreviewingAdminEditor extends AdminSubmissionEditorViewModel {
 
   final Future<Result<File>> Function(AdminSelectedAsset) resolve;
 
-  late final _previews = _PreviewingPhotos(super.photos, resolve);
+  late final _previews = PreviewingPhotos(super.photos, resolve);
 
   @override
   AdminEditorPhotos get photos => _previews;
-}
-
-/// The real photos of the editor, with a controlled preview file.
-class _PreviewingPhotos implements AdminEditorPhotos {
-  _PreviewingPhotos(this._photos, this._resolve);
-
-  final AdminEditorPhotos _photos;
-  final Future<Result<File>> Function(AdminSelectedAsset) _resolve;
-
-  @override
-  Future<Result<File>> selectedFile(AdminSelectedAsset asset) =>
-      _resolve(asset);
-
-  @override
-  List<AdminSubmissionAsset> get remote => _photos.remote;
-  @override
-  List<AdminSelectedAsset> get selected => _photos.selected;
-  @override
-  int get count => _photos.count;
-  @override
-  bool? get hasCapacity => _photos.hasCapacity;
-  @override
-  bool get pickerWaiting => _photos.pickerWaiting;
-  @override
-  void retirePickerOf(Object source) => _photos.retirePickerOf(source);
-  @override
-  void abandonPicker() => _photos.abandonPicker();
-  @override
-  bool isAssociationMissing(AdminSelectedAsset asset) =>
-      _photos.isAssociationMissing(asset);
-  @override
-  bool requestRemoveSelected(
-    AdminSelectedAsset asset, {
-    required AdminEditorActivation? activation,
-  }) => _photos.requestRemoveSelected(asset, activation: activation);
-  @override
-  bool requestDelete(int id, {required AdminEditorActivation? activation}) =>
-      _photos.requestDelete(id, activation: activation);
-  @override
-  bool requestAdd({
-    required AdminEditorActivation? activation,
-    Object? source,
-    bool Function()? ownerValid,
-  }) => _photos.requestAdd(
-    activation: activation,
-    source: source,
-    ownerValid: ownerValid,
-  );
 }
 
 void main() {

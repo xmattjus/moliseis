@@ -865,45 +865,6 @@ void main() {
       ]);
     });
 
-    AdminSubmission remoteB([List<AdminSubmissionAsset> assets = const []]) =>
-        sampleAdminSubmission(
-          name: 'Remote B',
-          description: null,
-          modifiedAtToken: _v2,
-          assets: assets,
-        );
-
-    Future<void> reload() => settleEditorRequest(
-      admitted: editor.requestLoad(activation: editor.activation),
-    );
-
-    Future<void> resume() => settleEditorRequest(
-      admitted: editor.save.request(
-        activation: editor.activation,
-        resumeCaptured: true,
-      ),
-    );
-
-    Future<void> choose({required bool acceptRemote}) => settleEditorRequest(
-      admitted: editor.requestReconcile(
-        editor.block!.comparison!,
-        acceptRemote: acceptRemote,
-        activation: editor.activation,
-      ),
-    );
-
-    /// Saves fields A. Their photo is uploaded, but not associated yet.
-    Future<void> savePartly() async {
-      await copies.openCreateWithPhotos([files.createPng()]);
-      copies.queueUploads([submissionUpload(1)]);
-      remote.addAssetResults.add(
-        refusedAssociation(503, 'ASSET_COPY_UNAVAILABLE'),
-      );
-      await copies.save();
-      expect(editor.save.progress, AdminSaveProgress.partial);
-      expect(editor.save.canResume, isTrue);
-    }
-
     for (final (label, before, acceptRemote, after, shown) in [
       ('remote fields are chosen', 'Mine', true, null, 'Remote B'),
       ('local fields are kept', 'Mine', false, null, 'Mine'),
@@ -912,13 +873,17 @@ void main() {
       ('a kept choice is edited again', 'Mine', false, 'Later', 'Later'),
     ]) {
       test('a resumed Save sends only its photo after $label', () async {
-        await savePartly();
+        await copies.savePartly(files.createPng());
+        expect(editor.save.progress, AdminSaveProgress.partial);
+        expect(editor.save.canResume, isTrue);
         if (before != null) {
           editor.fields.setName(before, activation: editor.activation);
         }
-        remote.getByIdResults[1] = Result.success(remoteB());
-        await reload();
-        if (acceptRemote != null) await choose(acceptRemote: acceptRemote);
+        remote.getByIdResults[1] = Result.success(copies.remoteB(_v2));
+        await copies.reload();
+        if (acceptRemote != null) {
+          await copies.choose(acceptRemote: acceptRemote);
+        }
         if (after != null) {
           editor.fields.setName(after, activation: editor.activation);
         }
@@ -927,8 +892,10 @@ void main() {
         expect(editor.save.canResume, isTrue);
 
         remote.addAssetResults.add(Result.success(submissionCopy(1)));
-        remote.getByIdResults[1] = Result.success(remoteB([submissionCopy(1)]));
-        await resume();
+        remote.getByIdResults[1] = Result.success(
+          copies.remoteB(_v2, [submissionCopy(1)]),
+        );
+        await copies.resume();
         expect(remote.updateInputs.map((input) => input.name), isEmpty);
         expect(remote.updateExpectedModifiedAt, isEmpty);
         expect(remote.createInputs, hasLength(1));
@@ -961,7 +928,9 @@ void main() {
     }
 
     test('a resumed Save keeps a confirmed association', () async {
-      await savePartly();
+      await copies.savePartly(files.createPng());
+      expect(editor.save.progress, AdminSaveProgress.partial);
+      expect(editor.save.canResume, isTrue);
       session.saveAssetProgress(
         editor.photos.selected.single,
         AdminSelectedAssetProgress(
@@ -970,9 +939,11 @@ void main() {
         ),
         activation: editor.activation!,
       );
-      remote.getByIdResults[1] = Result.success(remoteB([submissionCopy(1)]));
-      await reload();
-      await resume();
+      remote.getByIdResults[1] = Result.success(
+        copies.remoteB(_v2, [submissionCopy(1)]),
+      );
+      await copies.reload();
+      await copies.resume();
       expect(remote.updateInputs, isEmpty);
       expect(remote.addAssetCalls, hasLength(1));
       expect(content.uploadedImages, hasLength(1));
@@ -985,18 +956,20 @@ void main() {
       test('a Create answered with other fields does not send its own later '
           '(accept: $acceptRemote)', () async {
         await copies.openCreateWithPhotos([files.createPng()]);
-        remote.createResult = Result.success(remoteB());
+        remote.createResult = Result.success(copies.remoteB(_v2));
         await copies.save();
         expect(editor.block, isA<AdminEditorRemoteChanged>());
         expect(content.uploadedImages, isEmpty);
-        remote.getByIdResults[1] = Result.success(remoteB());
-        await reload();
-        await choose(acceptRemote: acceptRemote);
+        remote.getByIdResults[1] = Result.success(copies.remoteB(_v2));
+        await copies.reload();
+        await copies.choose(acceptRemote: acceptRemote);
 
         copies.queueUploads([submissionUpload(1)]);
         remote.addAssetResults.add(Result.success(submissionCopy(1)));
-        remote.getByIdResults[1] = Result.success(remoteB([submissionCopy(1)]));
-        await resume();
+        remote.getByIdResults[1] = Result.success(
+          copies.remoteB(_v2, [submissionCopy(1)]),
+        );
+        await copies.resume();
         expect(remote.updateInputs, isEmpty);
         expect(remote.addAssetCalls, [(1, submissionUpload(1))]);
         expect(editor.fields.name, acceptRemote ? 'Remote B' : 'Create A');
@@ -1005,13 +978,15 @@ void main() {
     }
 
     test('an unchanged version resumes only the photo', () async {
-      await savePartly();
+      await copies.savePartly(files.createPng());
+      expect(editor.save.progress, AdminSaveProgress.partial);
+      expect(editor.save.canResume, isTrue);
       copies.readBack([]);
-      await reload();
+      await copies.reload();
       editor.fields.setName('Later', activation: editor.activation);
       remote.addAssetResults.add(Result.success(submissionCopy(1)));
       copies.readBack([submissionCopy(1)]);
-      await resume();
+      await copies.resume();
       expect(remote.updateInputs, isEmpty);
       expect(remote.addAssetCalls, hasLength(2));
       expect(editor.save.progress, AdminSaveProgress.completed);
@@ -1022,7 +997,9 @@ void main() {
     test(
       'an unknown Update is resumed with its fields and its photo',
       () async {
-        await savePartly();
+        await copies.savePartly(files.createPng());
+        expect(editor.save.progress, AdminSaveProgress.partial);
+        expect(editor.save.canResume, isTrue);
         editor.fields.setName('Second', activation: editor.activation);
         remote.updateResult = Result.error(TimeoutException('response lost'));
         await copies.save();
@@ -1045,7 +1022,7 @@ void main() {
           ..updateResult = Result.success(second())
           ..getByIdResults[1] = Result.success(second([submissionCopy(1)]))
           ..addAssetResults.add(Result.success(submissionCopy(1)));
-        await resume();
+        await copies.resume();
         expect(remote.updateInputs.map((input) => input.name), [
           'Second',
           'Second',
@@ -1058,23 +1035,12 @@ void main() {
       },
     );
 
-    /// Saves fields and photo, and ends the final read with a raw [error].
-    Future<void> crashFinalRead(Object error) async {
-      await copies.openCreateWithPhotos([files.createPng()]);
-      copies.queueUploads([submissionUpload(1)]);
-      remote
-        ..addAssetResult = Result.success(submissionCopy(1))
-        ..onGetById = (_) =>
-            Future.error(error, StackTrace.fromString('originalFinalRead:7:3'));
-      await copies.save();
-    }
-
     for (final error in [StateError('controlled'), TypeError()]) {
       test('a final read that throws ${error.runtimeType} blocks the editor '
           'until a reload', () async {
         final logger = MockLogger();
         addTearDown(installCommandTestReporting(logger));
-        await crashFinalRead(error);
+        await copies.crashFinalRead(error, files.createPng());
 
         expect(editor.operations.save.snapshot.unexpectedError, same(error));
         expect(logger.calls.single.error, same(error));
@@ -1111,7 +1077,7 @@ void main() {
 
         remote.onGetById = null;
         copies.readBack([submissionCopy(1)]);
-        await reload();
+        await copies.reload();
         expect(editor.block, isNull);
         expect(editor.isDirty, isFalse);
         expect(editor.save.canRequest, isTrue);
@@ -1168,7 +1134,7 @@ void main() {
         ..getByIdResults[2] = Result.success(
           sampleAdminSubmission(id: 2, modifiedAtToken: _v1),
         );
-      await reload();
+      await copies.reload();
       expect(editor.save.canRequest, isTrue);
     });
 

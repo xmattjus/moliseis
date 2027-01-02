@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,10 @@ import 'mock_logger.dart';
 import 'submission_image_fixtures.dart';
 import 'test_image_files.dart';
 
+/// A request that the Admin endpoint refused.
+Result<T> refusedRequest<T>(int statusCode, [String code = 'ERROR']) =>
+    Result.error(adminRefusal(statusCode, code));
+
 /// Brings the real editor into one state and reads what the operator sees.
 ///
 /// It looks at texts and buttons only, so a row of the block table does not
@@ -28,7 +33,7 @@ final class AdminEditorBlockProbe {
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     addTearDown(files.dispose);
-    addTearDown(installCommandTestReporting(MockLogger()));
+    addTearDown(installCommandTestReporting(logger));
   }
 
   static const saved = 'Nome salvato';
@@ -36,7 +41,12 @@ final class AdminEditorBlockProbe {
   static const _token = '2026-08-21T00:00:00.000000Z';
   static const _digest = 'dddddddddddddddddddddddddddddddddddddddd';
 
+  static const updateLabel = 'Salva modifiche';
+  static const createLabel = 'Crea contributo';
+  static const readBackLabel = 'Verifica esito remoto';
+
   final WidgetTester tester;
+  final logger = MockLogger();
   final files = TestImageFiles.create();
   late final _picker = FakeImagePicker(onPickImage: () async => null);
   late final harness = AdminSaveRouteHarness(
@@ -105,6 +115,63 @@ final class AdminEditorBlockProbe {
       remote.addAssetResult = Result.success(submissionCopy(1));
     }
     await tester.pumpAndSettle();
+  }
+
+  /// Saves unsaved fields, whose Update ends with [reply].
+  Future<void> saveUpdate(
+    Result<AdminSubmission> reply, {
+    Result<AdminSubmission>? read,
+  }) async {
+    await openExisting(dirty: true);
+    remote.updateResult = reply;
+    if (read != null) answerRead(read);
+    await tap(updateLabel);
+  }
+
+  /// An Update that may have been applied, then what reading again finds.
+  Future<void> saveUnknown({Result<AdminSubmission>? read}) async {
+    await saveUpdate(Result.error(TimeoutException('lost')));
+    if (read != null) await readBack(read);
+  }
+
+  /// Asks what became of the last Update.
+  Future<void> readBack(Result<AdminSubmission> read) async {
+    answerRead(read);
+    await tap(readBackLabel);
+  }
+
+  /// Saves the unsaved fields, whose Update ends with an unexpected error.
+  Future<void> crashUpdate() async {
+    final reply = remote.pendingUpdate = Completer();
+    await tester.tap(find.text(updateLabel));
+    await pumpCommandTurns(tester);
+    reply.completeError(StateError('controlled'));
+    await settle();
+  }
+
+  /// A Create whose photo or final read does not end well.
+  Future<void> createWithPhoto({
+    Result<AdminSubmission>? read,
+    void Function()? arrange,
+  }) async {
+    await openNew(photo: true);
+    arrange?.call();
+    if (read != null) answerRead(read);
+    await tap(createLabel);
+  }
+
+  /// Saved fields, then other saved fields, with one photo still to send.
+  Future<void> updateWithRefusedPhoto() async {
+    await createWithPhoto(
+      arrange: () => remote.addAssetResult = refusedAssociation(
+        503,
+        'ASSET_COPY_UNAVAILABLE',
+      ),
+    );
+    await tap('Torna all’editor');
+    await type(typed);
+    remote.updateResult = Result.success(submission(name: typed));
+    await tap(updateLabel);
   }
 
   /// Keeps a confirmed photo that later reads do not contain.
