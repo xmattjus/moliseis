@@ -32,7 +32,7 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 
 ## 5. App: one owner for each fact
 
-- [x] 5.1 Before changing the state, add a table test that records, for every reachable combination of block and progress, the message, the offered actions and the admitted operations. Verify that it passes on the code of group 3, except for the cases of `A blocked editor explains the block`, which must fail first.
+- [x] 5.1 Before changing the state, add a table test that records, for every reachable combination of block and progress, the message, the offered actions and the admitted operations. Verify that it passes on the code of group 3, except for the cases of `A blocked editor explains the block`, which must fail first. Two other rows also fail there: design decision 7 explains them.
 - [x] 5.2 Move the last detail and the remote photos to the session, and remove the copies in the ViewModel. Verify that the photo capacity, recovery and Create adoption tests pass unchanged.
 - [x] 5.3 Introduce `AdminEditorBlock` in the session and replace the flags, attempts and states listed in design decision 7. Decide on `confirmedFields` with a test that tries to reach it, and record the result in design.md. Verify that the table test passes in full and that the block is written only by the session.
 - [x] 5.4 Reduce the Save progress to the values of design decision 7, and derive the messages from the block and the progress. Verify that the Save Progress screen shows the same messages as before for each case of the table.

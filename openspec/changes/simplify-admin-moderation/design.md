@@ -141,10 +141,20 @@ What the implementation decided:
 - Accepting the remote fields also forgets the time error of the fields that they replace.
 - If the last read of a Save returns an unreadable detail, the editor says so instead of reporting a failed read.
 - After a denied Create, Add photo is refused, like Save. An unexpected error while an unknown Save is read back no longer withdraws a retry that an earlier read allowed: the Update still goes through only on the same version.
+- A resumed Save sends the captured fields only while their write is pending. Otherwise it sends only photos. Before, also in the code of group 3, it compared the captured fields with the newly accepted version and could write back what the operator had just discarded. Local fields that the operator keeps need a normal Save.
+- An unexpected error in the last read of a Save blocks like a failed read, and is still reported as it is. Before, the editor allowed moderation on a version that nobody had confirmed. Once the fields are saved, Save Progress says that the Save is partial instead of naming an unexpected error.
+
+What the table of task 5.1 proves: it describes the wanted behavior, not the old one. When it was added it had 56 rows. On the code of group 3, 14 pass and 42 fail:
+
+- 22 fail only because the photo or moderation buttons looked available while the request was already refused. The refusal did not change.
+- 19 fail because the message or the offered step did not agree with the block: a comparison that did not exist, a missing reload or return, an old explanation that stayed, or a reload that a new submission cannot use. In one of them, the denied Create, Add photo is now also refused.
+- 1 fails because a correct retry was refused forever, as described above. That is a corrected defect, not a case of `A blocked editor explains the block`.
+
+So the condition of task 5.1 holds for 40 of the 42 failures. The other two, the denied Create and the retry, are the intended changes listed above. Only the 14 rows show that the old behavior is preserved. For the rest, the evidence is the suites that existed before the split.
 
 ### 8. The tests move with their part
 
-The behavior does not change, so the assertions do not change, except for the wording of block messages where the spec adds one. Suites that cover several parts together, such as recovery and live Save, keep their files. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
+The split does not change the behavior, so the assertions do not change, except for the differences listed in decision 7. Suites that cover several parts together, such as recovery and live Save, keep their files. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
 
 ### 9. Remove the cut-over tools
 
