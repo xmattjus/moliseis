@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_editor_block.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operations.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/core/ui/empty_box.dart';
@@ -83,6 +84,14 @@ class _AdminSubmissionSaveProgressScreenState
           attemptId != null &&
           attemptId == viewModel.operations.save.executionId;
       final running = matches && viewModel.operations.save.isRunning;
+      final AdminEditorOperations(:save, :load) = viewModel.operations;
+      // A later read, which settled, describes the outcome better than the
+      // error that ended the Save.
+      final readLater =
+          matches &&
+          (load.executionId ?? 0) > attemptId &&
+          !load.snapshot.isRunning &&
+          load.snapshot.unexpectedError == null;
       final progress = matches
           ? viewModel.save.progress
           : AdminSaveProgress.notStarted;
@@ -128,7 +137,8 @@ class _AdminSubmissionSaveProgressScreenState
             text: Text(
               matches &&
                       !running &&
-                      viewModel.operations.save.snapshot.unexpectedError != null
+                      !readLater &&
+                      save.snapshot.unexpectedError != null
                   ? progress == AdminSaveProgress.partial
                         ? 'Errore imprevisto. Salvataggio parziale: '
                               'il lavoro incompleto resta nell’editor.'

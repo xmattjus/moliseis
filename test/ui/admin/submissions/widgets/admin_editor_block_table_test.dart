@@ -5,6 +5,7 @@ import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/repositories/admin_content_submission_repository.dart';
 import 'package:moliseis/utils/result.dart';
+import 'package:moliseis/utils/result_command.dart';
 
 import '../../../../support/admin_editor_block_probe.dart';
 import '../../../../support/command_test_support.dart';
@@ -377,6 +378,106 @@ final Map<String, _Row> _rows = {
     reach: (probe) async {
       await probe.openExisting(dirty: true);
       await probe.crashUpdate();
+    },
+    progress: (_crashed, const {_readBack}),
+    message: _unknown,
+    steps: const {_readBack, _again, _leave},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
+  // What a later read finds replaces the error, which is over.
+  for (final edited in [false, true])
+    'an unexpected error is followed by a read: applied (edited: $edited)': (
+      reach: (probe) async {
+        await probe.openExisting(dirty: true);
+        await probe.crashUpdate();
+        if (edited) await probe.type('Dopo');
+        await probe.readBack(
+          Result.success(probe.submission(name: AdminEditorBlockProbe.typed)),
+        );
+      },
+      progress: (edited ? _doneDirty : _done, const {}),
+      message: null,
+      steps: const {},
+      save: true,
+      photos: true,
+      reject: !edited,
+    ),
+  'an unexpected error is followed by a read: a photo is left': (
+    reach: (probe) async {
+      await probe.createWithPhoto(
+        arrange: () => probe.remote.addAssetResult = refusedAssociation(
+          503,
+          'ASSET_COPY_UNAVAILABLE',
+        ),
+      );
+      await probe.tap('Torna all’editor');
+      await probe.type(AdminEditorBlockProbe.typed);
+      await probe.crashUpdate();
+      await probe.readBack(
+        Result.success(
+          probe.submission(
+            name: AdminEditorBlockProbe.typed,
+            token: '2026-08-22T00:00:00.000000Z',
+          ),
+        ),
+      );
+    },
+    progress: (_partial, const {_again}),
+    message: null,
+    steps: const {_resume},
+    save: true,
+    photos: true,
+    reject: false,
+  ),
+  'an unexpected error is followed by a read: not applied': (
+    reach: (probe) async {
+      await probe.openExisting(dirty: true);
+      await probe.crashUpdate();
+      await probe.readBack(
+        Result.success(probe.submission(token: '2026-08-20T00:00:00.123456Z')),
+      );
+    },
+    progress: (_verify, const {_readBack, _again}),
+    message: _unknown,
+    steps: const {_resume, _readBack, _again, _leave},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
+  'an unexpected error is followed by a read: another change': (
+    reach: (probe) async {
+      await probe.openExisting(dirty: true);
+      await probe.crashUpdate();
+      await probe.readBack(Result.success(probe.submission(name: 'Altro')));
+    },
+    progress: (_conflict, const {}),
+    message: _compare,
+    steps: const {_reload, _leave, _accept, _keep},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
+  'an unexpected error is followed by a read: offline': (
+    reach: (probe) async {
+      await probe.openExisting(dirty: true);
+      await probe.crashUpdate();
+      await probe.readBack(Result.error(Exception('offline')));
+    },
+    progress: (_verify, const {_readBack}),
+    message: _unread,
+    steps: const {_readBack, _again, _leave},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
+  'an unexpected error is followed by a read: another error': (
+    reach: (probe) async {
+      await probe.openExisting(dirty: true);
+      await probe.crashUpdate();
+      probe.remote.onGetById = (_) async => throw StateError('second');
+      await probe.tap(_readBack);
     },
     progress: (_crashed, const {_readBack}),
     message: _unknown,
@@ -873,4 +974,22 @@ void main() {
       await probe.settle();
     }, disposeOwners: () => probe.dispose());
   }
+
+  late AdminEditorBlockProbe probe;
+  testOwnerUI('a read does not erase the error of the Save', (tester) async {
+    probe = AdminEditorBlockProbe(tester);
+    await probe.openExisting(dirty: true);
+    await probe.crashUpdate();
+    final error = probe.harness.owner.operations.save.snapshot.unexpectedError;
+    expect(error, isStateError);
+    await probe.readBack(
+      Result.success(probe.submission(name: AdminEditorBlockProbe.typed)),
+    );
+    expect(probe.shown(_progressMessages), {_done});
+    expect(
+      probe.harness.owner.operations.save.snapshot.unexpectedError,
+      same(error),
+    );
+    expect(probe.logger.calls.single.error, same(error));
+  }, disposeOwners: () => probe.dispose());
 }
