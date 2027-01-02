@@ -117,7 +117,7 @@ void main() {
     final refused = await preparation;
     expect(
       (refused as Error<AdminSubmission>).error,
-      isA<AdminUpdateNotDispatched>(),
+      isA<AdminChangeNotDispatched>(),
     );
     expect(transport.privilegedInvocations, beforePreparation);
 

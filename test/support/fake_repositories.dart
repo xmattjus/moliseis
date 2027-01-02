@@ -254,6 +254,9 @@ final class FakeAdminContentSubmissionRepository
   final updateInputs = <AdminSubmissionInput>[];
   final rejectIds = <int>[];
   final promoteCalls = <(int, AdminPromotionTarget)>[];
+
+  /// The reviewed photos of each of the [promoteCalls].
+  final promoteAssetIds = <List<int>>[];
   final addAssetCalls = <(int, SubmissionAsset)>[];
   final deleteAssetCalls = <(int, int)>[];
 
@@ -345,9 +348,11 @@ final class FakeAdminContentSubmissionRepository
   @override
   Future<Result<AdminSubmissionPromotion>> promote(
     int id,
-    AdminPromotionTarget target,
-  ) async {
+    AdminPromotionTarget target, {
+    required List<int> assetIds,
+  }) async {
     promoteCalls.add((id, target));
+    promoteAssetIds.add(assetIds);
     final pending = pendingPromote;
     if (pending != null) return await pending.future;
     if (promoteResults.isEmpty) {

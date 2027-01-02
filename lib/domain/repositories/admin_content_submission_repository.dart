@@ -5,9 +5,10 @@ import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/utils/result.dart';
 
-/// Proof that this Update never entered the privileged endpoint invocation.
-final class AdminUpdateNotDispatched implements Exception {
-  const AdminUpdateNotDispatched(this.cause);
+/// Proof that this Update or photo change never entered the privileged
+/// endpoint invocation.
+final class AdminChangeNotDispatched implements Exception {
+  const AdminChangeNotDispatched(this.cause);
 
   /// The local cause of refusal, with reporting owned by its source.
   final Exception cause;
@@ -37,7 +38,7 @@ abstract class AdminContentSubmissionRepository {
   ///
   /// [expectedModifiedAt] must be the exact backend token, including precision.
   /// Missing tokens fail closed; stale writes return a typed API conflict.
-  /// [AdminUpdateNotDispatched] describes this call only and proves nothing
+  /// [AdminChangeNotDispatched] describes this call only and proves nothing
   /// about earlier attempts using the same persisted write intent.
   Future<Result<AdminSubmission>> update(
     int id,
@@ -55,13 +56,18 @@ abstract class AdminContentSubmissionRepository {
   /// Publishes the clean, pending submission [id] as the kind of entity named
   /// by [target].
   ///
+  /// [assetIds] are the photos that the operator reviewed. The server publishes
+  /// nothing and answers `PROMOTION_ASSETS_CHANGED` if it has others, because
+  /// a photo change without an answer can still be applied later.
+  ///
   /// Returns the durable promotion pointing at the created place or event;
   /// an idempotent same-target retry reports the original promotion exactly
   /// like a first success.
   Future<Result<AdminSubmissionPromotion>> promote(
     int id,
-    AdminPromotionTarget target,
-  );
+    AdminPromotionTarget target, {
+    required List<int> assetIds,
+  });
 
   /// Persists an uploaded [asset] association for submission [submissionId].
   Future<Result<AdminSubmissionAsset>> addAsset(

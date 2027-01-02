@@ -174,6 +174,25 @@ final class AdminEditorBlockProbe {
     await tap(updateLabel);
   }
 
+  /// Removes the only selected photo from the editor.
+  Future<void> removeSelected() async {
+    final photos = harness.owner.photos;
+    photos.requestRemoveSelected(
+      photos.selected.single,
+      activation: harness.owner.activation,
+    );
+    await settle();
+  }
+
+  /// Deletes a photo of the submission.
+  Future<void> deletePhoto(int id) async {
+    harness.owner.photos.requestDelete(
+      id,
+      activation: harness.owner.activation,
+    );
+    await settle();
+  }
+
   /// Keeps a confirmed photo that later reads do not contain.
   void associateSelected() => harness.local.session.saveAssetProgress(
     harness.owner.photos.selected.single,

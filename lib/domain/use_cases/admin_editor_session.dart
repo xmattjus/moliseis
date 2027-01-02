@@ -160,6 +160,9 @@ final class AdminEditorSession {
   AdminHydrationToken? _activeHydration;
   final Map<String, File> _filesByDigest = {};
 
+  /// Selected photos that the server may have associated without an answer.
+  final Set<String> _unknownAssociations = {};
+
   AdminEditorSessionState? get _state => _value;
   set _state(AdminEditorSessionState? value) {
     _value = value;
@@ -187,6 +190,7 @@ final class AdminEditorSession {
     _hydrationRevision = 0;
     _activeHydration = null;
     _filesByDigest.clear();
+    _unknownAssociations.clear();
     _state = AdminEditorSessionState(
       owner: owner,
       current: snapshot,
@@ -240,6 +244,7 @@ final class AdminEditorSession {
     _activeHydration = null;
     _state = null;
     _filesByDigest.clear();
+    _unknownAssociations.clear();
   }
 
   Result<void> beginFieldWrite(
@@ -510,6 +515,12 @@ final class AdminEditorSession {
     return const Result.success(null);
   }
 
+  /// Keeps an association of [asset] without a usable answer. Only its
+  /// receipt ends the doubt: a later refusal is about another request.
+  void leaveAssociationUnknown(AdminSelectedAsset asset) {
+    if (_state?.owner == asset.owner) _unknownAssociations.add(asset.digest);
+  }
+
   AdminHydrationToken? admitHydration() {
     final current = _state;
     if (current == null || current.owner.submissionId == null) {
@@ -706,17 +717,26 @@ final class AdminEditorSession {
     }
   }
 
+  /// Forgets a selected photo. If the server may have it without a receipt,
+  /// changes stay blocked until its photos are read again.
   Result<void> remove(AdminSelectedAsset asset) {
     final state = _state;
     if (state == null || state.owner != asset.owner) return _unavailable();
-    if (!state.assets.any((item) => item.digest == asset.digest)) {
-      return const Result.success(null);
-    }
+    final selected = state.assets
+        .where((item) => item.digest == asset.digest)
+        .firstOrNull;
+    if (selected == null) return const Result.success(null);
     _filesByDigest.remove(asset.digest);
+    final unknown =
+        _unknownAssociations.remove(asset.digest) &&
+        selected.progress?.association == null;
     _state = state._copy(
       assets: state.assets
           .where((item) => item.digest != asset.digest)
           .toList(),
+      block: unknown
+          ? _blockWithoutComparison ?? const AdminEditorPhotosUnknown()
+          : state.block,
     );
     return const Result.success(null);
   }

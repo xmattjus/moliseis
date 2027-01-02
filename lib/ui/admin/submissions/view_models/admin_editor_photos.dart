@@ -4,6 +4,7 @@ import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_selected_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
@@ -156,6 +157,13 @@ class AdminEditorPhotos {
     };
   }
 
+  /// The photos must be read again after a change without an answer.
+  void _blockUntilRead(AdminEditorActivation activation) {
+    if (_isCurrent(activation)) {
+      _session.blockChanges(const AdminEditorPhotosUnknown());
+    }
+  }
+
   /// Reserves removal of the exact captured persisted association.
   bool requestDelete(int id, {required AdminEditorActivation? activation}) {
     if (!_isCurrent(activation)) return false;
@@ -166,9 +174,9 @@ class AdminEditorPhotos {
             : null);
     return _operations.admit<void>(_operations.deleteAsset, () async {
       if (refusal != null) return Result.error(refusal);
-      final result = await _repository.deleteAsset(
-        activation!.owner.submissionId!,
-        id,
+      final result = await settlePhotoChange(
+        _repository.deleteAsset(activation!.owner.submissionId!, id),
+        onUnknown: () => _blockUntilRead(activation),
       );
       if (!_isCurrent(activation)) return editorUnavailable();
       if (result is Success<void>) _session.recordPhotoRemoval(id);
@@ -251,8 +259,12 @@ class AdminEditorPhotos {
     final uploaded = await _upload.send(file);
     if (!current()) return editorUnavailable();
     return await uploaded.asyncFlatMap((upload) async {
-      final persisted = await _repository.addAsset(id, upload);
-      if (!current()) return editorUnavailable<void>();
+      final persisted = await settlePhotoChange(
+        _repository.addAsset(id, upload),
+        onUnknown: () => _blockUntilRead(activation),
+      );
+      // The submission has the photo, also if the page that asked is gone.
+      if (!_isCurrent(activation)) return editorUnavailable<void>();
       return persisted.map(_session.recordPhoto);
     });
   }

@@ -311,6 +311,9 @@ class _AdminSubmissionEditorScreenState
       'La foto caricata non è più disponibile. Prova di nuovo.',
     'ASSET_COPY_UNAVAILABLE' =>
       'Al momento non è possibile salvare la foto. Prova di nuovo.',
+    'PROMOTION_ASSETS_CHANGED' =>
+      'Le foto del contributo sono cambiate. '
+          'Ricaricalo e controllale prima di pubblicare.',
     'PROMOTION_CATEGORY_REQUIRED' =>
       'Seleziona una categoria e salva '
           'prima di pubblicare.',
@@ -378,8 +381,19 @@ class _AdminSubmissionEditorScreenState
             AdminPromotionTarget.place =>
               'Confermi di voler pubblicare questo contributo come luogo?',
           };
+          final photos = switch (viewModel.photos.remote.length) {
+            0 => 'Non ha foto.',
+            1 => 'Sarà pubblicata 1 foto.',
+            final count => 'Saranno pubblicate $count foto.',
+          };
           return AlertDialog(
-            content: Text(question),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [Text(question), Text(photos)],
+            ),
             actions: <Widget>[
               TextButton(
                 onPressed: () => _dismissDialog(context),
@@ -695,6 +709,9 @@ class _AdminSubmissionEditorScreenState
       'L’esito del salvataggio precedente è ancora da verificare. '
           'Le modifiche locali sono conservate: verifica l’esito remoto '
           'prima di un nuovo salvataggio.',
+    AdminEditorPhotosUnknown() =>
+      'Una modifica alle foto potrebbe essere stata applicata. '
+          'Ricarica lo stato remoto e controlla le foto prima di proseguire.',
     AdminEditorUnread(afterSave: true) =>
       'Salvataggio parziale. Il lavoro incompleto resta nell’editor. '
           'Ricarica lo stato remoto prima di proseguire.',

@@ -1,3 +1,5 @@
+import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
@@ -68,6 +70,7 @@ final class AdminEditorModeration {
   }) {
     if (!_isCurrent(activation)) return false;
     final category = _session.state?.current.category;
+    final reviewed = [...?_session.state?.detail?.assets.map((it) => it.id)];
     final refusal =
         _refusal() ??
         (category == null || category == ContentCategory.unknown
@@ -87,10 +90,19 @@ final class AdminEditorModeration {
         final result = await _repository.promote(
           activation!.owner.submissionId!,
           target,
+          assetIds: reviewed,
         );
         if (!_isCurrent(activation)) return editorUnavailable();
-        if (result case Success<AdminSubmissionPromotion>(:final value)) {
-          _session.recordDecision(AdminSubmissionStatus.accepted, value);
+        switch (result) {
+          case Success<AdminSubmissionPromotion>(:final value):
+            _session.recordDecision(AdminSubmissionStatus.accepted, value);
+          case Error(
+            error: AdminContentSubmissionApiException(
+              code: 'PROMOTION_ASSETS_CHANGED',
+            ),
+          ):
+            _session.blockChanges(const AdminEditorRemoteChanged());
+          case Error():
         }
         return result;
       },

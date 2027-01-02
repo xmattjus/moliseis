@@ -342,7 +342,7 @@ final class AdminEditorSave {
   };
 
   static bool _updateNotApplied(Exception error) => switch (error) {
-    AdminUpdateNotDispatched() ||
+    AdminChangeNotDispatched() ||
     AdminContentSubmissionApiException(
       statusCode: 409,
       code: 'SUBMISSION_CHANGED' || 'INVALID_STATUS_TRANSITION',
@@ -377,7 +377,7 @@ final class AdminEditorSave {
           // The fields of a new submission can be corrected at once.
           _ when isNew => null,
           final AdminEditorRemoteMissing missing => missing,
-          _ when error is AdminUpdateNotDispatched => const AdminEditorUnread(),
+          _ when error is AdminChangeNotDispatched => const AdminEditorUnread(),
           _ => const AdminEditorRemoteChanged(),
         },
       );
@@ -438,9 +438,12 @@ final class AdminEditorSave {
       if (!_enter(AdminSaveProgress.association, activation)) {
         return editorUnavailable();
       }
-      final reply = await _repository.associateStagedAsset(
-        activation.owner.submissionId!,
-        upload,
+      final reply = await settlePhotoChange(
+        _repository.associateStagedAsset(
+          activation.owner.submissionId!,
+          upload,
+        ),
+        onUnknown: () => _session.leaveAssociationUnknown(photo),
       );
       if (!_isCurrent(activation)) return editorUnavailable();
       switch (reply) {

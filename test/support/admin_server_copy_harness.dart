@@ -1,6 +1,7 @@
 import 'package:image_picker/image_picker.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 import 'package:moliseis/domain/models/submission_asset.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
@@ -70,6 +71,13 @@ final class AdminServerCopyHarness {
     admitted: editor.requestLoad(activation: editor.activation),
   );
 
+  /// Opens the saved submission, which has one photo.
+  Future<void> openSaved() async {
+    editor.activate(accountId: accountId, submissionId: 1);
+    readBack([submissionCopy(1)]);
+    await reload();
+  }
+
   /// Saves a new submission with [photo], whose association ends with [reply].
   Future<void> saveWithAssociation(
     XFile photo,
@@ -113,6 +121,45 @@ final class AdminServerCopyHarness {
       activation: editor.activation,
     ),
   );
+
+  /// Removes the only selected photo from the editor.
+  Future<void> removeSelected() => settleEditorRequest(
+    admitted: editor.photos.requestRemoveSelected(
+      editor.photos.selected.single,
+      activation: editor.activation,
+    ),
+  );
+
+  /// Sends a photo change to the saved submission: adds [photo], or deletes
+  /// the photo of [openSaved].
+  Future<void> changePhotos({XFile? photo}) async {
+    if (photo != null) {
+      queueUploads([submissionUpload(2)]);
+      return await pick(photo);
+    }
+    await settleEditorRequest(
+      admitted: editor.photos.requestDelete(1, activation: editor.activation),
+    );
+  }
+
+  /// Asks for Reject, which the server refuses, and then for Publish. Says
+  /// which of them reached the server.
+  Future<({bool publish, bool reject})> moderate() async {
+    remote.rejectResult = Result.error(Exception('Controlled refusal'));
+    await settleEditorRequest(
+      admitted: editor.moderation.requestReject(activation: editor.activation),
+    );
+    await settleEditorRequest(
+      admitted: editor.moderation.requestPromote(
+        AdminPromotionTarget.place,
+        activation: editor.activation,
+      ),
+    );
+    return (
+      publish: remote.promoteCalls.isNotEmpty,
+      reject: remote.rejectIds.isNotEmpty,
+    );
+  }
 
   Result<AdminSubmission> _submissionWith(List<AdminSubmissionAsset> assets) =>
       Result.success(

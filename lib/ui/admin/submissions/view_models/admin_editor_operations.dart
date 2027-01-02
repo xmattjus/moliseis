@@ -28,6 +28,35 @@ AdminEditorBlock editorBlockFor(Exception error) => switch (error) {
   _ => const AdminEditorUnread(),
 };
 
+/// Waits for a photo [change], and calls [onUnknown] unless the server
+/// accepted or refused it. An unexpected error is reported as it is.
+Future<Result<T>> settlePhotoChange<T>(
+  Future<Result<T>> change, {
+  required VoidCallback onUnknown,
+}) async {
+  var known = false;
+  try {
+    final result = await change;
+    known = switch (result) {
+      Success<T>() => true,
+      Error<T>(:final error) => _leavesPhotosUnchanged(error),
+    };
+    return result;
+  } finally {
+    if (!known) onUnknown();
+  }
+}
+
+/// The endpoint gives a code to every request that it refuses, and it refuses
+/// before it writes. Any other failure can follow the write.
+bool _leavesPhotosUnchanged(Exception error) => switch (error) {
+  AdminChangeNotDispatched() ||
+  AdminContentSubmissionApiException(code: 'ASSET_COPY_UNAVAILABLE') => true,
+  AdminContentSubmissionApiException(:final statusCode, code: _?) =>
+    statusCode >= 400 && statusCode < 500,
+  _ => false,
+};
+
 /// Reads submission [id], and refuses a detail that cannot be a baseline.
 Future<Result<AdminSubmission>> readEditorDetail(
   AdminContentSubmissionRepository repository,

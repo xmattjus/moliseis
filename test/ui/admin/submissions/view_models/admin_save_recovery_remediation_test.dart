@@ -112,7 +112,7 @@ void main() {
   }
 
   group('first Update refusal and ambiguous outcomes', () {
-    const refusal = AdminUpdateNotDispatched(FormatException('Credential'));
+    const refusal = AdminChangeNotDispatched(FormatException('Credential'));
     for (final (label, error) in [
       ('transport timeout', TimeoutException('No response')),
       ('response decoding', const FormatException('Update response')),

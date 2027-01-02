@@ -43,6 +43,9 @@ const _unknown =
     'L’esito del salvataggio precedente è ancora da verificare. '
     'Le modifiche locali sono conservate: verifica l’esito remoto '
     'prima di un nuovo salvataggio.';
+const _photosUnknown =
+    'Una modifica alle foto potrebbe essere stata applicata. '
+    'Ricarica lo stato remoto e controlla le foto prima di proseguire.';
 const _uncounted =
     'Il numero di foto non è verificato. '
     'Salva di nuovo per aggiungerne altre.';
@@ -50,7 +53,7 @@ const _messages = <String>[
   // The decision area must not ask for a reload that the page does not.
   'Ricarica lo stato remoto prima di proseguire.',
   _uncounted, _unread, _unreadAfterSave, _compare, _changed, _final, //
-  _missing, _denied, _unusable, _unknown,
+  _missing, _denied, _unusable, _unknown, _photosUnknown,
 ];
 
 // What the Save Progress page says.
@@ -343,7 +346,7 @@ final Map<String, _Row> _rows = {
   ),
   'an Update is not sent': (
     reach: (probe) => probe.saveUpdate(
-      Result.error(AdminUpdateNotDispatched(Exception('credential'))),
+      Result.error(AdminChangeNotDispatched(Exception('credential'))),
     ),
     progress: (_failed, const {}),
     message: _unread,
@@ -625,6 +628,54 @@ final Map<String, _Row> _rows = {
     photos: true,
     reject: false,
   ),
+  // While the photo is selected, sending it again settles the outcome.
+  'a photo is sent without an answer': (
+    reach: (probe) => probe.createWithPhoto(
+      arrange: () =>
+          probe.remote.addAssetResult = Result.error(TimeoutException('lost')),
+    ),
+    progress: (_partial, const {_again}),
+    message: null,
+    steps: const {_resume},
+    save: true,
+    photos: true,
+    reject: false,
+  ),
+  'a photo is sent without an answer, and is removed': (
+    reach: (probe) async {
+      await probe.createWithPhoto(
+        arrange: () => probe.remote.addAssetResult = Result.error(
+          TimeoutException('lost'),
+        ),
+      );
+      await probe.tap('Torna all’editor');
+      await probe.removeSelected();
+    },
+    progress: null,
+    message: _photosUnknown,
+    steps: const {_reload, _leave},
+    save: false,
+    photos: false,
+    reject: false,
+  ),
+  for (final read in [false, true])
+    'a photo is deleted without an answer (then read: $read)': (
+      reach: (probe) async {
+        probe.answerRead(Result.success(probe.submission(photos: 1)));
+        await probe.openExisting();
+        probe.remote.deleteAssetResult = Result.error(TimeoutException('lost'));
+        await probe.deletePhoto(1);
+        if (!read) return;
+        probe.answerRead(Result.success(probe.submission()));
+        await probe.tap(_reload);
+      },
+      progress: null,
+      message: read ? null : _photosUnknown,
+      steps: read ? const {} : const {_reload, _leave},
+      save: read,
+      photos: read,
+      reject: read,
+    ),
   'a confirmed photo is not in the submission': (
     reach: (probe) async {
       await probe.createWithPhoto(

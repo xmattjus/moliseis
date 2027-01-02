@@ -193,7 +193,7 @@ void main() {
           isA<Error<void>>().having(
             (result) => result.error,
             'error',
-            isA<AdminUpdateNotDispatched>().having(
+            isA<AdminChangeNotDispatched>().having(
               (error) => error.cause,
               'cause',
               isA<FormatException>(),
@@ -254,7 +254,7 @@ void main() {
           isA<Error<AdminSubmission>>().having(
             (value) => value.error,
             'error',
-            isA<AdminUpdateNotDispatched>(),
+            isA<AdminChangeNotDispatched>(),
           ),
         );
         expect(httpClient.requests, isEmpty);
@@ -491,7 +491,11 @@ void main() {
         'message': 'Original backend message',
         'promotion': {'target_type': 'wrong', 'entity_id': -1},
       }, status: status);
-      final result = await repository.promote(7, AdminPromotionTarget.event);
+      final result = await repository.promote(
+        7,
+        AdminPromotionTarget.event,
+        assetIds: const [],
+      );
       final error =
           (result as Error<AdminSubmissionPromotion>).error
               as AdminContentSubmissionApiException;
@@ -1176,7 +1180,11 @@ void main() {
           },
         });
 
-        final result = await repository.promote(7, target);
+        final result = await repository.promote(
+          7,
+          target,
+          assetIds: const [3, 4],
+        );
 
         expect(
           (result as Success<AdminSubmissionPromotion>).value,
@@ -1186,6 +1194,7 @@ void main() {
           'operation': 'promote',
           'submission_id': 7,
           'target': target.name,
+          'asset_ids': [3, 4],
         });
       }
     });
@@ -1303,10 +1312,12 @@ void main() {
         final malformedPromotion = await repository.promote(
           7,
           AdminPromotionTarget.place,
+          assetIds: const [],
         );
         final malformedEnvelope = await repository.promote(
           8,
           AdminPromotionTarget.event,
+          assetIds: const [],
         );
 
         expect(list, isA<Error<List<dynamic>>>());
@@ -1378,6 +1389,7 @@ void main() {
         final invalidTransition = await repository.promote(
           7,
           AdminPromotionTarget.place,
+          assetIds: const [],
         );
         final gateway = await repository.list();
 

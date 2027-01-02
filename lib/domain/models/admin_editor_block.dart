@@ -32,6 +32,12 @@ final class AdminEditorUnread extends AdminEditorBlock {
   final bool afterSave;
 }
 
+/// A photo change may have been applied, or may still be. A new read shows
+/// the photos to review.
+final class AdminEditorPhotosUnknown extends AdminEditorBlock {
+  const AdminEditorPhotosUnknown();
+}
+
 /// The remote submission is not the accepted version any more.
 final class AdminEditorRemoteChanged extends AdminEditorBlock {
   const AdminEditorRemoteChanged([super.comparison]);

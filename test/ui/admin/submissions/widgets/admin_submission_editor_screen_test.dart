@@ -44,6 +44,7 @@ import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_logger.dart';
 import '../../../../support/recording_tile_http_client.dart';
+import '../../../../support/submission_image_fixtures.dart';
 
 void main() {
   for (final width in [320.0, 800.0]) {
@@ -1546,6 +1547,7 @@ void main() {
         sampleAdminSubmission(
           startDate: DateTime.utc(2026, 9, 20, 10),
           endDate: DateTime.utc(2026, 9, 20, 12),
+          assets: [submissionCopy(1), submissionCopy(2)],
         ),
       );
       viewModel = await openAdminEditor(
@@ -1585,12 +1587,14 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(find.text('Saranno pubblicate 2 foto.'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
       await tester.pumpAndSettle();
 
       expect(repository.promoteCalls, <(int, AdminPromotionTarget)>[
         (1, AdminPromotionTarget.event),
       ]);
+      expect(repository.promoteAssetIds.single, [1, 2]);
       expect(find.text('SHELL_MARKER'), findsOneWidget);
     }, disposeOwners: () => viewModel.dispose());
 
