@@ -779,7 +779,10 @@ Follow these steps in order, with `provenance.json`, also long after the closure
    [its release](README.md#release-of-the-import-that-proposes-once), which also
    say why it can stop. Here the list of step 4 can also hold earlier migrations
    that the backup did not have, all later than the one of the check in step 2:
-   they are applied first, by the same command. A
+   they are applied first, by the same command. It can also hold later ones, such
+   as `20270102100000_promote_reviewed_photos.sql`, without which the Admin cannot
+   publish: the same command applies them last. If only later ones are missing,
+   `supabase db push` is enough, without the export. A
    separate database that only gives back its rows does not need it.
 7. **Resume the cleanup** only with `cleanup_may_resume`. Otherwise the copy of a
    photo can still exist without a reference, and the cleanup would destroy it:

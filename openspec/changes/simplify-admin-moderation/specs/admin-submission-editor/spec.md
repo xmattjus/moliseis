@@ -35,6 +35,46 @@ When the state of the remote submission prevents saving, photo changes or modera
 - **WHEN** a new read or an explicit choice makes the submission editable again
 - **THEN** the explanation disappears in the same update that allows the changes
 
+### Requirement: A photo change without an answer is checked before moderation
+
+A photo change whose request may have reached the server and whose answer is missing or unusable SHALL count as unknown, not as refused. Nothing that the operator does locally, including removing the selected photo, SHALL end the doubt. While it lasts, Publish and Reject SHALL be unavailable. A successful replay of the same association or a new read of the submission SHALL end it. A change that the server refused, or that was never sent, SHALL leave no doubt.
+
+#### Scenario: Photo with a lost association is removed from the editor
+- **WHEN** the association of a selected photo ends without an answer and the operator then removes that photo
+- **THEN** changes are blocked, the message explains that a photo change may have been applied, and the reload and the return to the list are offered
+- **AND** after the reload the photos that the server has are shown, and moderation follows the ordinary rules
+
+#### Scenario: Lost association is retried
+- **WHEN** the operator retries the Save while the photo is still selected
+- **THEN** the association is replayed with the same upload, and its confirmation makes moderation available again
+- **AND** a later refusal of the same photo does not prove that the earlier request had no effect
+
+#### Scenario: Immediate photo change has no answer
+- **WHEN** adding or deleting a photo of a saved submission ends without an answer, also because of an unexpected error
+- **THEN** the same block applies at once, and the unexpected error is still reported as it is, once
+
+#### Scenario: Photo change is refused or never sent
+- **WHEN** the server refuses a photo change before writing, or the photo was never sent
+- **THEN** no reload is required because of it, and a selected photo can be removed as usual
+
+#### Scenario: Publication names the reviewed photos
+- **WHEN** the operator asks to publish
+- **THEN** the confirmation says how many photos will be published, and the request carries exactly the photos that the editor shows
+- **AND** if the server answers that the photos changed, nothing is published, and the editor asks for a reload before another decision
+
+### Requirement: Save Progress describes the last known outcome
+
+After a Save that ended with an unexpected error, Save Progress SHALL show that error until a later read of the remote outcome ends. It SHALL then describe what the read found: saved, saved with work left in the editor, changed by somebody else, or still unknown. The record of the error SHALL stay, and it SHALL NOT be reported again.
+
+#### Scenario: Read confirms a Save that ended with an unexpected error
+- **WHEN** an Update ends with an unexpected error and reading back finds its fields saved
+- **THEN** Save Progress says that the submission is saved, and mentions photos or later edits that are still to be saved
+
+#### Scenario: Read does not settle the outcome
+- **WHEN** reading back finds the earlier version or fails
+- **THEN** Save Progress says that the remote outcome is still to be verified
+- **AND** if the read itself ends with an unexpected error, Save Progress keeps showing an unexpected error
+
 ### Requirement: Field recovery cannot revive moderation confirmations
 
 Accepting remote fields or preserving local fields against a new baseline SHALL invalidate every open moderation confirmation. No recovery action SHALL replay moderation.

@@ -49,6 +49,7 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 
 - [x] 7.1 Run `flutter analyze`, the full Flutter suite and `openspec validate simplify-admin-moderation --strict`. Verify that all pass and that every scenario of the delta specs has a named test.
 - [ ] 7.2 Run `integration_test/admin_workspace_native_test.dart` on Android and iOS. Verify Create, Save, photo, Publish and Reject. State in the pull request what was not run on a device, and leave this task open until it is.
+- [x] 7.3 Close the findings of the final review. Verify with named tests that a photo change without an answer keeps moderation closed until the photos are read, that the database refuses to publish other photos than the reviewed ones also when a photo commits late, and that Save Progress describes the outcome found after an unexpected error. The server step of the Migration Plan stays with the owner.
 
 ## Workflow follow-up
 

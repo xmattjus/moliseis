@@ -30,6 +30,27 @@ Promotion of an imported external-event submission SHALL create one Event and li
 - **WHEN** Event promotion is requested
 - **THEN** it fails as an internal error, the submission stays pending and no Event or media is created
 
+### Requirement: Publication uses the reviewed photos
+
+A publication request MAY name the photos that the administrator reviewed. When it does, the database SHALL compare them with the photos of the pending submission under the same lock that every photo change takes, and SHALL publish only if they are the same set. Otherwise it SHALL change nothing and answer `assets_changed`, which the Admin API SHALL expose as `PROMOTION_ASSETS_CHANGED` with HTTP 409. A request without the list SHALL keep its earlier behavior, for apps released before.
+
+#### Scenario: A photo was added or deleted after the review
+- **GIVEN** a pending submission that is ready for publication
+- **WHEN** publication names other photos than the submission has, including none
+- **THEN** the outcome is `assets_changed`, the submission stays pending, and no Place, Event or media is created
+
+#### Scenario: A late photo commits before publication
+- **WHEN** a photo change that holds the lock commits while publication waits for it
+- **THEN** publication sees that change and answers `assets_changed`
+
+#### Scenario: Reviewed photos are unchanged
+- **WHEN** publication names exactly the photos of the submission, in any order
+- **THEN** publication proceeds with the existing readiness checks
+
+#### Scenario: Retry of a successful publication
+- **WHEN** the submission already has a durable promotion link
+- **THEN** the existing `already_promoted` result is returned, whatever photos the request names
+
 ## MODIFIED Requirements
 
 ### Requirement: Imported resolution remains Event-specific
