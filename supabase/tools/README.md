@@ -270,8 +270,15 @@ supabase projects list
    Compare `records` and `imported_submissions` with the counts **after the manual
    import**. Each increase must equal `inserted`, including zero. Within six
    hours of the run, replace the example date below with the date of the first
-   midnight in Rome after the release. Require one report with HTTP 200, the
-   expected limit and no ingest errors. A missing report needs investigation.
+   midnight in Rome after the release. Require exactly one report, with HTTP 200,
+   the configured limit of 5, `errors` 0 and `ingest_errors` 0. `errors` counts
+   every stage, for example a failed image; `ingest_errors` only the events that
+   were not imported. The report keeps at most 50 errors, so 0 means none, but 50
+   can mean more.
+
+   Anything else needs investigation before the release is accepted: no report or
+   more than one, a query that fails because a report is not valid JSON, an empty
+   value in a column, or a number of errors other than 0.
 
    ```sql
    -- release: last report
