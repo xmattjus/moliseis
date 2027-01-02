@@ -60,6 +60,8 @@ export type ValidatedAdminContentSubmissionsRequest =
     operation: "promote";
     submission_id: number;
     target: PromotionTargetWire;
+    /** Absent in apps released before the photos were checked. */
+    asset_ids?: number[];
   }
   | {
     operation: "addAsset" | "associateStagedAsset";
@@ -384,12 +386,10 @@ export function parseAdminContentSubmissionsRequest(
       });
     }
     case "promote": {
+      const keys = ["operation", "submission_id", "target"];
       if (
-        !hasExactKeys(value, [
-          "operation",
-          "submission_id",
-          "target",
-        ])
+        !hasExactKeys(value, keys) &&
+        !hasExactKeys(value, [...keys, "asset_ids"])
       ) return invalid("Request contains unsupported or missing fields.");
       const submissionId = parsePositiveSafeInteger(
         value.submission_id,
@@ -399,10 +399,27 @@ export function parseAdminContentSubmissionsRequest(
       if (value.target !== "place" && value.target !== "event") {
         return invalid("target must be place or event.");
       }
+      if (!Object.hasOwn(value, "asset_ids")) {
+        return valid({
+          operation: "promote",
+          submission_id: submissionId.value,
+          target: value.target,
+        });
+      }
+      if (!Array.isArray(value.asset_ids)) {
+        return invalid("asset_ids must be an array.");
+      }
+      const assetIds: number[] = [];
+      for (const item of value.asset_ids) {
+        const assetId = parsePositiveSafeInteger(item, "asset_id");
+        if (!assetId.ok) return assetId;
+        assetIds.push(assetId.value);
+      }
       return valid({
         operation: "promote",
         submission_id: submissionId.value,
         target: value.target,
+        asset_ids: assetIds,
       });
     }
     case "addAsset":

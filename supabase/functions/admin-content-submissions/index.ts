@@ -209,6 +209,12 @@ function promotionResponse(
         "The submission requires a category before publication.",
         422,
       );
+    case "assets_changed":
+      return errorResponse(
+        "PROMOTION_ASSETS_CHANGED",
+        "The submission photos are not the reviewed ones.",
+        409,
+      );
   }
 }
 
@@ -452,6 +458,7 @@ export function createHandler(
             // The authenticated administrator is always the handler; a
             // client-supplied handled_by is never trusted.
             handledBy: user.id,
+            assetIds: parsed.value.asset_ids,
           });
           return promotionResponse(result, parsed.value.target);
         }

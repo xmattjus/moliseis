@@ -301,15 +301,17 @@ Deno.test("promote passes the exact RPC params and parses created rows", async (
       id: 7,
       target,
       handledBy: "00000000-0000-4000-8000-000000000001",
+      assetIds: [3, 4],
     });
 
     assertEquals(result, { outcome: "created", target, entityId });
     assertEquals(client.rpcCalls, [{
-      functionName: "promote_content_submission",
+      functionName: "promote_reviewed_content_submission",
       args: {
         p_submission_id: 7,
         p_target: target,
         p_handled_by: "00000000-0000-4000-8000-000000000001",
+        p_asset_ids: [3, 4],
       },
     }]);
   }
@@ -368,6 +370,7 @@ Deno.test("promote maps every domain failure without treating payloads as succes
     "invalid_asset",
     "asset_not_sanitized",
     "category_required",
+    "assets_changed",
   ] as const;
   for (const outcome of failures) {
     const client = new FakeAdminClient();

@@ -692,7 +692,12 @@ Deno.test("promotes with the authenticated handler and returns the envelope", as
     entityId: 42,
   }];
   const createdResponse = await created.handler(
-    request({ operation: "promote", submission_id: 7, target: "place" }),
+    request({
+      operation: "promote",
+      submission_id: 7,
+      target: "place",
+      asset_ids: [3],
+    }),
   );
   assertEquals(createdResponse.status, 200);
   assertEquals(await responseJson(createdResponse), {
@@ -702,6 +707,7 @@ Deno.test("promotes with the authenticated handler and returns the envelope", as
     id: 7,
     target: "place",
     handledBy: "00000000-0000-4000-8000-000000000001",
+    assetIds: [3],
   });
 
   // Same-target already_promoted retry is idempotent success with the same
@@ -776,6 +782,7 @@ Deno.test("maps every promotion readiness outcome to a stable error", async () =
       422,
       "PROMOTION_CATEGORY_REQUIRED",
     ],
+    [{ outcome: "assets_changed" }, 409, "PROMOTION_ASSETS_CHANGED"],
   ];
   for (const [result, status, code] of outcomes) {
     const test = testHandler();

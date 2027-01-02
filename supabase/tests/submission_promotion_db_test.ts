@@ -251,6 +251,30 @@ async function promote(
   return outcome;
 }
 
+/** What the Edge Function calls. Apps released before send no photo list. */
+async function promoteReviewed(
+  sql: Sql,
+  submissionId: DbBigint,
+  target: string,
+  assetIds?: DbBigint[],
+): Promise<PromotionOutcome> {
+  const [outcome] = assetIds === undefined
+    ? await sql<PromotionOutcome[]>`
+      select outcome, target_type, entity_id
+      from public.promote_reviewed_content_submission(
+        ${submissionId}, ${target}, ${handledByUser}
+      )
+    `
+    : await sql<PromotionOutcome[]>`
+      select outcome, target_type, entity_id
+      from public.promote_reviewed_content_submission(
+        ${submissionId}, ${target}, ${handledByUser},
+        ${assetIds.map(String)}::bigint[]
+      )
+    `;
+  return outcome;
+}
+
 const handledByUser = "11111111-1111-4111-8111-111111111111";
 
 async function assertPostgresError(
@@ -2390,6 +2414,132 @@ Deno.test("asset addition committing before promotion is copied into media", asy
   );
 });
 
+Deno.test("promotion publishes only the reviewed photos", async () => {
+  const sql = client();
+  const registry = newRegistry();
+  await runFixtureScenario(
+    async () => {
+      const city = await createCity(sql, registry);
+      const overrides = {
+        city: city.name,
+        latitude: 41.5629,
+        longitude: 14.6697,
+      };
+      const changed = {
+        outcome: "assets_changed",
+        target_type: null,
+        entity_id: null,
+      };
+      const { submissionId } = await createSubmission(sql, registry, overrides);
+
+      // A photo that nobody reviewed, one that is gone, and another one.
+      assertEquals(
+        await promoteReviewed(sql, submissionId, "place", [1]),
+        changed,
+      );
+      const first = await seedAsset(sql, submissionId);
+      const second = await seedAsset(sql, submissionId);
+      for (
+        const reviewed of [
+          [],
+          [first.id],
+          [first.id, second.id, "987654321"],
+          [first.id, "987654321"],
+        ]
+      ) {
+        assertEquals(
+          await promoteReviewed(sql, submissionId, "place", reviewed),
+          changed,
+        );
+      }
+      const source = await fetchSource(sql, submissionId);
+      assertEquals(source.status, "pending");
+      assertEquals(source.promoted_place_id, null);
+
+      // The order of the list is not part of the review.
+      const created = await promoteReviewed(sql, submissionId, "place", [
+        second.id,
+        first.id,
+      ]);
+      await registerDurableLinks(sql, registry, submissionId);
+      assertEquals(created.outcome, "created");
+      assertEquals(
+        (await fetchMediaForPlace(sql, created.entity_id!)).length,
+        2,
+      );
+
+      // A replay answers about the publication, whatever list it repeats.
+      assertEquals(
+        await promoteReviewed(sql, submissionId, "place", []),
+        { ...created, outcome: "already_promoted" },
+      );
+
+      // Without a list nothing is compared, as before this check.
+      const older = await createSubmission(sql, registry, overrides);
+      await seedAsset(sql, older.submissionId);
+      const unchecked = await promoteReviewed(sql, older.submissionId, "place");
+      await registerDurableLinks(sql, registry, older.submissionId);
+      assertEquals(unchecked.outcome, "created");
+
+      assertEquals(
+        (await promoteReviewed(sql, 987654321, "place", [])).outcome,
+        "not_found",
+      );
+    },
+    sql,
+    registry,
+  );
+});
+
+Deno.test("a photo that commits before a reviewed promotion stops it", async () => {
+  const setup = client();
+  const adder = client();
+  const promoter = client();
+  const observer = client();
+  const registry = newRegistry();
+  let submissionId: DbBigint | null = null;
+  let promotion: Promise<PromotionOutcome> | null = null;
+
+  await runConcurrencyScenario(
+    async () => {
+      const city = await createCity(setup, registry);
+      const fixture = await createSubmission(setup, registry, {
+        city: city.name,
+        latitude: 41.5629,
+        longitude: 14.6697,
+      });
+      submissionId = fixture.submissionId;
+      const reviewed = await seedAsset(setup, fixture.submissionId);
+      await prepareRacingSession(promoter, "promotion-reviewed-vs-add");
+
+      // The late photo holds the lock that Publish must wait for.
+      await adder.begin(async (transaction) => {
+        const added = await addAssets(transaction, fixture.submissionId, [
+          assetPayload(`late-${fixture.submissionId}`),
+        ]);
+        assertEquals(added.map((result) => result.outcome), ["created"]);
+        promotion = promoteReviewed(promoter, fixture.submissionId, "place", [
+          reviewed.id,
+        ]);
+        await waitForLock(observer, "promotion-reviewed-vs-add");
+      });
+
+      assertEquals((await promotion!).outcome, "assets_changed");
+      const source = await fetchSource(setup, fixture.submissionId);
+      assertEquals(source.status, "pending");
+      assertEquals(source.promoted_place_id, null);
+    },
+    () => recoverRacingRequests(setup, registry, submissionId, [promotion]),
+    () => deleteFixtures(setup, registry),
+    [
+      { name: "setup", sql: setup },
+      { name: "adder", sql: adder },
+      { name: "promoter", sql: promoter },
+      { name: "observer", sql: observer },
+    ],
+  );
+});
+
 Deno.test("promotion wins against a racing asset deletion", async () => {
   const setup = client();
   const promoter = client();
@@ -2601,6 +2751,31 @@ Deno.test("promotion executes only as service_role", async () => {
     });
   } finally {
     await setup.end();
+  }
+});
+
+Deno.test("reviewed promotion executes only as service_role", async () => {
+  const sql = client();
+  try {
+    for (const role of ["anon", "authenticated"]) {
+      await assertPostgresError(
+        () =>
+          sql.begin(async (transaction) => {
+            await transaction`select set_config('role', ${role}, true)`;
+            await promoteReviewed(transaction, 987654321, "place", []);
+          }),
+        "42501",
+      );
+    }
+    await sql.begin(async (transaction) => {
+      await transaction`set local role service_role`;
+      assertEquals(
+        (await promoteReviewed(transaction, 987654321, "place", [])).outcome,
+        "not_found",
+      );
+    });
+  } finally {
+    await sql.end();
   }
 });
 
