@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:command_it/command_it.dart' as commands;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
@@ -40,9 +41,9 @@ final class AdminEditorCommandHarness {
       ..echoWrites = true
       ..onGetByIdEntry = (_) {
         // The reservation, not the call, tells a Load from a Save's refresh.
-        if (owner.loading) {
+        if (owner.operations.load.isRunning) {
           _loadReads++;
-        } else if (owner.isSaveRunning) {
+        } else if (owner.operations.save.isRunning) {
           saveRefreshes++;
         }
       };
@@ -103,9 +104,9 @@ final class AdminEditorCommandHarness {
 
   /// Installs independent physical barriers without replacing repository fakes.
   void hold() {
-    repository.onGetById = (id) => owner.loading
+    repository.onGetById = (id) => owner.operations.load.isRunning
         ? loadGate.future
-        : owner.isSaveRunning
+        : owner.operations.save.isRunning
         ? refreshGate.future
         : Future.value(repository.getByIdResults[id]);
     repository.pendingUpdate = updateGate;
@@ -115,46 +116,46 @@ final class AdminEditorCommandHarness {
   }
 
   /// Leaves a comparison between a local name and a different remote one.
-  Future<AdminEditorRecoveryObservation> compare() async {
-    owner.setName('Mine', activation: activation);
+  Future<AdminRemoteComparison> compare() async {
+    owner.fields.setName('Mine', activation: activation);
     repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(name: 'Other'),
     );
     await settleEditorRequest(
       admitted: owner.requestLoad(activation: activation),
     );
-    expect(owner.loadSnapshot.hasFailure, isTrue);
-    return owner.recoveryObservation!;
+    expect(owner.operations.load.snapshot.hasFailure, isTrue);
+    return owner.block!.comparison!;
   }
 
   List<bool Function()> get requests => [
     () => owner.requestLoad(activation: activation),
-    () => owner.requestSave(activation: activation),
-    () => owner.requestReject(activation: activation),
-    () => owner.requestPromote(
+    () => owner.save.request(activation: activation),
+    () => owner.moderation.requestReject(activation: activation),
+    () => owner.moderation.requestPromote(
       AdminPromotionTarget.event,
       activation: activation,
     ),
-    () => owner.requestAddAsset(activation: activation),
-    () => owner.requestDeleteAsset(7, activation: activation),
+    () => owner.photos.requestAdd(activation: activation),
+    () => owner.photos.requestDelete(7, activation: activation),
   ];
 
   List<commands.CommandResult<void, Result<dynamic>?>> get snapshots => [
-    owner.loadSnapshot,
-    owner.saveSnapshot,
-    owner.rejectSnapshot,
-    owner.promoteSnapshot,
-    owner.addAssetSnapshot,
-    owner.deleteAssetSnapshot,
+    owner.operations.load.snapshot,
+    owner.operations.save.snapshot,
+    owner.operations.reject.snapshot,
+    owner.operations.promote.snapshot,
+    owner.operations.addAsset.snapshot,
+    owner.operations.deleteAsset.snapshot,
   ];
 
   List<int?> get executionIds => [
-    owner.loadExecutionId,
-    owner.saveExecutionId,
-    owner.rejectExecutionId,
-    owner.promoteExecutionId,
-    owner.addAssetExecutionId,
-    owner.deleteAssetExecutionId,
+    owner.operations.load.executionId,
+    owner.operations.save.executionId,
+    owner.operations.reject.executionId,
+    owner.operations.promote.executionId,
+    owner.operations.addAsset.executionId,
+    owner.operations.deleteAsset.executionId,
   ];
 
   /// Physical calls in matrix order; excludes initialization already completed.

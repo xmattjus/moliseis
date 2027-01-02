@@ -27,28 +27,29 @@ This plan is merged first, in its own pull request. Groups 1 to 4 are the first 
 
 - [x] 4.1 Run `flutter analyze`, the full Flutter suite, all Deno tests and all database runners as CI does. Verify that all pass, and that a search for the removed names finds only applied migrations and archived changes.
 - [x] 4.2 Write the export query and the deploy steps of the Migration Plan in `supabase/tools/README.md`. In `historical_image_replacement_runbook.md`, add to the recovery of a restored database that this migration is applied before the Admin and the importer resume. Verify the export and the checks on a local database with one imported submission for each status.
-- [ ] 4.3 With the owner, follow the Migration Plan in production. Verify that the numbers of source records and submissions are the same immediately before and after the migration, then verify step 4 of the plan. After the first scheduled import, verify that any increase equals the submissions that its report says it created. This task needs the owner's authorization.
-- [ ] 4.4 Tick task 4.3 and record its outcome as the first commit of the second pull request. Verify that this file has no open task in groups 1 to 4.
+- [x] 4.3 With the owner, follow the Migration Plan in production. Verify that the numbers of source records and submissions are the same immediately before and after the migration, then verify step 4 of the plan. After the first scheduled import, verify that any increase equals the submissions that its report says it created. This task needs the owner's authorization.
+- [x] 4.4 Tick task 4.3 and record its outcome as the first commit of the second pull request. Verify that this file has no open task in groups 1 to 4.
 
 ## 5. App: one owner for each fact
 
-- [ ] 5.1 Before changing the state, add a table test that records, for every reachable combination of block and progress, the message, the offered actions and the admitted operations. Verify that it passes on the code of group 3, except for the cases of `A blocked editor explains the block`, which must fail first.
-- [ ] 5.2 Move the last detail and the remote photos to the session, and remove the copies in the ViewModel. Verify that the photo capacity, recovery and Create adoption tests pass unchanged.
-- [ ] 5.3 Introduce `AdminEditorBlock` in the session and replace the flags, attempts and states listed in design decision 7. Decide on `confirmedFields` with a test that tries to reach it, and record the result in design.md. Verify that the table test passes in full and that the block is written only by the session.
-- [ ] 5.4 Reduce the Save progress to the values of design decision 7, and derive the messages from the block and the progress. Verify that the Save Progress screen shows the same messages as before for each case of the table.
+- [x] 5.1 Before changing the state, add a table test that records, for every reachable combination of block and progress, the message, the offered actions and the admitted operations. Verify that it passes on the code of group 3, except for the cases of `A blocked editor explains the block`, which must fail first. Two other rows also fail there: design decision 7 explains them.
+- [x] 5.2 Move the last detail and the remote photos to the session, and remove the copies in the ViewModel. Verify that the photo capacity, recovery and Create adoption tests pass unchanged.
+- [x] 5.3 Introduce `AdminEditorBlock` in the session and replace the flags, attempts and states listed in design decision 7. Decide on `confirmedFields` with a test that tries to reach it, and record the result in design.md. Verify that the table test passes in full and that the block is written only by the session.
+- [x] 5.4 Reduce the Save progress to the values of design decision 7, and derive the messages from the block and the progress. Verify that the Save Progress screen shows the same messages as before for each case of the table.
 
 ## 6. App: split the editor
 
-- [ ] 6.1 Extract `AdminEditorOperations`. Verify that the admission, execution record, revocation and disposal tests pass, and that no other class uses a command or a reservation directly.
-- [ ] 6.2 Extract `AdminEditorFields`. Verify that the field, event time, coordinate and validation tests pass.
-- [ ] 6.3 Extract `AdminEditorPhotos` and `AdminEditorModeration`. Verify that the picker, upload cancellation, capacity, publication and rejection tests pass.
-- [ ] 6.4 Extract `AdminEditorSave`. Divide its long function by step: write the fields, adopt or confirm them, send the photos, read again. Verify that the Save, recovery, live Save and server copy tests pass with unchanged assertions.
-- [ ] 6.5 Make the widgets call the parts, and move the tests to one file per part. Verify that the ViewModel has no method that only calls a part, that no part calls another except as design decision 6 allows, and that the production lines of the feature are fewer than before the change. Record both counts in the pull request.
+- [x] 6.1 Extract `AdminEditorOperations`. Verify that the admission, execution record, revocation and disposal tests pass, and that no other class uses a command or a reservation directly.
+- [x] 6.2 Extract `AdminEditorFields`. Verify that the field, event time, coordinate and validation tests pass.
+- [x] 6.3 Extract `AdminEditorPhotos` and `AdminEditorModeration`. Verify that the picker, upload cancellation, capacity, publication and rejection tests pass.
+- [x] 6.4 Extract `AdminEditorSave`. Divide its long function by step: write the fields, adopt or confirm them, send the photos, read again. Verify that the Save, recovery, live Save and server copy tests pass with unchanged assertions.
+- [x] 6.5 Make the widgets call the parts, and move the tests to one file per part. Verify that the ViewModel has no method that only calls a part, that no part calls another except as design decision 6 allows, and that the production lines of the feature are fewer than before the change. Record both counts in the pull request.
 
 ## 7. Second pull request: checks
 
-- [ ] 7.1 Run `flutter analyze`, the full Flutter suite and `openspec validate simplify-admin-moderation --strict`. Verify that all pass and that every scenario of the delta specs has a named test.
+- [x] 7.1 Run `flutter analyze`, the full Flutter suite and `openspec validate simplify-admin-moderation --strict`. Verify that all pass and that every scenario of the delta specs has a named test.
 - [ ] 7.2 Run `integration_test/admin_workspace_native_test.dart` on Android and iOS. Verify Create, Save, photo, Publish and Reject. State in the pull request what was not run on a device, and leave this task open until it is.
+- [x] 7.3 Close the findings of the final review. Verify with named tests that a photo change without an answer keeps moderation closed until the photos are read, that the database refuses to publish other photos than the reviewed ones also when a photo commits late, and that Save Progress describes the outcome found after an unexpected error. The server step of the Migration Plan stays with the owner.
 
 ## Workflow follow-up
 

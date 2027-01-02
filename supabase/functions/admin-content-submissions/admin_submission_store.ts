@@ -104,7 +104,8 @@ export type PromoteStoreResult =
   | { outcome: "invalid_date_range" }
   | { outcome: "invalid_asset" }
   | { outcome: "asset_not_sanitized" }
-  | { outcome: "category_required" };
+  | { outcome: "category_required" }
+  | { outcome: "assets_changed" };
 
 export interface AdminSubmissionStore {
   list(): Promise<SubmissionRecord[]>;
@@ -125,6 +126,8 @@ export interface AdminSubmissionStore {
     id: number;
     target: PromotionTargetWire;
     handledBy: string;
+    /** The reviewed photos, or undefined when the app does not send them. */
+    assetIds?: number[];
   }): Promise<PromoteStoreResult>;
   addAsset(
     submissionId: number,
@@ -348,13 +351,17 @@ export function createAdminSubmissionStore(
     },
 
     async promote(
-      { id, target, handledBy },
+      { id, target, handledBy, assetIds },
     ): Promise<PromoteStoreResult> {
-      const { data, error } = await client.rpc("promote_content_submission", {
-        p_submission_id: id,
-        p_target: target,
-        p_handled_by: handledBy,
-      });
+      const { data, error } = await client.rpc(
+        "promote_reviewed_content_submission",
+        {
+          p_submission_id: id,
+          p_target: target,
+          p_handled_by: handledBy,
+          p_asset_ids: assetIds,
+        },
+      );
       throwOnError(error);
 
       // Generated database types declare entity_id/target_type non-null even
@@ -426,6 +433,7 @@ export function createAdminSubmissionStore(
         case "invalid_asset":
         case "asset_not_sanitized":
         case "category_required":
+        case "assets_changed":
           // Domain failures carry no payload; populated payload fields on a
           // failure row are malformed data and fail closed.
           if (targetType !== null || entityId !== null) {

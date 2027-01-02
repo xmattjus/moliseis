@@ -42,7 +42,7 @@ class AdminSubmissionMediaSection extends StatelessWidget {
   Widget build(BuildContext context) {
     if (viewModel.isEditMode &&
         !viewModel.hasLoadedDetail &&
-        viewModel.selectedAssets.isEmpty) {
+        viewModel.photos.selected.isEmpty) {
       return const SizedBox.shrink();
     }
     final status = viewModel.status;
@@ -56,9 +56,17 @@ class AdminSubmissionMediaSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              Text('${viewModel.imageCount} / $kMaximumSubmissionAssetCount'),
-              if (viewModel.selectedAssets.any(
-                viewModel.isSelectedAssociationUnavailable,
+              Text('${viewModel.photos.count} / $kMaximumSubmissionAssetCount'),
+              // The reply to an Update does not say which photos there are.
+              if (viewModel.photos.hasCapacity == null &&
+                  !viewModel.changesBlocked &&
+                  !viewModel.operations.mutationRunning)
+                const Text(
+                  'Il numero di foto non è verificato. '
+                  'Salva di nuovo per aggiungerne altre.',
+                ),
+              if (viewModel.photos.selected.any(
+                viewModel.photos.isAssociationMissing,
               ))
                 const Text(
                   'La presenza remota di una foto confermata '
@@ -70,7 +78,7 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  ...viewModel.selectedAssets.map(
+                  ...viewModel.photos.selected.map(
                     (asset) => ContentSubmissionAssetListItem(
                       key: ValueKey('admin_selected_${asset.digest}'),
                       image: _AdminSelectedAssetPreview(
@@ -84,13 +92,13 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                         asset: asset,
                       ),
                       removeButtonSize: 48,
-                      showRemoveIcon: viewModel.canRemoveSelectedPhoto,
-                      onRemove: viewModel.operationRunning
+                      showRemoveIcon: viewModel.operations.canAdmit,
+                      onRemove: viewModel.operations.mutationRunning
                           ? null
                           : () => onRemoveSelected(asset),
                     ),
                   ),
-                  ...viewModel.assets.map(
+                  ...viewModel.photos.remote.map(
                     (asset) => ContentSubmissionAssetListItem(
                       key: ValueKey<String>(
                         'admin_submission_asset_${asset.id}',
@@ -102,20 +110,22 @@ class AdminSubmissionMediaSection extends StatelessWidget {
                       ),
                       removeButtonSize: 48,
                       showRemoveIcon: status == AdminSubmissionStatus.pending,
-                      onRemove: !viewModel.canRequestDeleteAsset
+                      onRemove:
+                          viewModel.changesBlocked ||
+                              !viewModel.operations.canAdmit
                           ? null
                           : () => onRemoveAsset(asset.id),
                     ),
                   ),
                   if ((!viewModel.isEditMode ||
                           status == AdminSubmissionStatus.pending) &&
-                      viewModel.imageCount < kMaximumSubmissionAssetCount &&
-                      viewModel.canRequestAddAsset)
+                      viewModel.photos.hasCapacity == true &&
+                      viewModel.operations.canAdmit)
                     ContentSubmissionAddAssetButton(
                       key: const ValueKey<String>('admin_submission_add_asset'),
-                      onPressed: !viewModel.canRequestAddAsset ? null : onAdd,
+                      onPressed: onAdd,
                     ),
-                  if (viewModel.operationRunning)
+                  if (viewModel.operations.mutationRunning)
                     const Padding(
                       padding: EdgeInsets.all(24),
                       child: CustomCircularProgressIndicator(size: 36),
@@ -153,7 +163,7 @@ class _AdminSelectedAssetPreviewState
   @override
   void initState() {
     super.initState();
-    _resolution = widget.viewModel.selectedAssetFile(widget.asset);
+    _resolution = widget.viewModel.photos.selectedFile(widget.asset);
   }
 
   @override

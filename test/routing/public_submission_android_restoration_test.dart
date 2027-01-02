@@ -806,9 +806,9 @@ void main() {
     await tester.pumpAndSettle();
     final finder = find.byType(AdminSubmissionEditorScreen);
     final admin = tester.widget<AdminSubmissionEditorScreen>(finder).viewModel;
-    expect(admin.requestAddAsset(activation: admin.activation), isTrue);
+    expect(admin.photos.requestAdd(activation: admin.activation), isTrue);
     await pumpCommandTurns(tester);
-    expect(admin.pickerWaiting, isTrue);
+    expect(admin.photos.pickerWaiting, isTrue);
     expect(_snapshot(tester), isNull);
 
     router.go(RoutePaths.home);

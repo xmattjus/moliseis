@@ -55,22 +55,33 @@ void main() {
             fixture.expectWaiting(tester);
             expect(fixture.reads, [1]);
             // Earlier work excludes the operations of the new page as well.
-            if (work == EarlierWork.reject) {
-              expect(fixture.owner.canRequestReject, isFalse);
-              expect(fixture.owner.canRequestSave, isFalse);
-            }
+            final owner = fixture.owner;
+            expect(owner.operations.canAdmit, isFalse);
+            expect(owner.save.canRequest, isFalse);
 
             // The row current at settlement, not at opening, must be shown.
             fixture.harness.repository.getByIdResults[target] = Result.success(
               fixture.detail(target, name: 'Current $target'),
             );
+            // A private outcome never passes through the successor's state.
+            final published = <Object?>{};
+            void observe() => published.addAll([owner.status, owner.promotion]);
+
+            owner.addListener(observe);
             fixture.settle(work, outcome);
             await fixture.frames(tester);
+            owner.removeListener(observe);
 
+            expect(published, {null, AdminSubmissionStatus.pending});
             expect(fixture.reads, [1, target]);
             fixture
               ..expectShown(target, name: 'Current $target')
               ..expectReported(outcome);
+            if (work != EarlierWork.load) fixture.expectEnteredOnce(work);
+            expect(owner.operations.reject.snapshot.idle, isTrue);
+            expect(owner.operations.promote.snapshot.idle, isTrue);
+            expect(owner.operations.canAdmit, isTrue);
+            expect(find.byType(SnackBar), findsNothing);
             await fixture.frames(tester);
             expect(fixture.reads, [1, target]);
           },
@@ -121,7 +132,7 @@ void main() {
       fixture.expectReported(WorkOutcome.raw);
       if (successor) {
         fixture.expectShown(3);
-        expect(fixture.owner.loadSnapshot.hasFailure, isFalse);
+        expect(fixture.owner.operations.load.snapshot.hasFailure, isFalse);
         expect(find.byType(SnackBar), findsNothing);
       } else {
         expect(fixture.owner.activation, isNull);
@@ -135,7 +146,7 @@ void main() {
     await fixture.start(tester);
     var retired = 0;
     void retireAtAdmission() {
-      if (retired == 0 && fixture.owner.loading) {
+      if (retired == 0 && fixture.owner.operations.load.isRunning) {
         retired++;
         fixture.replaceAuthority();
       }
@@ -178,7 +189,7 @@ void main() {
       fixture
         ..expectShown(3)
         ..expectReported(outcome);
-      expect(fixture.owner.loadSnapshot.hasFailure, isFalse);
+      expect(fixture.owner.operations.load.snapshot.hasFailure, isFalse);
     }, disposeOwners: () => fixture.dispose());
   }
 
@@ -299,7 +310,10 @@ void main() {
     fixture.harness.pushEditor(tester);
     await fixture.frames(tester);
     expect(AdminEditorReopenFixture.waitingText, findsNothing);
-    fixture.owner.setName('Unsaved', activation: fixture.owner.activation);
+    fixture.owner.fields.setName(
+      'Unsaved',
+      activation: fixture.owner.activation,
+    );
     await tester.pump();
     fixture.harness.back(tester);
     await fixture.frames(tester);
@@ -307,7 +321,7 @@ void main() {
     await tester.tap(find.text('Annulla'));
     await fixture.frames(tester);
     expect(fixture.editorOpen, isTrue);
-    expect(fixture.owner.name, 'Unsaved');
+    expect(fixture.owner.fields.name, 'Unsaved');
 
     fixture.harness.back(tester);
     await fixture.frames(tester);
@@ -336,10 +350,10 @@ void main() {
         await fixture.frames(tester);
       }
       fixture.owner
-        ..setName('Created', activation: fixture.owner.activation)
-        ..setCity('Campobasso', activation: fixture.owner.activation);
+        ..fields.setName('Created', activation: fixture.owner.activation)
+        ..fields.setCity('Campobasso', activation: fixture.owner.activation);
       bool save() =>
-          fixture.owner.requestSave(activation: fixture.owner.activation);
+          fixture.owner.save.request(activation: fixture.owner.activation);
       if (!settleFirst) {
         // Earlier work still holds the one admission.
         expect(save(), isFalse);
@@ -452,7 +466,9 @@ void main() {
     final repository = fixture.harness.repository
       ..rejectResult = Result.error(TestException('connection lost'));
     expect(
-      fixture.owner.requestReject(activation: fixture.owner.activation),
+      fixture.owner.moderation.requestReject(
+        activation: fixture.owner.activation,
+      ),
       isTrue,
     );
     await fixture.frames(tester);
@@ -465,7 +481,9 @@ void main() {
       ),
     );
     expect(
-      fixture.owner.requestReject(activation: fixture.owner.activation),
+      fixture.owner.moderation.requestReject(
+        activation: fixture.owner.activation,
+      ),
       isTrue,
     );
     await fixture.frames(tester);
@@ -498,7 +516,10 @@ void main() {
   ) async {
     await fixture.start(tester);
     await fixture.open(tester, 1);
-    fixture.owner.setName('Unsaved', activation: fixture.owner.activation);
+    fixture.owner.fields.setName(
+      'Unsaved',
+      activation: fixture.owner.activation,
+    );
     await tester.pump();
     final restoration = await tester.getRestorationData();
     await tester.pumpWidget(const SizedBox.shrink());

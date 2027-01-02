@@ -161,7 +161,7 @@ void main() {
   ) async {
     harness = AdminSaveRouteHarness(persistedTargets: [1, 2]);
     await harness.openEditor(tester, target: 1);
-    harness.owner.setName(
+    harness.owner.fields.setName(
       'Unsaved at Back',
       activation: harness.owner.activation,
     );
@@ -228,7 +228,7 @@ void main() {
       );
       harness.repository.updateResult = Result.success(acknowledged);
       harness.repository.getByIdResults[1] = Result.success(acknowledged);
-      harness.owner.setName('Slice Save', activation: editor);
+      harness.owner.fields.setName('Slice Save', activation: editor);
       await tester.pumpAndSettle();
       final save = find.widgetWithText(FilledButton, 'Salva modifiche');
       await revealAdminEditorWidget(tester, save);
@@ -301,7 +301,7 @@ void main() {
     seedList();
     await openFromSettings(tester);
     await openItem(tester);
-    harness.owner.setName('Dirty', activation: harness.owner.activation);
+    harness.owner.fields.setName('Dirty', activation: harness.owner.activation);
     await tester.pumpAndSettle();
 
     expect(harness.owner.hasDiscardableWork, isTrue);
@@ -328,7 +328,7 @@ void main() {
     await tester.tap(find.text('Annulla'));
     await tester.pumpAndSettle();
     expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
-    expect(harness.owner.name, 'Dirty');
+    expect(harness.owner.fields.name, 'Dirty');
 
     harness.back(tester);
     await tester.pumpAndSettle();
@@ -371,7 +371,10 @@ void main() {
         seedList();
         await openFromSettings(tester);
         await openItem(tester);
-        harness.owner.setName('Kept', activation: harness.owner.activation);
+        harness.owner.fields.setName(
+          'Kept',
+          activation: harness.owner.activation,
+        );
         await tester.pumpAndSettle();
         showSnackBar(
           context: tester.element(find.byType(AdminSubmissionEditorRoute)),
@@ -415,7 +418,7 @@ void main() {
       await openFromSettings(tester);
       await openItem(tester);
       final activation = harness.owner.activation;
-      harness.owner.setName('Unsaved', activation: activation);
+      harness.owner.fields.setName('Unsaved', activation: activation);
       await tester.pumpAndSettle();
       final authority = harness.auth.viewModel.authority;
       harness.auth.events.addError(
@@ -428,7 +431,7 @@ void main() {
       expect(harness.auth.viewModel.authority, same(authority));
       expect(find.byType(AdminSubmissionEditorRoute), findsOneWidget);
       expect(harness.owner.isActivationCurrent(activation), isTrue);
-      expect(harness.owner.name, 'Unsaved');
+      expect(harness.owner.fields.name, 'Unsaved');
       expect(harness.owner.hasDiscardableWork, isTrue);
     },
     disposeOwners: () => harness.dispose(),
@@ -465,9 +468,9 @@ void main() {
           if (dispatchEligible) {
             expect(harness.owner.hasLoadedDetail, isTrue);
             expect(harness.owner.isDirty, isFalse);
-            expect(harness.owner.startDate, isNotNull);
+            expect(harness.owner.fields.startDate, isNotNull);
           } else if (barrier != 'clean') {
-            harness.owner.setName(
+            harness.owner.fields.setName(
               'Unsaved at retirement',
               activation: activation,
             );
@@ -481,7 +484,7 @@ void main() {
               expect(harness.owner.requestLoad(activation: activation), isTrue);
             case 'mutation':
               expect(
-                harness.owner.requestReject(activation: activation),
+                harness.owner.moderation.requestReject(activation: activation),
                 isTrue,
               );
             case 'exit decision':
@@ -511,7 +514,7 @@ void main() {
     seedList();
     await openFromSettings(tester);
     await openItem(tester);
-    harness.owner.setName(
+    harness.owner.fields.setName(
       'Unsaved at owner disposal',
       activation: harness.owner.activation,
     );
@@ -581,18 +584,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(picker.pickMultiImageLimits, hasLength(1));
-      expect(harness.owner.pickerWaiting, isTrue);
+      expect(harness.owner.photos.pickerWaiting, isTrue);
       final interval = harness.auth.viewModel.authority;
 
       harness.router.go(RoutePaths.settings);
       await tester.pumpAndSettle();
       expect(harness.auth.viewModel.authority, same(interval));
-      expect(harness.owner.pickerWaiting, isFalse);
-      expect(harness.owner.operationRunning, isFalse);
+      expect(harness.owner.photos.pickerWaiting, isFalse);
+      expect(harness.owner.operations.mutationRunning, isFalse);
       expect(native.isCompleted, isFalse);
       native.complete(XFile('/late-native-image'));
       await tester.pumpAndSettle();
-      expect(harness.owner.selectedAssets, isEmpty);
+      expect(harness.owner.photos.selected, isEmpty);
       expect(harness.content.uploadedImages, isEmpty);
     },
     disposeOwners: () => harness.dispose(),
@@ -610,7 +613,7 @@ void main() {
           await openFromSettings(tester, theme: BaseThemeData.get());
           if (fromProgress) {
             await openItem(tester);
-            harness.owner.setName(
+            harness.owner.fields.setName(
               'Saved before retirement',
               activation: harness.owner.activation,
             );
@@ -791,7 +794,10 @@ void main() {
         tester.element(find.byType(AdminSubmissionEditorRoute)),
       )!;
       expect(route.popGestureEnabled, isTrue);
-      harness.owner.setName('Unsaved', activation: harness.owner.activation);
+      harness.owner.fields.setName(
+        'Unsaved',
+        activation: harness.owner.activation,
+      );
       await tester.pumpAndSettle();
       expect(route.popGestureEnabled, isFalse);
       harness.back(tester);
@@ -818,7 +824,7 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           await openFromSettings(tester);
           await openItem(tester);
-          harness.owner.setEventEnabled(
+          harness.owner.fields.setEventEnabled(
             enabled: true,
             activation: harness.owner.activation,
           );
@@ -1005,7 +1011,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.owner.submissionId, 2);
     expect(harness.owner.hasLoadedDetail, isFalse);
-    harness.owner.requestReject(activation: harness.owner.activation);
+    harness.owner.moderation.requestReject(
+      activation: harness.owner.activation,
+    );
     await tester.pumpAndSettle();
     expect(harness.repository.rejectIds, isEmpty);
     expect(harness.repository.getByIdIds, [1, 2, 2]);
@@ -1088,7 +1096,7 @@ void main() {
       expect(successorEditable.focusNode.hasFocus, isFalse);
       await tester.enterText(name, 'Successor input');
       await tester.pumpAndSettle();
-      expect(harness.owner.name, 'Successor input');
+      expect(harness.owner.fields.name, 'Successor input');
     },
     disposeOwners: () => harness.dispose(),
   );
@@ -1140,7 +1148,7 @@ void main() {
         harness.owner.activation!.owner.sessionId,
         isNot(outgoing.owner.sessionId),
       );
-      expect(harness.owner.canRequestSave, isTrue);
+      expect(harness.owner.save.canRequest, isTrue);
       expect(tester.takeException(), isNull);
     },
     disposeOwners: () => harness.dispose(),
@@ -1223,7 +1231,10 @@ void main() {
         find.byType(AdminSubmissionSaveProgressScreen),
       );
       expect(createProgress.sessionId, session);
-      expect(createProgress.attemptId, harness.owner.saveExecutionId);
+      expect(
+        createProgress.attemptId,
+        harness.owner.operations.save.executionId,
+      );
       expect(harness.repository.createInputs, hasLength(1));
       await tester.tap(find.text('Torna all’editor'));
       await tester.pumpAndSettle();
@@ -1256,7 +1267,10 @@ void main() {
         find.byType(AdminSubmissionSaveProgressScreen),
       );
       expect(updateProgress.sessionId, session);
-      expect(updateProgress.attemptId, harness.owner.saveExecutionId);
+      expect(
+        updateProgress.attemptId,
+        harness.owner.operations.save.executionId,
+      );
       expect(updateProgress.attemptId, isNot(createProgress.attemptId));
       expect(harness.repository.createInputs, hasLength(1));
       expect(harness.repository.updateInputs.single.name, 'Updated here');
@@ -1274,7 +1288,7 @@ void main() {
       await tester.tap(find.text('Nuovo contributo'));
       await tester.pumpAndSettle();
       expect(harness.owner.activation!.owner.sessionId, isNot(session));
-      expect(harness.owner.name, isNull);
+      expect(harness.owner.fields.name, isNull);
     },
     disposeOwners: () => harness.dispose(),
   );
@@ -1288,7 +1302,7 @@ void main() {
     await tester.pumpWidget(harness.app());
     await tester.pumpAndSettle();
     await openItem(tester);
-    harness.owner.setName(
+    harness.owner.fields.setName(
       'Saved before restoration',
       activation: harness.owner.activation,
     );
@@ -1326,7 +1340,7 @@ void main() {
     expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
     expect(harness.repository.getByIdIds, isEmpty);
     expect(harness.auth.viewModel.authority, isNotNull);
-    expect(harness.owner.saveExecutionId, isNull);
+    expect(harness.owner.operations.save.executionId, isNull);
     expect(harness.repository.createInputs, isEmpty);
     expect(harness.repository.updateInputs, isEmpty);
     expect(harness.repository.addAssetCalls, isEmpty);
@@ -1427,7 +1441,7 @@ void main() {
       final dashboard = tester.state(find.byType(AdminDashboardScreen));
       await openItem(tester);
       final activation = harness.owner.activation;
-      harness.owner.setName('Kept', activation: activation);
+      harness.owner.fields.setName('Kept', activation: activation);
       await tester.pumpAndSettle();
 
       harness.sync.viewModel.sync.run(true);
@@ -1448,7 +1462,7 @@ void main() {
       final fresh = tester.state(find.byType(AdminDashboardScreen));
       expect(fresh, isNot(same(dashboard)));
       expect(harness.owner.isActivationCurrent(activation), isFalse);
-      expect(harness.owner.name, isNull);
+      expect(harness.owner.fields.name, isNull);
       expect(harness.repository.updateInputs, isEmpty);
     },
     disposeOwners: () => harness.dispose(),

@@ -658,6 +658,19 @@ export type Database = {
           target_type: string;
         }[];
       };
+      promote_reviewed_content_submission: {
+        Args: {
+          p_asset_ids?: number[];
+          p_handled_by: string;
+          p_submission_id: number;
+          p_target: string;
+        };
+        Returns: {
+          entity_id: number;
+          outcome: string;
+          target_type: string;
+        }[];
+      };
       recoverable_external_event_images: {
         Args: { p_limit: number };
         Returns: {

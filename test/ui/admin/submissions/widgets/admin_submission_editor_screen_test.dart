@@ -44,6 +44,7 @@ import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_logger.dart';
 import '../../../../support/recording_tile_http_client.dart';
+import '../../../../support/submission_image_fixtures.dart';
 
 void main() {
   for (final width in [320.0, 800.0]) {
@@ -137,7 +138,7 @@ void main() {
 
     // The callbacks follow the route's contract and record what it receives.
     late List<int> saveAdmissions;
-    late List<String> moderationCloses;
+    late List<AdminSubmissionStatus?> moderationCloses;
     late bool closesAfterModeration;
 
     setUp(() {
@@ -164,8 +165,8 @@ void main() {
                   onBack: () => Navigator.maybePop(context),
                   onSaveAdmitted: (_, execution) =>
                       saveAdmissions.add(execution),
-                  onModerationClose: (activation, lane, execution) {
-                    moderationCloses.add(lane);
+                  onModerationClose: (activation) {
+                    moderationCloses.add(owner.status);
                     if (!closesAfterModeration ||
                         !owner.isActivationCurrent(activation)) {
                       return false;
@@ -274,7 +275,10 @@ void main() {
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
-      expect(viewModel.requestReject(activation: viewModel.activation), isTrue);
+      expect(
+        viewModel.moderation.requestReject(activation: viewModel.activation),
+        isTrue,
+      );
       await tester.pumpAndSettle();
       final rejected = find.textContaining('non è più in attesa');
       expect(rejected, findsOneWidget);
@@ -283,7 +287,7 @@ void main() {
       final pending = Completer<Result<AdminSubmissionPromotion>>();
       repository.pendingPromote = pending;
       expect(
-        viewModel.requestPromote(
+        viewModel.moderation.requestPromote(
           AdminPromotionTarget.event,
           activation: viewModel.activation,
         ),
@@ -384,11 +388,11 @@ void main() {
             .onChanged,
         isNull,
       );
-      viewModel.setEventEnabled(
+      viewModel.fields.setEventEnabled(
         enabled: false,
         activation: viewModel.activation,
       );
-      expect(viewModel.startDate, isNotNull);
+      expect(viewModel.fields.startDate, isNotNull);
       expect(viewModel.isDirty, isFalse);
     }, disposeOwners: () => viewModel.dispose());
 
@@ -421,8 +425,11 @@ void main() {
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
         await showAdminEditorActions(tester);
-        viewModel.setName('Edited', activation: viewModel.activation);
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        viewModel.fields.setName('Edited', activation: viewModel.activation);
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         await tester.pumpAndSettle();
         expect(
@@ -460,7 +467,7 @@ void main() {
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
-      expect(viewModel.allDay, isTrue);
+      expect(viewModel.fields.allDay, isTrue);
       expect(viewModel.isDirty, isFalse);
       expect(find.text('Senza orario'), findsOneWidget);
       expect(find.textContaining('Inizia alle'), findsNothing);
@@ -471,9 +478,9 @@ void main() {
       await revealAdminEditorWidget(tester, toggle);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(viewModel.allDay, isFalse);
-      expect(viewModel.startClockTime, isNull);
-      expect(viewModel.endCalendarDate, EventCalendarDate(2026, 3, 30));
+      expect(viewModel.fields.allDay, isFalse);
+      expect(viewModel.fields.startClockTime, isNull);
+      expect(viewModel.fields.endCalendarDate, EventCalendarDate(2026, 3, 30));
       expect(find.text('Seleziona ora di inizio'), findsOneWidget);
       expect(find.textContaining('00:00'), findsNothing);
     }, disposeOwners: () => viewModel.dispose());
@@ -676,16 +683,16 @@ void main() {
       await tester.tap(addAsset);
       await tester.pump();
 
-      expect(viewModel.addAssetSnapshot.isRunning, isTrue);
+      expect(viewModel.operations.addAsset.snapshot.isRunning, isTrue);
       expect(FocusManager.instance.primaryFocus, isNot(same(cityFocusNode)));
       // A keyboard event arriving after the picker starts cannot mutate the
       // draft while the editor's focus barrier is active.
       await tester.enterText(cityField, 'Changed while picking');
-      expect(viewModel.city, 'Campobasso');
+      expect(viewModel.fields.city, 'Campobasso');
 
       pendingPicker.complete(null);
       await tester.pumpAndSettle();
-      expect(viewModel.addAssetSnapshot.completed, isTrue);
+      expect(viewModel.operations.addAsset.snapshot.completed, isTrue);
 
       final restoredFocusNode =
           tester.widget<EditableText>(cityEditable).focusNode..requestFocus();
@@ -843,12 +850,12 @@ void main() {
       await showAdminEditorActions(tester);
 
       expect(
-        viewModel.requestAddAsset(activation: viewModel.activation),
+        viewModel.photos.requestAdd(activation: viewModel.activation),
         isTrue,
       );
       await pumpCommandTurns(tester);
       await tester.pump();
-      expect(viewModel.addAssetSnapshot.hasFailure, isTrue);
+      expect(viewModel.operations.addAsset.snapshot.hasFailure, isTrue);
       expect(
         find.text('Si è verificato un errore, riprova più tardi'),
         findsOneWidget,
@@ -856,12 +863,12 @@ void main() {
       $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
 
       expect(
-        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        viewModel.photos.requestDelete(2, activation: viewModel.activation),
         isTrue,
       );
       await pumpCommandTurns(tester);
       await tester.pump();
-      expect(viewModel.deleteAssetSnapshot.hasFailure, isTrue);
+      expect(viewModel.operations.deleteAsset.snapshot.hasFailure, isTrue);
       expect(
         find.text('Si è verificato un errore, riprova più tardi'),
         findsOneWidget,
@@ -904,7 +911,7 @@ void main() {
           find.byType(ContentSubmissionAssetListItem),
         );
         expect(
-          viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+          viewModel.photos.requestDelete(2, activation: viewModel.activation),
           isTrue,
         );
         await tester.pump();
@@ -982,14 +989,14 @@ void main() {
       );
 
       expect(
-        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        viewModel.photos.requestDelete(2, activation: viewModel.activation),
         isTrue,
       );
       await pumpCommandTurns(tester);
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(TextFormField, 'Isernia'), findsOneWidget);
-      expect(viewModel.city, 'Isernia');
+      expect(viewModel.fields.city, 'Isernia');
       expect(viewModel.isDirty, isTrue);
     }, disposeOwners: () => viewModel.dispose());
 
@@ -1160,7 +1167,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Salva modifiche'));
       await pumpCommandTurns(tester);
       expect(repository.getByIdIds, [1, 1]);
-      expect(saveAdmissions, [viewModel.saveExecutionId]);
+      expect(saveAdmissions, [viewModel.operations.save.executionId]);
       expect(viewModel.isDirty, isFalse);
 
       expect(
@@ -1209,13 +1216,13 @@ void main() {
       );
 
       final refresh = holdRefresh();
-      expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+      expect(viewModel.save.request(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       expect(repository.getByIdIds, [1, 1]);
-      expect(viewModel.saveSnapshot.isRunning, isTrue);
+      expect(viewModel.operations.save.snapshot.isRunning, isTrue);
       refresh.complete(Result.success(sampleAdminSubmission()));
       await tester.pumpAndSettle();
-      expect(viewModel.saveSnapshot.completed, isTrue);
+      expect(viewModel.operations.save.snapshot.completed, isTrue);
 
       expect(
         find.text('Confermi di voler pubblicare questo contributo come luogo?'),
@@ -1261,13 +1268,16 @@ void main() {
         );
 
         final refresh = holdRefresh();
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         expect(repository.getByIdIds, [1, 1]);
-        expect(viewModel.saveSnapshot.isRunning, isTrue);
+        expect(viewModel.operations.save.snapshot.isRunning, isTrue);
         refresh.complete(Result.success(sampleAdminSubmission()));
         await tester.pumpAndSettle();
-        expect(viewModel.saveSnapshot.completed, isTrue);
+        expect(viewModel.operations.save.snapshot.completed, isTrue);
 
         await tester.tap(
           find.widgetWithText(
@@ -1308,11 +1318,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        viewModel.requestAddAsset(activation: viewModel.activation),
+        viewModel.photos.requestAdd(activation: viewModel.activation),
         isTrue,
       );
       await tester.pump();
-      expect(viewModel.addAssetSnapshot.isRunning, isTrue);
+      expect(viewModel.operations.addAsset.snapshot.isRunning, isTrue);
       await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
       await tester.pump();
 
@@ -1343,7 +1353,10 @@ void main() {
       await tester.pumpAndSettle();
       await showAdminEditorActions(tester);
 
-      expect(viewModel.requestReject(activation: viewModel.activation), isTrue);
+      expect(
+        viewModel.moderation.requestReject(activation: viewModel.activation),
+        isTrue,
+      );
       await tester.pump();
 
       expect(
@@ -1396,7 +1409,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
-        expect(viewModel.city, 'Isernia');
+        expect(viewModel.fields.city, 'Isernia');
         $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
       },
       disposeOwners: () => viewModel.dispose(),
@@ -1463,7 +1476,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          viewModel.requestReject(activation: viewModel.activation),
+          viewModel.moderation.requestReject(activation: viewModel.activation),
           isTrue,
         );
         await tester.pumpAndSettle();
@@ -1472,8 +1485,8 @@ void main() {
         if (review != null) viewModel.endExitDecision(review);
         await tester.pumpAndSettle();
 
-        expect(viewModel.rejectSnapshot.completed, isTrue);
-        expect(moderationCloses, ['reject']);
+        expect(viewModel.operations.reject.snapshot.completed, isTrue);
+        expect(moderationCloses, [AdminSubmissionStatus.rejected]);
         expect(
           find.byType(AdminSubmissionEditorScreen),
           closes ? findsNothing : findsOneWidget,
@@ -1534,6 +1547,7 @@ void main() {
         sampleAdminSubmission(
           startDate: DateTime.utc(2026, 9, 20, 10),
           endDate: DateTime.utc(2026, 9, 20, 12),
+          assets: [submissionCopy(1), submissionCopy(2)],
         ),
       );
       viewModel = await openAdminEditor(
@@ -1573,12 +1587,14 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(find.text('Saranno pubblicate 2 foto.'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Conferma'));
       await tester.pumpAndSettle();
 
       expect(repository.promoteCalls, <(int, AdminPromotionTarget)>[
         (1, AdminPromotionTarget.event),
       ]);
+      expect(repository.promoteAssetIds.single, [1, 2]);
       expect(find.text('SHELL_MARKER'), findsOneWidget);
     }, disposeOwners: () => viewModel.dispose());
 
@@ -1598,7 +1614,7 @@ void main() {
       );
       expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
-      viewModel.setStartClockTime(
+      viewModel.fields.setStartClockTime(
         EventClockTime(2, 30),
         activation: viewModel.activation,
       );
@@ -1690,7 +1706,7 @@ void main() {
           ),
         );
         expect(
-          viewModel.requestAddAsset(activation: viewModel.activation),
+          viewModel.photos.requestAdd(activation: viewModel.activation),
           isTrue,
         );
         await pumpCommandTurns(tester);
@@ -1736,13 +1752,6 @@ void main() {
             editorSession: session,
             assetCount: assetCount,
           );
-          // An unsettled read makes the last known count unreliable.
-          if (readPending) expect(session.admitHydration(), isNotNull);
-          expect(
-            viewModel.hasPhotoCapacity,
-            readPending ? isNull : assetCount < kMaximumSubmissionAssetCount,
-          );
-          expect(viewModel.assets, hasLength(assetCount));
           repository.promoteResults
             ..clear()
             ..add(
@@ -1755,18 +1764,25 @@ void main() {
               ),
             );
           expect(
-            viewModel.requestPromote(
+            viewModel.moderation.requestPromote(
               AdminPromotionTarget.place,
               activation: viewModel.activation,
             ),
             isTrue,
           );
+          // An unsettled read makes the last known count unreliable.
+          if (readPending) expect(session.admitHydration(), isNotNull);
+          expect(
+            viewModel.photos.hasCapacity,
+            readPending ? isNull : assetCount < kMaximumSubmissionAssetCount,
+          );
+          expect(viewModel.photos.remote, hasLength(assetCount));
           await pumpCommandTurns(tester);
           await tester.pump();
 
           expect(find.text(message), findsOneWidget);
           expect(viewModel.status, AdminSubmissionStatus.pending);
-          expect(viewModel.assets, hasLength(assetCount));
+          expect(viewModel.photos.remote, hasLength(assetCount));
           $scaffoldMessengerKey.currentState!.clearSnackBars();
           $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
         }, disposeOwners: () => viewModel.dispose());
@@ -1778,6 +1794,10 @@ void main() {
         for (final entry in <(String?, String)>[
           (
             'PROMOTION_COORDINATES_REQUIRED',
+            'Imposta coordinate valide e salva prima di pubblicare.',
+          ),
+          (
+            'PROMOTION_INVALID_COORDINATES',
             'Imposta coordinate valide e salva prima di pubblicare.',
           ),
           (
@@ -1814,7 +1834,7 @@ void main() {
             );
 
           expect(
-            viewModel.requestPromote(
+            viewModel.moderation.requestPromote(
               AdminPromotionTarget.place,
               activation: viewModel.activation,
             ),
@@ -1906,7 +1926,7 @@ void main() {
       await tester.pump();
 
       expect(viewModel.isDirty, isFalse);
-      expect(viewModel.city, 'Campobasso');
+      expect(viewModel.fields.city, 'Campobasso');
       // Requesting focus on the locked field cannot make it primary.
       final lockedNode = _requestFocusOn(tester, cityField);
       await tester.pump();
@@ -1944,11 +1964,11 @@ void main() {
       await showAdminEditorActions(tester);
 
       expect(
-        viewModel.requestDeleteAsset(2, activation: viewModel.activation),
+        viewModel.photos.requestDelete(2, activation: viewModel.activation),
         isTrue,
       );
       await tester.pump();
-      expect(viewModel.deleteAssetSnapshot.isRunning, isTrue);
+      expect(viewModel.operations.deleteAsset.snapshot.isRunning, isTrue);
 
       final cityField = find.widgetWithText(TextFormField, 'Città');
       // While locked, requesting focus on an inner field never makes it the
@@ -1990,10 +2010,10 @@ void main() {
       );
 
       final refresh = holdRefresh();
-      expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+      expect(viewModel.save.request(activation: viewModel.activation), isTrue);
       await pumpCommandTurns(tester);
       expect(repository.getByIdIds, [1, 1]);
-      expect(viewModel.saveSnapshot.isRunning, isTrue);
+      expect(viewModel.operations.save.snapshot.isRunning, isTrue);
 
       // Tapping the city field while saving cannot dirty the editor.
       await tester.tap(
@@ -2002,7 +2022,7 @@ void main() {
       );
       await tester.pump();
       expect(viewModel.isDirty, isFalse);
-      expect(viewModel.city, 'Campobasso');
+      expect(viewModel.fields.city, 'Campobasso');
 
       refresh.complete(Result.success(sampleAdminSubmission()));
       await tester.pumpAndSettle();
@@ -2069,7 +2089,7 @@ void main() {
       );
       await tester.pump();
       expect(viewModel.isDirty, isFalse);
-      expect(viewModel.city, 'Campobasso');
+      expect(viewModel.fields.city, 'Campobasso');
     }, disposeOwners: () => viewModel.dispose());
 
     testOwnerUI('renders rejected rows read-only without Save', (tester) async {
@@ -2126,7 +2146,7 @@ void main() {
       );
       await tester.pump();
       expect(viewModel.isDirty, isFalse);
-      expect(viewModel.city, 'Campobasso');
+      expect(viewModel.fields.city, 'Campobasso');
     }, disposeOwners: () => viewModel.dispose());
 
     testOwnerUI('shows the profile-specific create failure message', (
@@ -2181,9 +2201,12 @@ void main() {
         contentSubmissionRepository: contentSubmissionRepository,
       );
       viewModel
-        ..setCity('Isernia', activation: viewModel.activation)
-        ..setName('Sagra del Tartufo', activation: viewModel.activation)
-        ..setEventEnabled(enabled: true, activation: viewModel.activation);
+        ..fields.setCity('Isernia', activation: viewModel.activation)
+        ..fields.setName('Sagra del Tartufo', activation: viewModel.activation)
+        ..fields.setEventEnabled(
+          enabled: true,
+          activation: viewModel.activation,
+        );
       await tester.pumpWidget(app);
       unawaited(router.push('/editor'));
       await tester.pumpAndSettle();
@@ -2200,9 +2223,9 @@ void main() {
       );
 
       expect(find.text('Seleziona una data di inizio.'), findsOneWidget);
-      expect(viewModel.eventTimeIssue, EventTimeIssue.missingStartDate);
+      expect(viewModel.fields.eventTimeIssue, EventTimeIssue.missingStartDate);
       expect(repository.createInputs, isEmpty);
-      expect(viewModel.saveSnapshot.data, isNull);
+      expect(viewModel.operations.save.snapshot.data, isNull);
     }, disposeOwners: () => viewModel.dispose());
 
     testOwnerUI(
@@ -2242,13 +2265,16 @@ void main() {
         await tester.tap(pickerActions.first);
         await tester.pumpAndSettle();
 
-        expect(viewModel.startDate, originalStart);
-        expect(viewModel.endDate, originalEnd);
+        expect(viewModel.fields.startDate, originalStart);
+        expect(viewModel.fields.endDate, originalEnd);
         expect(viewModel.isDirty, isFalse);
         expect(repository.updateInputs, isEmpty);
-        expect(viewModel.validateEventTimeForSave(), isFalse);
-        expect(viewModel.eventTimeIssue, EventTimeIssue.invalidRange);
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        expect(viewModel.fields.validateEventTime(), isFalse);
+        expect(viewModel.fields.eventTimeIssue, EventTimeIssue.invalidRange);
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
         expect(repository.updateInputs, isEmpty);
 
@@ -2262,9 +2288,12 @@ void main() {
         await tester.tap(pickerActions.last);
         await tester.pumpAndSettle();
 
-        expect(viewModel.endCalendarDate, EventCalendarDate(2027, 1, 1));
-        expect(viewModel.endDate!.isBefore(viewModel.startDate!), isFalse);
-        expect(viewModel.eventTimeIssue, isNull);
+        expect(viewModel.fields.endCalendarDate, EventCalendarDate(2027, 1, 1));
+        expect(
+          viewModel.fields.endDate!.isBefore(viewModel.fields.startDate!),
+          isFalse,
+        );
+        expect(viewModel.fields.eventTimeIssue, isNull);
         expect(viewModel.isDirty, isTrue);
       },
       disposeOwners: () => viewModel.dispose(),
@@ -2308,8 +2337,11 @@ void main() {
 
         final first = Completer<Result<AdminSubmission>>();
         repository.onGetById = (_) => first.future;
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
-        final firstId = viewModel.saveExecutionId;
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
+        final firstId = viewModel.operations.save.executionId;
         await pumpCommandTurns(tester);
         // A Save without changes enters at its association refresh.
         expect(repository.getByIdIds, [1, 1]);
@@ -2319,20 +2351,23 @@ void main() {
 
         final second = Completer<Result<AdminSubmission>>();
         if (retrySucceeds) {
-          viewModel.setCity('Termoli', activation: viewModel.activation);
+          viewModel.fields.setCity('Termoli', activation: viewModel.activation);
           repository.pendingUpdate = second;
         } else {
           repository.onGetById = (_) => second.future;
         }
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
-        final secondId = viewModel.saveExecutionId;
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
+        final secondId = viewModel.operations.save.executionId;
         expect(secondId, greaterThan(firstId!));
         await pumpCommandTurns(tester);
         expect(repository.updateIds, retrySucceeds ? [1] : isEmpty);
         expect(repository.getByIdIds, hasLength(retrySucceeds ? 2 : 3));
         second.complete(Result.error(TestException('second save failed')));
         await tester.pumpAndSettle();
-        expect(viewModel.saveSnapshot.hasFailure, isTrue);
+        expect(viewModel.operations.save.snapshot.hasFailure, isTrue);
         expect(pops, 0);
         expect(
           find.text('Si è verificato un errore, riprova più tardi'),
@@ -2340,7 +2375,10 @@ void main() {
         );
         $scaffoldMessengerKey.currentState!.removeCurrentSnackBar();
         await tester.pumpAndSettle();
-        viewModel.setName(viewModel.name, activation: viewModel.activation);
+        viewModel.fields.setName(
+          viewModel.fields.name,
+          activation: viewModel.activation,
+        );
         await tester.pumpAndSettle();
         expect(
           find.text('Si è verificato un errore, riprova più tardi'),
@@ -2355,28 +2393,28 @@ void main() {
             ..pendingUpdate = third;
           // The failed Update may have committed: read back, then retry it.
           expect(
-            viewModel.requestSave(activation: viewModel.activation),
+            viewModel.save.request(activation: viewModel.activation),
             isFalse,
           );
           expect(
-            viewModel.requestSaveReadBack(activation: viewModel.activation),
+            viewModel.save.requestReadBack(activation: viewModel.activation),
             isTrue,
           );
           await tester.pumpAndSettle();
           expect(pops, 0);
           expect(
-            viewModel.requestSave(
+            viewModel.save.request(
               activation: viewModel.activation,
               resumeCaptured: true,
             ),
             isTrue,
           );
-          expect(viewModel.saveExecutionId, greaterThan(secondId!));
+          expect(viewModel.operations.save.executionId, greaterThan(secondId!));
           await pumpCommandTurns(tester);
           expect(repository.updateIds, [1, 1]);
           third.complete(Result.success(sampleAdminSubmission()));
           await tester.pumpAndSettle();
-          expect(viewModel.saveSnapshot.completed, isTrue);
+          expect(viewModel.operations.save.snapshot.completed, isTrue);
           expect(pops, 0);
         } else {
           expect(viewModel.isDirty, isFalse);
@@ -2415,9 +2453,12 @@ void main() {
         );
         expect(viewModel.requestLoad(activation: viewModel.activation), isTrue);
         await pumpCommandTurns(tester);
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
         await pumpCommandTurns(tester);
-        expect(viewModel.saveSnapshot.completed, isTrue);
+        expect(viewModel.operations.save.snapshot.completed, isTrue);
         await tester.pumpWidget(app);
         unawaited(router.push('/editor'));
         await tester.pumpAndSettle();
@@ -2426,8 +2467,8 @@ void main() {
         final oldOwner = viewModel;
         final oldUpdate = Completer<Result<AdminSubmission>>();
         repository.pendingUpdate = oldUpdate;
-        oldOwner.setCity('Termoli', activation: oldOwner.activation);
-        expect(oldOwner.requestSave(activation: oldOwner.activation), isTrue);
+        oldOwner.fields.setCity('Termoli', activation: oldOwner.activation);
+        expect(oldOwner.save.request(activation: oldOwner.activation), isTrue);
         await pumpCommandTurns(tester);
         expect(repository.updateIds, [1]);
         viewModel = await openAdminEditor(
@@ -2454,7 +2495,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
-        expect(viewModel.saveSnapshot.idle, isTrue);
+        expect(viewModel.operations.save.snapshot.idle, isTrue);
         expect(logger.calls, hasLength(outcome == 'raw error' ? 1 : 0));
         if (outcome == 'raw error') {
           expect(logger.calls.single.error, same(runtimeError));
@@ -2465,7 +2506,10 @@ void main() {
           findsNothing,
         );
         repository.pendingUpdate = null;
-        expect(viewModel.requestSave(activation: viewModel.activation), isTrue);
+        expect(
+          viewModel.save.request(activation: viewModel.activation),
+          isTrue,
+        );
         await tester.pumpAndSettle();
         expect(find.text('SHELL_MARKER'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -2517,7 +2561,7 @@ void main() {
         expect(repository.promoteCalls, isEmpty);
         expect(repository.rejectIds, isEmpty);
         expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
-        expect(viewModel.saveSnapshot.idle, isTrue);
+        expect(viewModel.operations.save.snapshot.idle, isTrue);
         expect(tester.takeException(), isNull);
       }, disposeOwners: () => viewModel.dispose());
     }

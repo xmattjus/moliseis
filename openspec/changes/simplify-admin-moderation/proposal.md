@@ -19,7 +19,7 @@ When an event changes, the operator publishes a new one and removes the old one.
 - An imported submission is rejected through the same path as any other submission.
 - Remove the stored data that only served the removed functions: source snapshots, hashes, watermarks, the ignore flag and the link target. The identity of each external event and its link to the published event stay.
 - Remove the one-off tools of the EventiMolise cut-over, which was completed in October 2026 and which use that data.
-- Split the editor ViewModel into parts with one responsibility each, and keep each fact about the remote submission in one place. The behavior stays the same, with one correction: when the editor blocks changes, it always says why. Today a block after a refused photo can appear without its message.
+- Split the editor ViewModel into parts with one responsibility each, and keep each fact about the remote submission in one place. The behavior stays the same, with two corrections. First, when the editor blocks changes, it always says why. Today a block after a refused photo can appear without its message. Second, only photos that the operator reviewed are published. Today a photo change whose answer is lost can be forgotten, and then published without having been seen.
 
 What the operator gives up: no notice when EventiMolise changes an event that was already imported. The source address stays in the submission notes.
 
@@ -34,7 +34,7 @@ None.
 ### Modified Capabilities
 
 - `external-event-provenance-moderation`: each external event is proposed once. The requirements on snapshots, hashes, watermarks, linking, merge, ignore, acknowledgement and cut-over are removed.
-- `submission-promotion`: publishing an imported submission links its source record. The outcomes for linked sources and for acknowledgement are removed.
+- `submission-promotion`: publication names the reviewed photos, and is refused if the submission has others. Publishing an imported submission links its source record. The outcomes for linked sources and for acknowledgement are removed.
 - `admin-submission-editor`: decisions are Save, Publish and Reject. Verification and comparison of source versions are removed. A blocked editor always explains the block.
 - `command-execution-concurrency`: the Dashboard has one read and no reactivation. The editor has seven operations instead of twelve.
 - `canonical-content-sync`: a future restore of an event no longer has to propose its sources again.
@@ -42,7 +42,7 @@ None.
 ## Impact
 
 - App: `lib/ui/admin/submissions/`, `lib/domain/` and `lib/data/` files of the Admin submissions, the operation names in `AppLogger`, and their tests. Nothing changes for the public app.
-- Server: `admin-content-submissions`, `import-external-events`, shared modules, one migration and the database tests. `submit-content` and the image cleanup are not affected.
+- Server: `admin-content-submissions`, `import-external-events`, shared modules, two migrations and the database tests. `submit-content` and the image cleanup are not affected.
 - Data: the migration deletes columns. The operator exports them before it.
-- Compatibility: an app without this change cannot read the Admin list of the new server. Only the operator uses the Admin, so the operator updates the app first.
+- Compatibility: an app without this change cannot read the Admin list of the new server. Only the operator uses the Admin, so the operator updates the app first. The photo check of the second pull request goes the other way: migration, `admin-content-submissions`, then the app.
 - Dependencies: none added.

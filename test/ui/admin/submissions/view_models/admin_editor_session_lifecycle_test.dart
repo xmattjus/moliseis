@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/content_category.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/utils/result.dart';
 import 'package:moliseis/utils/result_command.dart';
@@ -17,6 +19,7 @@ import '../../../../support/fake_image_picker.dart';
 import '../../../../support/fake_repositories.dart';
 import '../../../../support/mock_gotrue_client.dart';
 import '../../../../support/mock_logger.dart';
+import '../../../../support/submission_image_fixtures.dart';
 
 void main() {
   late FakeAdminContentSubmissionRepository remote;
@@ -86,18 +89,18 @@ void main() {
     final clientId = editor.sessionId;
     var activation = editor.activation;
     editor
-      ..setName('A', activation: activation)
-      ..setCity('Campobasso', activation: activation)
-      ..setCategory(ContentCategory.history, activation: activation);
+      ..fields.setName('A', activation: activation)
+      ..fields.setCity('Campobasso', activation: activation)
+      ..fields.setCategory(ContentCategory.history, activation: activation);
     await settleEditorRequest(
-      admitted: editor.requestSave(activation: activation),
+      admitted: editor.save.request(activation: activation),
     );
     expect(editor.submissionId, 1);
     expect(remote.createClientSubmissionIds, [clientId]);
     expect(editor.isActivationCurrent(activation), isFalse);
 
     activation = editor.activation;
-    editor.setName('B', activation: activation);
+    editor.fields.setName('B', activation: activation);
     const nextVersion = '2026-10-27T12:31:00.123457+00:00';
     final updated = sampleAdminSubmission(
       name: 'B',
@@ -108,12 +111,12 @@ void main() {
       ..updateResult = Result.success(updated)
       ..getByIdResults[1] = Result.success(updated);
     await settleEditorRequest(
-      admitted: editor.requestSave(activation: activation),
+      admitted: editor.save.request(activation: activation),
     );
     expect(remote.createInputs, hasLength(1));
     expect(remote.updateIds, [1]);
     expect(remote.updateExpectedModifiedAt, [token]);
-    expect(editor.savePhase, AdminSavePhase.completed);
+    expect(editor.save.progress, AdminSaveProgress.completed);
   });
 
   test('server normalization retains raw live editor values', () async {
@@ -129,44 +132,80 @@ void main() {
     editor.activate(accountId: account);
     final activation = editor.activation;
     editor
-      ..setCity(' Campobasso ', activation: activation)
-      ..setName(' A ', activation: activation);
+      ..fields.setCity(' Campobasso ', activation: activation)
+      ..fields.setName(' A ', activation: activation);
     await settleEditorRequest(
-      admitted: editor.requestSave(activation: activation),
+      admitted: editor.save.request(activation: activation),
     );
-    expect(editor.savePhase, AdminSavePhase.completed);
+    expect(editor.save.progress, AdminSaveProgress.completed);
     expect(editor.isDirty, isFalse);
     expect(editor.hasDiscardableWork, isFalse);
-    expect(editor.category, isNull);
-    expect(editor.city, ' Campobasso ');
-    expect(editor.name, ' A ');
+    expect(editor.fields.category, isNull);
+    expect(editor.fields.city, ' Campobasso ');
+    expect(editor.fields.name, ' A ');
   });
 
   test('unexpected Update failure keeps the intent and newer fields', () async {
     await openExisting();
     final activation = editor.activation;
-    editor.setName('A', activation: activation);
+    editor.fields.setName('A', activation: activation);
     final reply = Completer<Result<AdminSubmission>>();
     remote.pendingUpdate = reply;
-    expect(editor.requestSave(activation: activation), isTrue);
+    expect(editor.save.request(activation: activation), isTrue);
     await settleEditorRequest(admitted: true);
-    editor.setName('B', activation: activation);
+    editor.fields.setName('B', activation: activation);
     reply.completeError(StateError('unexpected transport failure'));
     await settleEditorRequest(admitted: true);
-    expect(editor.savePhase, AdminSavePhase.unknownOutcome);
-    expect(editor.name, 'B');
+    expect(editor.block, isA<AdminEditorUnknownOutcome>());
+    expect(editor.fields.name, 'B');
     expect(editor.hasDiscardableWork, isTrue);
-    expect(editor.canRequestSave, isFalse);
-    expect(editor.canRequestSaveReadBack, isTrue);
+    expect(editor.save.canRequest, isFalse);
+    expect(editor.save.canRequestReadBack, isTrue);
+  });
+
+  // The database refuses a sixth photo, so only a broken reply gets here.
+  test('a Create reply that cannot be adopted is an unknown outcome', () async {
+    editor.activate(accountId: account);
+    final activation = editor.activation;
+    final clientId = editor.sessionId;
+    editor
+      ..fields.setName('A', activation: activation)
+      ..fields.setCity('Campobasso', activation: activation)
+      ..fields.setCategory(ContentCategory.history, activation: activation);
+    AdminSubmission created(int photos) => sampleAdminSubmission(
+      name: 'A',
+      description: null,
+      modifiedAtToken: token,
+      assets: [for (var id = 1; id <= photos; id++) submissionCopy(id)],
+    );
+    remote.createResult = Result.success(created(6));
+    await settleEditorRequest(
+      admitted: editor.save.request(activation: activation),
+    );
+    expect(editor.block, isA<AdminEditorUnknownOutcome>());
+    expect(editor.submissionId, isNull);
+    expect(editor.fields.name, 'A');
+
+    remote.createResult = Result.success(created(5));
+    remote.getByIdResults[1] = remote.createResult;
+    await settleEditorRequest(
+      admitted: editor.save.request(
+        activation: activation,
+        resumeCaptured: true,
+      ),
+    );
+    expect(editor.submissionId, 1);
+    expect(editor.save.progress, AdminSaveProgress.completed);
+    expect(remote.createClientSubmissionIds, [clientId, clientId]);
   });
 
   test('entered Save cannot publish after its owner is revoked', () async {
     await openExisting();
     final oldActivation = editor.activation;
-    editor.setName('Private A', activation: oldActivation);
+    editor.fields.setName('Private A', activation: oldActivation);
     final reply = Completer<Result<AdminSubmission>>();
     remote.pendingUpdate = reply;
-    expect(editor.requestSave(activation: oldActivation), isTrue);
+    expect(editor.save.request(activation: oldActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(remote.updateIds, [1]);
 
@@ -174,14 +213,14 @@ void main() {
     await signIn(AdminEditorSessionHarness.accountB);
     editor.activate(accountId: AdminEditorSessionHarness.accountB);
     final nextActivation = editor.activation;
-    expect(editor.name, isNull);
+    expect(editor.fields.name, isNull);
     reply.complete(
       Result.success(
         sampleAdminSubmission(name: 'Private A', modifiedAtToken: token),
       ),
     );
     await settleEditorRequest(admitted: true);
-    expect(editor.name, isNull);
+    expect(editor.fields.name, isNull);
     expect(editor.accountId, AdminEditorSessionHarness.accountB);
     expect(editor.isActivationCurrent(oldActivation), isFalse);
     expect(content.uploadedImages, isEmpty);
@@ -196,23 +235,23 @@ void main() {
       final a1 = editor.activation;
       final firstId = editor.sessionId;
       editor
-        ..setName('A1 fields', activation: a1)
+        ..fields.setName('A1 fields', activation: a1)
         ..revoke();
       await signIn(AdminEditorSessionHarness.accountB);
       editor.activate(accountId: AdminEditorSessionHarness.accountB);
       final b = editor.activation;
       editor
-        ..setName('B fields', activation: b)
+        ..fields.setName('B fields', activation: b)
         ..revoke();
       await signIn(account);
       editor.activate(accountId: account);
       final a2 = editor.activation;
 
       expect(editor.sessionId, isNot(firstId));
-      expect(editor.name, isNull);
+      expect(editor.fields.name, isNull);
       expect(editor.isActivationCurrent(a1), isFalse);
-      editor.setName('stale A1', activation: a1);
-      expect(editor.name, isNull);
+      editor.fields.setName('stale A1', activation: a1);
+      expect(editor.fields.name, isNull);
       expect(editor.isActivationCurrent(a2), isTrue);
     },
   );
@@ -231,18 +270,18 @@ void main() {
       admitted: editor.requestLoad(activation: editor.activation),
     );
     final activation = editor.activation;
-    editor.setName('unsaved', activation: activation);
+    editor.fields.setName('unsaved', activation: activation);
     final cancelled = editor.beginExitDecision(activation)!;
     editor.endExitDecision(cancelled);
     expect(editor.isImported, isTrue);
-    expect(editor.name, 'unsaved');
+    expect(editor.fields.name, 'unsaved');
 
     expect(editor.beginExitDecision(activation), isNotNull);
     editor
       ..revoke()
       ..activate(accountId: account, submissionId: 1);
     expect(editor.isImported, isFalse);
-    expect(editor.name, isNull);
+    expect(editor.fields.name, isNull);
   });
 
   test(
@@ -250,19 +289,19 @@ void main() {
     () async {
       await openExisting();
       final activation = editor.activation;
-      editor.setName('Update A', activation: activation);
+      editor.fields.setName('Update A', activation: activation);
       remote.updateResult = Result.success(
         sampleAdminSubmission(name: 'Update A', modifiedAtToken: token),
       );
       var revoked = false;
       editor.addListener(() {
-        if (!revoked && editor.savePhase == AdminSavePhase.fields) {
+        if (!revoked && editor.save.progress == AdminSaveProgress.fields) {
           revoked = true;
           editor.revoke();
         }
       });
       await settleEditorRequest(
-        admitted: editor.requestSave(activation: activation),
+        admitted: editor.save.request(activation: activation),
       );
       expect(revoked, isTrue);
       expect(remote.updateIds, isEmpty);
@@ -275,7 +314,7 @@ void main() {
   test('stale picker result cannot enter the replacement editor', () async {
     editor.activate(accountId: account);
     final oldActivation = editor.activation;
-    expect(editor.requestAddAsset(activation: oldActivation), isTrue);
+    expect(editor.photos.requestAdd(activation: oldActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(pickerResults, hasLength(1));
 
@@ -285,22 +324,22 @@ void main() {
     final currentActivation = editor.activation;
     pickerResults.first.complete(XFile('/stale-A.jpg'));
     await settleEditorRequest(admitted: true);
-    expect(editor.selectedAssets, isEmpty);
+    expect(editor.photos.selected, isEmpty);
 
-    expect(editor.requestAddAsset(activation: currentActivation), isTrue);
+    expect(editor.photos.requestAdd(activation: currentActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(pickerResults, hasLength(2));
     pickerResults.last.completeError(Exception('native picker failed'));
     await settleEditorRequest(admitted: true);
-    expect(editor.selectedAssets, isEmpty);
+    expect(editor.photos.selected, isEmpty);
     expect(content.uploadedImages, isEmpty);
     expect(editor.isActivationCurrent(currentActivation), isTrue);
-    expect(editor.requestAddAsset(activation: currentActivation), isTrue);
+    expect(editor.photos.requestAdd(activation: currentActivation), isTrue);
     await settleEditorRequest(admitted: true);
     expect(pickerResults, hasLength(3));
     pickerResults.last.complete(null);
     await settleEditorRequest(admitted: true);
-    expect(editor.selectedAssets, isEmpty);
+    expect(editor.photos.selected, isEmpty);
   });
 
   test(
@@ -308,23 +347,23 @@ void main() {
     () async {
       editor.activate(accountId: account);
       var activation = editor.activation;
-      expect(editor.requestAddAsset(activation: activation), isTrue);
+      expect(editor.photos.requestAdd(activation: activation), isTrue);
       await settleEditorRequest(admitted: true);
       pickerResults.single.completeError(
         PlatformException(code: 'already_active'),
       );
       await settleEditorRequest(admitted: true);
-      expect(editor.selectedAssets, isEmpty);
-      expect(editor.pickerWaiting, isFalse);
+      expect(editor.photos.selected, isEmpty);
+      expect(editor.photos.pickerWaiting, isFalse);
       expect(pickerResults, hasLength(1));
 
       activation = editor.activation;
-      expect(editor.requestAddAsset(activation: activation), isTrue);
+      expect(editor.photos.requestAdd(activation: activation), isTrue);
       await settleEditorRequest(admitted: true);
       expect(pickerResults, hasLength(2));
       pickerResults.last.complete(null);
       await settleEditorRequest(admitted: true);
-      expect(editor.selectedAssets, isEmpty);
+      expect(editor.photos.selected, isEmpty);
       expect(content.uploadedImages, isEmpty);
     },
   );
@@ -338,10 +377,10 @@ void main() {
       admitted: editor.requestLoad(activation: editor.activation),
     );
     final activation = editor.activation;
-    editor.setName('Unsaved edit', activation: activation);
+    editor.fields.setName('Unsaved edit', activation: activation);
     final updating = Completer<Result<AdminSubmission>>();
     remote.pendingUpdate = updating;
-    expect(editor.requestSave(activation: activation), isTrue);
+    expect(editor.save.request(activation: activation), isTrue);
     await _until(() => remote.updateIds.length == 1);
     expect(auth.viewModel.requestLogout(), isTrue);
     await _until(() => editor.activation == null);
@@ -351,9 +390,9 @@ void main() {
         sampleAdminSubmission(name: 'Unsaved edit', modifiedAtToken: token),
       ),
     );
-    await _until(() => !editor.isSaveRunning);
-    expect(editor.name, isNull);
-    expect(editor.selectedAssets, isEmpty);
+    await _until(() => !editor.operations.save.isRunning);
+    expect(editor.fields.name, isNull);
+    expect(editor.photos.selected, isEmpty);
     expect(remote.updateIds, [1]);
     expect(remote.addAssetCalls, isEmpty);
   });
@@ -366,7 +405,7 @@ void main() {
     );
 
     void expectUnsaved(String name) {
-      expect(editor.name, name);
+      expect(editor.fields.name, name);
       expect(editor.isDirty, isTrue);
       expect(editor.hasDiscardableWork, isTrue);
       expect(remote.updateIds, isEmpty);
@@ -375,33 +414,33 @@ void main() {
     test('edited before it, a compatible response completes', () async {
       await openExisting();
       final activation = editor.activation;
-      editor.setName('Mine', activation: activation);
+      editor.fields.setName('Mine', activation: activation);
       remote.getByIdResults[1] = detail('Original');
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: activation),
       );
       expect(remote.getByIdIds, [1, 1]);
-      expect(editor.loadSnapshot.completed, isTrue);
+      expect(editor.operations.load.snapshot.completed, isTrue);
       expectUnsaved('Mine');
-      expect(editor.canRequestSave, isTrue);
+      expect(editor.save.canRequest, isTrue);
     });
 
     test('edited before it, a raw failure is reported once', () async {
       await openExisting();
       final activation = editor.activation;
-      editor.setName('Mine', activation: activation);
+      editor.fields.setName('Mine', activation: activation);
       final failure = StateError('unexpected read failure');
       remote.onGetById = (_) => Future<Result<AdminSubmission>>.error(failure);
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: activation),
       );
-      expect(editor.loadSnapshot.error, same(failure));
-      expect(editor.loadSnapshot.completed, isFalse);
+      expect(editor.operations.load.snapshot.error, same(failure));
+      expect(editor.operations.load.snapshot.completed, isFalse);
       expect(logger.calls.map((call) => call.error), [same(failure)]);
       expectUnsaved('Mine');
-      expect(editor.canRequestSave, isFalse);
+      expect(editor.save.canRequest, isFalse);
       expect(remote.getByIdIds, [1, 1]);
-      expect(editor.canRequestLoad, isTrue);
+      expect(editor.operations.canAdmit, isTrue);
     });
 
     for (final compatible in [true, false]) {
@@ -414,9 +453,12 @@ void main() {
         remote.onGetById = (_) => response.future;
         int? readsAtEdit;
         void edit() {
-          if (readsAtEdit != null || !editor.loadSnapshot.isRunning) return;
+          if (readsAtEdit != null ||
+              !editor.operations.load.snapshot.isRunning) {
+            return;
+          }
           readsAtEdit = remote.getByIdIds.length;
-          editor.setName('Mine', activation: activation);
+          editor.fields.setName('Mine', activation: activation);
         }
 
         editor.addListener(edit);
@@ -428,9 +470,9 @@ void main() {
 
         response.complete(detail(compatible ? 'Original' : 'Other'));
         await settleEditorRequest(admitted: admitted);
-        expect(editor.loadSnapshot.completed, compatible);
-        expect(editor.recoveryObservation != null, !compatible);
-        expect(editor.canRequestSave, compatible);
+        expect(editor.operations.load.snapshot.completed, compatible);
+        expect(editor.block?.comparison != null, !compatible);
+        expect(editor.save.canRequest, compatible);
         expectUnsaved('Mine');
       });
     }
@@ -444,13 +486,13 @@ void main() {
         admitted: editor.requestLoad(activation: activation),
       );
       expect(remote.getByIdIds, [1, 1]);
-      editor.setName('Mine', activation: activation);
+      editor.fields.setName('Mine', activation: activation);
       response.complete(detail('Original'));
       await settleEditorRequest(admitted: true);
-      expect(editor.loadSnapshot.isRunning, isFalse);
-      expect(editor.loadSnapshot.completed, isFalse);
+      expect(editor.operations.load.snapshot.isRunning, isFalse);
+      expect(editor.operations.load.snapshot.completed, isFalse);
       expectUnsaved('Mine');
-      expect(editor.canRequestSave, isFalse);
+      expect(editor.save.canRequest, isFalse);
 
       remote
         ..onGetById = null
@@ -458,9 +500,9 @@ void main() {
       await settleEditorRequest(
         admitted: editor.requestLoad(activation: activation),
       );
-      expect(editor.loadSnapshot.completed, isTrue);
+      expect(editor.operations.load.snapshot.completed, isTrue);
       expectUnsaved('Mine');
-      expect(editor.canRequestSave, isTrue);
+      expect(editor.save.canRequest, isTrue);
     });
 
     for (final succeeds in [true, false]) {
@@ -468,7 +510,7 @@ void main() {
           '(late success: $succeeds)', () async {
         await openExisting();
         final activation = editor.activation;
-        editor.setName('Mine', activation: activation);
+        editor.fields.setName('Mine', activation: activation);
         final response = Completer<Result<AdminSubmission>>();
         remote.onGetById = (_) => response.future;
         await settleEditorRequest(
@@ -479,11 +521,11 @@ void main() {
 
         await signIn(AdminEditorSessionHarness.accountB);
         expect(editor.activation, isNull);
-        expect(editor.name, isNull);
+        expect(editor.fields.name, isNull);
         expect(editor.hasDiscardableWork, isFalse);
         editor.activate(accountId: AdminEditorSessionHarness.accountB);
         final next = editor.activation;
-        editor.setName('Next', activation: next);
+        editor.fields.setName('Next', activation: next);
 
         response.complete(
           succeeds ? detail('Original') : Result.error(Exception('late')),
@@ -491,12 +533,12 @@ void main() {
         await settleEditorRequest(admitted: true);
         expect(editor.isActivationCurrent(next), isTrue);
         expect(editor.submissionId, isNull);
-        expect(editor.name, 'Next');
+        expect(editor.fields.name, 'Next');
         expect(editor.status, isNull);
         expect(editor.hasLoadedDetail, isFalse);
-        expect(editor.loadSnapshot.data, isNull);
-        expect(editor.loadExecutionId, isNull);
-        expect(editor.recoveryState, AdminEditorRecoveryState.none);
+        expect(editor.operations.load.snapshot.data, isNull);
+        expect(editor.operations.load.executionId, isNull);
+        expect(editor.block, isNull);
       });
     }
   });

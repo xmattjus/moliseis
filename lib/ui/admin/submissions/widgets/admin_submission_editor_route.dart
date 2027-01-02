@@ -13,7 +13,6 @@ import 'package:moliseis/ui/core/ui/custom_back_button.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
 import 'package:moliseis/ui/core/ui/unsaved_changes_dialog.dart';
 import 'package:moliseis/utils/result.dart';
-import 'package:moliseis/utils/result_command.dart';
 
 /// One local Editor page of the private Workspace Navigator.
 ///
@@ -178,15 +177,15 @@ class _AdminSubmissionEditorRouteState
   void _requestDetail() {
     if (widget.submissionId == null || !_sourceActive()) return;
     final owner = widget.viewModel;
-    if (owner.loadExecutionId == null) {
+    if (owner.operations.load.executionId == null) {
       final binding = _binding;
       owner.requestLoad(
         activation: _activation,
         ownerValid: () => binding == _binding && _sourceActive(),
       );
     }
-    _awaitingDetail = owner.loadExecutionId == null;
-    _stoppedWithoutDetail = owner.admissionStopped && !owner.hasLoadedDetail;
+    _awaitingDetail = owner.operations.load.executionId == null;
+    _stoppedWithoutDetail = owner.operations.stopped && !owner.hasLoadedDetail;
   }
 
   /// This page still owns its interval, activation and local route.
@@ -244,29 +243,14 @@ class _AdminSubmissionEditorRouteState
   }
 
   /// Qualifies a consumed moderation effect before its own single pop.
-  bool _closeAfterModeration(
-    AdminEditorActivation? activation,
-    String lane,
-    int? execution,
-  ) {
-    final owner = widget.viewModel;
+  bool _closeAfterModeration(AdminEditorActivation? activation) {
     if (_closed ||
         _decision != null ||
         activation == null ||
-        execution == null ||
         !_current(activation) ||
         ModalRoute.of(context)?.isCurrent != true) {
       return false;
     }
-    final valid = switch (lane) {
-      'reject' =>
-        execution == owner.rejectExecutionId && owner.rejectSnapshot.completed,
-      'promote' =>
-        execution == owner.promoteExecutionId &&
-            owner.promoteSnapshot.completed,
-      _ => false,
-    };
-    if (!valid) return false;
     _closed = true;
     Navigator.of(context).pop(true);
     return true;
@@ -373,7 +357,7 @@ class _AdminSubmissionEditorRouteState
     final owner = widget.viewModel;
     if (!_current(activation) ||
         ModalRoute.of(context)?.isCurrent != true ||
-        owner.saveExecutionId != execution) {
+        owner.operations.save.executionId != execution) {
       return;
     }
     Navigator.of(context).push<void>(

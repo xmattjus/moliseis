@@ -106,6 +106,32 @@ class AdminSubmission {
   /// form's date-based heuristic.
   bool get isEvent => startDate != null || endDate != null;
 
+  /// The same observation after a confirmed decision or photo change.
+  AdminSubmission copyWith({
+    AdminSubmissionStatus? status,
+    AdminSubmissionPromotion? promotion,
+    List<AdminSubmissionAsset>? assets,
+  }) => AdminSubmission(
+    id: id,
+    city: city,
+    name: name,
+    description: description,
+    descriptionDelta: descriptionDelta,
+    startDate: startDate,
+    endDate: endDate,
+    allDay: allDay,
+    category: category,
+    status: status ?? this.status,
+    createdAt: createdAt,
+    modifiedAt: modifiedAt,
+    modifiedAtToken: modifiedAtToken,
+    latitude: latitude,
+    longitude: longitude,
+    promotion: promotion ?? this.promotion,
+    imported: imported,
+    assets: assets ?? this.assets,
+  );
+
   @override
   bool operator ==(Object other) {
     return other is AdminSubmission &&

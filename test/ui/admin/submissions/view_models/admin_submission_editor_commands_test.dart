@@ -30,55 +30,55 @@ void main() {
         ..pendingCreate = first;
       owner = await openAdminEditor(repository: repository, tester: tester);
       owner
-        ..setCity('Campobasso', activation: owner.activation)
-        ..setName('Snapshot A', activation: owner.activation);
+        ..fields.setCity('Campobasso', activation: owner.activation)
+        ..fields.setName('Snapshot A', activation: owner.activation);
       final observed = <int>[];
       owner.addListener(() {
-        final id = owner.saveExecutionId;
+        final id = owner.operations.save.executionId;
         if (id != null &&
-            !owner.saveSnapshot.isRunning &&
-            !owner.saveSnapshot.idle &&
+            !owner.operations.save.snapshot.isRunning &&
+            !owner.operations.save.snapshot.idle &&
             !observed.contains(id)) {
           observed.add(id);
         }
       });
-      expect(owner.saveSnapshot.idle, isTrue);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
-      final firstId = owner.saveExecutionId;
-      expect(owner.requestSave(activation: owner.activation), isFalse);
-      expect(owner.saveExecutionId, firstId);
+      expect(owner.operations.save.snapshot.idle, isTrue);
+      expect(owner.save.request(activation: owner.activation), isTrue);
+      final firstId = owner.operations.save.executionId;
+      expect(owner.save.request(activation: owner.activation), isFalse);
+      expect(owner.operations.save.executionId, firstId);
       await pumpCommandTurns(tester);
       expect(repository.createInputs.single.name, 'Snapshot A');
       final expectedError = TestException('first attempt');
       first.complete(Result.error(expectedError));
       await pumpCommandTurns(tester);
-      expect(owner.saveSnapshot.domainError, same(expectedError));
-      expect(owner.canRequestSave, isTrue);
+      expect(owner.operations.save.snapshot.domainError, same(expectedError));
+      expect(owner.save.canRequest, isTrue);
 
       repository.pendingCreate = second;
-      expect(owner.requestSave(activation: owner.activation), isTrue);
-      final secondId = owner.saveExecutionId;
+      expect(owner.save.request(activation: owner.activation), isTrue);
+      final secondId = owner.operations.save.executionId;
       expect(secondId, greaterThan(firstId!));
       await pumpCommandTurns(tester);
       await pumpCommandTurns(tester);
-      expect(owner.operationRunning, isTrue);
-      expect(owner.saveSnapshot.isRunning, isTrue);
+      expect(owner.operations.mutationRunning, isTrue);
+      expect(owner.operations.save.snapshot.isRunning, isTrue);
       expect(repository.createInputs, hasLength(2));
       second.complete(Result.success(sampleAdminSubmission(id: 99)));
       await pumpCommandTurns(tester);
-      expect(owner.saveSnapshot.completed, isTrue);
+      expect(owner.operations.save.snapshot.completed, isTrue);
       expect(owner.submissionId, 99);
 
       // The adopted submission is updated, never created again.
       repository.pendingUpdate = third;
-      owner.setName('Snapshot B', activation: owner.activation);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
-      final thirdId = owner.saveExecutionId;
+      owner.fields.setName('Snapshot B', activation: owner.activation);
+      expect(owner.save.request(activation: owner.activation), isTrue);
+      final thirdId = owner.operations.save.executionId;
       await pumpCommandTurns(tester);
       expect(repository.updateInputs.single.name, 'Snapshot B');
       third.complete(Result.success(sampleAdminSubmission(id: 99)));
       await pumpCommandTurns(tester);
-      expect(owner.saveSnapshot.completed, isTrue);
+      expect(owner.operations.save.snapshot.completed, isTrue);
       expect(repository.createInputs, hasLength(2));
       expect(repository.updateIds, [99]);
       expect(observed, [firstId, secondId, thirdId]);
@@ -95,26 +95,26 @@ void main() {
       ..pendingCreate = first;
     owner = await openAdminEditor(repository: repository, tester: tester);
     owner
-      ..setCity('Campobasso', activation: owner.activation)
-      ..setName('Captured draft', activation: owner.activation);
+      ..fields.setCity('Campobasso', activation: owner.activation)
+      ..fields.setName('Captured draft', activation: owner.activation);
     var admittedNext = false;
     bool? acceptedNext;
     (bool, bool)? atReentrantAdmission;
     int? nextEffect;
     owner.addListener(() {
-      if (!owner.saveSnapshot.completed || admittedNext) return;
+      if (!owner.operations.save.snapshot.completed || admittedNext) return;
       admittedNext = true;
       repository.pendingUpdate = second;
-      owner.setName('Changed on success', activation: owner.activation);
-      acceptedNext = owner.requestSave(activation: owner.activation);
-      nextEffect = owner.saveExecutionId;
+      owner.fields.setName('Changed on success', activation: owner.activation);
+      acceptedNext = owner.save.request(activation: owner.activation);
+      nextEffect = owner.operations.save.executionId;
       atReentrantAdmission = (
-        owner.operationRunning,
-        owner.saveSnapshot.isRunning,
+        owner.operations.mutationRunning,
+        owner.operations.save.snapshot.isRunning,
       );
     });
-    expect(owner.requestSave(activation: owner.activation), isTrue);
-    final firstEffect = owner.saveExecutionId;
+    expect(owner.save.request(activation: owner.activation), isTrue);
+    final firstEffect = owner.operations.save.executionId;
     await pumpCommandTurns(tester);
     first.complete(Result.success(sampleAdminSubmission()));
     await pumpCommandTurns(tester);
@@ -125,16 +125,16 @@ void main() {
     expect(nextEffect, greaterThan(firstEffect!));
     expect(repository.createInputs, hasLength(1));
     expect(repository.updateInputs.single.name, 'Changed on success');
-    expect(owner.saveExecutionId, nextEffect);
-    expect(owner.operationRunning, isTrue);
-    expect(owner.saveSnapshot.isRunning, isTrue);
-    expect(owner.requestSave(activation: owner.activation), isFalse);
+    expect(owner.operations.save.executionId, nextEffect);
+    expect(owner.operations.mutationRunning, isTrue);
+    expect(owner.operations.save.snapshot.isRunning, isTrue);
+    expect(owner.save.request(activation: owner.activation), isFalse);
     second.complete(Result.success(sampleAdminSubmission()));
     await pumpCommandTurns(tester);
     expect(repository.createInputs, hasLength(1));
     expect(repository.updateIds, [1]);
-    expect(owner.operationRunning, isFalse);
-    expect(owner.saveSnapshot.completed, isTrue);
+    expect(owner.operations.mutationRunning, isFalse);
+    expect(owner.operations.save.snapshot.completed, isTrue);
   }, disposeOwners: () => owner.dispose());
 
   testOwnerUI(
@@ -146,17 +146,17 @@ void main() {
         ..echoWrites = true;
       owner = await openAdminEditor(repository: repository, tester: tester);
       owner
-        ..setCity('Campobasso', activation: owner.activation)
-        ..setName('First', activation: owner.activation);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
+        ..fields.setCity('Campobasso', activation: owner.activation)
+        ..fields.setName('First', activation: owner.activation);
+      expect(owner.save.request(activation: owner.activation), isTrue);
       await pumpCommandTurns(tester);
       final second = Completer<Result<AdminSubmission>>();
       repository.pendingUpdate = second;
-      owner.setName('Second', activation: owner.activation);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
+      owner.fields.setName('Second', activation: owner.activation);
+      expect(owner.save.request(activation: owner.activation), isTrue);
       await pumpCommandTurns(tester);
       expect(repository.updateIds, [1]);
-      final frozen = owner.saveSnapshot;
+      final frozen = owner.operations.save.snapshot;
       var notifications = 0;
       owner
         ..addListener(() => notifications++)
@@ -173,7 +173,7 @@ void main() {
         logger.calls.single.stackTrace.toString(),
         contains('commands_test.dart'),
       );
-      expect(owner.saveSnapshot, same(frozen));
+      expect(owner.operations.save.snapshot, same(frozen));
       expect(notifications, 0);
       owner.dispose();
       await pumpCommandTurns(tester);
@@ -314,9 +314,9 @@ void main() {
           {'insert': 'original', 'attributes': attributes},
         ];
         owner
-          ..setCity('Original city', activation: owner.activation)
-          ..setName('Original name', activation: owner.activation)
-          ..setDescription(
+          ..fields.setCity('Original city', activation: owner.activation)
+          ..fields.setName('Original name', activation: owner.activation)
+          ..fields.setDescription(
             description: 'Original',
             descriptionDelta: delta,
             activation: owner.activation,
@@ -326,10 +326,13 @@ void main() {
         } else {
           repository.pendingUpdate = gate;
         }
-        expect(owner.requestSave(activation: owner.activation), isTrue);
+        expect(owner.save.request(activation: owner.activation), isTrue);
         attributes['bold'] = false;
         delta.first['insert'] = 'aliased';
-        owner.setName('Newer unsaved name', activation: owner.activation);
+        owner.fields.setName(
+          'Newer unsaved name',
+          activation: owner.activation,
+        );
         await pumpCommandTurns(tester);
         final persisted = create
             ? repository.createInputs.single
@@ -355,7 +358,7 @@ void main() {
             gate.completeError(error, stack);
         }
         await pumpCommandTurns(tester);
-        expect(owner.name, 'Newer unsaved name');
+        expect(owner.fields.name, 'Newer unsaved name');
         expect(owner.isDirty, isTrue);
         expect(owner.submissionId, switch ((create, outcome)) {
           (false, _) => 1,
@@ -363,40 +366,40 @@ void main() {
           (true, _) => null,
         });
         expect(logger.calls, hasLength(outcome == 'runtime' ? 1 : 0));
-        expect(owner.saveSnapshot.completed, outcome == 'success');
+        expect(owner.operations.save.snapshot.completed, outcome == 'success');
         if (outcome == 'runtime') {
-          expect(owner.saveSnapshot.unexpectedError, same(error));
+          expect(owner.operations.save.snapshot.unexpectedError, same(error));
           expect(
-            owner.saveSnapshot.stackTrace.toString(),
+            owner.operations.save.snapshot.stackTrace.toString(),
             allOf(contains('originalSaveBoundary'), contains('9:2')),
           );
           expect(
-            owner.saveSnapshot.stackTrace,
+            owner.operations.save.snapshot.stackTrace,
             same(logger.calls.single.stackTrace),
           );
-          expect(owner.saveSnapshot.errorReaction, isNotNull);
+          expect(owner.operations.save.snapshot.errorReaction, isNotNull);
           expect(logger.calls.single.error, same(error));
           expect(
             logger.calls.single.stackTrace.toString(),
             allOf(contains('originalSaveBoundary'), contains('9:2')),
           );
         }
-        final firstId = owner.saveExecutionId;
+        final firstId = owner.operations.save.executionId;
         repository
           ..pendingCreate = null
           ..pendingUpdate = null;
         if (!create && outcome != 'success') {
           // Only a read-back at the captured version authorizes the retry of
           // an Update without a known outcome.
-          expect(owner.requestSave(activation: owner.activation), isFalse);
+          expect(owner.save.request(activation: owner.activation), isFalse);
           expect(
-            owner.requestSaveReadBack(activation: owner.activation),
+            owner.save.requestReadBack(activation: owner.activation),
             isTrue,
           );
           await pumpCommandTurns(tester);
-          expect(owner.requestSave(activation: owner.activation), isFalse);
+          expect(owner.save.request(activation: owner.activation), isFalse);
           expect(
-            owner.requestSave(
+            owner.save.request(
               resumeCaptured: true,
               activation: owner.activation,
             ),
@@ -404,13 +407,13 @@ void main() {
           );
           await pumpCommandTurns(tester);
           expect(repository.updateInputs.last.name, 'Original name');
-          expect(owner.name, 'Newer unsaved name');
+          expect(owner.fields.name, 'Newer unsaved name');
           expect(owner.isDirty, isTrue);
         }
-        expect(owner.requestSave(activation: owner.activation), isTrue);
+        expect(owner.save.request(activation: owner.activation), isTrue);
         await pumpCommandTurns(tester);
-        expect(owner.saveSnapshot.completed, isTrue);
-        expect(owner.saveExecutionId, greaterThan(firstId!));
+        expect(owner.operations.save.snapshot.completed, isTrue);
+        expect(owner.operations.save.executionId, greaterThan(firstId!));
         expect(owner.isDirty, isFalse);
         // A Create without a known outcome is replayed as captured first.
         expect(
@@ -448,31 +451,34 @@ void main() {
       expect(owner.requestLoad(activation: owner.activation), isTrue);
       final revision = owner.editorRevision;
       owner
-        ..setName('kept', activation: owner.activation)
-        ..setCoordinates(41, 14, activation: owner.activation)
-        ..setDescription(
+        ..fields.setName('kept', activation: owner.activation)
+        ..fields.setCoordinates(41, 14, activation: owner.activation)
+        ..fields.setDescription(
           description: 'kept',
           descriptionDelta: null,
           activation: owner.activation,
         );
-      expect(owner.name, 'kept');
-      expect(owner.latitudeText, '41.000000');
-      expect(owner.description, 'kept');
+      expect(owner.fields.name, 'kept');
+      expect(owner.fields.latitudeText, '41.000000');
+      expect(owner.fields.description, 'kept');
       expect(owner.editorRevision, greaterThan(revision));
       expect(owner.isDirty, isTrue);
-      expect(owner.requestSave(activation: owner.activation), isFalse);
-      expect(owner.requestReject(activation: owner.activation), isFalse);
+      expect(owner.save.request(activation: owner.activation), isFalse);
+      expect(
+        owner.moderation.requestReject(activation: owner.activation),
+        isFalse,
+      );
       await pumpCommandTurns(tester);
       gate.complete(Result.success(sampleAdminSubmission(name: 'Loaded')));
       await pumpCommandTurns(tester);
-      expect(owner.name, 'kept');
-      owner.setName('Dirty', activation: owner.activation);
-      final loadId = owner.loadExecutionId;
+      expect(owner.fields.name, 'kept');
+      owner.fields.setName('Dirty', activation: owner.activation);
+      final loadId = owner.operations.load.executionId;
       expect(owner.requestLoad(activation: owner.activation), isTrue);
-      expect(owner.loadExecutionId, greaterThan(loadId!));
+      expect(owner.operations.load.executionId, greaterThan(loadId!));
       await pumpCommandTurns(tester);
       expect(repository.getByIdIds, [1, 1]);
-      expect(owner.name, 'Dirty');
+      expect(owner.fields.name, 'Dirty');
       expect(owner.isDirty, isTrue);
       expect(repository.updateIds, isEmpty);
     },
@@ -488,59 +494,60 @@ void main() {
       )..echoWrites = true;
       owner = await openAdminEditor(repository: repository, tester: tester);
       owner
-        ..setCity('Campobasso', activation: owner.activation)
-        ..setName('Stable draft', activation: owner.activation);
+        ..fields.setCity('Campobasso', activation: owner.activation)
+        ..fields.setName('Stable draft', activation: owner.activation);
       final runningIds = <int>[];
       final terminals = <int>[];
       owner.addListener(() {
-        final id = owner.saveExecutionId;
+        final id = owner.operations.save.executionId;
         if (id == null) return;
-        if (owner.saveSnapshot.isRunning && !runningIds.contains(id)) {
+        if (owner.operations.save.snapshot.isRunning &&
+            !runningIds.contains(id)) {
           runningIds.add(id);
-          expect(owner.requestSave(activation: owner.activation), isFalse);
-        } else if (!owner.saveSnapshot.idle &&
-            !owner.saveSnapshot.isRunning &&
+          expect(owner.save.request(activation: owner.activation), isFalse);
+        } else if (!owner.operations.save.snapshot.idle &&
+            !owner.operations.save.snapshot.isRunning &&
             !terminals.contains(id)) {
           terminals.add(id);
         }
       });
-      expect(owner.requestSave(activation: owner.activation), isTrue);
+      expect(owner.save.request(activation: owner.activation), isTrue);
       await pumpCommandTurns(tester);
-      final a = owner.saveExecutionId;
-      expect(owner.saveSnapshot.completed, isTrue);
+      final a = owner.operations.save.executionId;
+      expect(owner.operations.save.snapshot.completed, isTrue);
       expect(owner.submissionId, 99);
 
       final error = TestException('B expected');
       repository.updateResult = Result.error(error);
-      owner.setName('Changed draft', activation: owner.activation);
-      expect(owner.requestSave(activation: owner.activation), isTrue);
+      owner.fields.setName('Changed draft', activation: owner.activation);
+      expect(owner.save.request(activation: owner.activation), isTrue);
       await pumpCommandTurns(tester);
-      final b = owner.saveExecutionId;
-      expect(owner.saveSnapshot.domainError, same(error));
+      final b = owner.operations.save.executionId;
+      expect(owner.operations.save.snapshot.domainError, same(error));
       // The Update may have committed: its edit and intent stay unresolved.
       expect(owner.isDirty, isTrue);
-      expect(owner.requestSave(activation: owner.activation), isFalse);
+      expect(owner.save.request(activation: owner.activation), isFalse);
       expect(
-        owner.requestSave(resumeCaptured: true, activation: owner.activation),
+        owner.save.request(resumeCaptured: true, activation: owner.activation),
         isFalse,
       );
 
-      expect(owner.requestSaveReadBack(activation: owner.activation), isTrue);
-      final readBack = owner.loadExecutionId;
+      expect(owner.save.requestReadBack(activation: owner.activation), isTrue);
+      final readBack = owner.operations.load.executionId;
       await pumpCommandTurns(tester);
       expect({a, b}, isNot(contains(readBack)));
-      expect(owner.loadSnapshot.completed, isTrue);
-      expect(owner.saveExecutionId, b);
-      expect(owner.saveSnapshot.domainError, same(error));
-      expect(owner.requestSave(activation: owner.activation), isFalse);
+      expect(owner.operations.load.snapshot.completed, isTrue);
+      expect(owner.operations.save.executionId, b);
+      expect(owner.operations.save.snapshot.domainError, same(error));
+      expect(owner.save.request(activation: owner.activation), isFalse);
 
       repository.updateResult = Result.success(sampleAdminSubmission(id: 99));
       expect(
-        owner.requestSave(resumeCaptured: true, activation: owner.activation),
+        owner.save.request(resumeCaptured: true, activation: owner.activation),
         isTrue,
       );
       await pumpCommandTurns(tester);
-      final c = owner.saveExecutionId;
+      final c = owner.operations.save.executionId;
       expect(owner.isDirty, isFalse);
       expect(repository.createInputs, hasLength(1));
       expect(repository.updateIds, [99, 99]);
@@ -552,7 +559,7 @@ void main() {
       );
       expect(repository.updateExpectedModifiedAt.first, isNotNull);
       expect(repository.updateExpectedModifiedAt.toSet(), hasLength(1));
-      expect(owner.saveSnapshot.data, isA<Success<void>>());
+      expect(owner.operations.save.snapshot.data, isA<Success<void>>());
       expect(runningIds, [a, b, c]);
       expect(terminals, [a, b, c]);
       expect({a, b, c}, hasLength(3));
@@ -597,8 +604,8 @@ void main() {
         await pumpCommandTurns(tester);
         expect(harness.calls, everyElement(0));
         expect(harness.snapshots, frozen);
-        expect(harness.owner.operationRunning, isFalse);
-        expect(harness.owner.loading, isFalse);
+        expect(harness.owner.operations.mutationRunning, isFalse);
+        expect(harness.owner.operations.load.isRunning, isFalse);
         expect(harness.requests[lane](), isFalse);
         expect(notifications, atRevocation);
         expect(tester.takeException(), isNull);
@@ -627,7 +634,7 @@ void main() {
       await pumpCommandTurns(tester);
       harness.hold();
       operationZone.run(
-        () => expect(owner.requestSave(activation: owner.activation), isTrue),
+        () => expect(owner.save.request(activation: owner.activation), isTrue),
       );
       await pumpCommandTurns(tester);
       final original = AssertionError('original assertion');
@@ -635,13 +642,13 @@ void main() {
       await pumpCommandTurns(tester);
       expect(uncaught, [same(original)]);
       expect(logger.calls, isEmpty);
-      expect(owner.saveSnapshot.completed, isFalse);
-      expect(owner.saveSnapshot.domainError, isNull);
-      expect(owner.canRequestSave, isFalse);
+      expect(owner.operations.save.snapshot.completed, isFalse);
+      expect(owner.operations.save.snapshot.domainError, isNull);
+      expect(owner.save.canRequest, isFalse);
       harness.repository.onGetById = null;
-      expect(owner.requestSave(activation: owner.activation), isFalse);
+      expect(owner.save.request(activation: owner.activation), isFalse);
       await pumpCommandTurns(tester);
-      expect(owner.saveSnapshot.completed, isFalse);
+      expect(owner.operations.save.snapshot.completed, isFalse);
       expect(harness.saveRefreshes, 1);
       expect(harness.repository.updateIds, isEmpty);
     },

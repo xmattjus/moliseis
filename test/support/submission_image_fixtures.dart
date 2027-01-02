@@ -18,12 +18,16 @@ AdminSubmissionAsset submissionCopy(int id) => AdminSubmissionAsset(
   height: 6,
 );
 
+/// An answer of the Admin endpoint other than success.
+AdminContentSubmissionApiException adminRefusal(
+  int statusCode, [
+  String? code,
+]) => AdminContentSubmissionApiException(
+  statusCode: statusCode,
+  code: code,
+  message: 'Controlled endpoint response',
+);
+
 /// An association that the server refused.
 Result<AdminSubmissionAsset> refusedAssociation(int statusCode, String code) =>
-    Result.error(
-      AdminContentSubmissionApiException(
-        statusCode: statusCode,
-        code: code,
-        message: 'Controlled endpoint response',
-      ),
-    );
+    Result.error(adminRefusal(statusCode, code));

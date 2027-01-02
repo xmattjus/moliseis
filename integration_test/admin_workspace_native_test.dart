@@ -16,6 +16,7 @@ import 'package:moliseis/generated/objectbox.g.dart' show openStore;
 import 'package:moliseis/main.dart';
 import 'package:moliseis/routing/route_paths.dart';
 import 'package:moliseis/ui/admin/auth/view_models/admin_auth_view_model.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_dashboard_screen.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
@@ -289,7 +290,7 @@ void main() {
         );
         await tester.enterText(name, text);
         await until(
-          () => owner.name == text && owner.hasDiscardableWork,
+          () => owner.fields.name == text && owner.hasDiscardableWork,
           'Editor accepted the input',
         );
         FocusManager.instance.primaryFocus?.unfocus();
@@ -327,11 +328,11 @@ void main() {
               .widget<AdminSubmissionEditorRoute>(editor)
               .viewModel;
           await until(
-            () => owner.selectedAssets.length == 1 && owner.canRequestExit,
+            () => owner.photos.selected.length == 1 && owner.canRequestExit,
             'controlled photo admitted in the live editor',
           );
-          expect(owner.selectedAssets.single.digest, pickerDigest);
-          expect(owner.name, 'Restarted local fields');
+          expect(owner.photos.selected.single.digest, pickerDigest);
+          expect(owner.fields.name, 'Restarted local fields');
           expect(owner.sessionId, isNotNull);
           await processMarker.writeAsString('$pid', flush: true);
           await File(
@@ -347,7 +348,7 @@ void main() {
             .widget<AdminSubmissionEditorRoute>(editor)
             .viewModel;
         expect(tester.widget<TextField>(name).controller?.text, isEmpty);
-        expect(owner.selectedAssets, isEmpty);
+        expect(owner.photos.selected, isEmpty);
         expect(
           owner.sessionId,
           isNot(
@@ -394,10 +395,10 @@ void main() {
           progress,
         );
         expect(shown.sessionId, owner.sessionId);
-        expect(shown.attemptId, owner.saveExecutionId);
-        expect(owner.savePhase, AdminSavePhase.completed);
-        expect(owner.recoveryState, AdminEditorRecoveryState.none);
-        expect(owner.recoveryObservation, isNull);
+        expect(shown.attemptId, owner.operations.save.executionId);
+        expect(owner.save.progress, AdminSaveProgress.completed);
+        expect(owner.block, isNull);
+        expect(owner.block?.comparison, isNull);
         return shown.attemptId!;
       }
 

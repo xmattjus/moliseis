@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:meta/meta.dart';
 import 'package:moliseis/domain/core/description_delta.dart';
 import 'package:moliseis/domain/core/event_time.dart';
+import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/models/content_category.dart';
 
@@ -81,6 +82,31 @@ final class AdminEditorSnapshot {
     this.latitudeText = '',
     this.longitudeText = '',
   }) : descriptionDelta = freezeDescriptionDelta(descriptionDelta);
+
+  /// Takes the editable fields of a remote [submission].
+  factory AdminEditorSnapshot.fromSubmission(AdminSubmission submission) {
+    final start = submission.startDate?.toUtc();
+    final end = submission.endDate?.toUtc();
+    return AdminEditorSnapshot(
+      category: submission.category,
+      city: submission.city,
+      name: submission.name,
+      description: submission.description,
+      descriptionDelta: submission.descriptionDelta,
+      eventDates: switch ((start, end)) {
+        (final start?, final end) => EventDateDraft.exact(
+          startCalendarDate: EventTimePolicy().calendarDateForUtc(start),
+          startInstantUtc: start,
+          endInstantUtc: end,
+          allDay: submission.allDay,
+        ),
+        (null, null) => const EventDateDraft.disabled(),
+        _ => throw StateError('Persisted end date without start date.'),
+      },
+      latitudeText: submission.latitude?.toString() ?? '',
+      longitudeText: submission.longitude?.toString() ?? '',
+    );
+  }
 
   /// Selected category, including an unfinished null selection.
   final ContentCategory? category;
@@ -227,6 +253,15 @@ final class AdminRemoteBaseline {
     required DateTime modifiedAt,
     this.modifiedAtToken,
   }) : modifiedAt = modifiedAt.toUtc();
+
+  /// Takes the accepted projection of a remote [submission].
+  AdminRemoteBaseline.fromSubmission(AdminSubmission submission)
+    : this(
+        snapshot: AdminEditorSnapshot.fromSubmission(submission),
+        status: submission.status,
+        modifiedAt: submission.modifiedAt,
+        modifiedAtToken: submission.modifiedAtToken,
+      );
 
   /// Editable fields confirmed by the remote response.
   final AdminEditorSnapshot snapshot;

@@ -88,7 +88,7 @@ final class AdminContentSubmissionRepositoryImpl
         ).hasMatch(expectedModifiedAt)) {
       return Future.value(
         const Result.error(
-          AdminUpdateNotDispatched(
+          AdminChangeNotDispatched(
             FormatException(
               'expectedModifiedAt must be an exact backend token',
             ),
@@ -126,14 +126,16 @@ final class AdminContentSubmissionRepositoryImpl
   @override
   Future<Result<AdminSubmissionPromotion>> promote(
     int id,
-    AdminPromotionTarget target,
-  ) {
+    AdminPromotionTarget target, {
+    required List<int> assetIds,
+  }) {
     return _invoke(
       operation: 'promote',
       body: <String, dynamic>{
         'operation': 'promote',
         'submission_id': id,
         'target': target.name,
+        'asset_ids': assetIds,
       },
       parse: _promotionFromEnvelope,
     );
@@ -216,7 +218,14 @@ final class AdminContentSubmissionRepositoryImpl
     required T Function(Object? data) parse,
   }) async {
     Result<T> refused(Exception cause) => Result.error(
-      operation == 'update' ? AdminUpdateNotDispatched(cause) : cause,
+      const {
+            'update',
+            'addAsset',
+            'associateStagedAsset',
+            'deleteAsset',
+          }.contains(operation)
+          ? AdminChangeNotDispatched(cause)
+          : cause,
     );
     final gate = _dispatchAuthority;
     final authority = gate.currentDispatchAuthority;

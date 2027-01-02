@@ -97,6 +97,12 @@ It also stops if a database with source records has no receipt of a current expo
 
 The parts are plain classes. They share the session, the operations and one notification callback. A part does not call another part, with one exception: Save asks the fields for the captured request. Only the operations class knows about reservations. Only the ViewModel knows how authority begins and ends, and it gives the parts one check, "is this work still current".
 
+Three details were decided during the work:
+
+- Save and a photo added directly share `AdminEditorUpload`, which holds the last upload so that revocation can cancel it. Publish needs the event time check of the fields and gets it from the ViewModel, like the "still current" check.
+- The operations class publishes what an operation changed before its reservation ends, and keeps whether the editor may close during a load. Both were repeated in every operation before.
+- The step that a Save reached decides how it ends: an error while the fields are written is failed, a later one is partial. Therefore an unexpected error while a photo is sent is now partial, since the fields are saved.
+
 *Alternative:* several ViewModels, each with its own listeners. It is the usual answer, and it would be right if the parts were independent. Here Save, photos and moderation exclude each other, lose authority together, and the decision area needs all of them in the same frame. Separate notifiers would need a fourth object to keep them consistent. The parts give the same division of the code with one notification.
 
 *Alternative:* Dart `part` files or mixins. Refused: they divide the file and leave one class with all the private state.
@@ -119,11 +125,39 @@ Two facts stay separate on purpose. A comparison that was required must survive 
 
 The message of the Save progress comes from the block first and from the progress second. "Conflict" and "unknown outcome" are therefore no longer stored twice.
 
-`confirmedFields` covers a remote confirmation that the session refuses to record. It is removed if the tests of task 5.3 show that no supported path reaches it. Otherwise it becomes a case of the unknown write.
+`confirmedFields` covered a remote confirmation that the session refuses to record. The test of task 5.3 reaches it only with a Create reply that has a sixth photo, which the database refuses to store, or no valid ID. The field is removed: such a reply is an unknown outcome, and the retry sends the same client UUID, so it cannot create a second submission.
+
+What the implementation decided:
+
+- The comparison is part of the block and has no other copy. An edit or a new read ends it. The block stays and asks for a reload instead of a comparison that is not there.
+- The editor message comes from the block alone. Only the failed read after a Save needs the progress, so that case carries "the fields are saved" itself.
+- Publish, Reject, Add and Delete photo are not offered while their request would be refused.
+- A new submission has nothing to read, so it never offers a reload that does nothing.
+- The reply to an Update does not prove which photos the submission has. If a photo then fails, the count stays unverified. The editor says so, and the next Save reads it.
+- A Save can now be retried in that state. Before, it required a verified photo count that only a completed Save could give, so the retry was refused forever.
+- One message changes outside the table: an imported submission whose unknown Update had no start date, read back at the same version, now says that the detail is not usable. The editor cannot send such an Update.
+- The decision area repeats the message of the block, unless a captured Save can be resumed. Before, it asked for a reload also during a comparison, where a reload only brings the same choice back.
+- The explanation and the block end in one update. The buttons follow in the next one, when the operation that ended the block gives up its reservation.
+- Accepting the remote fields also forgets the time error of the fields that they replace.
+- If the last read of a Save returns an unreadable detail, the editor says so instead of reporting a failed read.
+- After a denied Create, Add photo is refused, like Save. An unexpected error while an unknown Save is read back no longer withdraws a retry that an earlier read allowed: the Update still goes through only on the same version.
+- A resumed Save sends the captured fields only while their write is pending. Otherwise it sends only photos. Before, also in the code of group 3, it compared the captured fields with the newly accepted version and could write back what the operator had just discarded. Local fields that the operator keeps need a normal Save, and Save Progress says when a finished Save leaves changes to save.
+- An unexpected error in the last read of a Save blocks like a failed read, and is still reported as it is. Before, the editor allowed moderation on a version that nobody had confirmed. If the fields are already saved, Save Progress now also says that the Save is partial.
+- The final review found that a photo change without an answer left no trace once its photo was removed from the editor: Publish and Reject were then available on photos that nobody had read. Such a change is now a case of `AdminEditorBlock`. For a selected photo, the session remembers the doubt until the association is confirmed, and blocks only when the photo is removed, because a retry needs no reload.
+- A reload is not enough for a photo that the server is still copying: it can be stored after the read, and it does not change `modified_at`. So Publish names the photos that the editor shows, and the database compares them under the lock that photo changes take. This is a small function in front of `promote_content_submission`, which does not change. *Alternatives:* a check in the Edge Function leaves a gap between the check and the publication; a version on photo changes would also make every open Save conflict.
+- Save Progress shows an unexpected error only until a later read ends. It compares the order of the two operations, so it needs no state of its own.
+
+What the table of task 5.1 proves: it describes the wanted behavior, not the old one. When it was added it had 56 rows. On the code of group 3, 14 pass and 42 fail:
+
+- 22 fail only because the photo or moderation buttons looked available while the request was already refused. The refusal did not change.
+- 19 fail because the message or the offered step did not agree with the block: a comparison that did not exist, a missing reload or return, an old explanation that stayed, or a reload that a new submission cannot use. In one of them, the denied Create, Add photo is now also refused.
+- 1 fails because a correct retry was refused forever, as described above. That is a corrected defect, not a case of `A blocked editor explains the block`.
+
+So the condition of task 5.1 holds for 40 of the 42 failures. The other two, the denied Create and the retry, are the intended changes listed above. Only the 14 rows show that the old behavior is preserved. For the rest, the evidence is the suites that existed before the split.
 
 ### 8. The tests move with their part
 
-The behavior does not change, so the assertions do not change, except for the wording of block messages where the spec adds one. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
+The split does not change the behavior, so the assertions do not change, except for the differences listed in decision 7. Suites that cover several parts together, such as recovery and live Save, keep their files. The admission matrix keeps only the rows of the seven operations. Tests that cover only a removed function are deleted. Tests that use a removed function as an example of a pending read or mutation use the detail read, Reject or a photo instead.
 
 ### 9. Remove the cut-over tools
 
@@ -146,7 +180,7 @@ The behavior does not change, so the assertions do not change, except for the wo
 2. Choose a moment outside 22:00–23:59 UTC, stop using the Admin and wait for any import already sent. Export the columns of decision 3, with the row IDs and the counts, in one query to a private file. Exclude all other columns of the submissions.
 3. Leave the receipt of the file in the database, apply the migration to the same target and count again: the numbers must not change. Then deploy `admin-content-submissions` and `import-external-events`.
 4. Check: the Admin list opens, one imported submission can be opened and saved, and a manual import with a small limit creates nothing for known events. After the night, check the scheduled run: new events are expected, and the increase must equal the creations in its report.
-5. Release the second pull request with any later app build. It needs no server step.
+5. The second pull request has one server step, in this order: apply `20270102100000_promote_reviewed_photos.sql`, deploy `admin-content-submissions`, then release the app build. The Admin works after each step: the migration only adds a function, and an older app sends no photo list and publishes as before. In the wrong order Publish fails without changing anything: the earlier function refuses the new app with `VALIDATION_ERROR`, and the new function needs the migration. To go back, install the earlier app, then deploy the earlier function. The added function can stay.
 
 Rollback: before step 3, install the earlier app. After step 3, fix forward. The old server code needs columns that no longer exist, so a return means a new migration that adds them and fills them from the export.
 

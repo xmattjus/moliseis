@@ -35,7 +35,7 @@ void main() {
       final feedback = find.byKey(const ValueKey('admin_validation_feedback'));
       expect(feedback, findsOneWidget);
       final obsoleteReveal = tester.widget<TextButton>(feedback).onPressed!;
-      harness.owner.setCoordinates(
+      harness.owner.fields.setCoordinates(
         41,
         14,
         activation: harness.owner.activation,
@@ -56,7 +56,7 @@ void main() {
       await revealAdminEditorWidget(tester, name);
       await tester.enterText(name, 'Nome corretto');
       await tester.pump();
-      expect(harness.owner.name, 'Nome corretto');
+      expect(harness.owner.fields.name, 'Nome corretto');
       expect(feedback, findsNothing);
       final contentScroll = tester
           .state<ScrollableState>(
@@ -116,7 +116,10 @@ void main() {
       find.text('Correggi le coordinate della posizione.'),
       findsOneWidget,
     );
-    harness.owner.setName('unrelated', activation: harness.owner.activation);
+    harness.owner.fields.setName(
+      'unrelated',
+      activation: harness.owner.activation,
+    );
     await tester.pump();
     expect(
       find.text('Correggi le coordinate della posizione.'),
@@ -152,8 +155,8 @@ void main() {
           .widget<ContentSubmissionFields>(find.byType(ContentSubmissionFields))
           .onStartTimeChanged(EventClockTime(2, 30));
       await tester.pump();
-      expect(harness.owner.startDate, start);
-      expect(harness.owner.eventTimeIssue, isNotNull);
+      expect(harness.owner.fields.startDate, start);
+      expect(harness.owner.fields.eventTimeIssue, isNotNull);
       final save = find.widgetWithText(FilledButton, 'Salva modifiche');
       await revealAdminEditorWidget(tester, save);
       await tester.tap(save);
@@ -161,15 +164,18 @@ void main() {
       final feedback = find.byKey(const ValueKey('admin_validation_feedback'));
       expect(find.text('Controlla data e ora dell’evento.'), findsOneWidget);
       final obsoleteReveal = tester.widget<TextButton>(feedback).onPressed!;
-      harness.owner.setName('unrelated', activation: harness.owner.activation);
+      harness.owner.fields.setName(
+        'unrelated',
+        activation: harness.owner.activation,
+      );
       await tester.pump();
       expect(feedback, findsOneWidget);
       tester
           .widget<ContentSubmissionFields>(find.byType(ContentSubmissionFields))
           .onStartTimeChanged(EventClockTime(3, 30));
       await tester.pump();
-      expect(harness.owner.eventTimeIssue, isNull);
-      expect(harness.owner.startDate, DateTime.utc(2026, 3, 29, 1, 30));
+      expect(harness.owner.fields.eventTimeIssue, isNull);
+      expect(harness.owner.fields.startDate, DateTime.utc(2026, 3, 29, 1, 30));
       expect(feedback, findsNothing);
       expect(harness.repository.updateIds, isEmpty);
       expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);

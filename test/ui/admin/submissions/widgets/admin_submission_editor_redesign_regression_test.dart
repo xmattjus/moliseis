@@ -70,10 +70,10 @@ void main() {
       final currentQuill = tester.widget<QuillEditor>(find.byType(QuillEditor));
       expect(currentQuill.controller.selection, selection);
       expect(
-        harness.owner.description,
+        harness.owner.fields.description,
         quill.controller.document.toPlainText().trim(),
       );
-      expect(harness.owner.latitudeText, '-');
+      expect(harness.owner.fields.latitudeText, '-');
     }
 
     final scrollable = find
@@ -88,7 +88,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.state<FormState>(contentForm), same(contentState));
     expect(tester.state<FormState>(locationForm), same(locationState));
-    expect(harness.owner.latitudeText, '-');
+    expect(harness.owner.fields.latitudeText, '-');
     expect(tester.takeException(), isNull);
   }, disposeOwners: () => harness.dispose());
 
@@ -102,11 +102,11 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(600, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await harness.openEditor(tester, target: 1);
-      harness.owner.setEventEnabled(
+      harness.owner.fields.setEventEnabled(
         enabled: true,
         activation: harness.owner.activation,
       );
-      harness.owner.setStartCalendarDate(
+      harness.owner.fields.setStartCalendarDate(
         EventCalendarDate(2026, 3, 29),
         activation: harness.owner.activation,
       );
@@ -123,8 +123,11 @@ void main() {
         findsOneWidget,
       );
       expect(harness.repository.updateInputs, isEmpty);
-      expect(harness.owner.startCalendarDate, EventCalendarDate(2026, 3, 29));
-      expect(harness.owner.startClockTime, isNull);
+      expect(
+        harness.owner.fields.startCalendarDate,
+        EventCalendarDate(2026, 3, 29),
+      );
+      expect(harness.owner.fields.startClockTime, isNull);
       expect(harness.repository.promoteCalls, isEmpty);
       expect(find.byType(AdminSubmissionSaveProgressScreen), findsNothing);
       expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
@@ -150,7 +153,7 @@ void main() {
         find.byType(AdminSubmissionLocationEditor, skipOffstage: false),
       );
       expect(location.formKey.currentState, isNotNull);
-      harness.owner.setName(
+      harness.owner.fields.setName(
         'Unvisited location Save',
         activation: harness.owner.activation,
       );
@@ -183,14 +186,17 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await harness.openEditor(tester, target: 1);
     expect(harness.owner.isActivationCurrent(harness.owner.activation), isTrue);
-    harness.owner.setStartClockTime(
+    harness.owner.fields.setStartClockTime(
       EventClockTime(2, 30),
       activation: harness.owner.activation,
     );
     await tester.pump();
 
-    expect(harness.owner.eventTimeIssue, EventTimeIssue.nonexistentLocalTime);
-    expect(harness.owner.startDate, DateTime.utc(2026, 3, 29, 0, 30));
+    expect(
+      harness.owner.fields.eventTimeIssue,
+      EventTimeIssue.nonexistentLocalTime,
+    );
+    expect(harness.owner.fields.startDate, DateTime.utc(2026, 3, 29, 0, 30));
     final save = find.widgetWithText(FilledButton, 'Salva modifiche');
     await revealAdminEditorWidget(tester, save);
     await tester.tap(save);
@@ -207,7 +213,7 @@ void main() {
       find.textContaining('non esiste in Italia').hitTestable(),
       findsOneWidget,
     );
-    expect(harness.owner.startDate, DateTime.utc(2026, 3, 29, 0, 30));
+    expect(harness.owner.fields.startDate, DateTime.utc(2026, 3, 29, 0, 30));
     expect(harness.repository.updateInputs, isEmpty);
   }, disposeOwners: () => harness.dispose());
 
@@ -229,7 +235,10 @@ void main() {
       tester,
       find.byType(AdminSubmissionLocationEditor),
     );
-    harness.owner.setLatitudeText('91', activation: harness.owner.activation);
+    harness.owner.fields.setLatitudeText(
+      '91',
+      activation: harness.owner.activation,
+    );
     await tester.pump();
     expect(find.text('Mappa').hitTestable(), findsOneWidget);
     final latitude = find
@@ -324,7 +333,7 @@ void main() {
     (tester) async {
       harness = AdminSaveRouteHarness();
       await harness.openEditor(tester, target: 1);
-      harness.owner.setEventEnabled(
+      harness.owner.fields.setEventEnabled(
         enabled: true,
         activation: harness.owner.activation,
       );
@@ -418,7 +427,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(save.hitTestable(), findsOneWidget);
       expect(tester.getBottomRight(save).dy, lessThanOrEqualTo(400));
-      expect(harness.owner.city, 'Isernia');
+      expect(harness.owner.fields.city, 'Isernia');
       expect(harness.repository.updateIds, isEmpty);
       expect(tester.takeException(), isNull);
     },

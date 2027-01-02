@@ -75,6 +75,18 @@ Deno.test("accepts all operation envelopes and normalizes editor input", () => {
   assert(promoted.ok && promoted.value.operation === "promote");
   assertEquals(promoted.value.submission_id, 1);
   assertEquals(promoted.value.target, "place");
+  // Apps released before the photo check send no list, which is not an empty one.
+  assertEquals(promoted.value.asset_ids, undefined);
+  for (const assetIds of [[], [3, 4]]) {
+    const reviewed = parseAdminContentSubmissionsRequest({
+      operation: "promote",
+      submission_id: 1,
+      target: "place",
+      asset_ids: assetIds,
+    });
+    assert(reviewed.ok && reviewed.value.operation === "promote");
+    assertEquals(reviewed.value.asset_ids, assetIds);
+  }
 });
 
 Deno.test("validates exact add-asset and delete-asset request envelopes", () => {
@@ -208,6 +220,28 @@ Deno.test("rejects invalid request envelopes, IDs, and status", () => {
     expectInvalid(
       { operation: "promote", submission_id: 1, target },
       "target must be place or event.",
+    );
+  }
+  for (const assetIds of [null, "3", 3, {}, undefined]) {
+    expectInvalid(
+      {
+        operation: "promote",
+        submission_id: 1,
+        target: "place",
+        asset_ids: assetIds,
+      },
+      "asset_ids must be an array.",
+    );
+  }
+  for (const id of [0, -1, 1.5, "1", null, Number.MAX_SAFE_INTEGER + 1]) {
+    expectInvalid(
+      {
+        operation: "promote",
+        submission_id: 1,
+        target: "place",
+        asset_ids: [3, id],
+      },
+      "asset_id must be a positive safe integer.",
     );
   }
 });

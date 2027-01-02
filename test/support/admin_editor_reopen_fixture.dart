@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart' show ImagePicker;
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_asset.dart';
+import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_editor_route.dart';
@@ -17,7 +18,7 @@ import 'fake_repositories.dart';
 import 'mock_logger.dart';
 
 /// Work an Editor can leave physically pending when it is retired.
-enum EarlierWork { deletePhoto, reject, load }
+enum EarlierWork { deletePhoto, reject, publish, load }
 
 /// How controlled repository work ends.
 enum WorkOutcome { success, expected, raw }
@@ -33,6 +34,7 @@ final class AdminEditorReopenFixture {
   // Lazy: a test must create its requests inside its own fake-async zone.
   late final deletePhoto = Completer<Result<void>>();
   late final reject = Completer<Result<void>>();
+  late final publish = Completer<Result<AdminSubmissionPromotion>>();
   late final load = Completer<Result<AdminSubmission>>();
 
   static final rawError = StateError('original raw failure');
@@ -136,20 +138,33 @@ final class AdminEditorReopenFixture {
     switch (work) {
       case EarlierWork.deletePhoto:
         repository.pendingDeleteAsset = deletePhoto;
-        expect(owner.requestDeleteAsset(7, activation: activation), isTrue);
+        expect(owner.photos.requestDelete(7, activation: activation), isTrue);
       case EarlierWork.reject:
         repository.pendingReject = reject;
-        expect(owner.requestReject(activation: activation), isTrue);
+        expect(owner.moderation.requestReject(activation: activation), isTrue);
+      case EarlierWork.publish:
+        repository.pendingPromote = publish;
+        expect(
+          owner.moderation.requestPromote(
+            AdminPromotionTarget.event,
+            activation: activation,
+          ),
+          isTrue,
+        );
       case EarlierWork.load:
         break;
     }
     await frames(tester);
-    expect(switch (work) {
-      EarlierWork.deletePhoto => repository.deleteAssetCalls,
-      EarlierWork.reject => repository.rejectIds,
-      EarlierWork.load => reads,
-    }, hasLength(1));
+    expectEnteredOnce(work);
   }
+
+  /// The repository received [work] exactly once.
+  void expectEnteredOnce(EarlierWork work) => expect(switch (work) {
+    EarlierWork.deletePhoto => harness.repository.deleteAssetCalls,
+    EarlierWork.reject => harness.repository.rejectIds,
+    EarlierWork.publish => harness.repository.promoteCalls,
+    EarlierWork.load => reads.where((id) => id == 1),
+  }, hasLength(1));
 
   /// Ends the physical request of [work] with [outcome].
   void settle(EarlierWork work, [WorkOutcome outcome = WorkOutcome.success]) {
@@ -160,6 +175,14 @@ final class AdminEditorReopenFixture {
         end<void>(deletePhoto, null);
       case EarlierWork.reject:
         end<void>(reject, null);
+      case EarlierWork.publish:
+        end(
+          publish,
+          const AdminSubmissionPromotion(
+            target: AdminPromotionTarget.event,
+            entityId: 99,
+          ),
+        );
       case EarlierWork.load:
         end(load, detail(1, name: 'Obsolete 1'));
     }
@@ -207,7 +230,7 @@ final class AdminEditorReopenFixture {
       findsNothing,
     );
     expect(find.byType(BackButton).hitTestable(), findsOneWidget);
-    expect(owner.canRequestLoad, isFalse);
+    expect(owner.operations.canAdmit, isFalse);
     expect(owner.canRequestExit, isTrue);
   }
 
@@ -217,7 +240,7 @@ final class AdminEditorReopenFixture {
     expect(find.byType(AdminSubmissionEditorScreen), findsOneWidget);
     expect(owner.submissionId, id);
     expect(owner.hasLoadedDetail, isTrue);
-    expect(owner.name, name ?? 'Detail $id');
+    expect(owner.fields.name, name ?? 'Detail $id');
     expect(owner.hasDiscardableWork, isFalse);
   }
 

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operations.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_save.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/core/ui/empty_box.dart';
 import 'package:moliseis/ui/core/ui/empty_view.dart';
@@ -33,6 +36,38 @@ class _AdminSubmissionSaveProgressScreenState
     extends State<AdminSubmissionSaveProgressScreen> {
   late int? _attemptId = widget.attemptId;
 
+  static String _message(
+    AdminSaveProgress progress,
+    AdminSubmissionEditorViewModel viewModel,
+  ) => switch ((progress, viewModel.block)) {
+    (AdminSaveProgress.notStarted, _) =>
+      'Nessun salvataggio in corso. Torna all’editor per continuare.',
+    (AdminSaveProgress.fields, _) => 'Salvataggio del contributo...',
+    (AdminSaveProgress.adoption, _) =>
+      'Conferma dell’identità del contributo...',
+    (AdminSaveProgress.upload, _) => 'Caricamento delle foto...',
+    (AdminSaveProgress.association, _) => 'Associazione delle foto...',
+    (AdminSaveProgress.completed, _) when viewModel.isDirty =>
+      'Contributo salvato. Restano modifiche da salvare.',
+    (AdminSaveProgress.completed, _) =>
+      'Contributo salvato. Puoi continuare a modificarlo.',
+    (
+      _,
+      AdminEditorRemoteChanged() ||
+          AdminEditorRemoteFinal() ||
+          AdminEditorRemoteMissing(),
+    ) =>
+      'Il contributo remoto è cambiato. Le modifiche restano nell’editor.',
+    _ when viewModel.hasPendingWrite =>
+      'Esito remoto da verificare. Le modifiche restano nell’editor.',
+    (_, AdminEditorDetailUnusable()) =>
+      'Il contributo remoto è cambiato. Le modifiche restano nell’editor.',
+    (AdminSaveProgress.partial, _) =>
+      'Salvataggio parziale. Il lavoro incompleto resta nell’editor.',
+    (AdminSaveProgress.failed, _) =>
+      'Salvataggio non completato. Le modifiche restano nell’editor.',
+  };
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.viewModel,
@@ -47,9 +82,19 @@ class _AdminSubmissionSaveProgressScreenState
           sessionId != null &&
           sessionId == viewModel.sessionId &&
           attemptId != null &&
-          attemptId == viewModel.saveExecutionId;
-      final running = matches && viewModel.isSaveRunning;
-      final phase = matches ? viewModel.savePhase : AdminSavePhase.idle;
+          attemptId == viewModel.operations.save.executionId;
+      final running = matches && viewModel.operations.save.isRunning;
+      final AdminEditorOperations(:save, :load) = viewModel.operations;
+      // A later read, which settled, describes the outcome better than the
+      // error that ended the Save.
+      final readLater =
+          matches &&
+          (load.executionId ?? 0) > attemptId &&
+          !load.snapshot.isRunning &&
+          load.snapshot.unexpectedError == null;
+      final progress = matches
+          ? viewModel.save.progress
+          : AdminSaveProgress.notStarted;
       final activation = viewModel.activation;
       final terminal = !running;
       bool ownsPresentation() =>
@@ -59,10 +104,12 @@ class _AdminSubmissionSaveProgressScreenState
           sessionId != null &&
           sessionId == viewModel.sessionId &&
           _attemptId != null &&
-          _attemptId == viewModel.saveExecutionId &&
+          _attemptId == viewModel.operations.save.executionId &&
           viewModel.isActivationCurrent(activation);
       void returnToEditor() {
-        if (!mounted || !widget.originActive() || viewModel.isSaveRunning) {
+        if (!mounted ||
+            !widget.originActive() ||
+            viewModel.operations.save.isRunning) {
           return;
         }
         if (ModalRoute.of(context)?.isCurrent != true) return;
@@ -71,7 +118,7 @@ class _AdminSubmissionSaveProgressScreenState
 
       void rebind() {
         if (mounted && viewModel.isActivationCurrent(activation)) {
-          setState(() => _attemptId = viewModel.saveExecutionId);
+          setState(() => _attemptId = viewModel.operations.save.executionId);
         }
       }
 
@@ -90,44 +137,23 @@ class _AdminSubmissionSaveProgressScreenState
             text: Text(
               matches &&
                       !running &&
-                      viewModel.saveSnapshot.unexpectedError != null
-                  ? 'Errore imprevisto. Le modifiche restano nell’editor.'
-                  : switch (phase) {
-                      AdminSavePhase.fields => 'Salvataggio del contributo...',
-                      AdminSavePhase.adoption =>
-                        'Conferma dell’identità del contributo...',
-                      AdminSavePhase.upload => 'Caricamento delle foto...',
-                      AdminSavePhase.association =>
-                        'Associazione delle foto...',
-                      AdminSavePhase.completed =>
-                        'Contributo salvato. '
-                            'Puoi continuare a modificarlo.',
-                      AdminSavePhase.partialFailure =>
-                        'Salvataggio parziale. '
-                            'Il lavoro incompleto resta nell’editor.',
-                      AdminSavePhase.unknownOutcome =>
-                        'Esito remoto da verificare. '
-                            'Le modifiche restano nell’editor.',
-                      AdminSavePhase.conflict =>
-                        'Il contributo remoto è cambiato. '
-                            'Le modifiche restano nell’editor.',
-                      AdminSavePhase.failed =>
-                        'Salvataggio non completato. '
-                            'Le modifiche restano nell’editor.',
-                      AdminSavePhase.idle =>
-                        'Nessun salvataggio in corso. '
-                            'Torna all’editor per continuare.',
-                    },
+                      !readLater &&
+                      save.snapshot.unexpectedError != null
+                  ? progress == AdminSaveProgress.partial
+                        ? 'Errore imprevisto. Salvataggio parziale: '
+                              'il lavoro incompleto resta nell’editor.'
+                        : 'Errore imprevisto. Le modifiche restano nell’editor.'
+                  : _message(progress, viewModel),
             ),
             action: terminal
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (matches && viewModel.canRequestSaveReadBack)
+                      if (matches && viewModel.save.canRequestReadBack)
                         TextButton(
                           onPressed: () {
                             if (ownsPresentation()) {
-                              viewModel.requestSaveReadBack(
+                              viewModel.save.requestReadBack(
                                 activation: activation,
                               );
                             }
@@ -137,16 +163,15 @@ class _AdminSubmissionSaveProgressScreenState
                       // Only an explicit VM admission starts retry.
                       // A new operation gets a new presentation identity.
                       if (matches &&
-                          phase != AdminSavePhase.completed &&
-                          (viewModel.canRequestSave ||
-                              viewModel.canResumeCapturedSave))
+                          progress != AdminSaveProgress.completed &&
+                          (viewModel.save.canRequest ||
+                              viewModel.save.canResume))
                         TextButton(
                           onPressed: () {
                             if (!ownsPresentation() ||
-                                !viewModel.requestSave(
+                                !viewModel.save.request(
                                   activation: activation,
-                                  resumeCaptured:
-                                      viewModel.canResumeCapturedSave,
+                                  resumeCaptured: viewModel.save.canResume,
                                 )) {
                               return;
                             }

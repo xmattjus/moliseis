@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moliseis/domain/models/admin_submission.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
@@ -82,5 +84,33 @@ void main() {
         expect(viewModel.filteredItems, <AdminSubmission>[pending, accepted]);
       },
     );
+
+    test('a filter chosen during a read survives its response', () async {
+      final pending = sampleAdminSubmission();
+      final accepted = sampleAdminSubmission(
+        id: 2,
+        status: AdminSubmissionStatus.accepted,
+      );
+      final repository = FakeAdminContentSubmissionRepository(
+        listResult: Result.success([pending, accepted]),
+      );
+      final viewModel = AdminSubmissionsViewModel(repository: repository);
+      addTearDown(viewModel.dispose);
+      await viewModel.refreshSubmissions();
+
+      final response = Completer<Result<List<AdminSubmission>>>();
+      repository.pendingList = response;
+      final read = viewModel.refreshSubmissions();
+      viewModel.setFilter(AdminSubmissionStatus.accepted);
+      expect(viewModel.filteredItems, [accepted]);
+
+      final later = sampleAdminSubmission(
+        id: 3,
+        status: AdminSubmissionStatus.accepted,
+      );
+      response.complete(Result.success([pending, accepted, later]));
+      await read;
+      expect(viewModel.filteredItems, [accepted, later]);
+    });
   });
 }

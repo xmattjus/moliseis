@@ -1,12 +1,13 @@
 import 'dart:async' show scheduleMicrotask, unawaited;
 
-import 'package:command_it/command_it.dart' as commands;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moliseis/data/repositories/admin_content_submission_api_exception.dart';
+import 'package:moliseis/domain/models/admin_editor_block.dart';
 import 'package:moliseis/domain/models/admin_submission_promotion.dart';
 import 'package:moliseis/domain/models/admin_submission_status.dart';
 import 'package:moliseis/domain/use_cases/admin_editor_session.dart';
+import 'package:moliseis/ui/admin/submissions/view_models/admin_editor_operations.dart';
 import 'package:moliseis/ui/admin/submissions/view_models/admin_submission_editor_view_model.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_decision_area.dart';
 import 'package:moliseis/ui/admin/submissions/widgets/admin_submission_identity_section.dart';
@@ -46,7 +47,7 @@ class AdminSubmissionEditorScreen extends StatefulWidget {
   onSaveAdmitted;
 
   /// Allows only the consumed, source-qualified successful moderation effect.
-  final bool Function(AdminEditorActivation?, String, int?) onModerationClose;
+  final bool Function(AdminEditorActivation?) onModerationClose;
 
   /// Checks the originating route and live Admin authority for private effects.
   final bool Function() sourceActive;
@@ -71,7 +72,7 @@ class _AdminSubmissionEditorScreenState
   AdminEditorActivation? _validationActivation;
   int? _validationHydrationRevision;
   var _validationRevision = 0;
-  final _consumed = <String, int?>{};
+  final _consumed = <int?>{};
   late AdminSubmissionEditorViewModel _owner;
   AdminEditorActivation? _boundActivation;
   var _statusDialogOpen = false;
@@ -100,7 +101,7 @@ class _AdminSubmissionEditorScreenState
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.viewModel, widget.viewModel)) {
       _owner.removeListener(_onOwnerChanged);
-      _owner.retirePickerPresentation(_pickerSource);
+      _owner.photos.retirePickerOf(_pickerSource);
       _bind(widget.viewModel);
     }
   }
@@ -118,22 +119,13 @@ class _AdminSubmissionEditorScreenState
     _statusDialogRoute = null;
     _statusDialogRevoked = false;
     // Existing terminals are historical, not new effects for this binding.
+    // A running execution has not yet delivered its terminal to this binding.
     _consumed
       ..clear()
-      ..addAll({
-        'reconcile': owner.reconcileExecutionId,
-        'save': owner.saveExecutionId,
-        'reject': owner.rejectExecutionId,
-        'promote': owner.promoteExecutionId,
-        'addAsset': owner.addAssetExecutionId,
-        'deleteAsset': owner.deleteAssetExecutionId,
-      });
-    // A running execution has not yet delivered its terminal to this binding.
-    if (owner.saveSnapshot.isRunning) _consumed.remove('save');
-    if (owner.rejectSnapshot.isRunning) _consumed.remove('reject');
-    if (owner.promoteSnapshot.isRunning) _consumed.remove('promote');
-    if (owner.addAssetSnapshot.isRunning) _consumed.remove('addAsset');
-    if (owner.deleteAssetSnapshot.isRunning) _consumed.remove('deleteAsset');
+      ..addAll([
+        for (final operation in owner.operations.mutations)
+          if (!operation.snapshot.isRunning) operation.executionId,
+      ]);
     owner.addListener(_onOwnerChanged);
   }
 
@@ -188,7 +180,7 @@ class _AdminSubmissionEditorScreenState
     _retireStatusDialog();
     _dialogSession++;
     _owner.removeListener(_onOwnerChanged);
-    _owner.retirePickerPresentation(_pickerSource);
+    _owner.photos.retirePickerOf(_pickerSource);
     super.dispose();
   }
 
@@ -196,35 +188,34 @@ class _AdminSubmissionEditorScreenState
     if (_owns(owner)) action();
   }
 
-  void _closeEditor(
+  /// Shows the result of an operation once.
+  void _consume(
     AdminSubmissionEditorViewModel owner,
-    String lane,
-    int? execution,
+    AdminEditorOperation<dynamic> operation,
   ) {
-    if (!_hasRouteEffectAuthority(owner)) return;
-    _routeExited = widget.onModerationClose(_boundActivation, lane, execution);
-  }
-
-  void _consume<T>(
-    AdminSubmissionEditorViewModel owner,
-    String lane,
-    int? executionId,
-    commands.CommandResult<void, Result<T>?> snapshot,
-    void Function() effect,
-  ) {
+    final snapshot = operation.snapshot;
     if (!_owns(owner) ||
-        executionId == null ||
         snapshot.isRunning ||
         snapshot.idle ||
-        _consumed[lane] == executionId) {
+        !_consumed.add(operation.executionId)) {
       return;
     }
-    _consumed[lane] = executionId;
+    final AdminEditorOperations(:save, :reconcile, :reject, :promote) =
+        owner.operations;
     // Hidden terminals are consumed, never queued for replay on return. Only
     // Save may feed its editor's currently authoritative confirmation dialog.
-    if (_hasRouteEffectAuthority(owner) ||
-        lane == 'save' && _hasStatusDialogEffectAuthority(owner)) {
-      effect();
+    final routed = _hasRouteEffectAuthority(owner);
+    if (!routed &&
+        !(operation == save && _hasStatusDialogEffectAuthority(owner))) {
+      return;
+    }
+    if (snapshot.hasFailure) {
+      final generic =
+          operation == reconcile || operation == owner.operations.deleteAsset;
+      _showModerationError(generic ? null : snapshot.data);
+    } else if (operation == reject || operation == promote) {
+      // Save never closes the editor, including a completion under a dialog.
+      _routeExited = widget.onModerationClose(_boundActivation);
     }
   }
 
@@ -248,78 +239,8 @@ class _AdminSubmissionEditorScreenState
       setState(_clearValidation);
     }
     if (!_owns(owner)) return;
-    _consume(
-      owner,
-      'reconcile',
-      owner.reconcileExecutionId,
-      owner.reconcileSnapshot,
-      () {
-        if (owner.reconcileSnapshot.hasFailure) _showModerationError(null);
-      },
-    );
-    _consume(owner, 'save', owner.saveExecutionId, owner.saveSnapshot, () {
-      // Save never closes the editor, including a completion under a dialog.
-      if (owner.saveSnapshot.hasFailure) {
-        _showModerationError(owner.saveSnapshot.data);
-      }
-    });
-    _consume(
-      owner,
-      'reject',
-      owner.rejectExecutionId,
-      owner.rejectSnapshot,
-      () => _handleModerationCompleted(
-        owner,
-        owner.rejectSnapshot,
-        'reject',
-        owner.rejectExecutionId,
-      ),
-    );
-    _consume(
-      owner,
-      'promote',
-      owner.promoteExecutionId,
-      owner.promoteSnapshot,
-      () => _handleModerationCompleted(
-        owner,
-        owner.promoteSnapshot,
-        'promote',
-        owner.promoteExecutionId,
-      ),
-    );
-    _consume(
-      owner,
-      'addAsset',
-      owner.addAssetExecutionId,
-      owner.addAssetSnapshot,
-      () {
-        if (owner.addAssetSnapshot.hasFailure) {
-          _showModerationError(owner.addAssetSnapshot.data);
-        }
-      },
-    );
-    _consume(
-      owner,
-      'deleteAsset',
-      owner.deleteAssetExecutionId,
-      owner.deleteAssetSnapshot,
-      () {
-        if (owner.deleteAssetSnapshot.hasFailure) _showModerationError(null);
-      },
-    );
-  }
-
-  void _handleModerationCompleted<T>(
-    AdminSubmissionEditorViewModel owner,
-    commands.CommandResult<void, Result<T>?> snapshot,
-    String lane,
-    int? execution,
-  ) {
-    if (!_owns(owner)) return;
-    if (snapshot.completed) {
-      _closeEditor(owner, lane, execution);
-    } else if (snapshot.hasFailure) {
-      _showModerationError(snapshot.data);
+    for (final operation in owner.operations.mutations) {
+      _consume(owner, operation);
     }
   }
 
@@ -354,10 +275,7 @@ class _AdminSubmissionEditorScreenState
   String? _moderationErrorMessage(String? code) => switch (code) {
     'ADMIN_PROFILE_INCOMPLETE' =>
       "Il profilo amministratore richiede un nome e un'email validi.",
-    'COORDINATES_REQUIRED' ||
-    'INVALID_COORDINATES' ||
-    'PROMOTION_COORDINATES_REQUIRED' ||
-    'PROMOTION_INVALID_COORDINATES' =>
+    'PROMOTION_COORDINATES_REQUIRED' || 'PROMOTION_INVALID_COORDINATES' =>
       'Imposta coordinate valide e salva prima di pubblicare.',
     'PROMOTION_CITY_NOT_FOUND' =>
       'La città non corrisponde a una località disponibile. '
@@ -374,7 +292,7 @@ class _AdminSubmissionEditorScreenState
       'Inserisci un nome valido e salva prima di pubblicare.',
     'PROMOTION_INVALID_ASSET' =>
       'Una foto associata non è valida e impedisce la pubblicazione.',
-    'PROMOTION_ASSET_NOT_SANITIZED' => switch (_owner.hasPhotoCapacity) {
+    'PROMOTION_ASSET_NOT_SANITIZED' => switch (_owner.photos.hasCapacity) {
       true =>
         'Una foto può contenere dati personali. Aggiungila di nuovo, '
             'controlla che ci sia, poi elimina la precedente.',
@@ -393,6 +311,9 @@ class _AdminSubmissionEditorScreenState
       'La foto caricata non è più disponibile. Prova di nuovo.',
     'ASSET_COPY_UNAVAILABLE' =>
       'Al momento non è possibile salvare la foto. Prova di nuovo.',
+    'PROMOTION_ASSETS_CHANGED' =>
+      'Le foto del contributo sono cambiate. '
+          'Ricaricalo e controllale prima di pubblicare.',
     'PROMOTION_CATEGORY_REQUIRED' =>
       'Seleziona una categoria e salva '
           'prima di pubblicare.',
@@ -437,7 +358,7 @@ class _AdminSubmissionEditorScreenState
     final activation = viewModel.activation;
 
     if (!_hasRouteEffectAuthority(viewModel) ||
-        viewModel.operationRunning ||
+        viewModel.operations.mutationRunning ||
         _statusDialogOpen) {
       return;
     }
@@ -460,8 +381,19 @@ class _AdminSubmissionEditorScreenState
             AdminPromotionTarget.place =>
               'Confermi di voler pubblicare questo contributo come luogo?',
           };
+          final photos = switch (viewModel.photos.remote.length) {
+            0 => 'Non ha foto.',
+            1 => 'Sarà pubblicata 1 foto.',
+            final count => 'Saranno pubblicate $count foto.',
+          };
           return AlertDialog(
-            content: Text(question),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [Text(question), Text(photos)],
+            ),
             actions: <Widget>[
               TextButton(
                 onPressed: () => _dismissDialog(context),
@@ -482,14 +414,15 @@ class _AdminSubmissionEditorScreenState
         return;
       }
       if (confirmed != true ||
-          viewModel.operationRunning ||
+          viewModel.operations.mutationRunning ||
           revision != viewModel.editorRevision) {
         return;
       }
 
       _request(
         viewModel,
-        () => viewModel.requestPromote(target, activation: activation),
+        () =>
+            viewModel.moderation.requestPromote(target, activation: activation),
       );
     } finally {
       if (session == _dialogSession && identical(_owner, viewModel)) {
@@ -504,7 +437,7 @@ class _AdminSubmissionEditorScreenState
     final activation = viewModel.activation;
 
     if (!_hasRouteEffectAuthority(viewModel) ||
-        viewModel.operationRunning ||
+        viewModel.operations.mutationRunning ||
         _statusDialogOpen) {
       return;
     }
@@ -545,14 +478,14 @@ class _AdminSubmissionEditorScreenState
         return;
       }
       if (confirmed != true ||
-          viewModel.operationRunning ||
+          viewModel.operations.mutationRunning ||
           revision != viewModel.editorRevision) {
         return;
       }
 
       _request(
         viewModel,
-        () => viewModel.requestReject(activation: activation),
+        () => viewModel.moderation.requestReject(activation: activation),
       );
     } finally {
       if (session == _dialogSession && identical(_owner, viewModel)) {
@@ -569,7 +502,8 @@ class _AdminSubmissionEditorScreenState
     if (!mounted) return;
     final activation = viewModel.activation;
 
-    if (!_hasRouteEffectAuthority(viewModel) || viewModel.operationRunning) {
+    if (!_hasRouteEffectAuthority(viewModel) ||
+        viewModel.operations.mutationRunning) {
       return;
     }
     _unfocus();
@@ -596,13 +530,13 @@ class _AdminSubmissionEditorScreenState
     if (!mounted) return;
     if (!_hasRouteEffectAuthority(viewModel) ||
         confirmed != true ||
-        viewModel.operationRunning ||
-        !viewModel.assets.any((asset) => asset.id == assetId)) {
+        viewModel.operations.mutationRunning ||
+        !viewModel.photos.remote.any((asset) => asset.id == assetId)) {
       return;
     }
     _request(
       viewModel,
-      () => viewModel.requestDeleteAsset(assetId, activation: activation),
+      () => viewModel.photos.requestDelete(assetId, activation: activation),
     );
   }
 
@@ -625,13 +559,13 @@ class _AdminSubmissionEditorScreenState
   ) {
     if (!_owns(owner) || !owner.isActivationCurrent(activation)) return;
     final before = owner.editorRevision;
-    final previousIssue = owner.eventTimeIssue;
+    final previousIssue = owner.fields.eventTimeIssue;
     edit();
     if (!_owns(owner)) return;
     if (_validationSection == section &&
         (_validationContentField == null || _validationContentField == field) &&
         (owner.editorRevision != before ||
-            owner.eventTimeIssue != previousIssue)) {
+            owner.fields.eventTimeIssue != previousIssue)) {
       setState(_clearValidation);
     }
   }
@@ -651,7 +585,7 @@ class _AdminSubmissionEditorScreenState
         : null;
     final contentOk = !validate || contentErrors?.isEmpty == true;
     final locationOk = !validate || locationErrors?.isEmpty == true;
-    final eventTimeOk = !validate || owner.validateEventTimeForSave();
+    final eventTimeOk = !validate || owner.fields.validateEventTime();
     if (!contentOk || !locationOk || !eventTimeOk) {
       final location = contentOk && !locationOk;
       final field = !contentOk
@@ -724,7 +658,7 @@ class _AdminSubmissionEditorScreenState
     if (contentOk && locationOk && eventTimeOk) {
       setState(_clearValidation);
       _unfocus();
-      if (!owner.requestSave(
+      if (!owner.save.request(
         activation: activation,
         resumeCaptured: !validate,
       )) {
@@ -745,34 +679,43 @@ class _AdminSubmissionEditorScreenState
       return;
     }
     // Save holds its synchronous reservation until deferred settlement.
-    final execution = owner.saveExecutionId;
+    final execution = owner.operations.save.executionId;
     if (execution != null) widget.onSaveAdmitted(activation, execution);
   }
 
-  String _recoveryMessage(AdminEditorRecoveryState state) => switch (state) {
-    AdminEditorRecoveryState.conflict =>
+  String _blockMessage(AdminEditorBlock block) => switch (block) {
+    AdminEditorRemoteChanged(comparison: null) =>
+      'Il contributo remoto è cambiato. Le modifiche locali sono conservate. '
+          'Ricarica lo stato remoto prima di proseguire.',
+    AdminEditorRemoteChanged() =>
       'Il contributo remoto è cambiato. Le modifiche locali sono conservate. '
           'Confronta le versioni prima di proseguire.',
-    AdminEditorRecoveryState.finalized =>
+    AdminEditorRemoteFinal() =>
       'Il contributo non è più in attesa. '
           'Puoi consultarlo o tornare alla lista.',
-    AdminEditorRecoveryState.missing =>
+    AdminEditorRemoteMissing() =>
       'Il contributo remoto non è disponibile. '
           'I campi restano disponibili nell’editor. '
           'Puoi verificarne di nuovo lo stato o tornare alla lista.',
-    AdminEditorRecoveryState.denied =>
+    AdminEditorAccessDenied() =>
       'Accesso al contributo non autorizzato. Il salvataggio remoto è sospeso. '
           'Verifica l’accesso prima di riprovare; '
           'i campi restano disponibili nell’editor.',
-    AdminEditorRecoveryState.incompatible =>
+    AdminEditorDetailUnusable() =>
       'La versione remota non è utilizzabile. '
           'Nessun campo locale è stato sostituito. '
           'Puoi riprovare o tornare alla lista.',
-    AdminEditorRecoveryState.unresolvedIntent =>
+    AdminEditorUnknownOutcome() =>
       'L’esito del salvataggio precedente è ancora da verificare. '
           'Le modifiche locali sono conservate: verifica l’esito remoto '
           'prima di un nuovo salvataggio.',
-    AdminEditorRecoveryState.none || AdminEditorRecoveryState.retryable =>
+    AdminEditorPhotosUnknown() =>
+      'Una modifica alle foto potrebbe essere stata applicata. '
+          'Ricarica lo stato remoto e controlla le foto prima di proseguire.',
+    AdminEditorUnread(afterSave: true) =>
+      'Salvataggio parziale. Il lavoro incompleto resta nell’editor. '
+          'Ricarica lo stato remoto prima di proseguire.',
+    AdminEditorUnread() =>
       'Impossibile caricare il contributo. '
           'I campi restano disponibili nell’editor. '
           'Puoi riprovare o tornare alla lista.',
@@ -827,18 +770,17 @@ class _AdminSubmissionEditorScreenState
     bool scrollAll = false,
   }) {
     final pending = viewModel.status == AdminSubmissionStatus.pending;
-    final recovery =
-        viewModel.recoveryState != AdminEditorRecoveryState.none ||
-        viewModel.loadSnapshot.hasFailure ||
-        viewModel.canResumeCapturedSave ||
-        viewModel.canRequestSaveReadBack ||
-        viewModel.canRefreshSaveAuthority;
-    final recoverySummary = viewModel.canResumeCapturedSave
+    final block = viewModel.block;
+    final recovery = block != null || viewModel.save.canResume;
+    // A new submission has nothing to read, an unknown Save has its own check.
+    final mustReload =
+        block != null && viewModel.isEditMode && !viewModel.hasPendingWrite;
+    final recoverySummary = viewModel.save.canResume
         ? 'Puoi riprendere il salvataggio acquisito. '
               'Le modifiche successive restano conservate.'
-        : viewModel.canRefreshSaveAuthority
-        ? 'Ricarica lo stato remoto prima di proseguire.'
-        : _recoveryMessage(viewModel.recoveryState);
+        : block == null
+        ? null
+        : _blockMessage(block);
     final finalized =
         viewModel.status == AdminSubmissionStatus.accepted ||
         viewModel.status == AdminSubmissionStatus.rejected;
@@ -847,7 +789,7 @@ class _AdminSubmissionEditorScreenState
         backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
         foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
       ),
-      onPressed: !viewModel.canRequestSave
+      onPressed: !viewModel.save.canRequest
           ? null
           : () => _save(viewModel, activation),
       icon: const Icon(Symbols.save),
@@ -856,52 +798,40 @@ class _AdminSubmissionEditorScreenState
     final publish = FilledButton.tonal(
       onPressed:
           viewModel.isDirty ||
-              !viewModel.canRequestPromote ||
-              !viewModel.hasPublishableCategory
+              viewModel.changesBlocked ||
+              !viewModel.operations.canAdmit ||
+              !viewModel.fields.hasPublishableCategory
           ? null
           : () => unawaited(
               _confirmPublish(
                 viewModel,
-                viewModel.isEvent
+                viewModel.fields.isEvent
                     ? AdminPromotionTarget.event
                     : AdminPromotionTarget.place,
               ),
             ),
       child: Text(
-        viewModel.isEvent ? 'Pubblica come evento' : 'Pubblica come luogo',
+        viewModel.fields.isEvent
+            ? 'Pubblica come evento'
+            : 'Pubblica come luogo',
       ),
     );
     final recoveryActions = <Widget>[
-      if (viewModel.canResumeCapturedSave)
+      if (viewModel.save.canResume)
         TextButton(
           onPressed: () => _save(viewModel, activation, validate: false),
           child: const Text('Riprendi salvataggio'),
         ),
-      if (viewModel.canRequestSaveReadBack)
+      if (viewModel.save.canRequestReadBack)
         TextButton(
           onPressed: () =>
-              viewModel.requestSaveReadBack(activation: activation),
+              viewModel.save.requestReadBack(activation: activation),
           child: const Text('Verifica esito remoto'),
         ),
-
-      if (viewModel.canRefreshSaveAuthority)
+      if (block != null && viewModel.isEditMode)
         TextButton(
           key: const ValueKey('admin_recovery_reload'),
-          onPressed: () => _request(
-            viewModel,
-            () => viewModel.requestLoad(
-              activation: activation,
-              ownerValid: () => _owns(viewModel),
-            ),
-          ),
-          child: const Text('Ricarica stato remoto'),
-        ),
-      if ((viewModel.recoveryState != AdminEditorRecoveryState.none ||
-              viewModel.loadSnapshot.hasFailure) &&
-          !viewModel.canRefreshSaveAuthority)
-        TextButton(
-          key: const ValueKey('admin_recovery_reload'),
-          onPressed: !viewModel.canRequestLoad
+          onPressed: !viewModel.operations.canAdmit
               ? null
               : () => _request(
                   viewModel,
@@ -910,10 +840,9 @@ class _AdminSubmissionEditorScreenState
                     ownerValid: () => _owns(viewModel),
                   ),
                 ),
-          child: const Text('Riprova'),
+          child: Text(mustReload ? 'Ricarica stato remoto' : 'Riprova'),
         ),
-      if (viewModel.recoveryState != AdminEditorRecoveryState.none ||
-          viewModel.loadSnapshot.hasFailure)
+      if (block != null)
         TextButton(
           key: const ValueKey('admin_recovery_return'),
           onPressed: () {
@@ -945,7 +874,10 @@ class _AdminSubmissionEditorScreenState
         if (!identical(primary, publish)) actions.add(publish);
         actions.add(
           FilledButton.tonal(
-            onPressed: viewModel.isDirty || !viewModel.canRequestReject
+            onPressed:
+                viewModel.isDirty ||
+                    viewModel.changesBlocked ||
+                    !viewModel.operations.canAdmit
                 ? null
                 : () => unawaited(_confirmReject(viewModel)),
             child: const Text('Rifiuta'),
@@ -964,12 +896,14 @@ class _AdminSubmissionEditorScreenState
       actions.addAll(recoveryActions);
     }
     final guidance = <Widget>[
-      if (recovery) Text(recoverySummary),
+      if (recoverySummary != null) Text(recoverySummary),
       if (pending && viewModel.isDirty)
         const Text(
           'Salva le modifiche prima di moderare. Il salvataggio non pubblica.',
         ),
-      if (pending && !viewModel.isDirty && !viewModel.hasPublishableCategory)
+      if (pending &&
+          !viewModel.isDirty &&
+          !viewModel.fields.hasPublishableCategory)
         TextButton(
           onPressed: () => _revealContent(viewModel, activation),
           child: const Text(
@@ -977,15 +911,17 @@ class _AdminSubmissionEditorScreenState
           ),
         ),
     ];
-    final status = viewModel.operationRunning
-        ? viewModel.saveSnapshot.isRunning
+    final status = viewModel.operations.mutationRunning
+        ? viewModel.operations.save.snapshot.isRunning
               ? 'Salvataggio in corso…'
               : 'Operazione in corso…'
         : recovery
         ? 'Recupero richiesto'
         : finalized
         ? '${viewModel.status!.label} · sola lettura'
-        : pending && !viewModel.isDirty && !viewModel.hasPublishableCategory
+        : pending &&
+              !viewModel.isDirty &&
+              !viewModel.fields.hasPublishableCategory
         ? 'Categoria da selezionare e salvare'
         : null;
     return AdminSubmissionDecisionArea(
@@ -1023,10 +959,10 @@ class _AdminSubmissionEditorScreenState
         if (!_owns(viewModel)) return const SizedBox.shrink();
         final activation = viewModel.activation;
         final status = viewModel.status;
-        final observation = viewModel.recoveryObservation;
+        final block = viewModel.block;
 
         if (viewModel.isEditMode &&
-            viewModel.loading &&
+            viewModel.operations.load.isRunning &&
             !viewModel.hasLoadedDetail) {
           return Scaffold(
             appBar: AppBar(leading: CustomBackButton(onPressed: widget.onBack)),
@@ -1042,8 +978,9 @@ class _AdminSubmissionEditorScreenState
         // keep their existing interaction protection.
         final lockEditor =
             !viewModel.isEditable ||
-            (viewModel.operationRunning && !viewModel.saveSnapshot.isRunning) ||
-            viewModel.loading;
+            (viewModel.operations.mutationRunning &&
+                !viewModel.operations.save.snapshot.isRunning) ||
+            viewModel.operations.load.isRunning;
 
         final content = CustomScrollView(
           key: const ValueKey<String>('admin_submission_editor_scroll'),
@@ -1055,9 +992,9 @@ class _AdminSubmissionEditorScreenState
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     AdminSubmissionIdentitySection(
-                      name: viewModel.name,
-                      city: viewModel.city,
-                      isEvent: viewModel.isEvent,
+                      name: viewModel.fields.name,
+                      city: viewModel.fields.city,
+                      isEvent: viewModel.fields.isEvent,
                       status: status,
                       imported: viewModel.isImported,
                       publicationLabel: switch (viewModel.promotion) {
@@ -1067,28 +1004,26 @@ class _AdminSubmissionEditorScreenState
                         _ => null,
                       },
                     ),
-                    if (viewModel.recoveryState !=
-                            AdminEditorRecoveryState.none ||
-                        viewModel.loadSnapshot.hasFailure)
+                    if (block != null)
                       Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Text(_recoveryMessage(viewModel.recoveryState)),
+                        child: Text(_blockMessage(block)),
                       ),
-                    if (observation != null)
+                    if (block?.comparison case final comparison?)
                       AdminSubmissionRecoveryPanel(
-                        local: observation.localSnapshot,
-                        remote: observation.remoteSnapshot,
-                        status: observation.detail.status,
+                        local: comparison.local,
+                        remote: comparison.remote.snapshot,
+                        status: comparison.remote.status,
                         onAccept:
                             !viewModel.canReconcile(
-                              observation,
+                              comparison,
                               acceptRemote: true,
                             )
                             ? null
                             : () => _request(
                                 viewModel,
                                 () => viewModel.requestReconcile(
-                                  observation,
+                                  comparison,
                                   acceptRemote: true,
                                   activation: activation,
                                   ownerValid: () => _owns(viewModel),
@@ -1096,14 +1031,14 @@ class _AdminSubmissionEditorScreenState
                               ),
                         onKeep:
                             !viewModel.canReconcile(
-                              observation,
+                              comparison,
                               acceptRemote: false,
                             )
                             ? null
                             : () => _request(
                                 viewModel,
                                 () => viewModel.requestReconcile(
-                                  observation,
+                                  comparison,
                                   acceptRemote: false,
                                   activation: activation,
                                   ownerValid: () => _owns(viewModel),
@@ -1126,37 +1061,38 @@ class _AdminSubmissionEditorScreenState
                             formKey: _formKey,
                             hydrationRevision: viewModel.hydrationRevision,
                             eventModeLocked: viewModel.isImported,
-                            category: viewModel.category,
-                            city: viewModel.city,
-                            name: viewModel.name,
-                            description: viewModel.description,
-                            descriptionDelta: viewModel.descriptionDelta,
-                            isEvent: viewModel.isEvent,
-                            allDay: viewModel.allDay,
+                            category: viewModel.fields.category,
+                            city: viewModel.fields.city,
+                            name: viewModel.fields.name,
+                            description: viewModel.fields.description,
+                            descriptionDelta: viewModel.fields.descriptionDelta,
+                            isEvent: viewModel.fields.isEvent,
+                            allDay: viewModel.fields.allDay,
                             onAllDayChanged: (allDay) => _editFields(
                               viewModel,
                               _ValidationSection.eventTime,
                               null,
                               activation,
-                              () => viewModel.setAllDay(
+                              () => viewModel.fields.setAllDay(
                                 allDay: allDay,
                                 activation: activation,
                               ),
                             ),
-                            startCalendarDate: viewModel.startCalendarDate,
-                            startClockTime: viewModel.startClockTime,
-                            endCalendarDate: viewModel.endCalendarDate,
-                            eventTimeIssue: viewModel.eventTimeIssue,
+                            startCalendarDate:
+                                viewModel.fields.startCalendarDate,
+                            startClockTime: viewModel.fields.startClockTime,
+                            endCalendarDate: viewModel.fields.endCalendarDate,
+                            eventTimeIssue: viewModel.fields.eventTimeIssue,
                             onCategorySelected: (value) => _request(
                               viewModel,
-                              () => viewModel.setCategory(
+                              () => viewModel.fields.setCategory(
                                 value,
                                 activation: activation,
                               ),
                             ),
                             onCategoryDeleted: () => _request(
                               viewModel,
-                              () => viewModel.setCategory(
+                              () => viewModel.fields.setCategory(
                                 null,
                                 activation: activation,
                               ),
@@ -1166,7 +1102,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.content,
                               'city',
                               activation,
-                              () => viewModel.setCity(
+                              () => viewModel.fields.setCity(
                                 value,
                                 activation: activation,
                               ),
@@ -1176,7 +1112,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.content,
                               'name',
                               activation,
-                              () => viewModel.setName(
+                              () => viewModel.fields.setName(
                                 value,
                                 activation: activation,
                               ),
@@ -1190,7 +1126,7 @@ class _AdminSubmissionEditorScreenState
                                   _ValidationSection.content,
                                   'description',
                                   activation,
-                                  () => viewModel.setDescription(
+                                  () => viewModel.fields.setDescription(
                                     activation: activation,
                                     description: description,
                                     descriptionDelta: descriptionDelta,
@@ -1201,7 +1137,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.eventTime,
                               null,
                               activation,
-                              () => viewModel.setEventEnabled(
+                              () => viewModel.fields.setEventEnabled(
                                 enabled: enabled,
                                 activation: activation,
                               ),
@@ -1211,7 +1147,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.eventTime,
                               null,
                               activation,
-                              () => viewModel.setStartCalendarDate(
+                              () => viewModel.fields.setStartCalendarDate(
                                 value,
                                 activation: activation,
                               ),
@@ -1221,7 +1157,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.eventTime,
                               null,
                               activation,
-                              () => viewModel.setStartClockTime(
+                              () => viewModel.fields.setStartClockTime(
                                 value,
                                 activation: activation,
                               ),
@@ -1231,7 +1167,7 @@ class _AdminSubmissionEditorScreenState
                               _ValidationSection.eventTime,
                               null,
                               activation,
-                              () => viewModel.setEndCalendarDate(
+                              () => viewModel.fields.setEndCalendarDate(
                                 value,
                                 activation: activation,
                               ),
@@ -1262,8 +1198,8 @@ class _AdminSubmissionEditorScreenState
                               _owns(viewModel) &&
                               viewModel.isActivationCurrent(activation),
                           key: ObjectKey(viewModel),
-                          latitudeText: viewModel.latitudeText,
-                          longitudeText: viewModel.longitudeText,
+                          latitudeText: viewModel.fields.latitudeText,
+                          longitudeText: viewModel.fields.longitudeText,
                           formKey: _locationFormKey,
                           revealCoordinatesRevision: _revealCoordinatesRevision,
                           onLatitudeTextChanged: (value) => _editFields(
@@ -1271,7 +1207,7 @@ class _AdminSubmissionEditorScreenState
                             _ValidationSection.location,
                             null,
                             activation,
-                            () => viewModel.setLatitudeText(
+                            () => viewModel.fields.setLatitudeText(
                               value,
                               activation: activation,
                             ),
@@ -1281,7 +1217,7 @@ class _AdminSubmissionEditorScreenState
                             _ValidationSection.location,
                             null,
                             activation,
-                            () => viewModel.setLongitudeText(
+                            () => viewModel.fields.setLongitudeText(
                               value,
                               activation: activation,
                             ),
@@ -1292,7 +1228,7 @@ class _AdminSubmissionEditorScreenState
                                 _ValidationSection.location,
                                 null,
                                 activation,
-                                () => viewModel.setCoordinates(
+                                () => viewModel.fields.setCoordinates(
                                   latitude,
                                   longitude,
                                   activation: activation,
@@ -1312,7 +1248,7 @@ class _AdminSubmissionEditorScreenState
                   _unfocus();
                   _request(
                     viewModel,
-                    () => viewModel.requestAddAsset(
+                    () => viewModel.photos.requestAdd(
                       activation: activation,
                       source: _pickerSource,
                       ownerValid: () => _owns(viewModel),
@@ -1321,7 +1257,7 @@ class _AdminSubmissionEditorScreenState
                 },
                 onRemoveSelected: (asset) => _request(
                   viewModel,
-                  () => viewModel.requestRemoveSelectedAsset(
+                  () => viewModel.photos.requestRemoveSelected(
                     asset,
                     activation: activation,
                   ),

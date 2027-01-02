@@ -38,8 +38,8 @@ void main() {
     await fixture.frames(tester);
     fixture.harness.pushEditor(tester);
     await fixture.frames(tester);
-    expect(fixture.owner.operationRunning, isTrue);
-    expect(fixture.owner.canRequestSave, isFalse, reason: 'still reserved');
+    expect(fixture.owner.operations.mutationRunning, isTrue);
+    expect(fixture.owner.save.canRequest, isFalse, reason: 'still reserved');
     await fixture.leave(tester);
     fixture.settle(EarlierWork.reject);
     await fixture.frames(tester);
@@ -76,7 +76,7 @@ void main() {
         await fixture.frames(tester);
         fixture.expectReported(outcome);
         expect(fixture.local.state!.hydrationPending, isFalse);
-        expect(fixture.owner.canRequestLoad, isTrue);
+        expect(fixture.owner.operations.canAdmit, isTrue);
         expect(canPop(tester), isTrue);
         await tester.pump(const Duration(seconds: 10));
         await fixture.leave(tester);
@@ -94,19 +94,19 @@ void main() {
       final owner = fixture.owner;
       expect(owner.requestLoad(activation: owner.activation), isTrue);
       await fixture.frames(tester);
-      owner.setName('Typed', activation: owner.activation);
+      owner.fields.setName('Typed', activation: owner.activation);
       await tester.pump();
       expect(owner.canRequestExit, isFalse);
       AdminEditorReopenFixture.complete(request, outcome, fixture.detail(1));
       await fixture.frames(tester);
       expect(fixture.local.state!.hydrationPending, isFalse);
-      expect(owner.name, 'Typed');
+      expect(owner.fields.name, 'Typed');
       fixture.harness.back(tester);
       await fixture.frames(tester);
       expect(find.byType(UnsavedChangesDialog), findsOneWidget);
       await tester.tap(find.text('Annulla'));
       await fixture.frames(tester);
-      expect(owner.name, 'Typed');
+      expect(owner.fields.name, 'Typed');
       expect(fixture.editorOpen, isTrue);
     }, disposeOwners: () => fixture.dispose());
   }
@@ -117,7 +117,7 @@ void main() {
     await fixture.start(tester);
     await fixture.open(tester, 1);
     final owner = fixture.owner
-      ..setName('Typed', activation: fixture.owner.activation);
+      ..fields.setName('Typed', activation: fixture.owner.activation);
     fixture.harness.repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(
         name: 'Changed remotely',
@@ -128,7 +128,7 @@ void main() {
     );
     expect(owner.requestLoad(activation: owner.activation), isTrue);
     await fixture.frames(tester);
-    final observation = owner.recoveryObservation;
+    final observation = owner.block?.comparison;
     expect(observation, isNotNull);
     expect(owner.canRequestExit, isTrue);
     expect(
@@ -140,7 +140,7 @@ void main() {
       isTrue,
     );
     await fixture.frames(tester);
-    expect(owner.name, 'Changed remotely');
+    expect(owner.fields.name, 'Changed remotely');
     expect(owner.hasDiscardableWork, isFalse);
   }, disposeOwners: () => fixture.dispose());
 
@@ -152,7 +152,7 @@ void main() {
         await fixture.start(tester);
         final read = fixture.holdRead();
         await fixture.open(tester, 1);
-        expect(fixture.owner.loading, isTrue);
+        expect(fixture.owner.operations.load.isRunning, isTrue);
         switch (gesture) {
           case 'AppBar Back':
             await tester.tap(find.byType(BackButton));
@@ -182,13 +182,13 @@ void main() {
     await fixture.open(tester, 1);
     final owner = fixture.owner;
     expect(owner.canRequestExit, isTrue);
-    owner.setName('Typed', activation: owner.activation);
+    owner.fields.setName('Typed', activation: owner.activation);
     expect(owner.canRequestExit, isFalse);
     read.complete(Result.success(fixture.detail(1)));
     await fixture.frames(tester);
     fixture.harness.back(tester);
     await fixture.frames(tester);
-    expect(owner.name, 'Typed');
+    expect(owner.fields.name, 'Typed');
     await tester.tap(find.text('Esci senza salvare'));
     await fixture.frames(tester);
     expect(fixture.editorOpen, isFalse);
@@ -203,9 +203,9 @@ void main() {
     );
     await fixture.open(tester, 1);
     final owner = fixture.owner;
-    expect(owner.requestAddAsset(activation: owner.activation), isTrue);
+    expect(owner.photos.requestAdd(activation: owner.activation), isTrue);
     await fixture.frames(tester);
-    expect(owner.pickerWaiting, isTrue);
+    expect(owner.photos.pickerWaiting, isTrue);
     expect(canPop(tester), isFalse);
     native.complete(null);
     await fixture.frames(tester);
@@ -216,14 +216,14 @@ void main() {
     await fixture.start(tester);
     await fixture.open(tester, 1);
     final owner = fixture.owner
-      ..setCity('Campobasso', activation: fixture.owner.activation)
-      ..setName('Saved', activation: fixture.owner.activation);
+      ..fields.setCity('Campobasso', activation: fixture.owner.activation)
+      ..fields.setName('Saved', activation: fixture.owner.activation);
     fixture.harness.repository.updateResult = Result.error(
       TestException('connection lost'),
     );
-    expect(owner.requestSave(activation: owner.activation), isTrue);
+    expect(owner.save.request(activation: owner.activation), isTrue);
     await fixture.frames(tester);
-    expect(owner.canRequestSaveReadBack, isTrue);
+    expect(owner.save.canRequestReadBack, isTrue);
     fixture.harness.repository.getByIdResults[1] = Result.success(
       sampleAdminSubmission(
         name: 'Saved',
@@ -234,13 +234,13 @@ void main() {
     );
     final cleanWhileReading = <bool>[];
     void observe() {
-      if (owner.loading && !owner.hasDiscardableWork) {
+      if (owner.operations.load.isRunning && !owner.hasDiscardableWork) {
         cleanWhileReading.add(owner.canRequestExit);
       }
     }
 
     owner.addListener(observe);
-    expect(owner.requestSaveReadBack(activation: owner.activation), isTrue);
+    expect(owner.save.requestReadBack(activation: owner.activation), isTrue);
     await fixture.frames(tester);
     owner.removeListener(observe);
     expect(cleanWhileReading, isNotEmpty);
@@ -259,7 +259,7 @@ void main() {
     final whilePublished = <bool>[];
     final whileLoading = <bool>[];
     void observe() {
-      if (!owner.loading) return;
+      if (!owner.operations.load.isRunning) return;
       whileLoading.add(owner.canRequestExit);
       if (owner.hasLoadedDetail) whilePublished.add(owner.canRequestExit);
     }
@@ -269,17 +269,17 @@ void main() {
     await tester.pump();
     // The detail is on screen while the runtime still holds the reservation.
     expect(owner.hasLoadedDetail, isTrue);
-    expect(owner.loading, isTrue);
+    expect(owner.operations.load.isRunning, isTrue);
     expect(canPop(tester), isTrue);
     expect(whilePublished, isNotEmpty);
     expect(whileLoading, everyElement(isTrue));
     // The mark never overrides work that appears in the same interval.
-    owner.setName('Typed', activation: owner.activation);
+    owner.fields.setName('Typed', activation: owner.activation);
     expect(owner.canRequestExit, isFalse);
-    owner.setName('Detail 1', activation: owner.activation);
+    owner.fields.setName('Detail 1', activation: owner.activation);
     expect(owner.canRequestExit, isTrue);
     await fixture.frames(tester);
-    expect(owner.loading, isFalse);
+    expect(owner.operations.load.isRunning, isFalse);
 
     // The next read is a reload from admission until its settlement.
     whileLoading.clear();
@@ -290,7 +290,7 @@ void main() {
     expect(canPop(tester), isFalse);
     reload.complete(Result.success(fixture.detail(1)));
     await tester.pump();
-    expect(owner.loading, isTrue);
+    expect(owner.operations.load.isRunning, isTrue);
     expect(canPop(tester), isFalse);
     await fixture.frames(tester);
     owner.removeListener(observe);
