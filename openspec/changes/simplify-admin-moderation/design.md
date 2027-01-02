@@ -141,8 +141,8 @@ What the implementation decided:
 - Accepting the remote fields also forgets the time error of the fields that they replace.
 - If the last read of a Save returns an unreadable detail, the editor says so instead of reporting a failed read.
 - After a denied Create, Add photo is refused, like Save. An unexpected error while an unknown Save is read back no longer withdraws a retry that an earlier read allowed: the Update still goes through only on the same version.
-- A resumed Save sends the captured fields only while their write is pending. Otherwise it sends only photos. Before, also in the code of group 3, it compared the captured fields with the newly accepted version and could write back what the operator had just discarded. Local fields that the operator keeps need a normal Save.
-- An unexpected error in the last read of a Save blocks like a failed read, and is still reported as it is. Before, the editor allowed moderation on a version that nobody had confirmed. Once the fields are saved, Save Progress says that the Save is partial instead of naming an unexpected error.
+- A resumed Save sends the captured fields only while their write is pending. Otherwise it sends only photos. Before, also in the code of group 3, it compared the captured fields with the newly accepted version and could write back what the operator had just discarded. Local fields that the operator keeps need a normal Save, and Save Progress says when a finished Save leaves changes to save.
+- An unexpected error in the last read of a Save blocks like a failed read, and is still reported as it is. Before, the editor allowed moderation on a version that nobody had confirmed. If the fields are already saved, Save Progress now also says that the Save is partial.
 
 What the table of task 5.1 proves: it describes the wanted behavior, not the old one. When it was added it had 56 rows. On the code of group 3, 14 pass and 42 fail:
 

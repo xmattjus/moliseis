@@ -46,6 +46,8 @@ class _AdminSubmissionSaveProgressScreenState
       'Conferma dell’identità del contributo...',
     (AdminSaveProgress.upload, _) => 'Caricamento delle foto...',
     (AdminSaveProgress.association, _) => 'Associazione delle foto...',
+    (AdminSaveProgress.completed, _) when viewModel.isDirty =>
+      'Contributo salvato. Restano modifiche da salvare.',
     (AdminSaveProgress.completed, _) =>
       'Contributo salvato. Puoi continuare a modificarlo.',
     (
@@ -124,12 +126,13 @@ class _AdminSubmissionSaveProgressScreenState
           body: EmptyView(
             icon: running ? const CircularProgressIndicator() : null,
             text: Text(
-              // After the fields are saved, the partial message says more.
               matches &&
                       !running &&
-                      progress == AdminSaveProgress.failed &&
                       viewModel.operations.save.snapshot.unexpectedError != null
-                  ? 'Errore imprevisto. Le modifiche restano nell’editor.'
+                  ? progress == AdminSaveProgress.partial
+                        ? 'Errore imprevisto. Salvataggio parziale: '
+                              'il lavoro incompleto resta nell’editor.'
+                        : 'Errore imprevisto. Le modifiche restano nell’editor.'
                   : _message(progress, viewModel),
             ),
             action: terminal

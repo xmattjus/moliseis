@@ -57,8 +57,12 @@ const _messages = <String>[
 // What the Save Progress page says.
 const _running = 'Salvataggio del contributo...';
 const _done = 'Contributo salvato. Puoi continuare a modificarlo.';
+const _doneDirty = 'Contributo salvato. Restano modifiche da salvare.';
 const _partial =
     'Salvataggio parziale. Il lavoro incompleto resta nell’editor.';
+const _partialCrash =
+    'Errore imprevisto. Salvataggio parziale: '
+    'il lavoro incompleto resta nell’editor.';
 const _verify = 'Esito remoto da verificare. Le modifiche restano nell’editor.';
 const _conflict =
     'Il contributo remoto è cambiato. Le modifiche restano nell’editor.';
@@ -66,6 +70,7 @@ const _failed = 'Salvataggio non completato. Le modifiche restano nell’editor.
 const _crashed = 'Errore imprevisto. Le modifiche restano nell’editor.';
 const _progressMessages = <String>[
   _running, _done, _partial, _verify, _conflict, _failed, _crashed, //
+  _doneDirty, _partialCrash,
   'Conferma dell’identità del contributo...',
   'Caricamento delle foto...', 'Associazione delle foto...',
   'Nessun salvataggio in corso. Torna all’editor per continuare.',
@@ -729,7 +734,7 @@ final Map<String, _Row> _rows = {
       arrange: () =>
           probe.remote.onGetById = (_) async => throw StateError('controlled'),
     ),
-    progress: (_partial, const {}),
+    progress: (_partialCrash, const {}),
     message: _unreadAfterSave,
     steps: const {_reload, _leave},
     save: false,
@@ -834,6 +839,35 @@ final Map<String, _Row> _rows = {
     save: true,
     photos: true,
     reject: true,
+  ),
+  // A resumed Save does not send the fields that the operator kept.
+  'a resumed Save after the local fields are kept': (
+    reach: (probe) async {
+      await _createWithPhoto(
+        probe,
+        arrange: () => probe.remote.addAssetResult = refusedAssociation(
+          503,
+          'ASSET_COPY_UNAVAILABLE',
+        ),
+      );
+      await probe.tap('Torna all’editor');
+      await probe.type(AdminEditorBlockProbe.typed);
+      probe.answerRead(Result.success(probe.submission(name: 'Altro')));
+      await probe.reload();
+      await probe.tap(_keep);
+      probe.answerRead(
+        Result.success(probe.submission(name: 'Altro', photos: 1)),
+      );
+      probe.remote.addAssetResult = Result.success(submissionCopy(1));
+      await probe.tap(_resume);
+      expect(probe.remote.updateInputs, isEmpty);
+    },
+    progress: (_doneDirty, const {}),
+    message: null,
+    steps: const {},
+    save: true,
+    photos: true,
+    reject: false,
   ),
 };
 
